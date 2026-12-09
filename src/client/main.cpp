@@ -3,6 +3,7 @@
 
 #include "build_info.h"
 #include "client/main_window.h"
+#include "client/screenshots.h"
 #include "common/logging.h"
 
 #include <QApplication>
@@ -39,7 +40,13 @@ int main(int argc, char* argv[])
     parser.setApplicationDescription(QStringLiteral("Matute: a terminal environment for working with coding agents"));
     parser.addHelpOption();
     parser.addVersionOption();
+    const QCommandLineOption screenshots(QStringLiteral("screenshots"), QStringLiteral("Render the UI screenshots into <dir> and exit."), QStringLiteral("dir"));
+    parser.addOption(screenshots);
     parser.process(app);
+
+    if (parser.isSet(screenshots)) {
+        return matute::client::renderScreenshots(parser.value(screenshots));
+    }
 
     matute::client::MainWindow window;
     window.show();

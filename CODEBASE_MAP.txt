@@ -86,7 +86,17 @@ src/daemon/   (library matute_daemon + executable matuted)
 src/client/   (library matute_client + executable matute)
   main.cpp              QApplication setup (org/app names, desktop file name), MATUTE_CONFIG_DIR -> QSettings path, MainWindow.
   main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
-                        while not attached, follows layout.changed.
+                        while not attached; shows the active tab's focused pane in one TerminalView (applyLayout).
+  terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
+                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes.
+  terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): paintRow (backgrounds, QRawFont glyph
+                        runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
+                        paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
+  box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
+                        blocks/eighths/quadrants/shades) so lines join across cells and rows.
+  screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
+                        (storeHistory, missingHistory, trim), view position (viewTop/scrollBy/scrollToBottom), ModelDamage.
+  screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png + unfocused.
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
@@ -112,6 +122,8 @@ tests/
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
                         render hold, tab visibility), dump, notify, shell exit, second daemon, shutdown.
+  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow) and TerminalRenderer
+                        (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
   test_daemon_client.cpp  DaemonClient vs a real matuted: autostart, attach, first full update, requests, reconnect.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
@@ -197,6 +209,10 @@ Agent hook: matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pan
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
 OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
+Screen to pixels: screen.update -> DaemonClient::handleNotification (ScreenUpdate::fromJson) -> screenUpdate
+  -> TerminalView::applyUpdate -> ScreenModel::apply (ModelDamage) -> dirty rows -> paintEvent -> renderDirtyRows
+  (TerminalRenderer::paintRow into the QImage) -> blit -> paintCursor.
+Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
 GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
   -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.

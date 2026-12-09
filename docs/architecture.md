@@ -294,16 +294,28 @@ OverlayHost (modal cards: close confirmation, About, hook results,
 
 ### 4.2 TerminalView
 
-- Holds a `ScreenModel` per pane: viewport rows (cells: text, style index,
-  width) received from `screen.update`, style table, cursor, modes, and a
-  `history` cache of rows fetched with `pane.read_rows`, keyed by absolute
-  screen row.
+- Holds a `ScreenModel` per pane: viewport rows as style runs (each run
+  carries its resolved `Style`) received from `screen.update`, cursor,
+  modes, colors, and a `history` cache of rows fetched with
+  `pane.read_rows`, keyed by absolute screen row (dropped on a width change
+  or when scrollback shrinks; at most 5000 rows, farthest from the view
+  first). The view either follows the output or sits at an absolute top row.
 - Paints with `QPainter` into a backing `QImage` at device-pixel
   resolution; only dirty rows are repainted into the image, then the widget
-  blits it. Glyph runs are drawn with `QPainter::drawText` per style run
-  (Qt/fontconfig gives font fallback for missing glyphs and emoji); a
-  `QHash<GlyphKey, QStaticText>`-style cache avoids re-shaping unchanged runs.
-  Wide cells span two columns.
+  blits it; the cursor is drawn over the blit (blinking never touches rows).
+  Painting lives in `TerminalRenderer`, shared with `--screenshots`.
+  Plain-ASCII runs the primary font covers are drawn as one `QGlyphRun` per
+  run from a `QRawFont`, each glyph placed on the cell grid (no shaping, no
+  drift between font advance and cell width). Other text is drawn cell by
+  cell with `drawText`, so Qt/fontconfig fallback handles CJK, emoji and
+  symbols. Wide cells span two columns.
+- Box drawing (U+2500–U+257F) and block elements (U+2580–U+259F) are drawn
+  procedurally (`box_drawing.cpp`): lines per direction and weight from a
+  table generated from the Unicode names, arcs, dashes, diagonals, eighths,
+  quadrants and shades. Font glyphs for them only span ascent + descent and
+  leave gaps between rows; the shapes fill the cell exactly.
+- The terminal font is converted to a pixel size at screen DPI once (a
+  `QImage` defaults to 72 DPI, which would shrink point-size fonts).
 - Cell metrics are computed in **device pixels**: `cellW = ceil(advance ×
   dpr)`, `cellH = ceil((ascent+descent+leading) × dpr)`, so every cell and
   row starts on an integer device pixel and there are no seams at fractional

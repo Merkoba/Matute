@@ -10,6 +10,8 @@
 
 namespace matute::client {
 
+class TerminalView;
+
 // The top-level window. Milestone 2: a normal (decorated) window showing the
 // active tab's focused pane; while not attached it shows the connection
 // state instead. Remembers its size and maximized state (QSettings
@@ -36,9 +38,14 @@ private:
     // Text shown instead of a terminal; empty while attached.
     [[nodiscard]] QString statusText() const;
 
+    // Shows the active tab's focused pane.
     void applyLayout(const protocol::Layout& layout);
 
+    // Shows the terminal while attached, the status text otherwise.
+    void updateVisibility();
+
     DaemonClient* m_daemon;
+    TerminalView* m_view;
     protocol::Layout m_layout;
 };
 

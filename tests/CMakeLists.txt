@@ -33,8 +33,10 @@ target_compile_definitions(test_integration PRIVATE
     MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
 )
 
-# The GUI's daemon connection against a real (auto-started) matuted.
+# GUI: screen model + renderer (offscreen), and the daemon connection against
+# a real (auto-started) matuted.
 if(TARGET matute_client)
+    matute_add_test(test_client_render SOURCES test_client_render.cpp LIBS matute_client)
     matute_add_test(test_daemon_client SOURCES test_daemon_client.cpp LIBS matute_client)
     add_dependencies(test_daemon_client matuted)
     target_compile_definitions(test_daemon_client PRIVATE MATUTED_PATH="$<TARGET_FILE:matuted>")

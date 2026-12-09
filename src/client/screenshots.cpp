@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/screenshots.h"
+
+#include "client/screen_model.h"
+#include "client/terminal_renderer.h"
+#include "client/theme.h"
+
+#include <QDir>
+#include <QImage>
+#include <QTextStream>
+
+#include <array>
+
+namespace matute::client {
+
+namespace {
+
+using protocol::Rgb;
+using protocol::Style;
+namespace flag = protocol::styleflag;
+
+// Logical size of the terminal screenshots.
+constexpr QSize kScreenshotSize(820, 420);
+
+protocol::Rgb palette(int index)
+{
+    const QRgb color = theme::kAnsiPalette.at(static_cast<std::size_t>(index));
+    return Rgb{static_cast<std::uint8_t>(qRed(color)), static_cast<std::uint8_t>(qGreen(color)), static_cast<std::uint8_t>(qBlue(color))};
+}
+
+std::uint16_t underline(protocol::Underline kind)
+{
+    return static_cast<std::uint16_t>(static_cast<unsigned>(kind) << flag::kUnderlineShift);
+}
+
+// Builds lines run by run, keeping the style table and the column.
+class LineBuilder {
+public:
+    LineBuilder(protocol::ScreenUpdate& update, std::uint32_t y)
+        : m_update(update)
+    {
+        m_line.y = y;
+    }
+
+    LineBuilder& text(const QString& text, const Style& style = {}, std::uint8_t width = 1)
+    {
+        protocol::Run run;
+        run.x = m_column;
+        run.style = styleIndex(style);
+        run.width = width;
+        qsizetype offset = 0;
+
+        while (offset < text.size()) {
+            const qsizetype length = text[offset].isHighSurrogate() ? 2 : 1;
+            run.appendCell(QStringView(text).sliced(offset, length));
+            offset += length;
+        }
+
+        m_column = static_cast<std::uint16_t>(m_column + run.columns());
+        m_line.runs.push_back(std::move(run));
+        return *this;
+    }
+
+    // Skips columns (left blank).
+    LineBuilder& gap(int columns)
+    {
+        m_column = static_cast<std::uint16_t>(m_column + columns);
+        return *this;
+    }
+
+    [[nodiscard]] std::uint16_t column() const { return m_column; }
+
+    void finish()
+    {
+        // Drop anything past the grid (the sample is wider than small grids).
+        std::erase_if(m_line.runs, [this](const protocol::Run& run) {
+            return run.x + run.columns() > m_update.cols;
+        });
+
+        m_update.lines.push_back(std::move(m_line));
+    }
+
+private:
+    std::uint16_t styleIndex(const Style& style)
+    {
+        for (std::size_t i = 0; i < m_update.styles.size(); ++i) {
+            if (m_update.styles[i] == style) {
+                return static_cast<std::uint16_t>(i);
+            }
+        }
+
+        m_update.styles.push_back(style);
+        return static_cast<std::uint16_t>(m_update.styles.size() - 1);
+    }
+
+    protocol::ScreenUpdate& m_update;
+    protocol::Line m_line;
+    std::uint16_t m_column = 0;
+};
+
+Style fg(int index, std::uint16_t flags = 0)
+{
+    return Style{palette(index), std::nullopt, std::nullopt, flags};
+}
+
+Style bg(Rgb color)
+{
+    return Style{std::nullopt, color, std::nullopt, 0};
+}
+
+int saveImage(const QImage& image, const QString& path)
+{
+    if (!image.save(path)) {
+        QTextStream(stderr) << "could not write " << path << '\n';
+        return 1;
+    }
+
+    QTextStream(stdout) << path << '\n';
+    return 0;
+}
+
+} // namespace
+
+protocol::ScreenUpdate sampleScreen(QSize grid)
+{
+    protocol::ScreenUpdate update;
+    update.pane = 1;
+    update.full = true;
+    update.cols = static_cast<std::uint16_t>(grid.width());
+    update.rows = static_cast<std::uint16_t>(grid.height());
+    update.colors = protocol::ScreenColors{Rgb{0xD7, 0xDA, 0xE0}, Rgb{0x0E, 0x10, 0x14}, std::nullopt};
+    std::uint32_t y = 0;
+
+    const auto prompt = [&update](std::uint32_t row, const QString& command) {
+        LineBuilder line(update, row);
+        line.text(QStringLiteral("dev@matute"), fg(2, flag::kBold)).text(QStringLiteral(":")).text(QStringLiteral("~/code/matute"), fg(4, flag::kBold));
+        line.text(QStringLiteral("$ ")).text(command);
+        const std::uint16_t end = line.column();
+        line.finish();
+        return end;
+    };
+
+    prompt(y++, QStringLiteral("ls --color"));
+
+    LineBuilder(update, y++)
+        .text(QStringLiteral("CMakeLists.txt  "))
+        .text(QStringLiteral("docs"), fg(4, flag::kBold))
+        .text(QStringLiteral("  "))
+        .text(QStringLiteral("src"), fg(4, flag::kBold))
+        .text(QStringLiteral("  "))
+        .text(QStringLiteral("run.sh"), fg(2, flag::kBold))
+        .text(QStringLiteral("  README.md  "))
+        .text(QStringLiteral("matute.tar.gz"), fg(1, flag::kBold))
+        .finish();
+
+    // Box drawing and blocks: any seam between cells or rows shows up here.
+    LineBuilder(update, y++).text(QStringLiteral("┌──────────┬──────────┐ ████████ ▀▀▀▀ ░▒▓█ ╭────╮ ┏━━━━┓ ╔════╗ ┄┄┄┄ ▛▀▜")).finish();
+    LineBuilder(update, y++).text(QStringLiteral("│ seamless ├──────────┤ ████████ ▄▄▄▄ ░▒▓█ │ ok │ ┃ ok ┃ ║ ok ║ ┆ ╳ ╱ ▌▐▐")).finish();
+    LineBuilder(update, y++).text(QStringLiteral("└──────────┴──────────┘ ████████ ▀▀▀▀ ░▒▓█ ╰────╯ ┗━━━━┛ ╚════╝ ┈┈┈┈ ▙▄▟")).finish();
+
+    LineBuilder(update, y++)
+        .text(QStringLiteral("bold"), Style{{}, {}, {}, flag::kBold})
+        .gap(1)
+        .text(QStringLiteral("italic"), Style{{}, {}, {}, flag::kItalic})
+        .gap(1)
+        .text(QStringLiteral("bold-italic"), Style{{}, {}, {}, flag::kBold | flag::kItalic})
+        .gap(1)
+        .text(QStringLiteral("faint"), Style{{}, {}, {}, flag::kFaint})
+        .gap(1)
+        .text(QStringLiteral("inverse"), Style{{}, {}, {}, flag::kInverse})
+        .gap(1)
+        .text(QStringLiteral("strike"), Style{{}, {}, {}, flag::kStrikethrough})
+        .gap(1)
+        .text(QStringLiteral("overline"), Style{{}, {}, {}, flag::kOverline})
+        .finish();
+
+    LineBuilder(update, y++)
+        .text(QStringLiteral("single"), Style{{}, {}, {}, underline(protocol::Underline::Single)})
+        .gap(1)
+        .text(QStringLiteral("double"), Style{{}, {}, {}, underline(protocol::Underline::Double)})
+        .gap(1)
+        .text(QStringLiteral("curly"), Style{{}, {}, palette(1), underline(protocol::Underline::Curly)})
+        .gap(1)
+        .text(QStringLiteral("dotted"), Style{{}, {}, {}, underline(protocol::Underline::Dotted)})
+        .gap(1)
+        .text(QStringLiteral("dashed"), Style{{}, {}, {}, underline(protocol::Underline::Dashed)})
+        .finish();
+
+    // The 16 ANSI colors as text, then as backgrounds.
+    LineBuilder colors(update, y++);
+
+    for (int i = 0; i < 16; ++i) {
+        colors.text(QStringLiteral("%1 ").arg(i, 2), fg(i));
+    }
+
+    colors.finish();
+    LineBuilder swatches(update, y++);
+
+    for (int i = 0; i < 16; ++i) {
+        swatches.text(QStringLiteral("   "), bg(palette(i)));
+    }
+
+    swatches.finish();
+    LineBuilder gradient(update, y++);
+
+    for (int i = 0; i < 48; ++i) {
+        gradient.text(QStringLiteral(" "), bg(Rgb{static_cast<std::uint8_t>(i * 5), static_cast<std::uint8_t>(60 + i * 2), static_cast<std::uint8_t>(200 - i * 3)}));
+    }
+
+    gradient.finish();
+
+    LineBuilder(update, y++)
+        .text(QStringLiteral("wide: "))
+        .text(QStringLiteral("日本語のテキスト"), {}, 2)
+        .text(QStringLiteral(" emoji: "))
+        .text(QStringLiteral("🎉🚀"), {}, 2)
+        .text(QStringLiteral(" ✓ ★ → λ é"))
+        .finish();
+
+    const std::uint16_t cursorX = prompt(y, QStringLiteral("cat README.md"));
+    update.cursor = protocol::Cursor{cursorX, static_cast<std::uint16_t>(y), true, true, protocol::CursorStyle::Block, false, false};
+
+    // Lines past the bottom of a small grid are dropped.
+    std::erase_if(update.lines, [&update](const protocol::Line& line) {
+        return line.y >= update.rows;
+    });
+
+    update.cursor.y = std::min<std::uint16_t>(update.cursor.y, static_cast<std::uint16_t>(update.rows - 1));
+    update.cursor.x = std::min<std::uint16_t>(update.cursor.x, static_cast<std::uint16_t>(update.cols - 1));
+    return update;
+}
+
+int renderScreenshots(const QString& dir)
+{
+    if (!QDir().mkpath(dir)) {
+        QTextStream(stderr) << "cannot create " << dir << '\n';
+        return 1;
+    }
+
+    // Common scales, including fractional ones where seams would appear.
+    constexpr std::array<qreal, 4> kScales = {1.0, 1.25, 1.5, 2.0};
+    TerminalRenderer renderer(theme::terminalFont());
+    int failures = 0;
+
+    for (const qreal scale : kScales) {
+        renderer.setDevicePixelRatio(scale);
+        ScreenModel model;
+        model.apply(sampleScreen(renderer.metrics().gridSize(kScreenshotSize)));
+        const QString name = QStringLiteral("%1/terminal-%2x.png").arg(dir, QString::number(scale));
+        failures += saveImage(renderer.renderScreen(model, kScreenshotSize, true), name);
+
+        if (scale == 1.0) {
+            failures += saveImage(renderer.renderScreen(model, kScreenshotSize, false), dir + QStringLiteral("/terminal-unfocused-1x.png"));
+        }
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace matute::client
