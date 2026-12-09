@@ -22,6 +22,8 @@ class QTimer;
 
 namespace matute::daemon {
 
+class ScreenFlusher;
+
 // Accepts clients on the Unix socket, answers requests against the Session and
 // pushes notifications to the attached GUI (docs/protocol.md).
 class Server : public QObject {
@@ -97,6 +99,7 @@ private:
     std::optional<protocol::Layout> m_sentLayout;
     std::map<protocol::PaneId, protocol::PaneMeta> m_sentMeta;
 
+    ScreenFlusher* m_flusher = nullptr;
     QTimer* m_killTimer = nullptr;
     bool m_shuttingDown = false;
 };

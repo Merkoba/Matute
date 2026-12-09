@@ -13,6 +13,8 @@ add_library(matute_daemon STATIC
     pane.h
     pty.cpp
     pty.h
+    screen_flusher.cpp
+    screen_flusher.h
     server.cpp
     server.h
     session.cpp

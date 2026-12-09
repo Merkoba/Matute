@@ -39,6 +39,7 @@ private Q_SLOTS:
     void encodeKittyKeys();
     void pasteBracketing();
     void encodeMouse();
+    void renderHoldCallback();
 
 private:
     static matute::protocol::KeyInput key(const char* code, std::uint16_t mods = 0, const char* text = "", char32_t unshifted = 0);
@@ -488,6 +489,11 @@ void TestVtTerminal::pasteBracketing()
     t.write("\x1b[?2004h");
     t.paste(QStringLiteral("hi"), PasteSource::Primary);
     QCOMPARE(written, QByteArray("\x1b[200~hi\x1b[201~"));
+    written.clear();
+
+    // Escapes inside pasted text never reach the program raw.
+    t.paste(QStringLiteral("a\x1b[31mb"), PasteSource::Clipboard);
+    QVERIFY(!written.contains("\x1b[31m"));
 }
 
 void TestVtTerminal::encodeMouse()
@@ -520,6 +526,23 @@ void TestVtTerminal::encodeMouse()
     motion.action = matute::protocol::MouseAction::Motion;
     motion.button = matute::protocol::MouseButton::None;
     QVERIFY(t.encodeMouse(motion, 10, 20).isEmpty());
+}
+
+void TestVtTerminal::renderHoldCallback()
+{
+    std::vector<bool> holds;
+    VtCallbacks callbacks;
+
+    callbacks.renderHold = [&holds](bool held) {
+        holds.push_back(held);
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    (*vt)->write("got:\x1b[?2026h\r\n");
+    (*vt)->write("held\r\n");
+    (*vt)->write("\x1b[?2026l");
+    QCOMPARE(holds, (std::vector<bool>{true, false}));
 }
 
 QTEST_GUILESS_MAIN(TestVtTerminal)

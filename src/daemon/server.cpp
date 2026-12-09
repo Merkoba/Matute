@@ -5,6 +5,7 @@
 
 #include "build_info.h"
 #include "common/logging.h"
+#include "daemon/screen_flusher.h"
 #include "protocol/messages.h"
 #include "protocol/params.h"
 #include "protocol/screen.h"
@@ -58,6 +59,7 @@ Server::Server(Session& session, QObject* parent)
     : QObject(parent)
     , m_session(session)
     , m_server(new QLocalServer(this))
+    , m_flusher(new ScreenFlusher(session, this))
     , m_killTimer(new QTimer(this))
 {
     m_killTimer->setSingleShot(true);
@@ -67,8 +69,14 @@ Server::Server(Session& session, QObject* parent)
     connect(&m_session, &Session::layoutChanged, this, &Server::sendLayoutIfChanged);
     connect(&m_session, &Session::paneMetaChanged, this, &Server::sendPaneMetaIfChanged);
 
+    // Screen updates: the layout first (it decides which panes are visible).
+    connect(&m_session, &Session::layoutChanged, m_flusher, &ScreenFlusher::updateVisibility);
+    connect(&m_session, &Session::paneOutput, m_flusher, &ScreenFlusher::paneTouched);
+    connect(&m_session, &Session::paneRenderHold, m_flusher, &ScreenFlusher::setRenderHold);
+
     connect(&m_session, &Session::paneRemoved, this, [this](protocol::PaneId pane) {
         m_sentMeta.erase(pane);
+        m_flusher->paneRemoved(pane);
 
         // During shutdown, finish as soon as every shell is gone instead of
         // waiting out the SIGKILL grace period.
@@ -450,6 +458,7 @@ void Server::onClosed(ClientConnection* connection)
         m_attached = nullptr;
         m_sentLayout.reset();
         m_sentMeta.clear();
+        m_flusher->setClient(nullptr);
     }
 
     connection->deleteLater();
@@ -492,6 +501,19 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         return std::unexpected(invalidParams(createIfEmpty.error()));
     }
 
+    // The theme is optional (matutectl-style clients attach without one).
+    std::optional<protocol::TerminalTheme> theme;
+
+    if (const QJsonValue value = params.value(QLatin1String("theme")); !value.isUndefined() && !value.isNull()) {
+        auto parsed = protocol::TerminalTheme::fromJson(value.toObject());
+
+        if (!parsed) {
+            return std::unexpected(invalidParams(parsed.error()));
+        }
+
+        theme = *parsed;
+    }
+
     // Single attach slot: a new GUI takes over from the previous one.
     if (m_attached && m_attached != &connection) {
         qCInfo(lcIpc) << "client" << connection.id() << "takes over from client" << m_attached->id();
@@ -500,11 +522,19 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
 
     m_attached = &connection;
 
+    if (theme) {
+        m_session.setTheme(*theme);
+    }
+
     if (*createIfEmpty && m_session.empty()) {
         if (auto created = m_session.createTab(std::nullopt); !created) {
             return std::unexpected(created.error());
         }
     }
+
+    // Full snapshots of the visible panes follow the attach response.
+    m_flusher->updateVisibility();
+    m_flusher->setClient(&connection);
 
     // The attach result carries the full state; later changes are notifications.
     const protocol::Layout layout = m_session.layout();

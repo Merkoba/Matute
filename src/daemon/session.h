@@ -6,6 +6,7 @@
 #include "daemon/pane.h"
 #include "protocol/layout.h"
 #include "protocol/rpc.h"
+#include "protocol/screen.h"
 
 #include <QObject>
 #include <QString>
@@ -71,6 +72,10 @@ public:
     // Sends a signal to every pane's process group.
     void signalAll(int signalNumber) const;
 
+    // Default terminal colors from the attached client, applied to every
+    // pane now and to panes created later.
+    void setTheme(const protocol::TerminalTheme& theme);
+
     [[nodiscard]] bool empty() const { return m_tabs.empty(); }
 
 Q_SIGNALS:
@@ -113,6 +118,7 @@ private:
     protocol::TabId m_activeTab = 0;
     std::uint64_t m_nextId = 1;
     PtySize m_lastSize;
+    std::optional<protocol::TerminalTheme> m_theme;
 };
 
 } // namespace matute::daemon

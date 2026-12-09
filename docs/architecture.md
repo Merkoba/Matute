@@ -161,7 +161,7 @@ Capabilities used:
 The daemon never scrolls the libghostty viewport: it always stays on the
 active area. Scrollback browsing is entirely client-side via `read_rows`.
 
-### 2.5 Screen updates (`server.cpp`, `screen_encoder.cpp`)
+### 2.5 Screen updates (`screen_flusher.cpp`, `vt_terminal.cpp`)
 
 Per pane the daemon keeps a *pending* dirty set (bitset of viewport rows +
 `full` flag + `cursor/modes changed` flag) that accumulates across render
@@ -185,6 +185,15 @@ Backpressure: if the client socket's `bytesToWrite()` exceeds 4 MiB, screen
 updates for that client are skipped (pending sets keep accumulating). On
 `bytesWritten` dropping below 1 MiB, the flush runs again and sends the
 union, i.e. the latest state. PTY reading never stops because of a client.
+
+Implementation: `ScreenFlusher` (owned by `Server`) keeps per pane a
+`ScreenDamage` (filled by `VtTerminal::collectDamage`), a *touched* flag, the
+render-hold state, a `seq` counter and the header (size, scrollback, cursor,
+modes, colors) last sent. An update without rows goes out only when that
+header changed; colors are included only when full or changed. With no
+client attached nothing is snapshotted; attaching marks every visible pane
+for a full snapshot, sent on the next loop turn (after the attach
+response). Synchronized output (2026) holds a pane for at most 1 s.
 
 "Visible panes": the client tells the daemon which tab is active
 (`tab.activate`). Panes in other tabs accumulate pending state but are not

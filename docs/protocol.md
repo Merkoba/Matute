@@ -103,9 +103,11 @@ result: {
 }
 ```
 
-After the result, the daemon sends a full `screen.update` for each pane of
-the active tab as soon as the client has sized them (`pane.resize`); a
-pane's first update after attach is always `full: true`.
+Right after the result, the daemon sends a full `screen.update` for each
+pane of the active tab (at the pane's current size); a pane's first update
+after attach is always `full: true`, and so is the first one after a
+`pane.resize` that changes the grid, or after its tab becomes active. The
+`theme` is optional; without one the panes keep their current colors.
 
 ### 4.1 Layout
 
@@ -161,7 +163,7 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 | `pane.resize` (request) | `{"pane", "cols", "rows", "cell_width", "cell_height"}` (device pixels) → `{}` |
 | `pane.input.key`    | `{"pane", "action": "press" | "repeat" | "release", "code": "KeyA", "mods": u16, "consumed_mods": u16, "text": "a", "unshifted": u32, "composing": false}` |
 | `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written to the PTY as plain UTF-8, C0 controls dropped, never paste-bracketed) |
-| `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` (`ghostty_terminal_paste`: bracketed while mode 2004 is on) |
+| `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` (`ghostty_terminal_paste`: bracketed while mode 2004 is on; ESC and other unsafe control characters in the text are replaced, so a paste can't inject escape sequences) |
 | `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding); the encoder derives cells from them |
 | `pane.input.focus`  | `{"pane", "focused": bool}` |
 
