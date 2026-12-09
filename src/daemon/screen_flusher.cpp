@@ -25,8 +25,10 @@ ScreenFlusher::ScreenFlusher(Session& session, QObject* parent)
 
 ScreenFlusher::~ScreenFlusher() = default;
 
-void ScreenFlusher::setClient(ClientConnection* client)
+void ScreenFlusher::setClient(ClientConnection* client, bool binary)
 {
+    m_binary = binary;
+
     if (m_client == client) {
         return;
     }
@@ -209,7 +211,11 @@ void ScreenFlusher::send(Pane& pane, PaneState& state)
     update.pane = pane.id();
     update.seq = ++state.seq;
     state.sent = header;
-    m_client->sendNotification(protocol::method::kScreenUpdate, update.toJson());
+    if (m_binary) {
+        m_client->sendBinary(update.toBinary());
+    } else {
+        m_client->sendNotification(protocol::method::kScreenUpdate, update.toJson());
+    }
 }
 
 } // namespace matute::daemon

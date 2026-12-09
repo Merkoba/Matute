@@ -52,6 +52,17 @@ void exerciseParams(const QJsonObject& params)
     }
 }
 
+// Binary frames: the screen update decoder, and re-encoding what it accepts.
+void handleBinary(QByteArrayView payload)
+{
+    auto update = ScreenUpdate::fromBinary(payload);
+
+    if (update && !ScreenUpdate::fromBinary(update->toBinary())) {
+        // Anything accepted must survive its own encoding.
+        __builtin_trap();
+    }
+}
+
 void handlePayload(QByteArrayView payload)
 {
     auto message = parseMessage(payload);
@@ -75,8 +86,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 {
     const QByteArrayView input(data, static_cast<qsizetype>(size));
 
-    // The payload on its own, as one JSON message.
+    // The payload on its own, as one JSON message and as a binary one.
     handlePayload(input);
+    handleBinary(input);
 
     // The same bytes as a stream, fed in uneven chunks like socket reads.
     FrameDecoder decoder;
@@ -96,7 +108,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 break;
             }
 
-            handlePayload((*frame)->payload);
+            if ((*frame)->kind == FrameKind::Binary) {
+                handleBinary((*frame)->payload);
+            } else {
+                handlePayload((*frame)->payload);
+            }
         }
     }
 

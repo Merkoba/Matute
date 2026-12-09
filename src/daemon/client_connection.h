@@ -45,6 +45,9 @@ public:
     void sendError(protocol::RpcId id, const protocol::RpcError& error);
     void sendNotification(QAnyStringView method, const QJsonObject& params);
 
+    // Sends a binary (kind 0x02) frame, e.g. a binary screen update.
+    void sendBinary(const QByteArray& payload);
+
     // Flushes pending output, then closes the socket.
     void closeAfterFlush();
 
@@ -61,6 +64,7 @@ private:
     void onReadyRead();
     void onBytesWritten();
     void sendFrame(const QByteArray& json);
+    void writeFrame(protocol::FrameKind kind, const QByteArray& payload);
     void fail(const QString& reason);
 
     QLocalSocket* m_socket;

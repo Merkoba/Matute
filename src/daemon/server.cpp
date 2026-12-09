@@ -501,6 +501,15 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         return std::unexpected(invalidParams(createIfEmpty.error()));
     }
 
+    // "binary" asks for screen updates as kind 0x02 frames (docs/protocol.md §5.3).
+    auto encoding = protocol::optionalString(params, QLatin1StringView("screen_encoding"), 16);
+
+    if (!encoding || (*encoding && **encoding != QLatin1String("json") && **encoding != QLatin1String("binary"))) {
+        return std::unexpected(invalidParams(QStringLiteral("'screen_encoding' must be \"json\" or \"binary\"")));
+    }
+
+    const bool binary = encoding->value_or(QString()) == QLatin1String("binary");
+
     // The theme is optional (matutectl-style clients attach without one).
     std::optional<protocol::TerminalTheme> theme;
 
@@ -534,7 +543,7 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
 
     // Full snapshots of the visible panes follow the attach response.
     m_flusher->updateVisibility();
-    m_flusher->setClient(&connection);
+    m_flusher->setClient(&connection, binary);
 
     // The attach result carries the full state; later changes are notifications.
     const protocol::Layout layout = m_session.layout();

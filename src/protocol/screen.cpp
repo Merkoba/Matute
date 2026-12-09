@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <span>
+#include <utility>
 
 namespace matute::protocol {
 
@@ -597,6 +598,267 @@ std::expected<ScreenPoint, QString> pointFromJson(const QJsonValue& value)
     return ScreenPoint{static_cast<std::uint16_t>(*x), static_cast<std::uint32_t>(*y)};
 }
 
+// Little-endian writer for the binary screen update.
+class BinaryWriter {
+public:
+    void u8(std::uint8_t value)
+    {
+        m_out.append(static_cast<char>(value));
+    }
+
+    void u16(std::uint16_t value)
+    {
+        u8(static_cast<std::uint8_t>(value & 0xFFU));
+        u8(static_cast<std::uint8_t>(value >> 8U));
+    }
+
+    void u32(std::uint32_t value)
+    {
+        u16(static_cast<std::uint16_t>(value & 0xFFFFU));
+        u16(static_cast<std::uint16_t>(value >> 16U));
+    }
+
+    // Unsigned LEB128.
+    void varint(std::uint64_t value)
+    {
+        while (value >= 0x80) {
+            u8(static_cast<std::uint8_t>((value & 0x7FU) | 0x80U));
+            value >>= 7U;
+        }
+
+        u8(static_cast<std::uint8_t>(value));
+    }
+
+    void rgb(Rgb color)
+    {
+        u8(color.r);
+        u8(color.g);
+        u8(color.b);
+    }
+
+    // Length, then one byte per character (all of them below U+0100).
+    void latin1(QStringView text)
+    {
+        varint(static_cast<std::uint64_t>(text.size()));
+
+        for (const QChar c : text) {
+            u8(static_cast<std::uint8_t>(c.unicode()));
+        }
+    }
+
+    // Length in UTF-16 units, then the units as UTF-16LE.
+    void utf16(QStringView text)
+    {
+        varint(static_cast<std::uint64_t>(text.size()));
+
+        for (const QChar c : text) {
+            u16(c.unicode());
+        }
+    }
+
+    void reserve(qsizetype bytes)
+    {
+        m_out.reserve(bytes);
+    }
+
+    QByteArray take()
+    {
+        return std::move(m_out);
+    }
+
+private:
+    QByteArray m_out;
+};
+
+// Reader with a sticky failure flag: after any out-of-range read every
+// further read returns 0, and ok() is false. Callers check ok() before
+// trusting a value that sizes an allocation.
+class BinaryReader {
+public:
+    explicit BinaryReader(QByteArrayView data)
+        : m_data(data)
+    {
+    }
+
+    [[nodiscard]] bool ok() const { return !m_failed; }
+    [[nodiscard]] bool atEnd() const { return m_position == m_data.size(); }
+    [[nodiscard]] qsizetype remaining() const { return m_data.size() - m_position; }
+
+    std::uint8_t u8()
+    {
+        if (m_failed || m_position >= m_data.size()) {
+            m_failed = true;
+            return 0;
+        }
+
+        return static_cast<std::uint8_t>(m_data[m_position++]);
+    }
+
+    std::uint16_t u16()
+    {
+        const std::uint16_t low = u8();
+        return static_cast<std::uint16_t>(low | (std::uint16_t{u8()} << 8U));
+    }
+
+    std::uint32_t u32()
+    {
+        const std::uint32_t low = u16();
+        return low | (std::uint32_t{u16()} << 16U);
+    }
+
+    // Unsigned LEB128, at most max; anything longer or larger fails.
+    std::uint64_t varint(std::uint64_t max)
+    {
+        std::uint64_t value = 0;
+
+        for (unsigned shift = 0; shift < 64; shift += 7) {
+            const std::uint8_t byte = u8();
+            value |= std::uint64_t{byte & 0x7FU} << shift;
+
+            if ((byte & 0x80U) == 0) {
+                if (value > max) {
+                    m_failed = true;
+                    return 0;
+                }
+
+                return value;
+            }
+        }
+
+        m_failed = true;
+        return 0;
+    }
+
+    Rgb rgb()
+    {
+        const std::uint8_t r = u8();
+        const std::uint8_t g = u8();
+        return Rgb{r, g, u8()};
+    }
+
+    // Latin-1 text of at most maxLength characters.
+    QString latin1(qsizetype maxLength)
+    {
+        const auto length = static_cast<qsizetype>(varint(static_cast<std::uint64_t>(std::max<qsizetype>(maxLength, 0))));
+
+        if (!ok() || length > remaining()) {
+            m_failed = true;
+            return {};
+        }
+
+        QString text = QString::fromLatin1(m_data.sliced(m_position, length));
+        m_position += length;
+        return text;
+    }
+
+    // UTF-16LE text of at most maxUnits units.
+    QString utf16(qsizetype maxUnits)
+    {
+        const auto units = static_cast<qsizetype>(varint(static_cast<std::uint64_t>(std::max<qsizetype>(maxUnits, 0))));
+
+        // Two bytes per unit must actually be there before allocating.
+        if (!ok() || units * 2 > remaining()) {
+            m_failed = true;
+            return {};
+        }
+
+        QString text(units, Qt::Uninitialized);
+
+        for (qsizetype i = 0; i < units; ++i) {
+            text[i] = QChar(u16());
+        }
+
+        return text;
+    }
+
+    void fail()
+    {
+        m_failed = true;
+    }
+
+private:
+    QByteArrayView m_data;
+    qsizetype m_position = 0;
+    bool m_failed = false;
+};
+
+namespace binaryflag {
+// Header flags.
+inline constexpr std::uint8_t kFull = 1U << 0U;
+inline constexpr std::uint8_t kColors = 1U << 1U;
+inline constexpr std::uint8_t kCursorColor = 1U << 2U;
+
+// Cursor flags.
+inline constexpr std::uint8_t kVisible = 1U << 0U;
+inline constexpr std::uint8_t kInViewport = 1U << 1U;
+inline constexpr std::uint8_t kBlink = 1U << 2U;
+inline constexpr std::uint8_t kWide = 1U << 3U;
+
+// Mode flags.
+inline constexpr std::uint8_t kMouseTracking = 1U << 0U;
+inline constexpr std::uint8_t kAltScreen = 1U << 1U;
+inline constexpr std::uint8_t kFocusReporting = 1U << 2U;
+inline constexpr std::uint8_t kBracketedPaste = 1U << 3U;
+inline constexpr std::uint8_t kAltScroll = 1U << 4U;
+
+// Style presence flags.
+inline constexpr std::uint8_t kFg = 1U << 0U;
+inline constexpr std::uint8_t kBg = 1U << 1U;
+inline constexpr std::uint8_t kUnderlineColor = 1U << 2U;
+
+// Line and run flags.
+inline constexpr std::uint8_t kWrapped = 1U << 0U;
+inline constexpr std::uint8_t kClusters = 1U << 0U;
+
+// The run's text is Latin-1, one byte per character (most terminal output).
+inline constexpr std::uint8_t kLatin1 = 1U << 1U;
+} // namespace binaryflag
+
+constexpr std::uint8_t flagIf(bool condition, std::uint8_t flag)
+{
+    return condition ? flag : std::uint8_t{0};
+}
+
+// Reads one run and applies the same checks as runFromJson().
+bool readRun(BinaryReader& in, Run& run, int cols, std::size_t styleCount)
+{
+    run.x = in.u16();
+    run.style = static_cast<std::uint16_t>(in.varint(styleCount == 0 ? 0 : styleCount - 1));
+    run.width = in.u8();
+    run.count = static_cast<std::uint16_t>(in.varint(static_cast<std::uint64_t>(cols)));
+    const std::uint8_t flags = in.u8();
+    const qsizetype maxText = qsizetype{run.count} * kMaxClusterLength;
+    run.text = (flags & binaryflag::kLatin1) != 0 ? in.latin1(maxText) : in.utf16(maxText);
+
+    if (!in.ok() || styleCount == 0 || std::cmp_greater_equal(run.x, cols) || (run.width != 1 && run.width != 2) || run.count == 0) {
+        return false;
+    }
+
+    if ((flags & binaryflag::kClusters) != 0) {
+        qsizetype total = 0;
+        run.clusters.reserve(run.count);
+
+        for (std::uint16_t i = 0; i < run.count; ++i) {
+            const auto length = static_cast<std::uint16_t>(in.varint(kMaxClusterLength));
+
+            if (length == 0) {
+                return false;
+            }
+
+            run.clusters.push_back(length);
+            total += length;
+        }
+
+        if (total != run.text.size()) {
+            return false;
+        }
+    } else if (codepointCount(run.text) != run.count) {
+        return false;
+    }
+
+    return in.ok() && run.x + run.columns() <= cols;
+}
+
 qint64 paneValue(PaneId pane)
 {
     return static_cast<qint64>(pane);
@@ -780,6 +1042,225 @@ std::expected<ScreenUpdate, QString> ScreenUpdate::fromJson(const QJsonObject& j
     }
 
     update.lines = std::move(*lines);
+    return update;
+}
+
+QByteArray ScreenUpdate::toBinary() const
+{
+    namespace flag = binaryflag;
+    BinaryWriter out;
+
+    // Rough upper bound: a few bytes per cell of every line.
+    out.reserve(64 + (static_cast<qsizetype>(lines.size()) * cols * 3));
+    out.u8(kBinaryScreenUpdate);
+    out.u8(flagIf(full, flag::kFull) | flagIf(colors.has_value(), flag::kColors) | flagIf(colors && colors->cursor, flag::kCursorColor));
+    out.varint(pane);
+    out.varint(seq);
+    out.u16(cols);
+    out.u16(rows);
+    out.u32(historyRows);
+    out.u16(cursor.x);
+    out.u16(cursor.y);
+    out.u8(flagIf(cursor.visible, flag::kVisible) | flagIf(cursor.inViewport, flag::kInViewport) | flagIf(cursor.blink, flag::kBlink) | flagIf(cursor.wide, flag::kWide));
+    out.u8(static_cast<std::uint8_t>(cursor.style));
+
+    out.u8(
+        flagIf(modes.mouseTracking, flag::kMouseTracking) | flagIf(modes.altScreen, flag::kAltScreen) | flagIf(modes.focusReporting, flag::kFocusReporting)
+        | flagIf(modes.bracketedPaste, flag::kBracketedPaste) | flagIf(modes.altScroll, flag::kAltScroll)
+    );
+
+    out.u8(static_cast<std::uint8_t>(modes.mouseMotion));
+
+    if (colors) {
+        out.rgb(colors->foreground);
+        out.rgb(colors->background);
+
+        if (colors->cursor) {
+            out.rgb(*colors->cursor);
+        }
+    }
+
+    out.varint(styles.size());
+
+    for (const Style& style : styles) {
+        out.u8(flagIf(style.fg.has_value(), flag::kFg) | flagIf(style.bg.has_value(), flag::kBg) | flagIf(style.underlineColor.has_value(), flag::kUnderlineColor));
+
+        for (const auto& color : {style.fg, style.bg, style.underlineColor}) {
+            if (color) {
+                out.rgb(*color);
+            }
+        }
+
+        out.u16(style.flags);
+    }
+
+    out.varint(lines.size());
+
+    for (const Line& line : lines) {
+        out.u16(static_cast<std::uint16_t>(line.y));
+        out.u8(flagIf(line.wrapped, flag::kWrapped));
+        out.varint(line.runs.size());
+
+        for (const Run& run : line.runs) {
+            out.u16(run.x);
+            out.varint(run.style);
+            out.u8(run.width);
+            out.varint(run.count);
+            const bool latin1 = std::ranges::all_of(run.text, [](QChar c) {
+                return c.unicode() < 0x100;
+            });
+
+            out.u8(flagIf(!run.clusters.empty(), flag::kClusters) | flagIf(latin1, flag::kLatin1));
+
+            if (latin1) {
+                out.latin1(run.text);
+            } else {
+                out.utf16(run.text);
+            }
+
+            for (const std::uint16_t length : run.clusters) {
+                out.varint(length);
+            }
+        }
+    }
+
+    return out.take();
+}
+
+std::expected<ScreenUpdate, QString> ScreenUpdate::fromBinary(QByteArrayView bytes)
+{
+    namespace flag = binaryflag;
+    BinaryReader in(bytes);
+    const auto fail = [](const char* what) {
+        return std::unexpected(QStringLiteral("invalid binary screen update: %1").arg(QLatin1StringView(what)));
+    };
+
+    if (in.u8() != kBinaryScreenUpdate) {
+        return fail("unknown payload type");
+    }
+
+    ScreenUpdate update;
+    const std::uint8_t header = in.u8();
+    update.full = (header & flag::kFull) != 0;
+    update.pane = in.varint(9007199254740991ULL);
+    update.seq = in.varint(9007199254740991ULL);
+    update.cols = in.u16();
+    update.rows = in.u16();
+    update.historyRows = in.u32();
+
+    if (!in.ok() || update.pane == 0 || update.cols == 0 || update.cols > kMaxGridCols || update.rows == 0 || update.rows > kMaxGridRows) {
+        return fail("header");
+    }
+
+    update.cursor.x = in.u16();
+    update.cursor.y = in.u16();
+    const std::uint8_t cursorFlags = in.u8();
+    const std::uint8_t cursorStyle = in.u8();
+    update.cursor.visible = (cursorFlags & flag::kVisible) != 0;
+    update.cursor.inViewport = (cursorFlags & flag::kInViewport) != 0;
+    update.cursor.blink = (cursorFlags & flag::kBlink) != 0;
+    update.cursor.wide = (cursorFlags & flag::kWide) != 0;
+    const std::uint8_t modeFlags = in.u8();
+    const std::uint8_t motion = in.u8();
+    update.modes.mouseTracking = (modeFlags & flag::kMouseTracking) != 0;
+    update.modes.altScreen = (modeFlags & flag::kAltScreen) != 0;
+    update.modes.focusReporting = (modeFlags & flag::kFocusReporting) != 0;
+    update.modes.bracketedPaste = (modeFlags & flag::kBracketedPaste) != 0;
+    update.modes.altScroll = (modeFlags & flag::kAltScroll) != 0;
+
+    if (!in.ok() || update.cursor.x >= update.cols || update.cursor.y >= update.rows || cursorStyle > static_cast<std::uint8_t>(CursorStyle::Underline)
+        || motion > static_cast<std::uint8_t>(MouseMotion::Any)) {
+        return fail("cursor or modes");
+    }
+
+    update.cursor.style = static_cast<CursorStyle>(cursorStyle);
+    update.modes.mouseMotion = static_cast<MouseMotion>(motion);
+
+    if ((header & flag::kColors) != 0) {
+        ScreenColors colors;
+        colors.foreground = in.rgb();
+        colors.background = in.rgb();
+
+        if ((header & flag::kCursorColor) != 0) {
+            colors.cursor = in.rgb();
+        }
+
+        update.colors = colors;
+    }
+
+    // Each style takes at least three bytes.
+    const auto styleCount = static_cast<qsizetype>(in.varint(kMaxStyles));
+
+    if (!in.ok() || styleCount * 3 > in.remaining()) {
+        return fail("style count");
+    }
+
+    update.styles.reserve(static_cast<std::size_t>(styleCount));
+
+    for (qsizetype i = 0; i < styleCount; ++i) {
+        const std::uint8_t present = in.u8();
+        Style style;
+
+        if ((present & flag::kFg) != 0) {
+            style.fg = in.rgb();
+        }
+
+        if ((present & flag::kBg) != 0) {
+            style.bg = in.rgb();
+        }
+
+        if ((present & flag::kUnderlineColor) != 0) {
+            style.underlineColor = in.rgb();
+        }
+
+        style.flags = in.u16();
+
+        if (!in.ok() || (style.flags & ~styleflag::kAllFlags) != 0) {
+            return fail("style");
+        }
+
+        update.styles.push_back(style);
+    }
+
+    const auto lineCount = static_cast<qsizetype>(in.varint(update.rows));
+
+    if (!in.ok()) {
+        return fail("line count");
+    }
+
+    update.lines.reserve(static_cast<std::size_t>(lineCount));
+
+    for (qsizetype i = 0; i < lineCount; ++i) {
+        Line line;
+        line.y = in.u16();
+        line.wrapped = (in.u8() & flag::kWrapped) != 0;
+        const auto runCount = static_cast<qsizetype>(in.varint(update.cols));
+
+        if (!in.ok() || line.y >= update.rows || (!update.lines.empty() && line.y <= update.lines.back().y)) {
+            return fail("line");
+        }
+
+        line.runs.reserve(static_cast<std::size_t>(runCount));
+        int nextColumn = 0;
+
+        for (qsizetype r = 0; r < runCount; ++r) {
+            Run run;
+
+            if (!readRun(in, run, update.cols, update.styles.size()) || std::cmp_less(run.x, nextColumn)) {
+                return fail("run");
+            }
+
+            nextColumn = run.x + run.columns();
+            line.runs.push_back(std::move(run));
+        }
+
+        update.lines.push_back(std::move(line));
+    }
+
+    if (!in.ok() || !in.atEnd()) {
+        return fail("trailing bytes");
+    }
+
     return update;
 }
 

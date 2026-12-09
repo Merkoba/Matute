@@ -192,6 +192,7 @@ void DaemonClient::onConnected()
         const QJsonObject attach{
             {QStringLiteral("theme"), theme::terminalTheme().toJson()},
             {QStringLiteral("create_tab_if_empty"), true},
+            {QStringLiteral("screen_encoding"), QStringLiteral("binary")},
         };
 
         request(method::kSessionAttach, attach, [this](const Reply& attachReply) {
@@ -276,8 +277,16 @@ void DaemonClient::onReadyRead()
             return;
         }
 
-        if ((*frame)->kind != protocol::FrameKind::Json) {
-            qCDebug(lcIpc) << "ignoring a binary frame";
+        // Binary frames carry screen updates (we asked for them at attach).
+        if ((*frame)->kind == protocol::FrameKind::Binary) {
+            auto update = protocol::ScreenUpdate::fromBinary((*frame)->payload);
+
+            if (update) {
+                Q_EMIT screenUpdate(*update);
+            } else {
+                qCWarning(lcIpc) << "dropping an invalid screen update:" << update.error();
+            }
+
             continue;
         }
 

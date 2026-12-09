@@ -104,6 +104,8 @@ private Q_SLOTS:
     void buildFullScreen();
     void encodeFullScreen();
     void decodeFullScreen();
+    void encodeFullScreenBinary();
+    void decodeFullScreenBinary();
     void readRowsOldest();
     void readRowsNewest();
     void catHundredMegabytes();
@@ -148,6 +150,33 @@ void BenchScreen::decodeFullScreen()
     }
 }
 
+void BenchScreen::encodeFullScreenBinary()
+{
+    auto vt = filledTerminal(kRows);
+    QVERIFY(vt != nullptr);
+    const protocol::ScreenUpdate update = fullUpdate(*vt);
+
+    QBENCHMARK {
+        const auto frame = protocol::encodeFrame(protocol::FrameKind::Binary, update.toBinary());
+        QVERIFY(frame.has_value());
+    }
+}
+
+void BenchScreen::decodeFullScreenBinary()
+{
+    auto vt = filledTerminal(kRows);
+    QVERIFY(vt != nullptr);
+    const QByteArray frame = *protocol::encodeFrame(protocol::FrameKind::Binary, fullUpdate(*vt).toBinary());
+
+    QBENCHMARK {
+        protocol::FrameDecoder decoder;
+        decoder.feed(frame);
+        auto decoded = decoder.next();
+        auto update = protocol::ScreenUpdate::fromBinary((*decoded)->payload);
+        QVERIFY(update.has_value());
+    }
+}
+
 void BenchScreen::readRowsOldest()
 {
     // 10k lines of scrollback: the grid-ref path has to walk the page list.
@@ -185,8 +214,10 @@ void BenchScreen::catHundredMegabytes()
     protocol::ScreenUpdate update;
     qint64 writeNs = 0;
     qint64 frameNs = 0;
+    qint64 binaryNs = 0;
     qint64 frames = 0;
     qint64 bytes = 0;
+    qint64 binaryBytes = 0;
     QElapsedTimer timer;
 
     for (qsizetype written = 0; written < kTotal; written += kRead) {
@@ -208,11 +239,20 @@ void BenchScreen::catHundredMegabytes()
         frameNs += timer.nsecsElapsed();
         QVERIFY(decoded.has_value());
         bytes += frame.size();
+
+        // The same frame through the binary encoding (build excluded).
+        timer.start();
+        const QByteArray binary = *protocol::encodeFrame(protocol::FrameKind::Binary, update.toBinary());
+        const auto binaryDecoded = protocol::ScreenUpdate::fromBinary(QByteArrayView(binary).sliced(5));
+        binaryNs += timer.nsecsElapsed();
+        QVERIFY(binaryDecoded.has_value());
+        binaryBytes += binary.size();
         ++frames;
     }
 
     qInfo().nospace() << "cat 100 MB: terminal " << writeNs / 1000000 << " ms, " << frames << " frames, " << frameNs / frames / 1000
-                      << " us per frame (build+encode+decode), " << bytes / frames << " bytes per frame";
+                      << " us per frame (build+encode+decode), " << bytes / frames << " bytes per frame; binary encode+decode "
+                      << binaryNs / frames / 1000 << " us, " << binaryBytes / frames << " bytes per frame";
 }
 
 void BenchScreen::plainTextFrame()
@@ -246,7 +286,18 @@ void BenchScreen::plainTextFrame()
         size = frame.size();
     }
 
-    qInfo().nospace() << "plain 300x80 frame: " << size << " bytes, " << timer.nsecsElapsed() / kIterations / 1000
+    qInfo().nospace() << "plain 300x80 frame (JSON): " << size << " bytes, " << timer.nsecsElapsed() / kIterations / 1000
+                      << " us build+encode+decode";
+    timer.start();
+
+    for (int i = 0; i < kIterations; ++i) {
+        const QByteArray binary = fullUpdate(**vt).toBinary();
+        const auto decoded = protocol::ScreenUpdate::fromBinary(binary);
+        QVERIFY(decoded.has_value());
+        size = binary.size();
+    }
+
+    qInfo().nospace() << "plain 300x80 frame (binary): " << size << " bytes, " << timer.nsecsElapsed() / kIterations / 1000
                       << " us build+encode+decode";
 }
 

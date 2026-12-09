@@ -28,8 +28,10 @@ Every message is one frame:
   receiver closes the connection. The decoder never allocates more than the
   declared length, and only after validating it.
 - `kind = 0x01`: UTF-8 JSON object (JSON-RPC 2.0 message).
-- `kind = 0x02`: binary payload, reserved for a compact `screen.update`
-  encoding (§5.3). Unknown kinds are a protocol error.
+- `kind = 0x02`: binary payload; its first byte says what it holds
+  (`1` = a binary `screen.update`, §5.3). Only the daemon sends these, and
+  only to a client that asked for them at attach; a daemon receiving one
+  closes the connection. Unknown kinds are a protocol error.
 
 ## 3. Messages (JSON-RPC 2.0 style)
 
@@ -95,7 +97,8 @@ params: {
     "foreground": "#d7dae0", "background": "#0e1014", "cursor": "#c8ccff",
     "palette": ["#......", ... 16 entries]   // 0-15; 16-255 use the xterm cube
   },
-  "create_tab_if_empty": true
+  "create_tab_if_empty": true,
+  "screen_encoding": "binary"      // optional: "json" (default) or "binary" (§5.3)
 }
 result: {
   "layout": <Layout>,              // §4.1
@@ -189,25 +192,29 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 
 ### 5.3 Screen updates (D→C notif `screen.update`)
 
-Encoding v1 is JSON. Rows are sent as **style runs** so typical output
-costs a few bytes per cell. If JSON is too slow, the same structure moves
-to a `kind = 0x02` frame (little-endian fixed fields, varint lengths) with
-no change to the semantics below.
+Rows are sent as **style runs** so typical output costs a few bytes per
+cell. There are two encodings of the same structure and semantics: JSON
+(below; the default, easy to read and debug) and binary (a `kind = 0x02`
+frame, §5.3.1) for clients that ask for it with
+`session.attach {"screen_encoding": "binary"}`. The GUI uses binary.
 
 Measured in milestone 2 (`./run.sh --bench`, `tests/bench_screen.cpp`,
 Release build, one desktop core), per full 300×80 frame:
 
-| Screen | Frame size | Build | JSON encode + frame | JSON decode + validate |
-|--------|-----------:|------:|--------------------:|-----------------------:|
-| Plain text, a few colored lines | 26 KB | — | — | 2.3 ms in total |
-| Worst case: a new style every ~6 cells (1370 styles) | 178 KB | 2.4 ms | 11 ms | 5.8 ms |
+| Screen | Encoding | Frame size | Encode + frame | Decode + validate |
+|--------|----------|-----------:|---------------:|------------------:|
+| Worst case: a new style every ~6 cells (1370 styles) | JSON | 178 KB | 11 ms | 5.9 ms |
+| same | binary | 66 KB | 0.28 ms | 0.42 ms |
+| Plain text, a few colored lines (incl. 1.7 ms build) | JSON | 26 KB | 2.2 ms in total | |
+| same | binary | 23 KB | 1.7 ms in total | |
 
-`cat` of 100 MB of the worst-case output with a frame after every 256 KiB
-read: 18.6 ms per frame (build + encode + decode). The flusher caps frames
-at one per 16 ms, so the cost bounds the frame rate rather than blocking
-PTY reads; plain output is far below budget. `pane.read_rows` through grid
-refs costs 17–28 ms per 500-row page with 10k lines of scrollback, so the
-GUI requests smaller pages (≈100 rows).
+Building a full frame from the render state costs 2.5 ms in the worst
+case. `cat` of 100 MB of worst-case output with a frame after every 256 KiB
+read: 18.5 ms per frame with JSON, 3.1 ms with binary (2.5 build + 0.6). The
+flusher caps frames at one per 16 ms anyway, so the cost bounds the frame
+rate rather than PTY reads. `pane.read_rows` through grid refs costs 17–26
+ms per 500-row page with 10k lines of scrollback, so the GUI requests
+200-row pages.
 
 ```jsonc
 {
@@ -244,6 +251,34 @@ Run  = {"x": 0, "s": 2, "t": "hello", "w": 2}
        // t: one codepoint per cell, unless "g" is present instead:
        // "g": ["é", "x"]  one string per cell (grapheme clusters)
 ```
+
+#### 5.3.1 Binary encoding (`kind = 0x02`, payload type `1`)
+
+Little-endian; `varint` is unsigned LEB128; `rgb` is three bytes.
+
+```
+u8   type = 1
+u8   flags            bit 0 full, bit 1 colors present, bit 2 colors.cursor present
+var  pane, var seq
+u16  cols, u16 rows, u32 history_rows
+u16  cursor.x, u16 cursor.y
+u8   cursor flags     bit 0 visible, 1 in_viewport, 2 blink, 3 wide
+u8   cursor style     0 block, 1 block_hollow, 2 bar, 3 underline
+u8   mode flags       bit 0 mouse_tracking, 1 alt_screen, 2 focus_reporting, 3 bracketed_paste, 4 alt_scroll
+u8   mouse_motion     0 none, 1 drag, 2 any
+[rgb foreground, rgb background, [rgb cursor]]      if flags bit 1 (bit 2)
+var  style count, then per style:
+       u8 present (bit 0 fg, 1 bg, 2 ul), the present rgb values in that order, u16 flags
+var  line count, then per line:
+       u16 y, u8 flags (bit 0 wrapped), var run count, then per run:
+         u16 x, var style, u8 width, var cell count,
+         u8 flags (bit 0 clusters, bit 1 latin1),
+         var text length, text (latin1: one byte per character; else UTF-16LE units),
+         [var UTF-16 length of each cell]   if clusters
+```
+
+The decoder applies exactly the JSON rules below, bounds every count by
+the bytes left before allocating, and rejects trailing bytes.
 
 Rules: cells not covered by any run are blank with the default style.
 Receivers reject (drop) an update whose runs overlap, run past `cols`,

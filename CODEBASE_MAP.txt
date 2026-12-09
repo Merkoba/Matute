@@ -54,7 +54,8 @@ src/protocol/ (library matute_protocol)
                         setRatios/containsPane/panesInOrder (pure, unit-tested).
   screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
                         ScreenUpdate, RowsPage, TerminalTheme, KeyInput (mods::), TextInput, MouseInput, FocusInput,
-                        ReadRowsRequest, SelectionRequest; toJson/fromJson with bounds checks; grid limits kMaxGrid*.
+                        ReadRowsRequest, SelectionRequest; toJson/fromJson with bounds checks; grid limits kMaxGrid*;
+                        ScreenUpdate::toBinary/fromBinary (kind 0x02 payload, BinaryWriter/BinaryReader, Latin-1 runs).
 
 src/daemon/   (library matute_daemon + executable matuted)
   main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, Server, reapChildren().
@@ -75,10 +76,12 @@ src/daemon/   (library matute_daemon + executable matuted)
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
                         focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes); owns panes (retired
                         panes destroyed next loop turn).
-  client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, backpressure (4 MiB/1 MiB).
+  client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, sendBinary (kind 0x02),
+                        backpressure (4 MiB/1 MiB).
   screen_flusher.h/.cpp ScreenFlusher: screen.update to the attached client. Per pane ScreenDamage + touched + render hold
                         (1 s safety) + seq + last sent Header; 16 ms QTimer stopped while idle (first change flushes at once);
-                        active tab only (updateVisibility -> full snapshot); skips while congested, resumes on drained.
+                        active tab only (updateVisibility -> full snapshot); skips while congested, resumes on drained;
+                        binary or JSON per client (setClient(client, binary)).
   server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, input notification handlers
                         (registerInputHandlers, inputTarget: attached client only), attach slot (takeover),
                         layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
@@ -128,7 +131,8 @@ tests/
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
   test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.
-  test_screen.cpp       Screen/input wire types: round trips, run cells/clusters, rejection of malformed updates.
+  test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
+                        updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
                         snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
@@ -145,7 +149,8 @@ tests/
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
-  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder.
+  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder (JSON and binary,
+                        binary round trip must re-decode).
   fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
                         ScreenUpdate::fromJson, readRows, selectionText.
   fuzz/corpus/protocol/, fuzz/corpus/vt/   Seed corpora.
@@ -155,7 +160,8 @@ PROTOCOL / RPC METHODS (routes)
 Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or handleX). Names: src/protocol/messages.h.
 Direction: C=gui client, T=matutectl, D=daemon.
   hello               C/T->D  Server::handleHello                 (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect)
-  session.attach      C->D    Server::handleAttach -> Session::setTheme, ScreenFlusher::setClient   (C: DaemonClient::onConnected)
+  session.attach      C->D    Server::handleAttach (theme, screen_encoding) -> Session::setTheme, ScreenFlusher::setClient
+                              (C: DaemonClient::onConnected, asks for binary)
   session.list        T->D    Server::handleList                  (T: commands.cpp runList)
   daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown)
   tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab)
@@ -183,7 +189,7 @@ Input notifications C->D (attached client only), Server::registerInputHandlers -
   pane.input.focus    Pane::handleFocus -> VtTerminal::encodeFocus
 Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
   layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached;
-  screen.update (ScreenFlusher::send, see KEY FLOWS)
+  screen.update (ScreenFlusher::send, see KEY FLOWS): JSON notification, or a kind 0x02 frame for binary clients
 
 CLI COMMANDS
 ------------
@@ -232,7 +238,7 @@ Agent hook: matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pan
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
 OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
-Screen to pixels: screen.update -> DaemonClient::handleNotification (ScreenUpdate::fromJson) -> screenUpdate
+Screen to pixels: binary frame -> DaemonClient::onReadyRead (ScreenUpdate::fromBinary) [or JSON: handleNotification] -> screenUpdate
   -> TerminalView::applyUpdate -> ScreenModel::apply (ModelDamage) -> dirty rows -> paintEvent -> renderDirtyRows
   (TerminalRenderer::paintRow into the QImage) -> blit -> paintCursor.
 Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage

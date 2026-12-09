@@ -5,6 +5,8 @@
 
 #include "protocol/messages.h"
 
+#include <QByteArray>
+#include <QByteArrayView>
 #include <QJsonObject>
 #include <QString>
 
@@ -200,7 +202,15 @@ struct ScreenUpdate {
 
     [[nodiscard]] QJsonObject toJson() const;
     static std::expected<ScreenUpdate, QString> fromJson(const QJsonObject& json);
+
+    // The binary form, sent as a frame of kind 0x02 to clients that asked for
+    // it (docs/protocol.md §5.3). Same content and validation as the JSON form.
+    [[nodiscard]] QByteArray toBinary() const;
+    static std::expected<ScreenUpdate, QString> fromBinary(QByteArrayView bytes);
 };
+
+// First byte of a binary (kind 0x02) frame payload: what it holds.
+inline constexpr std::uint8_t kBinaryScreenUpdate = 1;
 
 // pane.read_rows result.
 struct RowsPage {

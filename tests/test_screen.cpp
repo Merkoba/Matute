@@ -29,6 +29,10 @@ private Q_SLOTS:
     void mouseInputValidation();
     void readRowsBounds();
     void selectionRoundTrip();
+    void binaryRoundTrip();
+    void binaryRejectsTruncationAndTrailingBytes();
+    void binaryAppliesSameValidation();
+    void binaryBoundsAllocations();
 
 private:
     static ScreenUpdate sampleUpdate();
@@ -296,6 +300,88 @@ void TestScreen::selectionRoundTrip()
     QCOMPARE(decoded->start, request.start);
     QCOMPARE(decoded->end, request.end);
     QVERIFY(decoded->rectangle);
+}
+
+void TestScreen::binaryRoundTrip()
+{
+    ScreenUpdate update = sampleUpdate();
+    update.colors->cursor = Rgb{9, 9, 9};
+    const QByteArray bytes = update.toBinary();
+    QCOMPARE(static_cast<std::uint8_t>(bytes.at(0)), kBinaryScreenUpdate);
+    auto decoded = ScreenUpdate::fromBinary(bytes);
+    QVERIFY2(decoded.has_value(), decoded ? "" : qPrintable(decoded.error()));
+    QCOMPARE(decoded->pane, update.pane);
+    QCOMPARE(decoded->seq, update.seq);
+    QCOMPARE(decoded->full, update.full);
+    QCOMPARE(decoded->historyRows, update.historyRows);
+    QCOMPARE(decoded->cursor, update.cursor);
+    QCOMPARE(decoded->modes, update.modes);
+    QCOMPARE(decoded->colors, update.colors);
+    QCOMPARE(decoded->styles, update.styles);
+    QCOMPARE(decoded->lines, update.lines);
+
+    // Smaller than the JSON form.
+    QVERIFY(bytes.size() < QJsonDocument(update.toJson()).toJson(QJsonDocument::Compact).size());
+}
+
+void TestScreen::binaryRejectsTruncationAndTrailingBytes()
+{
+    const QByteArray bytes = sampleUpdate().toBinary();
+
+    for (qsizetype length = 0; length < bytes.size(); ++length) {
+        QVERIFY2(!ScreenUpdate::fromBinary(bytes.first(length)).has_value(), qPrintable(QStringLiteral("prefix %1 accepted").arg(length)));
+    }
+
+    QVERIFY(!ScreenUpdate::fromBinary(bytes + '\0').has_value());
+}
+
+void TestScreen::binaryAppliesSameValidation()
+{
+    ScreenUpdate update = sampleUpdate();
+    update.lines[0].runs[1].x = 1;
+    QVERIFY(!ScreenUpdate::fromBinary(update.toBinary()).has_value());
+
+    update = sampleUpdate();
+    update.lines[0].runs[0].style = 2;
+    QVERIFY(!ScreenUpdate::fromBinary(update.toBinary()).has_value());
+
+    update = sampleUpdate();
+    std::swap(update.lines[0], update.lines[1]);
+    QVERIFY(!ScreenUpdate::fromBinary(update.toBinary()).has_value());
+
+    update = sampleUpdate();
+    update.cursor.y = 3;
+    QVERIFY(!ScreenUpdate::fromBinary(update.toBinary()).has_value());
+
+    // A cell count that doesn't match the text.
+    update = sampleUpdate();
+    update.lines[0].runs[0].count = 3;
+    QVERIFY(!ScreenUpdate::fromBinary(update.toBinary()).has_value());
+}
+
+void TestScreen::binaryBoundsAllocations()
+{
+    // A run claiming a huge text must fail before allocating it, in both
+    // text encodings (UTF-16 for "ā", Latin-1 for "a").
+    for (const QString& cell : {QStringLiteral("ā"), QStringLiteral("a")}) {
+        ScreenUpdate update;
+        update.pane = 1;
+        update.cols = 10;
+        update.rows = 1;
+        update.styles = {Style{}};
+        Run run;
+        run.appendCell(cell);
+        update.lines = {Line{0, false, {run}}};
+        QByteArray bytes = update.toBinary();
+        QVERIFY(ScreenUpdate::fromBinary(bytes).has_value());
+
+        // The text length varint (1) sits right before the text bytes.
+        const qsizetype textBytes = cell == QLatin1String("a") ? 1 : 2;
+        const qsizetype lengthAt = bytes.size() - textBytes - 1;
+        QCOMPARE(static_cast<std::uint8_t>(bytes.at(lengthAt)), std::uint8_t{1});
+        bytes.replace(lengthAt, 1, QByteArray("\xff\xff\xff\xff\x0f", 5));
+        QVERIFY(!ScreenUpdate::fromBinary(bytes).has_value());
+    }
 }
 
 QTEST_GUILESS_MAIN(TestScreen)

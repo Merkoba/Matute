@@ -41,10 +41,11 @@ public:
     explicit ScreenFlusher(Session& session, QObject* parent = nullptr);
     ~ScreenFlusher() override;
 
-    // The client that receives updates, or nullptr. Every visible pane's next
-    // update to a new client is a full snapshot; it is sent on the next event
-    // loop turn (after the attach response).
-    void setClient(ClientConnection* client);
+    // The client that receives updates, or nullptr, and whether it wants
+    // binary (kind 0x02) updates instead of JSON notifications. Every visible
+    // pane's next update to a new client is a full snapshot; it is sent on the
+    // next event loop turn (after the attach response).
+    void setClient(ClientConnection* client, bool binary = false);
 
     // A pane's terminal contents (or size) changed.
     void paneTouched(protocol::PaneId pane);
@@ -102,6 +103,7 @@ private:
 
     Session& m_session;
     QPointer<ClientConnection> m_client;
+    bool m_binary = false;
     QTimer* m_timer;
     std::map<protocol::PaneId, PaneState> m_panes;
     std::set<protocol::PaneId> m_visible;

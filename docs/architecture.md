@@ -190,7 +190,10 @@ Implementation: `ScreenFlusher` (owned by `Server`) keeps per pane a
 `ScreenDamage` (filled by `VtTerminal::collectDamage`), a *touched* flag, the
 render-hold state, a `seq` counter and the header (size, scrollback, cursor,
 modes, colors) last sent. An update without rows goes out only when that
-header changed; colors are included only when full or changed. With no
+header changed; colors are included only when full or changed. Clients
+that attach with `"screen_encoding": "binary"` (the GUI) get each update
+as a `kind = 0x02` frame (`ScreenUpdate::toBinary`), others a JSON
+notification; the benchmark in protocol.md §5.3 decided this. With no
 client attached nothing is snapshotted; attaching marks every visible pane
 for a full snapshot, sent on the next loop turn (after the attach
 response). Synchronized output (2026) holds a pane for at most 1 s.
