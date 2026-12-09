@@ -73,6 +73,11 @@ struct VtCallbacks {
     std::function<void()> fullReset;
 };
 
+enum class PasteSource {
+    Clipboard,
+    Primary,
+};
+
 // The single wrapper around libghostty-vt. Nothing else in Matute includes
 // <ghostty/vt.h>. Not copyable or movable: the library holds a pointer to it.
 class VtTerminal {
@@ -113,6 +118,20 @@ public:
     // Bytes for the PTY that encode a focus change, if the program enabled
     // focus reporting (mode 1004); empty otherwise.
     [[nodiscard]] QByteArray encodeFocus(bool focused) const;
+
+    // Encodes a key event for the terminal's current keyboard modes (legacy,
+    // xterm modifyOtherKeys, Kitty). Empty if the key produces no input.
+    [[nodiscard]] QByteArray encodeKey(const protocol::KeyInput& key);
+
+    // Encodes a mouse event for the program's tracking mode and format, with
+    // the pane's cell size in device pixels. Empty when the event isn't
+    // reported (tracking off, or motion the mode doesn't want).
+    [[nodiscard]] QByteArray encodeMouse(const protocol::MouseInput& mouse, std::uint32_t cellWidth, std::uint32_t cellHeight);
+
+    // Pastes text the way the program expects it (bracketed while mode 2004
+    // is on). The bytes go out through VtCallbacks::writeToPty. Text that
+    // could inject commands is allowed (no confirmation in v1).
+    void paste(const QString& text, PasteSource source);
 
     // Default colors (OSC 4/10/11 can still override them per terminal).
     // Palette entries 16-255 keep the standard xterm cube and grays.

@@ -8,12 +8,15 @@
 
 #include <ghostty/vt.h>
 
+#include <QHash>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -41,6 +44,95 @@ const void* callbackPointer(Fn function)
     return reinterpret_cast<const void*>(function); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
 }
 
+
+// W3C KeyboardEvent.code names indexed by GhosttyKey value (the enum is
+// sequential; generated from key/event.h). Index 0 is GHOSTTY_KEY_UNIDENTIFIED.
+constexpr std::array<std::string_view, 176> kKeyCodeNames = {
+    "", "Backquote", "Backslash", "BracketLeft", "BracketRight", "Comma",
+    "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
+    "Digit6", "Digit7", "Digit8", "Digit9", "Equal", "IntlBackslash",
+    "IntlRo", "IntlYen", "KeyA", "KeyB", "KeyC", "KeyD",
+    "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ",
+    "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP",
+    "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV",
+    "KeyW", "KeyX", "KeyY", "KeyZ", "Minus", "Period",
+    "Quote", "Semicolon", "Slash", "AltLeft", "AltRight", "Backspace",
+    "CapsLock", "ContextMenu", "ControlLeft", "ControlRight", "Enter", "MetaLeft",
+    "MetaRight", "ShiftLeft", "ShiftRight", "Space", "Tab", "Convert",
+    "KanaMode", "NonConvert", "Delete", "End", "Help", "Home",
+    "Insert", "PageDown", "PageUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "ArrowUp", "NumLock", "Numpad0", "Numpad1", "Numpad2", "Numpad3",
+    "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+    "NumpadAdd", "NumpadBackspace", "NumpadClear", "NumpadClearEntry", "NumpadComma", "NumpadDecimal",
+    "NumpadDivide", "NumpadEnter", "NumpadEqual", "NumpadMemoryAdd", "NumpadMemoryClear", "NumpadMemoryRecall",
+    "NumpadMemoryStore", "NumpadMemorySubtract", "NumpadMultiply", "NumpadParenLeft", "NumpadParenRight", "NumpadSubtract",
+    "NumpadSeparator", "NumpadUp", "NumpadDown", "NumpadRight", "NumpadLeft", "NumpadBegin",
+    "NumpadHome", "NumpadEnd", "NumpadInsert", "NumpadDelete", "NumpadPageUp", "NumpadPageDown",
+    "Escape", "F1", "F2", "F3", "F4", "F5",
+    "F6", "F7", "F8", "F9", "F10", "F11",
+    "F12", "F13", "F14", "F15", "F16", "F17",
+    "F18", "F19", "F20", "F21", "F22", "F23",
+    "F24", "F25", "Fn", "FnLock", "PrintScreen", "ScrollLock",
+    "Pause", "BrowserBack", "BrowserFavorites", "BrowserForward", "BrowserHome", "BrowserRefresh",
+    "BrowserSearch", "BrowserStop", "Eject", "LaunchApp1", "LaunchApp2", "LaunchMail",
+    "MediaPlayPause", "MediaSelect", "MediaStop", "MediaTrackNext", "MediaTrackPrevious", "Power",
+    "Sleep", "AudioVolumeDown", "AudioVolumeMute", "AudioVolumeUp", "WakeUp", "Copy",
+    "Cut", "Paste",
+};
+
+static_assert(kKeyCodeNames.size() == static_cast<std::size_t>(GHOSTTY_KEY_PASTE) + 1);
+
+GhosttyKey keyFromCode(const QString& code)
+{
+    // Built on first use; the daemon is single-threaded.
+    static const QHash<QString, GhosttyKey> keys = [] {
+        QHash<QString, GhosttyKey> map;
+
+        for (std::size_t i = 1; i < kKeyCodeNames.size(); ++i) {
+            map.insert(QString::fromLatin1(kKeyCodeNames.at(i)), static_cast<GhosttyKey>(i));
+        }
+
+        return map;
+    }();
+
+    return keys.value(code, GHOSTTY_KEY_UNIDENTIFIED);
+}
+
+GhosttyString toGhosttyString(const QByteArray& bytes)
+{
+    return GhosttyString{
+        reinterpret_cast<const uint8_t*>(bytes.constData()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): char bytes as uint8_t
+        static_cast<size_t>(bytes.size()),
+    };
+}
+
+// Runs an encoder into a stack buffer, retrying with the size it asks for
+// when the sequence doesn't fit. Empty on failure or when nothing is encoded.
+template <typename Encode>
+QByteArray encodeToBytes(Encode encode)
+{
+    constexpr std::size_t kMaxSequence = std::size_t{64} * 1024;
+    std::array<uint8_t, 128> buffer{};
+    size_t written = 0;
+    GhosttyResult result = encode(buffer.data(), buffer.size(), &written);
+
+    if (result == GHOSTTY_SUCCESS) {
+        return QByteArray(QByteArrayView(buffer.data(), static_cast<qsizetype>(written)));
+    }
+
+    if (result != GHOSTTY_OUT_OF_SPACE || written == 0 || written > kMaxSequence) {
+        return {};
+    }
+
+    std::vector<uint8_t> large(written);
+    result = encode(large.data(), large.size(), &written);
+
+    if (result != GHOSTTY_SUCCESS) {
+        return {};
+    }
+
+    return QByteArray(QByteArrayView(large.data(), static_cast<qsizetype>(written)));
+}
 
 using Palette = std::array<GhosttyColorRgb, 256>;
 
@@ -279,6 +371,12 @@ struct VtTerminal::Impl {
     // Scratch buffer for one cell's text.
     QString cellText;
 
+    // Input encoders and the reusable events they encode.
+    GhosttyKeyEncoder keyEncoder = nullptr;
+    GhosttyKeyEvent keyEvent = nullptr;
+    GhosttyMouseEncoder mouseEncoder = nullptr;
+    GhosttyMouseEvent mouseEvent = nullptr;
+
     Impl() = default;
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
@@ -287,6 +385,10 @@ struct VtTerminal::Impl {
 
     ~Impl()
     {
+        ghostty_mouse_event_free(mouseEvent);
+        ghostty_mouse_encoder_free(mouseEncoder);
+        ghostty_key_event_free(keyEvent);
+        ghostty_key_encoder_free(keyEncoder);
         ghostty_render_state_row_cells_free(rowCells);
         ghostty_render_state_row_iterator_free(rowIterator);
         ghostty_render_state_free(renderState);
@@ -453,6 +555,18 @@ struct VtTerminal::Impl {
         if (self.callbacks.fullReset) {
             self.callbacks.fullReset();
         }
+    }
+
+    // Paste reader: hands the one text representation (a QByteArray) to the writer.
+    static bool onReadPaste(void* userdata, GhosttyString /*mime*/, GhosttyWriter writer)
+    {
+        const auto* bytes = static_cast<const QByteArray*>(userdata);
+
+        return writer.write(
+            writer.userdata,
+            reinterpret_cast<const uint8_t*>(bytes->constData()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): char bytes as uint8_t
+            static_cast<size_t>(bytes->size())
+        );
     }
 
     static bool onWriter(void* userdata, const uint8_t* data, size_t len)
@@ -743,6 +857,15 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         return std::unexpected(QStringLiteral("creating the render state failed"));
     }
 
+    const bool encoders = ghostty_key_encoder_new(nullptr, &impl.keyEncoder) == GHOSTTY_SUCCESS
+        && ghostty_key_event_new(nullptr, &impl.keyEvent) == GHOSTTY_SUCCESS
+        && ghostty_mouse_encoder_new(nullptr, &impl.mouseEncoder) == GHOSTTY_SUCCESS
+        && ghostty_mouse_event_new(nullptr, &impl.mouseEvent) == GHOSTTY_SUCCESS;
+
+    if (!encoders) {
+        return std::unexpected(QStringLiteral("creating the input encoders failed"));
+    }
+
     return vt;
 }
 
@@ -847,6 +970,141 @@ void ScreenDamage::clear()
 {
     full = false;
     std::ranges::fill(rows, false);
+}
+
+QByteArray VtTerminal::encodeKey(const protocol::KeyInput& key)
+{
+    Impl& impl = *m_impl;
+    ghostty_key_encoder_set_from_terminal(impl.keyEncoder, impl.terminal);
+    GhosttyKeyAction action = GHOSTTY_KEY_ACTION_PRESS;
+
+    if (key.action == protocol::KeyAction::Repeat) {
+        action = GHOSTTY_KEY_ACTION_REPEAT;
+    } else if (key.action == protocol::KeyAction::Release) {
+        action = GHOSTTY_KEY_ACTION_RELEASE;
+    }
+
+    // The event borrows the text, so it must outlive encoding; it is
+    // detached again before returning.
+    const QByteArray text = key.text.toUtf8();
+    ghostty_key_event_set_action(impl.keyEvent, action);
+    ghostty_key_event_set_key(impl.keyEvent, keyFromCode(key.code));
+    ghostty_key_event_set_mods(impl.keyEvent, key.mods);
+    ghostty_key_event_set_consumed_mods(impl.keyEvent, key.consumedMods);
+    ghostty_key_event_set_composing(impl.keyEvent, key.composing);
+    ghostty_key_event_set_utf8(impl.keyEvent, toGhosttyString(text));
+    ghostty_key_event_set_unshifted_codepoint(impl.keyEvent, key.unshifted);
+
+    QByteArray bytes = encodeToBytes([&impl](uint8_t* buffer, size_t length, size_t* written) {
+        return ghostty_key_encoder_encode(impl.keyEncoder, impl.keyEvent, buffer, length, written);
+    });
+
+    ghostty_key_event_set_utf8(impl.keyEvent, GhosttyString{});
+    return bytes;
+}
+
+QByteArray VtTerminal::encodeMouse(const protocol::MouseInput& mouse, std::uint32_t cellWidth, std::uint32_t cellHeight)
+{
+    Impl& impl = *m_impl;
+
+    if (!impl.get<bool>(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, false)) {
+        return {};
+    }
+
+    // The encoder needs a cell size; a pane sized without one (matutectl)
+    // reports positions as if cells were one pixel.
+    const std::uint32_t width = std::max<std::uint32_t>(cellWidth, 1);
+    const std::uint32_t height = std::max<std::uint32_t>(cellHeight, 1);
+    ghostty_mouse_encoder_set_from_terminal(impl.mouseEncoder, impl.terminal);
+    GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
+    size.screen_width = cols() * width;
+    size.screen_height = rows() * height;
+    size.cell_width = width;
+    size.cell_height = height;
+
+    // Motion within one cell is reported once (except in SGR-Pixels mode).
+    const bool trackLastCell = true;
+
+    const bool anyPressed = mouse.buttonsDown;
+    ghostty_mouse_encoder_set(impl.mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+    ghostty_mouse_encoder_set(impl.mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &trackLastCell);
+    ghostty_mouse_encoder_set(impl.mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &anyPressed);
+    GhosttyMouseAction action = GHOSTTY_MOUSE_ACTION_PRESS;
+
+    if (mouse.action == protocol::MouseAction::Release) {
+        action = GHOSTTY_MOUSE_ACTION_RELEASE;
+    } else if (mouse.action == protocol::MouseAction::Motion) {
+        action = GHOSTTY_MOUSE_ACTION_MOTION;
+    }
+
+    // Wheel steps are presses of buttons 4-7 (xterm convention).
+    std::optional<GhosttyMouseButton> button;
+
+    switch (mouse.button) {
+    case protocol::MouseButton::Left:
+        button = GHOSTTY_MOUSE_BUTTON_LEFT;
+        break;
+    case protocol::MouseButton::Middle:
+        button = GHOSTTY_MOUSE_BUTTON_MIDDLE;
+        break;
+    case protocol::MouseButton::Right:
+        button = GHOSTTY_MOUSE_BUTTON_RIGHT;
+        break;
+    case protocol::MouseButton::WheelUp:
+        button = GHOSTTY_MOUSE_BUTTON_FOUR;
+        break;
+    case protocol::MouseButton::WheelDown:
+        button = GHOSTTY_MOUSE_BUTTON_FIVE;
+        break;
+    case protocol::MouseButton::WheelLeft:
+        button = GHOSTTY_MOUSE_BUTTON_SIX;
+        break;
+    case protocol::MouseButton::WheelRight:
+        button = GHOSTTY_MOUSE_BUTTON_SEVEN;
+        break;
+    case protocol::MouseButton::None:
+        break;
+    }
+
+    ghostty_mouse_event_set_action(impl.mouseEvent, action);
+
+    if (button) {
+        ghostty_mouse_event_set_button(impl.mouseEvent, *button);
+    } else {
+        ghostty_mouse_event_clear_button(impl.mouseEvent);
+    }
+
+    ghostty_mouse_event_set_mods(impl.mouseEvent, mouse.mods);
+    ghostty_mouse_event_set_position(impl.mouseEvent, GhosttyMousePosition{static_cast<float>(mouse.x), static_cast<float>(mouse.y)});
+
+    return encodeToBytes([&impl](uint8_t* buffer, size_t length, size_t* written) {
+        return ghostty_mouse_encoder_encode(impl.mouseEncoder, impl.mouseEvent, buffer, length, written);
+    });
+}
+
+void VtTerminal::paste(const QString& text, PasteSource source)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+
+    // Both buffers are borrowed for the duration of ghostty_terminal_paste().
+    QByteArray bytes = text.toUtf8();
+    const QByteArray mimeType = QByteArrayLiteral("text/plain;charset=utf-8");
+    const GhosttyString mime = toGhosttyString(mimeType);
+    GhosttyPaste request = GHOSTTY_INIT_SIZED(GhosttyPaste);
+    request.location = source == PasteSource::Primary ? GHOSTTY_CLIPBOARD_LOCATION_PRIMARY : GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
+    request.source = GHOSTTY_PASTE_SOURCE_CLIPBOARD;
+    request.mimes = &mime;
+    request.mimes_len = 1;
+    request.reader = GhosttyMimeReader{&Impl::onReadPaste, static_cast<void*>(&bytes)};
+
+    // No unsafe-paste confirmation in v1 (docs/architecture.md §8, item 7).
+    request.allow_unsafe = true;
+
+    if (const GhosttyResult result = ghostty_terminal_paste(m_impl->terminal, &request, nullptr); result != GHOSTTY_SUCCESS) {
+        qCWarning(lcDaemon) << "paste failed, result" << static_cast<int>(result);
+    }
 }
 
 void VtTerminal::setTheme(const protocol::TerminalTheme& theme)

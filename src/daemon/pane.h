@@ -7,6 +7,7 @@
 #include "daemon/pty.h"
 #include "daemon/vt_terminal.h"
 #include "protocol/messages.h"
+#include "protocol/screen.h"
 
 #include <QByteArray>
 #include <QObject>
@@ -66,6 +67,15 @@ public:
 
     // Queues bytes for the PTY (keyboard input, query replies).
     void sendInput(QByteArrayView bytes);
+
+    // Input from the attached client, encoded for the program's current
+    // modes. Key, text and paste input that produces bytes acknowledges a
+    // `done` agent state.
+    void handleKey(const protocol::KeyInput& key);
+    void handleText(const QString& text);
+    void handlePaste(const QString& text, bool primary);
+    void handleMouse(const protocol::MouseInput& mouse);
+    void handleFocus(bool focused);
 
     // Resizes the PTY and the terminal; no-op if unchanged.
     void resize(PtySize size);

@@ -160,8 +160,8 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 |---------------------|--------|
 | `pane.resize` (request) | `{"pane", "cols", "rows", "cell_width", "cell_height"}` (device pixels) → `{}` |
 | `pane.input.key`    | `{"pane", "action": "press" | "repeat" | "release", "code": "KeyA", "mods": u16, "consumed_mods": u16, "text": "a", "unshifted": u32, "composing": false}` |
-| `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written as text, `GHOSTTY_PASTE_SOURCE_TEXT`) |
-| `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` |
+| `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written to the PTY as plain UTF-8, C0 controls dropped, never paste-bracketed) |
+| `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` (`ghostty_terminal_paste`: bracketed while mode 2004 is on) |
 | `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding); the encoder derives cells from them |
 | `pane.input.focus`  | `{"pane", "focused": bool}` |
 

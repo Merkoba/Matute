@@ -8,6 +8,7 @@
 
 #include <QByteArrayView>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -74,6 +75,25 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     static_cast<void>(vt.selectionText({0, 0}, {5, page.totalRows}, false));
     static_cast<void>(vt.selectionText({7, page.totalRows / 2}, {1, 0}, true));
+
+    // Input encoders in whatever modes the bytes left behind.
+    matute::protocol::KeyInput key;
+    key.pane = 1;
+    key.code = QStringLiteral("KeyA");
+    key.mods = static_cast<std::uint16_t>(size & matute::protocol::mods::kAll);
+    key.text = QStringLiteral("a");
+    key.unshifted = 'a';
+    static_cast<void>(vt.encodeKey(key));
+    key.code = QStringLiteral("Escape");
+    key.text.clear();
+    static_cast<void>(vt.encodeKey(key));
+    matute::protocol::MouseInput mouse;
+    mouse.pane = 1;
+    mouse.button = matute::protocol::MouseButton::WheelUp;
+    mouse.x = static_cast<double>(size % 2000) - 100;
+    mouse.y = static_cast<double>(size % 900);
+    static_cast<void>(vt.encodeMouse(mouse, 9, 18));
+    vt.paste(QString::fromUtf8(input.first(std::min<qsizetype>(input.size(), 64))), PasteSource::Clipboard);
     static_cast<void>(vt.title());
     static_cast<void>(vt.rawPwd());
     static_cast<void>(vt.plainText(false));

@@ -2,7 +2,10 @@
 // Copyright (C) 2026 Merkoba
 
 // Starts a real matuted (foreground) in a temporary runtime directory with a
-// scripted shell, and drives it through matutectl.
+// scripted shell, and drives it through matutectl and a raw protocol client.
+
+#include "protocol/screen.h"
+#include "test_client.h"
 
 #include <QDeadlineTimer>
 #include <QFile>
@@ -25,6 +28,7 @@ private Q_SLOTS:
     void startsWithoutTabs();
     void newTabRunsShell();
     void sendTextReachesShell();
+    void guiInputReachesShell();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
     void shellExitClosesTab();
@@ -43,6 +47,8 @@ private:
 
     // Polls `dump` until it contains needle or the timeout expires.
     bool waitForDump(qint64 pane, const QString& needle, int timeoutMs = 10000);
+
+    [[nodiscard]] QString socketPath() const;
 
     QTemporaryDir m_dir;
     QProcess m_daemon;
@@ -166,6 +172,70 @@ void TestIntegration::sendTextReachesShell()
     QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral("hello world\\n")}).exitCode, 0);
     QVERIFY(waitForDump(1, QStringLiteral("got:hello world")));
     QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("99"), QStringLiteral("x")}).exitCode, 1);
+}
+
+QString TestIntegration::socketPath() const
+{
+    return m_env.value(QStringLiteral("MATUTE_RUNTIME_DIR")) + QStringLiteral("/matuted.sock");
+}
+
+void TestIntegration::guiInputReachesShell()
+{
+    using namespace matute::protocol;
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+
+    const QJsonObject size{
+        {QStringLiteral("pane"), 1},
+        {QStringLiteral("cols"), 40},
+        {QStringLiteral("rows"), 10},
+        {QStringLiteral("cell_width"), 9},
+        {QStringLiteral("cell_height"), 18},
+    };
+
+    QVERIFY(gui.call(QStringLiteral("pane.resize"), size).has_value());
+
+    // A connection that isn't attached can't type.
+    TestClient other;
+    QVERIFY(other.connect(socketPath(), QStringLiteral("ctl")));
+    other.notify(QStringLiteral("pane.input.text"), TextInput{1, QStringLiteral("ignored\r")}.toJson(false));
+    QThread::msleep(100);
+
+    // IME-style text, then Enter as a key event.
+    gui.notify(QStringLiteral("pane.input.text"), TextInput{1, QStringLiteral("typed")}.toJson(false));
+    KeyInput enter;
+    enter.pane = 1;
+    enter.code = QStringLiteral("Enter");
+    gui.notify(QStringLiteral("pane.input.key"), enter.toJson());
+    QVERIFY(waitForDump(1, QStringLiteral("got:typed")));
+    QVERIFY(!ctl({QStringLiteral("dump"), QString::number(1)}).out.contains(QStringLiteral("ignored")));
+
+    // The echoed line can be read back as rows and as selection text.
+    auto rows = gui.call(QStringLiteral("pane.read_rows"), ReadRowsRequest{1, 0, 200}.toJson());
+    QVERIFY(rows.has_value());
+    auto page = RowsPage::fromJson(rows->toObject(), 40);
+    QVERIFY(page.has_value());
+    std::optional<std::uint32_t> echoed;
+
+    for (const Line& line : page->rows) {
+        if (!line.runs.empty() && line.runs.front().text.startsWith(QLatin1String("got:typed"))) {
+            echoed = line.y;
+        }
+    }
+
+    QVERIFY(echoed.has_value());
+    const SelectionRequest selection{1, ScreenPoint{0, *echoed}, ScreenPoint{39, *echoed}, false};
+    auto text = gui.call(QStringLiteral("pane.selection_text"), selection.toJson());
+    QVERIFY(text.has_value());
+    QCOMPARE(text->toObject().value(QLatin1String("text")).toString(), QStringLiteral("got:typed"));
+
+    // Bad params are errors, not crashes.
+    auto bad = gui.call(QStringLiteral("pane.read_rows"), QJsonObject{{QStringLiteral("pane"), 1}, {QStringLiteral("from"), 0}, {QStringLiteral("count"), 9999}});
+    QVERIFY(!bad.has_value());
+    QCOMPARE(bad.error().value(QLatin1String("code")).toInt(), -32602);
+    gui.disconnect();
+    other.disconnect();
 }
 
 void TestIntegration::notifyUpdatesState()

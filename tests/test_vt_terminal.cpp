@@ -35,8 +35,13 @@ private Q_SLOTS:
     void cursorAndModes();
     void readRowsFromScrollback();
     void selectionText();
+    void encodeKeys();
+    void encodeKittyKeys();
+    void pasteBracketing();
+    void encodeMouse();
 
 private:
+    static matute::protocol::KeyInput key(const char* code, std::uint16_t mods = 0, const char* text = "", char32_t unshifted = 0);
     // Text of a line, with uncovered cells as spaces and trailing ones trimmed.
     static QString lineText(const matute::protocol::Line& line);
 
@@ -411,6 +416,110 @@ void TestVtTerminal::selectionText()
     QCOMPARE((*vt)->selectionText({0, top + 2}, {9, top + 2}, false), QStringLiteral("next"));
     QCOMPARE((*vt)->selectionText({0, top}, {1, top + 2}, true), QStringLiteral("ab\nKL\nne"));
     QVERIFY((*vt)->selectionText({0, top + 100}, {1, top + 100}, false).isEmpty());
+}
+
+matute::protocol::KeyInput TestVtTerminal::key(const char* code, std::uint16_t mods, const char* text, char32_t unshifted)
+{
+    matute::protocol::KeyInput event;
+    event.pane = 1;
+    event.code = QString::fromLatin1(code);
+    event.mods = mods;
+    event.text = QString::fromUtf8(text);
+    event.unshifted = static_cast<std::uint32_t>(unshifted);
+    return event;
+}
+
+void TestVtTerminal::encodeKeys()
+{
+    namespace mods = matute::protocol::mods;
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+    QCOMPARE(t.encodeKey(key("KeyA", 0, "a", 'a')), QByteArray("a"));
+    QCOMPARE(t.encodeKey(key("KeyC", mods::kCtrl, "c", 'c')), QByteArray("\x03"));
+    QCOMPARE(t.encodeKey(key("KeyB", mods::kAlt, "b", 'b')), QByteArray("\x1b" "b"));
+    QCOMPARE(t.encodeKey(key("Enter")), QByteArray("\r"));
+    QCOMPARE(t.encodeKey(key("ArrowUp")), QByteArray("\x1b[A"));
+    QCOMPARE(t.encodeKey(key("F5")), QByteArray("\x1b[15~"));
+
+    // Layout text the code table doesn't know still types.
+    QCOMPARE(t.encodeKey(key("NoSuchKey", 0, "é")), QByteArray("é"));
+
+    // Modifier keys alone and releases produce nothing in legacy mode.
+    QVERIFY(t.encodeKey(key("ShiftLeft", mods::kShift)).isEmpty());
+    auto release = key("KeyA", 0, "a", 'a');
+    release.action = matute::protocol::KeyAction::Release;
+    QVERIFY(t.encodeKey(release).isEmpty());
+
+    // Application cursor keys (DECCKM).
+    t.write("\x1b[?1h");
+    QCOMPARE(t.encodeKey(key("ArrowUp")), QByteArray("\x1bOA"));
+}
+
+void TestVtTerminal::encodeKittyKeys()
+{
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+
+    // Push "disambiguate escape codes" (flag 1).
+    t.write("\x1b[>1u");
+    QCOMPARE(t.encodeKey(key("Escape")), QByteArray("\x1b[27u"));
+    QCOMPARE(t.encodeKey(key("KeyC", matute::protocol::mods::kCtrl, "c", 'c')), QByteArray("\x1b[99;5u"));
+    QCOMPARE(t.encodeKey(key("KeyA", 0, "a", 'a')), QByteArray("a"));
+}
+
+void TestVtTerminal::pasteBracketing()
+{
+    QByteArray written;
+    VtCallbacks callbacks;
+
+    callbacks.writeToPty = [&written](QByteArrayView bytes) {
+        written.append(bytes);
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+    t.paste(QStringLiteral("ls\n"), PasteSource::Clipboard);
+    QVERIFY(written.startsWith("ls"));
+    QVERIFY(!written.contains("\x1b[200~"));
+    written.clear();
+    t.write("\x1b[?2004h");
+    t.paste(QStringLiteral("hi"), PasteSource::Primary);
+    QCOMPARE(written, QByteArray("\x1b[200~hi\x1b[201~"));
+}
+
+void TestVtTerminal::encodeMouse()
+{
+    auto vt = VtTerminal::create(20, 5, {});
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+    matute::protocol::MouseInput press;
+    press.pane = 1;
+    press.action = matute::protocol::MouseAction::Press;
+    press.button = matute::protocol::MouseButton::Left;
+    press.x = 25;
+    press.y = 45;
+
+    // Tracking off: nothing is reported.
+    QVERIFY(t.encodeMouse(press, 10, 20).isEmpty());
+
+    // Normal tracking, SGR format: column 3, row 3 (1-based).
+    t.write("\x1b[?1000h\x1b[?1006h");
+    QCOMPARE(t.encodeMouse(press, 10, 20), QByteArray("\x1b[<0;3;3M"));
+    auto release = press;
+    release.action = matute::protocol::MouseAction::Release;
+    QCOMPARE(t.encodeMouse(release, 10, 20), QByteArray("\x1b[<0;3;3m"));
+    auto wheel = press;
+    wheel.button = matute::protocol::MouseButton::WheelDown;
+    QCOMPARE(t.encodeMouse(wheel, 10, 20), QByteArray("\x1b[<65;3;3M"));
+
+    // Plain motion isn't reported in normal tracking mode.
+    auto motion = press;
+    motion.action = matute::protocol::MouseAction::Motion;
+    motion.button = matute::protocol::MouseButton::None;
+    QVERIFY(t.encodeMouse(motion, 10, 20).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestVtTerminal)

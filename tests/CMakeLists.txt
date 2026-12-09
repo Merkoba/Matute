@@ -24,8 +24,8 @@ matute_add_test(test_screen SOURCES test_screen.cpp LIBS matute_protocol)
 matute_add_test(test_agent_state SOURCES test_agent_state.cpp LIBS matute_daemon)
 matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
 
-# Drives a real daemon through matutectl and checks `dump` output.
-matute_add_test(test_integration SOURCES test_integration.cpp LIBS matute_common)
+# Drives a real daemon through matutectl and a raw protocol client (test_client.h).
+matute_add_test(test_integration SOURCES test_integration.cpp test_client.cpp test_client.h LIBS matute_common matute_protocol Qt6::Network)
 add_dependencies(test_integration matuted matutectl)
 
 target_compile_definitions(test_integration PRIVATE

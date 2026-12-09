@@ -63,17 +63,20 @@ src/daemon/   (library matute_daemon + executable matuted)
   pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
                         signalGroup; loginShell(), processName(), processWorkingDirectory().
   vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks), write, resize, title, rawPwd,
-                        plainText/selectionText (formatter), encodeFocus, setTheme (OPT_COLOR_*), collectDamage + buildUpdate
+                        encodeKey (kKeyCodeNames: W3C code -> GhosttyKey), encodeMouse, paste (PasteSource), encodeFocus,
+                        plainText/selectionText (formatter), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
                         (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages).
                         Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
                         VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
-                        notifier, meta()/title()/currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
+                        notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), meta()/title()/
+                        currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
   agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus/PromptStart, sanitizeAgentText.
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
                         focusPane/setRatios/layout(); owns panes (retired panes destroyed next loop turn).
   client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, backpressure (4 MiB/1 MiB).
-  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, attach slot (takeover),
+  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, input notification handlers
+                        (registerInputHandlers, inputTarget: attached client only), attach slot (takeover),
                         layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
 
 src/ctl/      (library matute_ctl + executable matutectl)
@@ -91,7 +94,9 @@ tests/
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
                         snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
-  test_integration.cpp  Real matuted + matutectl: new-tab, send-text, dump, notify, shell exit, second daemon, shutdown.
+  test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
+                        (attached-only input), dump, notify, shell exit, second daemon, shutdown.
+  test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
   fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder.
   fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
@@ -121,7 +126,14 @@ Direction: C=gui client, T=matutectl, D=daemon.
   pane.dump           T->D    Server::handleDump -> VtTerminal::plainText   (T: runDump)
   pane.send_text      T->D    Server::handleSendText -> Pane::sendInput     (T: runSendText)
   agent.notify        T->D    Server::handleAgentNotify -> Pane::reportAgentState (T: runNotify)
-  [m2] pane.input.key/text/paste/mouse/focus (C->D notifications), pane.read_rows, pane.selection_text
+  pane.read_rows      C->D    Server::handleReadRows -> VtTerminal::readRows        (C: [m2 client])
+  pane.selection_text C->D    Server::handleSelectionText -> VtTerminal::selectionText   (C: [m2 client])
+Input notifications C->D (attached client only), Server::registerInputHandlers -> inputTarget -> Pane:
+  pane.input.key      Pane::handleKey -> VtTerminal::encodeKey
+  pane.input.text     Pane::handleText (IME commit, raw UTF-8, never bracketed)
+  pane.input.paste    Pane::handlePaste -> VtTerminal::paste (bracketed under 2004)
+  pane.input.mouse    Pane::handleMouse -> VtTerminal::encodeMouse
+  pane.input.focus    Pane::handleFocus -> VtTerminal::encodeFocus
 Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
   layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached; [m2] screen.update
 
@@ -150,6 +162,8 @@ PTY output -> terminal state:
   QSocketNotifier(Read) -> pane.cpp Pane::onReadable -> Pane::readAvailable (budget) -> VtTerminal::write
   -> callbacks (VtTerminal::Impl::on*) -> Pane signals -> Session signals -> Server notifications.
   [m2] -> flush timer -> screen.update -> GUI.
+Input from the GUI: pane.input.* notification -> Server::registerInputHandlers lambda -> <Input>::fromJson -> inputTarget
+  -> Pane::handle* -> VtTerminal::encode*/paste -> Pane::sendInput -> Pane::onWritable.
 Input from ctl: commands.cpp runSendText -> pane.send_text -> Server::handleSendText -> Pane::sendInput
   -> Pane::onWritable (write notifier enabled while buffer non-empty).
 New tab: commands.cpp runNewTab -> tab.create -> Server::handleTabCreate -> Session::createTab -> Session::spawnPane

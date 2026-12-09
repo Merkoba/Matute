@@ -67,6 +67,15 @@ private:
     Result handleDump(const QJsonObject& params);
     Result handleAgentNotify(const QJsonObject& params);
     Result handleSendText(const QJsonObject& params);
+    Result handleReadRows(const QJsonObject& params);
+    Result handleSelectionText(const QJsonObject& params);
+
+    // Notification handlers for pane.input.* (see registerHandlers()).
+    void registerInputHandlers();
+
+    // The pane input from this connection goes to, or nullptr (and a debug
+    // log) if the connection isn't the attached client or the pane is gone.
+    Pane* inputTarget(const ClientConnection& connection, protocol::PaneId pane) const;
 
     // Pane lookup that turns a bad id into an RPC error.
     std::expected<Pane*, protocol::RpcError> paneFromParams(const QJsonObject& params) const;
