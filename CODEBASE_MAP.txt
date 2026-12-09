@@ -127,7 +127,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
 
 tests/
   CMakeLists.txt        matute_add_test(); tests run with ASan/UBSan/LSan env.
-  lsan.supp             LeakSanitizer suppressions (system libraries only; currently empty).
+  lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
   test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.

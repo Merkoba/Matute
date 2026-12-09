@@ -1,3 +1,11 @@
 # LeakSanitizer suppressions for leaks inside system libraries only.
 # Never add entries for Matute's own code. Each entry needs a comment saying
 # which library leaks, what it keeps, and why it is not ours.
+
+# Qt Wayland (libQt6WaylandClient) never frees the xkb_compose_state that
+# QWaylandInputContext creates on the first key press; the compose table,
+# keymap and xkb_context it references are then reported as indirect leaks.
+# All frames are inside Qt/libxkbcommon; the GUI's QApplication exits cleanly.
+leak:QtWaylandClient::QWaylandInputContext::ensureInitialized
+leak:QtWaylandClient::QWaylandInputDevice::Keyboard::keyboard_keymap
+leak:QtWaylandClient::QWaylandDisplay::setupConnection
