@@ -190,11 +190,24 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 ### 5.3 Screen updates (D→C notif `screen.update`)
 
 Encoding v1 is JSON. Rows are sent as **style runs** so typical output
-costs a few bytes per cell. Whether this is "measurably too slow" is decided
-in milestone 2 (measure encode + decode + transfer time per frame for a
-full 300×80 screen of mixed styles while `cat`-ing 100 MB). If it is, the
-same structure moves to a `kind = 0x02` frame (little-endian fixed fields,
-varint lengths) with no change to the semantics below.
+costs a few bytes per cell. If JSON is too slow, the same structure moves
+to a `kind = 0x02` frame (little-endian fixed fields, varint lengths) with
+no change to the semantics below.
+
+Measured in milestone 2 (`./run.sh --bench`, `tests/bench_screen.cpp`,
+Release build, one desktop core), per full 300×80 frame:
+
+| Screen | Frame size | Build | JSON encode + frame | JSON decode + validate |
+|--------|-----------:|------:|--------------------:|-----------------------:|
+| Plain text, a few colored lines | 26 KB | — | — | 2.3 ms in total |
+| Worst case: a new style every ~6 cells (1370 styles) | 178 KB | 2.4 ms | 11 ms | 5.8 ms |
+
+`cat` of 100 MB of the worst-case output with a frame after every 256 KiB
+read: 18.6 ms per frame (build + encode + decode). The flusher caps frames
+at one per 16 ms, so the cost bounds the frame rate rather than blocking
+PTY reads; plain output is far below budget. `pane.read_rows` through grid
+refs costs 17–28 ms per 500-row page with 10k lines of scrollback, so the
+GUI requests smaller pages (≈100 rows).
 
 ```jsonc
 {

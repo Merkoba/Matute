@@ -32,3 +32,9 @@ target_compile_definitions(test_integration PRIVATE
     MATUTED_PATH="$<TARGET_FILE:matuted>"
     MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
 )
+
+# Screen update benchmark: built with the tests but not run by ctest
+# (./run.sh --bench runs it from the Release build).
+add_executable(bench_screen bench_screen.cpp)
+target_link_libraries(bench_screen PRIVATE Qt6::Test matute_daemon)
+matute_target_defaults(bench_screen)

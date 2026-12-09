@@ -54,6 +54,7 @@ against a separate **dev daemon** so it never touches an installed Matute.
 ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
 ./run.sh --lint        run clang-tidy over our sources
 ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
+./run.sh --bench       build Release and run the screen update benchmark
 ```
 
 The first build takes a few minutes because it compiles libghostty-vt with
