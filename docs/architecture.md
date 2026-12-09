@@ -144,7 +144,12 @@ Capabilities used:
   the render state). To be measured in milestone 2.
 - **Text extraction**: a formatter (`ghostty_formatter_terminal_new`, plain,
   `UNWRAP=true`, `TRIM=true`) with `OPT_SELECTION` built from two grid refs.
-  Used for copy (`pane.selection_text`) and `matutectl dump`.
+  Used for copy (`pane.selection_text`) and `matutectl dump`. Rectangle
+  selections turn `UNWRAP` off for the call, so each row stays one line.
+- **Run building** (`StyleTable`, `RowBuilder` in `vt_terminal.cpp`): cells
+  become style runs; blank default-style cells are left out (uncovered cells
+  are blank on the client) except inside a default-style run; colors are
+  resolved to RGB with the snapshot's palette; one style table per message.
 - **Input encoding**: `ghostty_key_encoder_set_from_terminal` +
   `ghostty_key_encoder_encode` (legacy, xterm modifyOtherKeys and the Kitty
   keyboard protocol are all handled by the encoder);

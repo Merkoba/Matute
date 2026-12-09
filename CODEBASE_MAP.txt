@@ -63,7 +63,10 @@ src/daemon/   (library matute_daemon + executable matuted)
   pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
                         signalGroup; loginShell(), processName(), processWorkingDirectory().
   vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks), write, resize, title, rawPwd,
-                        plainText (formatter), encodeFocus. VtCallbacks, ProgramStatusReport (OSC 7501).
+                        plainText/selectionText (formatter), encodeFocus, setTheme (OPT_COLOR_*), collectDamage + buildUpdate
+                        (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages).
+                        Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
+                        VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
                         notifier, meta()/title()/currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
   agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus/PromptStart, sanitizeAgentText.
@@ -86,11 +89,13 @@ tests/
   test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.
   test_screen.cpp       Screen/input wire types: round trips, run cells/clusters, rejection of malformed updates.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
-  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding.
+  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
+                        snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
   test_integration.cpp  Real matuted + matutectl: new-tab, send-text, dump, notify, shell exit, second daemon, shutdown.
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
   fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder.
-  fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream).
+  fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
+                        ScreenUpdate::fromJson, readRows, selectionText.
   fuzz/corpus/protocol/, fuzz/corpus/vt/   Seed corpora.
 
 PROTOCOL / RPC METHODS (routes)

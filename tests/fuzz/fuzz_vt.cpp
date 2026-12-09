@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 using namespace matute::daemon;
 
@@ -43,12 +44,36 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     VtTerminal& vt = **terminal;
     const QByteArrayView input(data, static_cast<qsizetype>(size));
 
-    // Write in two halves with a resize in between, as happens when a window
-    // is resized mid-output.
+    // Write in two halves with a resize and a screen flush in between, as
+    // happens when a window is resized mid-output.
     const qsizetype half = input.size() / 2;
+    ScreenDamage damage;
+    matute::protocol::ScreenUpdate update;
     vt.write(input.first(half));
+    vt.collectDamage(damage);
+    vt.buildUpdate(damage, update);
+    damage.clear();
     vt.resize(static_cast<std::uint16_t>(20 + (size % 120)), static_cast<std::uint16_t>(5 + (size % 40)), 9, 18);
     vt.write(input.sliced(half));
+    vt.collectDamage(damage);
+    vt.buildUpdate(damage, update);
+
+    // Whatever the terminal holds, the client must accept the update.
+    update.pane = 1;
+
+    if (!matute::protocol::ScreenUpdate::fromJson(update.toJson())) {
+        std::abort();
+    }
+
+    // Scrollback pages and selections at both ends of the screen.
+    const auto page = vt.readRows(0, 50);
+
+    if (page.totalRows > 50) {
+        static_cast<void>(vt.readRows(page.totalRows - 50, 60));
+    }
+
+    static_cast<void>(vt.selectionText({0, 0}, {5, page.totalRows}, false));
+    static_cast<void>(vt.selectionText({7, page.totalRows / 2}, {1, 0}, true));
     static_cast<void>(vt.title());
     static_cast<void>(vt.rawPwd());
     static_cast<void>(vt.plainText(false));
