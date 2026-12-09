@@ -1,0 +1,723 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "daemon/server.h"
+
+#include "build_info.h"
+#include "common/logging.h"
+#include "protocol/messages.h"
+#include "protocol/params.h"
+
+#include <QJsonArray>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QSet>
+#include <QTimer>
+
+#include <csignal>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace matute::daemon {
+
+using protocol::ErrorCode;
+using protocol::RpcError;
+namespace method = protocol::method;
+
+namespace {
+
+// Grace period between SIGHUP and SIGKILL when killing all sessions.
+constexpr int kKillGraceMs = 1000;
+
+// Longest text accepted in a few string params (names, messages).
+constexpr qsizetype kMaxShortText = 4096;
+
+RpcError invalidParams(const QString& message)
+{
+    return RpcError::make(ErrorCode::InvalidParams, message);
+}
+
+// True if the peer of a connected Unix socket runs as our uid.
+bool peerIsSameUser(qintptr descriptor)
+{
+    struct ucred credentials {};
+    socklen_t length = sizeof(credentials);
+
+    if (::getsockopt(static_cast<int>(descriptor), SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0) {
+        return false;
+    }
+
+    return credentials.uid == ::getuid();
+}
+
+} // namespace
+
+Server::Server(Session& session, QObject* parent)
+    : QObject(parent)
+    , m_session(session)
+    , m_server(new QLocalServer(this))
+    , m_killTimer(new QTimer(this))
+{
+    m_killTimer->setSingleShot(true);
+    connect(m_server, &QLocalServer::newConnection, this, &Server::onNewConnection);
+    registerHandlers();
+
+    connect(&m_session, &Session::layoutChanged, this, &Server::sendLayoutIfChanged);
+    connect(&m_session, &Session::paneMetaChanged, this, &Server::sendPaneMetaIfChanged);
+
+    connect(&m_session, &Session::paneRemoved, this, [this](protocol::PaneId pane) {
+        m_sentMeta.erase(pane);
+
+        // During shutdown, finish as soon as every shell is gone instead of
+        // waiting out the SIGKILL grace period.
+        if (m_shuttingDown && m_killTimer->isActive() && m_session.panes().empty()) {
+            m_killTimer->stop();
+            QTimer::singleShot(0, this, &Server::finished);
+        }
+    });
+
+    connect(&m_session, &Session::paneBell, this, [this](protocol::PaneId pane) {
+        notifyAttached(method::kPaneBell, QJsonObject{{QStringLiteral("pane"), static_cast<qint64>(pane)}});
+    });
+
+    connect(&m_session, &Session::paneNotification, this, [this](protocol::PaneId pane, const QString& title, const QString& body) {
+        const Pane* source = m_session.pane(pane);
+
+        notifyAttached(
+            method::kPaneNotification,
+            QJsonObject{
+                {QStringLiteral("pane"), static_cast<qint64>(pane)},
+                {QStringLiteral("title"), title},
+                {QStringLiteral("body"), body},
+                {QStringLiteral("hooked"), source != nullptr && source->agentStatus().hooked},
+            }
+        );
+    });
+
+    connect(&m_session, &Session::paneClipboard, this, [this](protocol::PaneId pane, bool primary, const QString& text) {
+        notifyAttached(
+            method::kPaneClipboard,
+            QJsonObject{
+                {QStringLiteral("pane"), static_cast<qint64>(pane)},
+                {QStringLiteral("location"), primary ? QStringLiteral("primary") : QStringLiteral("clipboard")},
+                {QStringLiteral("text"), text},
+            }
+        );
+    });
+
+    connect(m_killTimer, &QTimer::timeout, this, [this] {
+        m_session.signalAll(SIGKILL);
+        Q_EMIT finished();
+    });
+}
+
+Server::~Server()
+{
+    if (m_server->isListening()) {
+        m_server->close();
+    }
+}
+
+std::expected<void, QString> Server::listen(const QString& path)
+{
+    // The caller holds the single-instance lock, so an existing socket file is stale.
+    QLocalServer::removeServer(path);
+    m_server->setSocketOptions(QLocalServer::UserAccessOption);
+
+    if (!m_server->listen(path)) {
+        return std::unexpected(QStringLiteral("cannot listen on %1: %2").arg(path, m_server->errorString()));
+    }
+
+    // QLocalServer's user access option yields 0700 for the socket; make it exactly 0600.
+    if (::chmod(path.toLocal8Bit().constData(), 0600) != 0) {
+        return std::unexpected(SysError::fromErrno(QStringLiteral("chmod %1").arg(path)).message());
+    }
+
+    m_socketPath = path;
+    qCInfo(lcDaemon) << "listening on" << path;
+    return {};
+}
+
+void Server::shutdown()
+{
+    if (m_shuttingDown) {
+        return;
+    }
+
+    m_shuttingDown = true;
+    qCInfo(lcDaemon) << "shutting down, killing all sessions";
+    m_server->close();
+    notifyAttached(method::kSessionDetached, QJsonObject{{QStringLiteral("reason"), QStringLiteral("shutdown")}});
+
+    if (m_session.panes().empty()) {
+        // Give queued replies one event-loop turn to be written.
+        QTimer::singleShot(50, this, &Server::finished);
+        return;
+    }
+
+    m_session.signalAll(SIGHUP);
+    m_killTimer->start(kKillGraceMs);
+}
+
+void Server::registerHandlers()
+{
+    m_handlers.insert(method::kHello, [this](ClientConnection& c, const QJsonObject& p) {
+        return handleHello(c, p);
+    });
+
+    m_handlers.insert(method::kSessionAttach, [this](ClientConnection& c, const QJsonObject& p) {
+        return handleAttach(c, p);
+    });
+
+    m_handlers.insert(method::kSessionList, [this](ClientConnection&, const QJsonObject& p) {
+        return handleList(p);
+    });
+
+    m_handlers.insert(method::kDaemonShutdown, [this](ClientConnection&, const QJsonObject&) -> Result {
+        // Reply first; the shutdown itself runs on the next event-loop turn.
+        QTimer::singleShot(0, this, &Server::shutdown);
+        return QJsonObject{};
+    });
+
+    m_handlers.insert(method::kTabCreate, [this](ClientConnection&, const QJsonObject& p) {
+        return handleTabCreate(p);
+    });
+
+    m_handlers.insert(method::kTabCloseInfo, [this](ClientConnection&, const QJsonObject& p) {
+        return handleTabCloseInfo(p);
+    });
+
+    m_handlers.insert(method::kTabClose, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+
+        if (!tab) {
+            return std::unexpected(invalidParams(tab.error()));
+        }
+
+        return m_session.closeTab(*tab).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kTabRename, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+        auto name = protocol::requireString(p, QLatin1StringView("name"), kMaxShortText);
+
+        if (!tab || !name) {
+            return std::unexpected(invalidParams(!tab ? tab.error() : name.error()));
+        }
+
+        return m_session.renameTab(*tab, *name).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kTabMove, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+        auto index = protocol::requireInt(p, QLatin1StringView("index"), 0, 1'000'000);
+
+        if (!tab || !index) {
+            return std::unexpected(invalidParams(!tab ? tab.error() : index.error()));
+        }
+
+        return m_session.moveTab(*tab, static_cast<std::size_t>(*index)).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kTabActivate, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+
+        if (!tab) {
+            return std::unexpected(invalidParams(tab.error()));
+        }
+
+        return m_session.activateTab(*tab).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kPaneSplit, [this](ClientConnection&, const QJsonObject& p) {
+        return handlePaneSplit(p);
+    });
+
+    m_handlers.insert(method::kPaneClose, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto pane = protocol::requireId(p, QLatin1StringView("pane"));
+
+        if (!pane) {
+            return std::unexpected(invalidParams(pane.error()));
+        }
+
+        return m_session.closePane(*pane).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kPaneFocus, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto pane = protocol::requireId(p, QLatin1StringView("pane"));
+
+        if (!pane) {
+            return std::unexpected(invalidParams(pane.error()));
+        }
+
+        return m_session.focusPane(*pane).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kPaneInfo, [this](ClientConnection&, const QJsonObject& p) {
+        return handlePaneInfo(p);
+    });
+
+    m_handlers.insert(method::kPaneResize, [this](ClientConnection&, const QJsonObject& p) {
+        return handlePaneResize(p);
+    });
+
+    m_handlers.insert(method::kSplitSetRatios, [this](ClientConnection&, const QJsonObject& p) {
+        return handleSetRatios(p);
+    });
+
+    m_handlers.insert(method::kPaneDump, [this](ClientConnection&, const QJsonObject& p) {
+        return handleDump(p);
+    });
+
+    m_handlers.insert(method::kAgentNotify, [this](ClientConnection&, const QJsonObject& p) {
+        return handleAgentNotify(p);
+    });
+
+    m_handlers.insert(method::kPaneSendText, [this](ClientConnection&, const QJsonObject& p) {
+        return handleSendText(p);
+    });
+}
+
+void Server::onNewConnection()
+{
+    while (QLocalSocket* socket = m_server->nextPendingConnection()) {
+        if (!peerIsSameUser(socket->socketDescriptor())) {
+            qCWarning(lcIpc) << "rejected a connection from another user";
+            socket->abort();
+            socket->deleteLater();
+            continue;
+        }
+
+        auto* connection = new ClientConnection(socket, m_nextConnectionId++, this);
+        connect(connection, &ClientConnection::requestReceived, this, &Server::onRequest);
+        connect(connection, &ClientConnection::notificationReceived, this, &Server::onNotification);
+        connect(connection, &ClientConnection::closed, this, &Server::onClosed);
+        qCDebug(lcIpc) << "client" << connection->id() << "connected";
+    }
+}
+
+void Server::onRequest(ClientConnection* connection, const protocol::Request& request)
+{
+    qCDebug(lcIpc) << "client" << connection->id() << "->" << request.method;
+
+    if (!connection->greeted() && request.method != method::kHello) {
+        connection->sendError(request.id, RpcError::make(ErrorCode::NotHello, QStringLiteral("send hello first")));
+        connection->closeAfterFlush();
+        return;
+    }
+
+    const auto handler = m_handlers.constFind(request.method);
+
+    if (handler == m_handlers.cend()) {
+        connection->sendError(request.id, RpcError::make(ErrorCode::MethodNotFound, QStringLiteral("unknown method %1").arg(request.method)));
+        return;
+    }
+
+    Result result = (*handler)(*connection, request.params);
+
+    if (result) {
+        connection->sendResult(request.id, *result);
+    } else {
+        connection->sendError(request.id, result.error());
+
+        if (result.error().code == static_cast<int>(ErrorCode::VersionMismatch)) {
+            connection->closeAfterFlush();
+        }
+    }
+}
+
+void Server::onNotification(ClientConnection* connection, const protocol::Notification& notification)
+{
+    if (!connection->greeted()) {
+        connection->closeAfterFlush();
+        return;
+    }
+
+    const auto handler = m_notificationHandlers.constFind(notification.method);
+
+    if (handler == m_notificationHandlers.cend()) {
+        qCDebug(lcIpc) << "client" << connection->id() << "unknown notification" << notification.method;
+        return;
+    }
+
+    (*handler)(*connection, notification.params);
+}
+
+void Server::onClosed(ClientConnection* connection)
+{
+    qCDebug(lcIpc) << "client" << connection->id() << "disconnected";
+
+    if (m_attached == connection) {
+        m_attached = nullptr;
+        m_sentLayout.reset();
+        m_sentMeta.clear();
+    }
+
+    connection->deleteLater();
+}
+
+Server::Result Server::handleHello(ClientConnection& connection, const QJsonObject& params)
+{
+    auto version = protocol::requireInt(params, QLatin1StringView("protocol_version"), 0, 1'000'000);
+    const QString client = params.value(QLatin1String("client")).toString();
+
+    if (!version) {
+        return std::unexpected(invalidParams(version.error()));
+    }
+
+    if (*version != protocol::kProtocolVersion) {
+        return std::unexpected(RpcError::make(
+            ErrorCode::VersionMismatch,
+            QStringLiteral("protocol version mismatch"),
+            QJsonObject{
+                {QStringLiteral("protocol_version"), protocol::kProtocolVersion},
+                {QStringLiteral("daemon_version"), QStringLiteral(MATUTE_VERSION)},
+            }
+        ));
+    }
+
+    connection.setKind(client == QLatin1String("gui") ? ClientConnection::Kind::Gui : ClientConnection::Kind::Ctl);
+
+    return QJsonObject{
+        {QStringLiteral("protocol_version"), protocol::kProtocolVersion},
+        {QStringLiteral("daemon_version"), QStringLiteral(MATUTE_VERSION)},
+        {QStringLiteral("pid"), static_cast<qint64>(::getpid())},
+    };
+}
+
+Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObject& params)
+{
+    auto createIfEmpty = protocol::optionalBool(params, QLatin1StringView("create_tab_if_empty"), true);
+
+    if (!createIfEmpty) {
+        return std::unexpected(invalidParams(createIfEmpty.error()));
+    }
+
+    // Single attach slot: a new GUI takes over from the previous one.
+    if (m_attached && m_attached != &connection) {
+        qCInfo(lcIpc) << "client" << connection.id() << "takes over from client" << m_attached->id();
+        m_attached->sendNotification(method::kSessionDetached, QJsonObject{{QStringLiteral("reason"), QStringLiteral("takeover")}});
+    }
+
+    m_attached = &connection;
+
+    if (*createIfEmpty && m_session.empty()) {
+        if (auto created = m_session.createTab(std::nullopt); !created) {
+            return std::unexpected(created.error());
+        }
+    }
+
+    // The attach result carries the full state; later changes are notifications.
+    const protocol::Layout layout = m_session.layout();
+    m_sentLayout = layout;
+    m_sentMeta.clear();
+    QJsonArray panes;
+
+    for (const Pane* pane : m_session.panes()) {
+        const protocol::PaneMeta meta = pane->meta();
+        m_sentMeta[pane->id()] = meta;
+        panes.append(meta.toJson());
+    }
+
+    return QJsonObject{
+        {QStringLiteral("layout"), protocol::toJson(layout)},
+        {QStringLiteral("panes"), panes},
+    };
+}
+
+Server::Result Server::handleList(const QJsonObject& /*params*/)
+{
+    QJsonArray panes;
+
+    for (const Pane* pane : m_session.panes()) {
+        QJsonObject meta = pane->meta().toJson();
+        meta.insert(QStringLiteral("fg_comm"), pane->foregroundCommand());
+        panes.append(meta);
+    }
+
+    return QJsonObject{
+        {QStringLiteral("layout"), protocol::toJson(m_session.layout())},
+        {QStringLiteral("panes"), panes},
+    };
+}
+
+Server::Result Server::handleTabCreate(const QJsonObject& params)
+{
+    auto cwdFrom = protocol::optionalId(params, QLatin1StringView("cwd_from_pane"));
+
+    if (!cwdFrom) {
+        return std::unexpected(invalidParams(cwdFrom.error()));
+    }
+
+    return m_session.createTab(*cwdFrom).transform([](const Session::NewTab& created) {
+        return QJsonValue(QJsonObject{
+            {QStringLiteral("tab"), static_cast<qint64>(created.tab)},
+            {QStringLiteral("pane"), static_cast<qint64>(created.pane)},
+        });
+    });
+}
+
+Server::Result Server::handleTabCloseInfo(const QJsonObject& params)
+{
+    auto tab = protocol::requireId(params, QLatin1StringView("tab"));
+
+    if (!tab) {
+        return std::unexpected(invalidParams(tab.error()));
+    }
+
+    // Every existing tab has at least one pane.
+    const std::vector<protocol::PaneId> panes = m_session.panesOfTab(*tab);
+
+    if (panes.empty()) {
+        return std::unexpected(RpcError::make(ErrorCode::NoSuchTab, QStringLiteral("no tab %1").arg(*tab)));
+    }
+
+    QJsonArray running;
+    QSet<QString> seen;
+
+    for (const protocol::PaneId id : panes) {
+        const Pane* pane = m_session.pane(id);
+
+        if (pane == nullptr || pane->foregroundIsShell()) {
+            continue;
+        }
+
+        const QString command = pane->foregroundCommand();
+
+        if (!command.isEmpty() && !seen.contains(command)) {
+            seen.insert(command);
+            running.append(command);
+        }
+    }
+
+    return QJsonObject{
+        {QStringLiteral("panes"), static_cast<qint64>(panes.size())},
+        {QStringLiteral("running"), running},
+    };
+}
+
+Server::Result Server::handlePaneSplit(const QJsonObject& params)
+{
+    auto pane = protocol::requireId(params, QLatin1StringView("pane"));
+    const QString direction = params.value(QLatin1String("direction")).toString();
+
+    if (!pane) {
+        return std::unexpected(invalidParams(pane.error()));
+    }
+
+    protocol::Orientation orientation = protocol::Orientation::Horizontal;
+
+    if (direction == QLatin1String("down")) {
+        orientation = protocol::Orientation::Vertical;
+    } else if (direction != QLatin1String("right")) {
+        return std::unexpected(invalidParams(QStringLiteral("'direction' must be \"right\" or \"down\"")));
+    }
+
+    return m_session.splitPane(*pane, orientation).transform([](protocol::PaneId created) {
+        return QJsonValue(QJsonObject{{QStringLiteral("pane"), static_cast<qint64>(created)}});
+    });
+}
+
+Server::Result Server::handlePaneInfo(const QJsonObject& params)
+{
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    const Pane& target = **pane;
+    const auto foreground = target.foregroundCommand();
+
+    return QJsonObject{
+        {QStringLiteral("shell_pid"), static_cast<qint64>(target.pid())},
+        {QStringLiteral("fg_comm"), foreground},
+        {QStringLiteral("fg_is_shell"), target.foregroundIsShell()},
+        {QStringLiteral("cwd"), target.currentDirectory()},
+        {QStringLiteral("title"), target.title()},
+    };
+}
+
+Server::Result Server::handlePaneResize(const QJsonObject& params)
+{
+    auto pane = paneFromParams(params);
+    auto cols = protocol::requireInt(params, QLatin1StringView("cols"), 1, 4096);
+    auto rows = protocol::requireInt(params, QLatin1StringView("rows"), 1, 4096);
+    auto cellWidth = protocol::optionalInt(params, QLatin1StringView("cell_width"), 0, 1024);
+    auto cellHeight = protocol::optionalInt(params, QLatin1StringView("cell_height"), 0, 1024);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    if (!cols || !rows || !cellWidth || !cellHeight) {
+        return std::unexpected(invalidParams(QStringLiteral("invalid size")));
+    }
+
+    PtySize size;
+    size.cols = static_cast<std::uint16_t>(*cols);
+    size.rows = static_cast<std::uint16_t>(*rows);
+    size.cellWidth = static_cast<std::uint16_t>(cellWidth->value_or(0));
+    size.cellHeight = static_cast<std::uint16_t>(cellHeight->value_or(0));
+    (*pane)->resize(size);
+    return QJsonObject{};
+}
+
+Server::Result Server::handleSetRatios(const QJsonObject& params)
+{
+    auto node = protocol::requireId(params, QLatin1StringView("node"));
+    const QJsonArray values = params.value(QLatin1String("ratios")).toArray();
+
+    if (!node || values.size() < 2 || values.size() > 64) {
+        return std::unexpected(invalidParams(QStringLiteral("invalid ratios")));
+    }
+
+    std::vector<double> ratios;
+
+    for (const auto& value : values) {
+        if (!value.isDouble()) {
+            return std::unexpected(invalidParams(QStringLiteral("ratios must be numbers")));
+        }
+
+        ratios.push_back(value.toDouble());
+    }
+
+    return m_session.setRatios(*node, ratios).transform([] {
+        return QJsonValue(QJsonObject{});
+    });
+}
+
+Server::Result Server::handleDump(const QJsonObject& params)
+{
+    auto pane = paneFromParams(params);
+    auto scrollback = protocol::optionalBool(params, QLatin1StringView("scrollback"), false);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    if (!scrollback) {
+        return std::unexpected(invalidParams(scrollback.error()));
+    }
+
+    return QJsonObject{{QStringLiteral("text"), (*pane)->terminal().plainText(*scrollback)}};
+}
+
+Server::Result Server::handleAgentNotify(const QJsonObject& params)
+{
+    auto pane = paneFromParams(params);
+    auto stateName = protocol::requireString(params, QLatin1StringView("state"), 32);
+    auto agent = protocol::optionalString(params, QLatin1StringView("agent"), 64);
+    auto message = protocol::optionalString(params, QLatin1StringView("message"), kMaxShortText);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    if (!stateName || !agent || !message) {
+        return std::unexpected(invalidParams(QStringLiteral("invalid agent report")));
+    }
+
+    const auto state = protocol::agentStateFromString(*stateName);
+
+    if (!state) {
+        return std::unexpected(invalidParams(QStringLiteral("unknown state '%1'").arg(*stateName)));
+    }
+
+    (*pane)->reportAgentState(*state, agent->value_or(QString()), message->value_or(QString()));
+    return QJsonObject{};
+}
+
+Server::Result Server::handleSendText(const QJsonObject& params)
+{
+    auto pane = paneFromParams(params);
+
+    // Up to 1 MiB of text per request (UTF-16 code units).
+    auto text = protocol::requireString(params, QLatin1StringView("text"), qsizetype{1024} * 1024);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    if (!text) {
+        return std::unexpected(invalidParams(text.error()));
+    }
+
+    // Raw bytes, as if typed; no bracketed-paste framing.
+    (*pane)->sendInput(text->toUtf8());
+    return QJsonObject{};
+}
+
+std::expected<Pane*, RpcError> Server::paneFromParams(const QJsonObject& params) const
+{
+    auto id = protocol::requireId(params, QLatin1StringView("pane"));
+
+    if (!id) {
+        return std::unexpected(invalidParams(id.error()));
+    }
+
+    Pane* pane = m_session.pane(*id);
+
+    if (pane == nullptr) {
+        return std::unexpected(RpcError::make(ErrorCode::NoSuchPane, QStringLiteral("no pane %1").arg(*id)));
+    }
+
+    return pane;
+}
+
+void Server::notifyAttached(QAnyStringView methodName, const QJsonObject& params)
+{
+    if (m_attached) {
+        m_attached->sendNotification(methodName, params);
+    }
+}
+
+void Server::sendLayoutIfChanged()
+{
+    if (!m_attached) {
+        return;
+    }
+
+    protocol::Layout layout = m_session.layout();
+
+    if (m_sentLayout && *m_sentLayout == layout) {
+        return;
+    }
+
+    notifyAttached(method::kLayoutChanged, protocol::toJson(layout));
+    m_sentLayout = std::move(layout);
+}
+
+void Server::sendPaneMetaIfChanged(protocol::PaneId paneId)
+{
+    const Pane* pane = m_session.pane(paneId);
+
+    if (!m_attached || pane == nullptr) {
+        return;
+    }
+
+    protocol::PaneMeta meta = pane->meta();
+    const auto sent = m_sentMeta.find(paneId);
+
+    if (sent != m_sentMeta.end() && sent->second == meta) {
+        return;
+    }
+
+    notifyAttached(method::kPaneMeta, meta.toJson());
+    m_sentMeta[paneId] = std::move(meta);
+}
+
+} // namespace matute::daemon

@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "daemon/pane.h"
+
+#include "build_info.h"
+#include "common/logging.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QHostInfo>
+#include <QProcessEnvironment>
+#include <QSocketNotifier>
+#include <QUrl>
+
+#include <cerrno>
+#include <csignal>
+#include <unistd.h>
+
+namespace matute::daemon {
+
+namespace {
+
+constexpr std::size_t kReadChunk = std::size_t{64} * 1024;
+
+// Environment for a new shell: the daemon's own, plus Matute's variables.
+QStringList shellEnvironment(protocol::PaneId id, const QString& socketPath)
+{
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("MATUTE_SOCKET"), socketPath);
+    environment.insert(QStringLiteral("MATUTE_PANE_ID"), QString::number(id));
+    environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
+    environment.insert(QStringLiteral("COLORTERM"), QStringLiteral("truecolor"));
+    environment.insert(QStringLiteral("TERM_PROGRAM"), QStringLiteral("matute"));
+    environment.insert(QStringLiteral("TERM_PROGRAM_VERSION"), QStringLiteral(MATUTE_VERSION));
+
+    // Variables that only make sense for the daemon process itself.
+    environment.remove(QStringLiteral("MATUTE_LOG_FILE"));
+    environment.remove(QStringLiteral("MATUTE_SHELL"));
+
+    return environment.toStringList();
+}
+
+} // namespace
+
+QString decodeOsc7Path(const QString& raw)
+{
+    if (raw.isEmpty()) {
+        return {};
+    }
+
+    if (raw.startsWith(QLatin1Char('/'))) {
+        return raw;
+    }
+
+    const QUrl url(raw, QUrl::StrictMode);
+
+    if (!url.isValid() || url.scheme() != QLatin1String("file")) {
+        return {};
+    }
+
+    const QString host = url.host();
+
+    if (!host.isEmpty() && host != QLatin1String("localhost") && host.compare(QHostInfo::localHostName(), Qt::CaseInsensitive) != 0) {
+        return {};
+    }
+
+    const QString path = url.path(QUrl::FullyDecoded);
+    return path.startsWith(QLatin1Char('/')) ? path : QString();
+}
+
+std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions& options)
+{
+    const QString shell = loginShell();
+    SpawnSpec spec;
+    spec.program = shell;
+
+    // A leading '-' in argv[0] makes the shell a login shell.
+    spec.arguments = {QLatin1Char('-') + QFileInfo(shell).fileName()};
+    spec.environment = shellEnvironment(options.id, options.socketPath);
+    spec.workingDirectory = options.workingDirectory.isEmpty() ? QDir::homePath() : options.workingDirectory;
+    spec.size = options.size;
+    auto process = PtyProcess::spawn(spec);
+
+    if (!process) {
+        return std::unexpected(process.error().message());
+    }
+
+    // make_unique can't reach the private constructor.
+    std::unique_ptr<Pane> pane(new Pane(options.id, std::move(*process), options.size));
+    pane->m_shellName = QFileInfo(shell).fileName();
+
+    if (!pane->initTerminal()) {
+        return std::unexpected(QStringLiteral("could not create the terminal state"));
+    }
+
+    return pane;
+}
+
+Pane::Pane(protocol::PaneId id, PtyProcess process, PtySize size)
+    : m_id(id)
+    , m_process(std::move(process))
+    , m_size(size)
+    , m_readBuffer(kReadChunk)
+{
+}
+
+Pane::~Pane()
+{
+    // Closing the master (in ~PtyProcess) hangs up the terminal; also signal
+    // the group directly in case something ignores the hangup.
+    if (!m_exited) {
+        signalProcessGroup(SIGHUP);
+    }
+}
+
+bool Pane::initTerminal()
+{
+    auto terminal = VtTerminal::create(m_size.cols, m_size.rows, makeCallbacks());
+
+    if (!terminal) {
+        qCWarning(lcDaemon) << "pane" << m_id << terminal.error();
+        return false;
+    }
+
+    m_terminal = std::move(*terminal);
+    m_terminal->resize(m_size.cols, m_size.rows, m_size.cellWidth, m_size.cellHeight);
+    m_readNotifier = new QSocketNotifier(m_process.masterFd(), QSocketNotifier::Read, this);
+    m_writeNotifier = new QSocketNotifier(m_process.masterFd(), QSocketNotifier::Write, this);
+    m_writeNotifier->setEnabled(false);
+    connect(m_readNotifier, &QSocketNotifier::activated, this, &Pane::onReadable);
+    connect(m_writeNotifier, &QSocketNotifier::activated, this, &Pane::onWritable);
+    return true;
+}
+
+VtCallbacks Pane::makeCallbacks()
+{
+    // All callbacks run inside VtTerminal::write(); they only record state or
+    // queue signals, never re-enter the terminal.
+    VtCallbacks callbacks;
+
+    callbacks.writeToPty = [this](QByteArrayView bytes) {
+        sendInput(bytes);
+    };
+
+    callbacks.titleChanged = [this] {
+        Q_EMIT metaChanged(m_id);
+    };
+
+    callbacks.pwdChanged = [this] {
+        Q_EMIT metaChanged(m_id);
+    };
+
+    callbacks.fullReset = [this] {
+        Q_EMIT metaChanged(m_id);
+    };
+
+    callbacks.bell = [this] {
+        Q_EMIT bellRang(m_id);
+    };
+
+    callbacks.desktopNotification = [this](const QString& title, const QString& body) {
+        Q_EMIT desktopNotification(m_id, sanitizeAgentText(title), sanitizeAgentText(body));
+    };
+
+    callbacks.clipboardWrite = [this](bool primary, const QString& text) {
+        Q_EMIT clipboardWrite(m_id, primary, text);
+    };
+
+    callbacks.programStatus = [this](const ProgramStatusReport& report) {
+        if (applyProgramStatus(m_agent, report)) {
+            qCDebug(lcAgent) << "pane" << m_id << "OSC 7501 ->" << protocol::agentStateName(m_agent.state);
+            Q_EMIT metaChanged(m_id);
+        }
+    };
+
+    callbacks.promptStart = [this] {
+        if (applyPromptStart(m_agent)) {
+            Q_EMIT metaChanged(m_id);
+        }
+    };
+
+    callbacks.renderHold = [this](bool held) {
+        Q_EMIT renderHoldChanged(m_id, held);
+    };
+
+    return callbacks;
+}
+
+QString Pane::title() const
+{
+    QString fromTerminal = m_terminal->title();
+
+    if (!fromTerminal.isEmpty()) {
+        return fromTerminal;
+    }
+
+    const QString command = foregroundCommand();
+    return command.isEmpty() ? m_shellName : command;
+}
+
+QString Pane::currentDirectory() const
+{
+    QString fromOsc7 = decodeOsc7Path(m_terminal->rawPwd());
+
+    if (!fromOsc7.isEmpty()) {
+        return fromOsc7;
+    }
+
+    if (const auto group = m_process.foregroundProcessGroup()) {
+        const QString cwd = processWorkingDirectory(*group);
+
+        if (!cwd.isEmpty()) {
+            return cwd;
+        }
+    }
+
+    return processWorkingDirectory(m_process.pid());
+}
+
+QString Pane::foregroundCommand() const
+{
+    const auto group = m_process.foregroundProcessGroup();
+    return processName(group.value_or(m_process.pid()));
+}
+
+bool Pane::foregroundIsShell() const
+{
+    const auto group = m_process.foregroundProcessGroup();
+    return !group || *group == m_process.pid();
+}
+
+protocol::PaneMeta Pane::meta() const
+{
+    protocol::PaneMeta meta;
+    meta.pane = m_id;
+    meta.title = title();
+    meta.cwd = currentDirectory();
+    meta.agentState = m_agent.state;
+    meta.agentName = m_agent.agent;
+    meta.agentMessage = m_agent.message;
+    meta.hooked = m_agent.hooked;
+    return meta;
+}
+
+void Pane::sendInput(QByteArrayView bytes)
+{
+    if (bytes.isEmpty() || m_exited) {
+        return;
+    }
+
+    if (m_pendingInput.size() + bytes.size() > kMaxPendingInput) {
+        qCWarning(lcPty) << "pane" << m_id << "input buffer full, dropping" << bytes.size() << "bytes";
+        return;
+    }
+
+    m_pendingInput.append(bytes);
+    m_writeNotifier->setEnabled(true);
+}
+
+void Pane::resize(PtySize size)
+{
+    if (size.cols == 0 || size.rows == 0) {
+        return;
+    }
+
+    const bool same = size.cols == m_size.cols && size.rows == m_size.rows && size.cellWidth == m_size.cellWidth
+        && size.cellHeight == m_size.cellHeight;
+
+    if (same) {
+        return;
+    }
+
+    m_size = size;
+    m_terminal->resize(size.cols, size.rows, size.cellWidth, size.cellHeight);
+
+    if (auto result = m_process.resize(size); !result) {
+        qCWarning(lcPty) << "pane" << m_id << result.error().message();
+    }
+
+    Q_EMIT outputProcessed(m_id);
+}
+
+void Pane::reportAgentState(protocol::AgentState state, const QString& agent, const QString& message)
+{
+    if (applyHookReport(m_agent, state, agent, message)) {
+        qCDebug(lcAgent) << "pane" << m_id << "hook ->" << protocol::agentStateName(state) << message;
+        Q_EMIT metaChanged(m_id);
+    }
+}
+
+void Pane::acknowledgeInput()
+{
+    if (applyUserInput(m_agent)) {
+        Q_EMIT metaChanged(m_id);
+    }
+}
+
+void Pane::acknowledgeFocus()
+{
+    if (applyFocusArrived(m_agent)) {
+        Q_EMIT metaChanged(m_id);
+    }
+}
+
+void Pane::signalProcessGroup(int signalNumber) const
+{
+    m_process.signalGroup(signalNumber);
+}
+
+void Pane::handleChildExit()
+{
+    if (m_exited) {
+        return;
+    }
+
+    // Whatever the shell printed last should still reach the terminal state.
+    readAvailable(Pane::kReadBudget * 4);
+    m_exited = true;
+    m_readNotifier->setEnabled(false);
+    m_writeNotifier->setEnabled(false);
+    qCDebug(lcPty) << "pane" << m_id << "shell exited";
+    Q_EMIT exited(m_id);
+}
+
+void Pane::onReadable()
+{
+    if (!readAvailable(kReadBudget)) {
+        // EOF/EIO: the slave side is closed. The pane goes away once waitpid()
+        // reports the shell's exit; stop polling the dead descriptor meanwhile.
+        m_readNotifier->setEnabled(false);
+    }
+}
+
+bool Pane::readAvailable(qsizetype budget)
+{
+    qsizetype total = 0;
+    bool alive = true;
+
+    while (total < budget) {
+        const ssize_t count = ::read(m_process.masterFd(), m_readBuffer.data(), m_readBuffer.size());
+
+        if (count > 0) {
+            m_terminal->write(QByteArrayView(m_readBuffer.data(), static_cast<qsizetype>(count)));
+            total += count;
+            continue;
+        }
+
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            break;
+        }
+
+        // 0 or EIO: the other side hung up.
+        alive = false;
+        break;
+    }
+
+    if (total > 0) {
+        Q_EMIT outputProcessed(m_id);
+    }
+
+    return alive;
+}
+
+void Pane::onWritable()
+{
+    while (!m_pendingInput.isEmpty()) {
+        const ssize_t count = ::write(m_process.masterFd(), m_pendingInput.constData(), static_cast<std::size_t>(m_pendingInput.size()));
+
+        if (count > 0) {
+            m_pendingInput.remove(0, count);
+            continue;
+        }
+
+        if (count < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return;
+        }
+
+        qCDebug(lcPty) << "pane" << m_id << "write failed, dropping pending input";
+        m_pendingInput.clear();
+        break;
+    }
+
+    m_writeNotifier->setEnabled(false);
+}
+
+} // namespace matute::daemon

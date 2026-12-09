@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+
+cmake_minimum_required(VERSION 3.28)
+
+# The application version is defined here and nowhere else.
+project(matute VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(MATUTE_SANITIZE_DEFAULT ON)
+else()
+    set(MATUTE_SANITIZE_DEFAULT OFF)
+endif()
+
+option(MATUTE_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" ${MATUTE_SANITIZE_DEFAULT})
+option(MATUTE_BUILD_TESTS "Build the test suite" ON)
+option(MATUTE_BUILD_GUI "Build the matute GUI" ON)
+option(MATUTE_BUILD_FUZZERS "Build libFuzzer targets (requires clang)" OFF)
+set(MATUTE_BUILD_COMMIT "" CACHE STRING "Build commit shown in About (empty: ask git at build time)")
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Network)
+
+if(MATUTE_BUILD_GUI)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Widgets Svg DBus)
+endif()
+
+if(MATUTE_BUILD_TESTS)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+endif()
+
+add_subdirectory(third_party/ghostty)
+
+# Warning, sanitizer and hardening flags for our own targets only. Third-party
+# headers (Qt, libghostty-vt) come in as SYSTEM includes so they never warn.
+function(matute_target_defaults target)
+    target_compile_options(${target} PRIVATE
+        -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+        -Wnon-virtual-dtor -Wold-style-cast -Wnull-dereference
+        -Wimplicit-fallthrough -Werror
+    )
+
+    target_compile_definitions(${target} PRIVATE
+        QT_NO_CAST_FROM_ASCII
+        QT_NO_CAST_TO_ASCII
+        QT_NO_KEYWORDS
+    )
+
+    if(MATUTE_SANITIZE)
+        target_compile_options(${target} PRIVATE
+            -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+        )
+
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+# Build version and commit, regenerated on every build (only rewritten when it changes).
+add_custom_target(matute_build_info
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+        -DOUTPUT=${CMAKE_BINARY_DIR}/generated/build_info.h
+        -DVERSION=${PROJECT_VERSION}
+        -DFORCED_COMMIT=${MATUTE_BUILD_COMMIT}
+        -P ${CMAKE_SOURCE_DIR}/cmake/build_info.cmake
+    BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/build_info.h
+    COMMENT "Updating build info"
+)
+
+add_subdirectory(src/common)
+add_subdirectory(src/protocol)
+add_subdirectory(src/daemon)
+add_subdirectory(src/ctl)
+
+if(MATUTE_BUILD_GUI AND EXISTS ${CMAKE_SOURCE_DIR}/src/client/CMakeLists.txt)
+    add_subdirectory(src/client)
+endif()
+
+if(MATUTE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(MATUTE_BUILD_FUZZERS)
+    add_subdirectory(tests/fuzz)
+endif()
+
+include(GNUInstallDirs)
+configure_file(dist/matuted.service.in ${CMAKE_BINARY_DIR}/matuted.service @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/matuted.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)

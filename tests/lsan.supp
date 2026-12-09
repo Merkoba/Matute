@@ -1,0 +1,3 @@
+# LeakSanitizer suppressions for leaks inside system libraries only.
+# Never add entries for Matute's own code. Each entry needs a comment saying
+# which library leaks, what it keeps, and why it is not ours.

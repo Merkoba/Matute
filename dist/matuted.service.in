@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+#
+# Optional systemd user unit for the Matute daemon. Not required: the matute
+# GUI starts matuted on demand. Enable with:
+#   systemctl --user enable --now matuted.service
+#
+# Note: stopping this unit kills every terminal session it owns.
+
+[Unit]
+Description=Matute terminal session daemon
+Documentation=https://github.com/merkoba/matute
+
+[Service]
+Type=simple
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/matuted
+KillMode=process
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+
+# Command implementations, shared with the GUI (hook install) and the tests.
+add_library(matute_ctl STATIC
+    commands.cpp
+    commands.h
+    rpc_client.cpp
+    rpc_client.h
+)
+
+target_link_libraries(matute_ctl PUBLIC matute_protocol Qt6::Core Qt6::Network)
+matute_target_defaults(matute_ctl)
+
+add_executable(matutectl main.cpp)
+target_link_libraries(matutectl PRIVATE matute_ctl)
+matute_target_defaults(matutectl)
+install(TARGETS matutectl RUNTIME DESTINATION bin)

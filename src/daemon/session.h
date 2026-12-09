@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include "daemon/pane.h"
+#include "protocol/layout.h"
+#include "protocol/rpc.h"
+
+#include <QObject>
+#include <QString>
+
+#include <expected>
+#include <map>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace matute::daemon {
+
+// The session model: tabs → split tree → panes (one implicit session in v1).
+// Owns every Pane. All layout changes go through here and emit
+// layoutChanged(), so the attached client always mirrors this state.
+class Session : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Session(QString socketPath, QObject* parent = nullptr);
+    ~Session() override;
+
+    struct NewTab {
+        protocol::TabId tab = 0;
+        protocol::PaneId pane = 0;
+    };
+
+    // New tab (appended, made active) with one shell. Its cwd comes from
+    // cwdFromPane, else the active tab's focused pane, else $HOME.
+    std::expected<NewTab, protocol::RpcError> createTab(std::optional<protocol::PaneId> cwdFromPane);
+
+    // Splits a pane; the new pane starts in the same directory and gets focus.
+    std::expected<protocol::PaneId, protocol::RpcError> splitPane(protocol::PaneId pane, protocol::Orientation orientation);
+
+    // Kills a pane (SIGHUP to its process group) and removes it from the layout.
+    std::expected<void, protocol::RpcError> closePane(protocol::PaneId pane);
+
+    // Kills every pane in a tab and removes it.
+    std::expected<void, protocol::RpcError> closeTab(protocol::TabId tab);
+
+    std::expected<void, protocol::RpcError> renameTab(protocol::TabId tab, const QString& name);
+    std::expected<void, protocol::RpcError> moveTab(protocol::TabId tab, std::size_t index);
+    std::expected<void, protocol::RpcError> activateTab(protocol::TabId tab);
+
+    // Sets the focused pane of its tab (and activates the tab). Focus arriving
+    // from a different pane acknowledges a `done` agent state.
+    std::expected<void, protocol::RpcError> focusPane(protocol::PaneId pane);
+
+    std::expected<void, protocol::RpcError> setRatios(protocol::NodeId node, const std::vector<double>& ratios);
+
+    [[nodiscard]] protocol::Layout layout() const;
+    [[nodiscard]] Pane* pane(protocol::PaneId id) const;
+    [[nodiscard]] std::vector<Pane*> panes() const;
+    [[nodiscard]] std::optional<protocol::TabId> tabOf(protocol::PaneId pane) const;
+    [[nodiscard]] protocol::TabId activeTab() const { return m_activeTab; }
+
+    // Panes of a tab in layout order (empty if the tab doesn't exist).
+    [[nodiscard]] std::vector<protocol::PaneId> panesOfTab(protocol::TabId tab) const;
+
+    // Called for every child reaped by waitpid().
+    void handleChildExit(pid_t pid);
+
+    // Sends a signal to every pane's process group.
+    void signalAll(int signalNumber) const;
+
+    [[nodiscard]] bool empty() const { return m_tabs.empty(); }
+
+Q_SIGNALS:
+    void layoutChanged();
+    void paneMetaChanged(protocol::PaneId pane);
+    void paneOutput(protocol::PaneId pane);
+    void paneBell(protocol::PaneId pane);
+    void paneNotification(protocol::PaneId pane, const QString& title, const QString& body);
+    void paneClipboard(protocol::PaneId pane, bool primary, const QString& text);
+    void paneRenderHold(protocol::PaneId pane, bool held);
+
+    // A pane was destroyed (closed or its shell exited).
+    void paneRemoved(protocol::PaneId pane);
+
+private:
+    struct Tab {
+        protocol::TabId id = 0;
+        QString customName;
+        protocol::LayoutNode root;
+        protocol::PaneId focusedPane = 0;
+    };
+
+    std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory);
+    Tab* findTab(protocol::TabId id);
+    [[nodiscard]] const Tab* findTab(protocol::TabId id) const;
+    Tab* findTabOfPane(protocol::PaneId pane);
+
+    // Removes a pane from its tab (dropping the tab if it was the last pane)
+    // and schedules its destruction.
+    void removePane(protocol::PaneId pane);
+
+    // Destroys a pane on the next event-loop turn: it may be removed from
+    // inside one of its own signal emissions.
+    void retire(std::unique_ptr<Pane> pane);
+
+    QString m_socketPath;
+    std::vector<Tab> m_tabs;
+    std::map<protocol::PaneId, std::unique_ptr<Pane>> m_panes;
+    std::vector<std::unique_ptr<Pane>> m_retired;
+    protocol::TabId m_activeTab = 0;
+    std::uint64_t m_nextId = 1;
+    PtySize m_lastSize;
+};
+
+} // namespace matute::daemon

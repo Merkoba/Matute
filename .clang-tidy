@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+#
+# Run with ./run.sh --lint. Must be clean before a milestone is done.
+#
+# Disabled checks and why:
+#   cppcoreguidelines-owning-memory: Qt's parent ownership (`new QWidget(parent)`)
+#     is the sanctioned exception to "no raw new" (AGENTS.md); this check can't
+#     tell a parented QObject from a leak.
+#   cppcoreguidelines-avoid-magic-numbers / readability-magic-numbers: protocol
+#     constants, colors and pixel sizes are clearer inline next to their comment.
+#   cppcoreguidelines-pro-bounds-pointer-arithmetic,
+#   cppcoreguidelines-pro-bounds-array-to-pointer-decay: fire on argv and C APIs
+#     (forkpty, execve) we must call; our own code uses span/containers.
+#   cppcoreguidelines-pro-type-vararg: Qt logging macros and ioctl/fcntl.
+#   cppcoreguidelines-non-private-member-variables-in-classes: plain structs
+#     with public fields are fine.
+#   cppcoreguidelines-avoid-do-while: Qt test and logging macros.
+#   cppcoreguidelines-macro-usage: Qt requires macros (Q_OBJECT, signals).
+#   cppcoreguidelines-pro-type-union-access: libghostty-vt's C API uses tagged unions.
+#   cppcoreguidelines-avoid-const-or-ref-data-members: references to long-lived
+#     owners (Server holds Session&) are deliberate.
+#   modernize-use-trailing-return-type: style only, conflicts with AGENTS.md.
+#   modernize-use-nodiscard: noisy; we mark the important ones.
+#   readability-identifier-length, readability-function-cognitive-complexity,
+#   readability-braces-around-statements (we always brace anyway),
+#   readability-implicit-bool-conversion (std::expected/optional idioms),
+#   readability-redundant-access-specifiers (Qt's Q_SIGNALS/Q_SLOTS sections),
+#   readability-convert-member-functions-to-static (Qt slots),
+#   readability-uppercase-literal-suffix, readability-isolate-declaration,
+#   readability-math-missing-parentheses: style choices AGENTS.md doesn't make.
+#   bugprone-easily-swappable-parameters: (cols, rows) pairs everywhere.
+#   cert-err58-cpp: Qt logging categories are static objects by design.
+#   performance-enum-size: enums mirror protocol values; size is irrelevant.
+#   modernize-use-designated-initializers: C API structs are filled field by field.
+#   readability-inconsistent-declaration-parameter-name: fires on every Qt
+#     signal, whose definition moc generates with placeholder parameter names.
+#   misc-include-cleaner: unreliable with Qt's umbrella headers (not enabled).
+
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -cert-err58-cpp,
+  -cppcoreguidelines-owning-memory,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-non-private-member-variables-in-classes,
+  -cppcoreguidelines-avoid-do-while,
+  -cppcoreguidelines-macro-usage,
+  -cppcoreguidelines-pro-type-union-access,
+  -cppcoreguidelines-avoid-const-or-ref-data-members,
+  -modernize-use-trailing-return-type,
+  -modernize-use-nodiscard,
+  -modernize-use-designated-initializers,
+  -performance-enum-size,
+  -readability-magic-numbers,
+  -readability-identifier-length,
+  -readability-function-cognitive-complexity,
+  -readability-braces-around-statements,
+  -readability-implicit-bool-conversion,
+  -readability-redundant-access-specifiers,
+  -readability-convert-member-functions-to-static,
+  -readability-uppercase-literal-suffix,
+  -readability-isolate-declaration,
+  -readability-math-missing-parentheses,
+  -readability-inconsistent-declaration-parameter-name
+
+WarningsAsErrors: '*'
+
+# Only report problems in our own headers.
+HeaderFilterRegex: '.*/matute/src/.*'
+
+CheckOptions:
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.FunctionCase
+    value: camelBack
+  - key: readability-identifier-naming.PrivateMemberPrefix
+    value: m_
+  - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
+    value: true
+  - key: performance-unnecessary-value-param.AllowedTypes
+    value: 'QString;QByteArray;QJsonObject;QJsonValue;QStringList'

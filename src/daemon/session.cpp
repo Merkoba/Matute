@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "daemon/session.h"
+
+#include "common/logging.h"
+
+#include <QDir>
+#include <QTimer>
+
+#include <algorithm>
+#include <csignal>
+
+namespace matute::daemon {
+
+using protocol::ErrorCode;
+using protocol::RpcError;
+
+namespace {
+
+RpcError noSuchPane(protocol::PaneId pane)
+{
+    return RpcError::make(ErrorCode::NoSuchPane, QStringLiteral("no pane %1").arg(pane));
+}
+
+RpcError noSuchTab(protocol::TabId tab)
+{
+    return RpcError::make(ErrorCode::NoSuchTab, QStringLiteral("no tab %1").arg(tab));
+}
+
+} // namespace
+
+Session::Session(QString socketPath, QObject* parent)
+    : QObject(parent)
+    , m_socketPath(std::move(socketPath))
+{
+}
+
+Session::~Session() = default;
+
+std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory)
+{
+    PaneSpawnOptions options;
+    options.id = m_nextId++;
+    options.workingDirectory = workingDirectory;
+    options.socketPath = m_socketPath;
+    options.size = m_lastSize;
+    auto created = Pane::spawn(options);
+
+    if (!created) {
+        qCWarning(lcDaemon) << "spawning a shell failed:" << created.error();
+        return std::unexpected(RpcError::make(ErrorCode::SpawnFailed, created.error()));
+    }
+
+    Pane* pane = created->get();
+    const protocol::PaneId id = pane->id();
+    connect(pane, &Pane::outputProcessed, this, &Session::paneOutput);
+    connect(pane, &Pane::metaChanged, this, &Session::paneMetaChanged);
+    connect(pane, &Pane::bellRang, this, &Session::paneBell);
+    connect(pane, &Pane::desktopNotification, this, &Session::paneNotification);
+    connect(pane, &Pane::clipboardWrite, this, &Session::paneClipboard);
+    connect(pane, &Pane::renderHoldChanged, this, &Session::paneRenderHold);
+
+    connect(pane, &Pane::exited, this, [this](protocol::PaneId exitedPane) {
+        removePane(exitedPane);
+    });
+
+    // Title changes can rename the tab (automatic names follow the focused pane).
+    connect(pane, &Pane::metaChanged, this, [this, id] {
+        if (const Tab* tab = findTabOfPane(id); tab != nullptr && tab->customName.isEmpty() && tab->focusedPane == id) {
+            Q_EMIT layoutChanged();
+        }
+    });
+
+    m_panes.emplace(id, std::move(*created));
+    qCInfo(lcDaemon) << "pane" << id << "started, pid" << pane->pid();
+    return pane;
+}
+
+std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protocol::PaneId> cwdFromPane)
+{
+    QString cwd;
+    Pane* source = nullptr;
+
+    if (cwdFromPane) {
+        source = pane(*cwdFromPane);
+    } else if (const Tab* active = findTab(m_activeTab)) {
+        source = pane(active->focusedPane);
+    }
+
+    if (source != nullptr) {
+        cwd = source->currentDirectory();
+    }
+
+    auto created = spawnPane(cwd.isEmpty() ? QDir::homePath() : cwd);
+
+    if (!created) {
+        return std::unexpected(created.error());
+    }
+
+    Tab tab;
+    tab.id = m_nextId++;
+    tab.root = protocol::LayoutNode::leaf((*created)->id());
+    tab.focusedPane = (*created)->id();
+    m_tabs.push_back(tab);
+    m_activeTab = tab.id;
+    Q_EMIT layoutChanged();
+    return NewTab{tab.id, tab.focusedPane};
+}
+
+std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId paneId, protocol::Orientation orientation)
+{
+    Pane* source = pane(paneId);
+    Tab* tab = findTabOfPane(paneId);
+
+    if (source == nullptr || tab == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    const protocol::TabId tabId = tab->id;
+    auto created = spawnPane(source->currentDirectory());
+
+    if (!created) {
+        return std::unexpected(created.error());
+    }
+
+    // spawnPane() doesn't touch m_tabs, but re-find the tab to keep this obviously safe.
+    tab = findTab(tabId);
+    const protocol::PaneId newPane = (*created)->id();
+    protocol::splitPane(tab->root, paneId, newPane, orientation, m_nextId++);
+    tab->focusedPane = newPane;
+    Q_EMIT layoutChanged();
+    return newPane;
+}
+
+std::expected<void, RpcError> Session::closePane(protocol::PaneId paneId)
+{
+    if (pane(paneId) == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    removePane(paneId);
+    return {};
+}
+
+std::expected<void, RpcError> Session::closeTab(protocol::TabId tabId)
+{
+    const Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    for (const protocol::PaneId paneId : protocol::panesInOrder(tab->root)) {
+        removePane(paneId);
+    }
+
+    return {};
+}
+
+std::expected<void, RpcError> Session::renameTab(protocol::TabId tabId, const QString& name)
+{
+    Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    tab->customName = name.trimmed();
+    Q_EMIT layoutChanged();
+    return {};
+}
+
+std::expected<void, RpcError> Session::moveTab(protocol::TabId tabId, std::size_t index)
+{
+    const auto it = std::ranges::find(m_tabs, tabId, &Tab::id);
+
+    if (it == m_tabs.end()) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    Tab moved = std::move(*it);
+    m_tabs.erase(it);
+    index = std::min(index, m_tabs.size());
+    m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(index), std::move(moved));
+    Q_EMIT layoutChanged();
+    return {};
+}
+
+std::expected<void, RpcError> Session::activateTab(protocol::TabId tabId)
+{
+    Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    if (m_activeTab == tabId) {
+        return {};
+    }
+
+    const protocol::PaneId previous = findTab(m_activeTab) != nullptr ? findTab(m_activeTab)->focusedPane : 0;
+    m_activeTab = tabId;
+
+    if (Pane* focused = pane(tab->focusedPane); focused != nullptr && focused->id() != previous) {
+        focused->acknowledgeFocus();
+    }
+
+    Q_EMIT layoutChanged();
+    return {};
+}
+
+std::expected<void, RpcError> Session::focusPane(protocol::PaneId paneId)
+{
+    Pane* target = pane(paneId);
+    Tab* tab = findTabOfPane(paneId);
+
+    if (target == nullptr || tab == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    const Tab* active = findTab(m_activeTab);
+    const protocol::PaneId previous = active != nullptr ? active->focusedPane : 0;
+    const bool changed = tab->focusedPane != paneId || m_activeTab != tab->id;
+    tab->focusedPane = paneId;
+    m_activeTab = tab->id;
+
+    if (previous != paneId) {
+        target->acknowledgeFocus();
+    }
+
+    if (changed) {
+        Q_EMIT layoutChanged();
+    }
+
+    return {};
+}
+
+std::expected<void, RpcError> Session::setRatios(protocol::NodeId node, const std::vector<double>& ratios)
+{
+    for (Tab& tab : m_tabs) {
+        if (protocol::setRatios(tab.root, node, ratios)) {
+            Q_EMIT layoutChanged();
+            return {};
+        }
+    }
+
+    return std::unexpected(RpcError::make(ErrorCode::InvalidParams, QStringLiteral("no split %1 with that many children").arg(node)));
+}
+
+protocol::Layout Session::layout() const
+{
+    protocol::Layout out;
+    out.activeTab = m_activeTab;
+
+    for (const Tab& tab : m_tabs) {
+        protocol::TabLayout tabLayout;
+        tabLayout.id = tab.id;
+        tabLayout.customName = !tab.customName.isEmpty();
+        tabLayout.focusedPane = tab.focusedPane;
+        tabLayout.root = tab.root;
+
+        if (tabLayout.customName) {
+            tabLayout.name = tab.customName;
+        } else if (const Pane* focused = pane(tab.focusedPane)) {
+            tabLayout.name = focused->title();
+        }
+
+        out.tabs.push_back(std::move(tabLayout));
+    }
+
+    return out;
+}
+
+Pane* Session::pane(protocol::PaneId id) const
+{
+    const auto it = m_panes.find(id);
+    return it == m_panes.end() ? nullptr : it->second.get();
+}
+
+std::vector<Pane*> Session::panes() const
+{
+    std::vector<Pane*> out;
+    out.reserve(m_panes.size());
+
+    for (const auto& [id, pane] : m_panes) {
+        out.push_back(pane.get());
+    }
+
+    return out;
+}
+
+std::optional<protocol::TabId> Session::tabOf(protocol::PaneId paneId) const
+{
+    for (const Tab& tab : m_tabs) {
+        if (protocol::containsPane(tab.root, paneId)) {
+            return tab.id;
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::vector<protocol::PaneId> Session::panesOfTab(protocol::TabId tabId) const
+{
+    const Tab* tab = findTab(tabId);
+    return tab == nullptr ? std::vector<protocol::PaneId>{} : protocol::panesInOrder(tab->root);
+}
+
+void Session::handleChildExit(pid_t pid)
+{
+    for (const auto& [id, pane] : m_panes) {
+        if (pane->pid() == pid) {
+            // Emits Pane::exited, which removes the pane.
+            pane->handleChildExit();
+            return;
+        }
+    }
+}
+
+void Session::signalAll(int signalNumber) const
+{
+    for (const auto& [id, pane] : m_panes) {
+        pane->signalProcessGroup(signalNumber);
+    }
+}
+
+Session::Tab* Session::findTab(protocol::TabId id)
+{
+    const auto it = std::ranges::find(m_tabs, id, &Tab::id);
+    return it == m_tabs.end() ? nullptr : &*it;
+}
+
+const Session::Tab* Session::findTab(protocol::TabId id) const
+{
+    const auto it = std::ranges::find(m_tabs, id, &Tab::id);
+    return it == m_tabs.end() ? nullptr : &*it;
+}
+
+Session::Tab* Session::findTabOfPane(protocol::PaneId paneId)
+{
+    for (Tab& tab : m_tabs) {
+        if (protocol::containsPane(tab.root, paneId)) {
+            return &tab;
+        }
+    }
+
+    return nullptr;
+}
+
+void Session::removePane(protocol::PaneId paneId)
+{
+    const auto it = m_panes.find(paneId);
+
+    if (it == m_panes.end()) {
+        return;
+    }
+
+    std::unique_ptr<Pane> removed = std::move(it->second);
+    m_panes.erase(it);
+
+    if (Tab* tab = findTabOfPane(paneId)) {
+        // Focus goes to the pane that took the space, approximated by the
+        // neighbour in layout order.
+        const std::vector<protocol::PaneId> before = protocol::panesInOrder(tab->root);
+        const auto position = std::ranges::find(before, paneId) - before.begin();
+
+        if (protocol::removePane(tab->root, paneId) == protocol::RemoveResult::Empty) {
+            const auto tabIt = std::ranges::find(m_tabs, tab->id, &Tab::id);
+            const auto tabIndex = tabIt - m_tabs.begin();
+            const bool wasActive = m_activeTab == tab->id;
+            m_tabs.erase(tabIt);
+
+            if (wasActive) {
+                // Activate the tab that slid into this position, or the new last one.
+                if (m_tabs.empty()) {
+                    m_activeTab = 0;
+                } else {
+                    const auto next = std::min(static_cast<std::size_t>(tabIndex), m_tabs.size() - 1);
+                    m_activeTab = m_tabs[next].id;
+                }
+            }
+        } else if (tab->focusedPane == paneId) {
+            const std::vector<protocol::PaneId> after = protocol::panesInOrder(tab->root);
+            const auto next = std::min(static_cast<std::size_t>(std::max<std::ptrdiff_t>(position - 1, 0)), after.size() - 1);
+            tab->focusedPane = after[next];
+        }
+    }
+
+    qCInfo(lcDaemon) << "pane" << paneId << "removed";
+    retire(std::move(removed));
+    Q_EMIT paneRemoved(paneId);
+    Q_EMIT layoutChanged();
+}
+
+void Session::retire(std::unique_ptr<Pane> pane)
+{
+    pane->disconnect(this);
+    m_retired.push_back(std::move(pane));
+
+    QTimer::singleShot(0, this, [this] {
+        m_retired.clear();
+    });
+}
+
+} // namespace matute::daemon

@@ -1,0 +1,183 @@
+MATUTE CODEBASE MAP
+===================
+Read this first. Keep it accurate: update it in the same commit as any change
+that adds/removes/renames/moves a file, RPC method, command, keybinding or flow.
+
+OVERVIEW
+--------
+Three binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
+  matuted   (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
+                          QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
+  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. [milestone 2, not present yet]
+  matutectl (src/ctl)     CLI for humans, scripts, agent hooks; blocking calls, no event loop.
+Shared: src/protocol (framing, JSON-RPC, layout tree), src/common (fds, logging, paths).
+Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp -> session.cpp -> pane.cpp.
+
+FILE INDEX
+----------
+Root
+  CMakeLists.txt        Project (VERSION 0.1.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
+                        matute_target_defaults() (warnings, -Werror, ASan/UBSan), build_info target, systemd unit install.
+  cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_VERSION, MATUTE_BUILD_COMMIT) every build.
+  flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs).
+                        Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default.
+  run.sh                Dev entry point (enters nix develop itself); see CLI section.
+  .clang-tidy           Lint config (+ tests/.clang-tidy overrides); disabled checks listed with reasons.
+  AGENTS.md             Rules for agents: conventions, naming, spacing, comments.
+  README.md             What/build/run/install/env/license.
+  LICENSE LICENSING.md THIRD_PARTY.md   GPLv3 text; dual-license explanation; dependency licenses.
+  prompt.txt            Original project brief (not committed).
+
+docs/
+  architecture.md       Design: processes, daemon loop, model, VtTerminal API usage, update flow, GUI plan, corrections to the brief.
+  protocol.md           Wire protocol: framing, JSON-RPC, every method/notification, screen update format, agent hooks mapping.
+
+dist/
+  matuted.service.in    Optional systemd user unit (configured with the install bindir).
+
+third_party/ghostty/
+  CMakeLists.txt        Copies MATUTE_GHOSTTY_SRC to the build tree, runs `zig build [--system MATUTE_GHOSTTY_DEPS]`,
+                        imports libghostty-vt.a as ghostty::vt (SYSTEM includes, GHOSTTY_STATIC). ReleaseSafe for Debug.
+
+src/common/   (library matute_common)
+  unique_fd.h/.cpp      UniqueFd (RAII fd, move-only), Pipe, makePipe(), setNonBlocking().
+  sys_error.h           SysError {what, errno}: error type for std::expected on syscalls.
+  logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty (matute.*), installLogging() (MATUTE_LOG, forces stderr).
+  runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), ensureRuntimeDir() (0700, owner check).
+
+src/protocol/ (library matute_protocol)
+  frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
+  rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
+  params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
+  messages.h/.cpp       kProtocolVersion, method:: name constants, AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
+  layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
+                        setRatios/containsPane/panesInOrder (pure, unit-tested).
+
+src/daemon/   (library matute_daemon + executable matuted)
+  main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, Server, reapChildren().
+  lifecycle.h/.cpp      detach() (double fork, setsid, close fds, readiness pipe), reportReady(), acquireInstanceLock() (flock).
+  signal_pipe.h/.cpp    SignalPipe: self-pipe for SIGCHLD/TERM/INT/HUP -> childStateChanged/terminationRequested; ignores SIGPIPE.
+  pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
+                        signalGroup; loginShell(), processName(), processWorkingDirectory().
+  vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks), write, resize, title, rawPwd,
+                        plainText (formatter), encodeFocus. VtCallbacks, ProgramStatusReport (OSC 7501).
+  pane.h/.cpp           Pane (QObject): PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
+                        notifier, meta()/title()/currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
+  agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus/PromptStart, sanitizeAgentText.
+  session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
+                        focusPane/setRatios/layout(); owns panes (retired panes destroyed next loop turn).
+  client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, backpressure (4 MiB/1 MiB).
+  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, attach slot (takeover),
+                        layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
+
+src/ctl/      (library matute_ctl + executable matutectl)
+  main.cpp              Subcommand dispatch.
+  commands.h/.cpp       runList/runDump/runNotify/runNewTab/runSendText/runShutdown, printUsage.
+  rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
+
+tests/
+  CMakeLists.txt        matute_add_test(); tests run with ASan/UBSan/LSan env.
+  lsan.supp             LeakSanitizer suppressions (system libraries only; currently empty).
+  test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
+  test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
+  test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.
+  test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
+  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding.
+  test_integration.cpp  Real matuted + matutectl: new-tab, send-text, dump, notify, shell exit, second daemon, shutdown.
+  fuzz/CMakeLists.txt   libFuzzer targets (clang only).
+  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators.
+  fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream).
+  fuzz/corpus/protocol/, fuzz/corpus/vt/   Seed corpora.
+
+PROTOCOL / RPC METHODS (routes)
+-------------------------------
+Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or handleX). Names: src/protocol/messages.h.
+Direction: C=gui client, T=matutectl, D=daemon.
+  hello               C/T->D  Server::handleHello                 (C: [m2] / T: ctl/rpc_client.cpp RpcClient::connect)
+  session.attach      C->D    Server::handleAttach                (C: [m2])
+  session.list        T->D    Server::handleList                  (T: commands.cpp runList)
+  daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown)
+  tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab)
+  tab.close           C->D    lambda -> Session::closeTab
+  tab.close_info      C->D    Server::handleTabCloseInfo
+  tab.rename          C->D    lambda -> Session::renameTab
+  tab.move            C->D    lambda -> Session::moveTab
+  tab.activate        C->D    lambda -> Session::activateTab
+  pane.split          C->D    Server::handlePaneSplit -> Session::splitPane
+  pane.close          C->D    lambda -> Session::closePane
+  pane.focus          C->D    lambda -> Session::focusPane
+  pane.info           C->D    Server::handlePaneInfo
+  pane.resize         C->D    Server::handlePaneResize -> Pane::resize
+  split.set_ratios    C->D    Server::handleSetRatios -> Session::setRatios
+  pane.dump           T->D    Server::handleDump -> VtTerminal::plainText   (T: runDump)
+  pane.send_text      T->D    Server::handleSendText -> Pane::sendInput     (T: runSendText)
+  agent.notify        T->D    Server::handleAgentNotify -> Pane::reportAgentState (T: runNotify)
+  [m2] pane.input.key/text/paste/mouse/focus (C->D notifications), pane.read_rows, pane.selection_text
+Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
+  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached; [m2] screen.update
+
+CLI COMMANDS
+------------
+matutectl (src/ctl/main.cpp -> commands.cpp):
+  list [--json]               runList
+  dump <pane> [--scrollback]  runDump
+  notify --state S [--agent A] [--message M]   runNotify (silent, exit 0 always, 200 ms budget)
+  new-tab                     runNewTab
+  send-text <pane> <text>     runSendText (escapes \n \r \t \e \\)
+  shutdown                    runShutdown
+  version / help
+  [m4] install-hooks claude, uninstall-hooks claude
+matuted (src/daemon/main.cpp): --detach, --version, --help
+run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint --fuzz [SECS]
+  build(), stop_daemon(), ensure_daemon(), gui_binary() helpers; one case branch per action.
+
+KEYBINDINGS AND UI ACTIONS
+--------------------------
+[milestone 2/3: src/client keybinding table]
+
+KEY FLOWS
+---------
+PTY output -> terminal state:
+  QSocketNotifier(Read) -> pane.cpp Pane::onReadable -> Pane::readAvailable (budget) -> VtTerminal::write
+  -> callbacks (VtTerminal::Impl::on*) -> Pane signals -> Session signals -> Server notifications.
+  [m2] -> flush timer -> screen.update -> GUI.
+Input from ctl: commands.cpp runSendText -> pane.send_text -> Server::handleSendText -> Pane::sendInput
+  -> Pane::onWritable (write notifier enabled while buffer non-empty).
+New tab: commands.cpp runNewTab -> tab.create -> Server::handleTabCreate -> Session::createTab -> Session::spawnPane
+  -> Pane::spawn -> PtyProcess::spawn (forkpty) -> layoutChanged -> Server::sendLayoutIfChanged.
+Shell exit: SIGCHLD -> signal_pipe.cpp onSignal (pipe write) -> SignalPipe::drain -> childStateChanged
+  -> main.cpp reapChildren (waitpid loop) -> Session::handleChildExit -> Pane::handleChildExit -> Pane::exited
+  -> Session::removePane (layout collapse, tab removal) -> retire() -> layout.changed.
+Agent hook: matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState
+  -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
+OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
+Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
+Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
+[m2/m3] keystroke -> PTY; split/new tab/close tab with confirmation; attach/reattach; notifications.
+
+WHERE TO CHANGE THINGS
+----------------------
+  App version              CMakeLists.txt project(VERSION ...)
+  Protocol version         src/protocol/messages.h kProtocolVersion
+  Scrollback default       src/daemon/vt_terminal.h VtTerminal::kDefaultScrollbackLines
+  PTY read budget          src/daemon/pane.h Pane::kReadBudget
+  Backpressure limits      src/daemon/client_connection.h kBackpressureHigh/Low
+  Max frame size           src/protocol/frame.h kMaxFrameSize
+  Shutdown grace period    src/daemon/server.cpp kKillGraceMs
+  Pane environment         src/daemon/pane.cpp shellEnvironment()
+  Hook mapping             [m4] src/ctl/hooks.cpp
+  Theme tokens / palette / keybinding table   [m2] src/client
+  libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION
+
+ENV VARS AND PATHS
+------------------
+  MATUTE_RUNTIME_DIR   socket/lock dir override (run.sh: $XDG_RUNTIME_DIR/matute-dev)   common/runtime_paths.cpp
+  MATUTE_SOCKET        set in panes; clients use it unless MATUTE_RUNTIME_DIR is set    pane.cpp, runtime_paths.cpp
+  MATUTE_PANE_ID       set in panes; matutectl notify target                            pane.cpp, commands.cpp
+  MATUTE_LOG           debug log category filter                                        common/logging.cpp
+  MATUTE_LOG_FILE      detached daemon's stderr (run.sh: build/matuted.log)            daemon/lifecycle.cpp
+  MATUTE_SHELL         shell override (tests)                                           daemon/pty.cpp loginShell
+  MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
+  Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
+  Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
+  QSettings keys  [m2]

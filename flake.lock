@@ -1,0 +1,54 @@
+{
+  "nodes": {
+    "ghostty-vt-deps": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-bqi6TjqxfMtLYyStfHeqZBPsapfdJHVT3ILxL7u+kEQ=",
+        "type": "tarball",
+        "url": "https://release.files.ghostty.org/libghostty-vt/1.0.2/libghostty-vt-1.0.2-deps.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://release.files.ghostty.org/libghostty-vt/1.0.2/libghostty-vt-1.0.2-deps.tar.gz"
+      }
+    },
+    "ghostty-vt-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795542927,
+        "narHash": "sha256-YCcaLzDRdsg2VJG+8IYWekaiG9B7vFuX2oYR1yMCq8c=",
+        "type": "tarball",
+        "url": "https://release.files.ghostty.org/libghostty-vt/1.0.2/libghostty-vt-1.0.2.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://release.files.ghostty.org/libghostty-vt/1.0.2/libghostty-vt-1.0.2.tar.gz"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796541329,
+        "narHash": "sha256-MUOpxIfAgUwK21CCfOOVW5fUuVQZp0NF0aIqd5iCPYA=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "f13cc2263db2091fb4650f8029eb334455cbde33",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "ghostty-vt-deps": "ghostty-vt-deps",
+        "ghostty-vt-src": "ghostty-vt-src",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

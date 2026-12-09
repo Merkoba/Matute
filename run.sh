@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+#
+# Build and run Matute for development. Works from a plain shell: it enters
+# the flake devShell by itself. Uses a separate dev daemon
+# (MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev) so it never touches an
+# installed Matute.
+#
+#   ./run.sh               build (Debug) and start the GUI against the dev daemon
+#   ./run.sh --release     build and run the Release configuration
+#   ./run.sh --fresh       stop the dev daemon first, so all sessions start clean
+#   ./run.sh --gdb         run the GUI under gdb
+#   ./run.sh --gdb-daemon  stop the dev daemon and run a new one under gdb (foreground)
+#   ./run.sh --daemon      run only the daemon in the foreground, logging to the terminal
+#   ./run.sh --ctl ARGS    build and run matutectl with ARGS against the dev daemon
+#   ./run.sh --test        build and run the test suite (ASan/UBSan)
+#   ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
+#   ./run.sh --lint        run clang-tidy over our sources
+#   ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
+
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Re-enter through the devShell unless we're already inside it.
+if [[ -z "${MATUTE_GHOSTTY_SRC:-}" ]]; then
+    exec nix develop "$repo" --command "$repo/run.sh" "$@"
+fi
+
+cd "$repo"
+
+config="Debug"
+action="gui"
+fresh=0
+fuzz_seconds=60
+ctl_args=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --release) config="Release" ;;
+        --fresh) fresh=1 ;;
+        --gdb) action="gdb" ;;
+        --gdb-daemon) action="gdb-daemon" ;;
+        --daemon) action="daemon" ;;
+        --test) action="test" ;;
+        --screenshots) action="screenshots" ;;
+        --lint) action="lint" ;;
+        --fuzz)
+            action="fuzz"
+
+            if [[ $# -gt 1 && "$2" =~ ^[0-9]+$ ]]; then
+                fuzz_seconds="$2"
+                shift
+            fi
+            ;;
+        --ctl)
+            action="ctl"
+            shift
+            ctl_args=("$@")
+            break
+            ;;
+        -h|--help)
+            sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "run.sh: unknown option $1 (see --help)" >&2
+            exit 2
+            ;;
+    esac
+
+    shift
+done
+
+build_dir="build/$(tr '[:upper:]' '[:lower:]' <<< "$config")"
+bin="$build_dir/src"
+
+export MATUTE_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/matute-dev"
+export MATUTE_LOG_FILE="$repo/build/matuted.log"
+export LSAN_OPTIONS="suppressions=$repo/tests/lsan.supp:print_suppressions=0"
+export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1"
+
+# Configures (first time) and builds a build directory incrementally.
+build() {
+    local dir="$1"
+    local type="$2"
+    shift 2
+
+    if [[ ! -f "$dir/build.ninja" ]]; then
+        cmake -S . -B "$dir" -G Ninja -DCMAKE_BUILD_TYPE="$type" "$@"
+    fi
+
+    cmake --build "$dir"
+}
+
+# Asks the dev daemon to kill its sessions and exit; fine if none is running.
+stop_daemon() {
+    if [[ -S "$MATUTE_RUNTIME_DIR/matuted.sock" ]]; then
+        echo "run.sh: stopping the dev daemon"
+        "$bin/ctl/matutectl" shutdown 2>/dev/null || true
+
+        for _ in $(seq 50); do
+            [[ -S "$MATUTE_RUNTIME_DIR/matuted.sock" ]] || break
+            sleep 0.1
+        done
+    fi
+}
+
+# Starts the dev daemon in the background unless one is running already
+# (matuted --detach returns immediately in that case).
+ensure_daemon() {
+    "$bin/daemon/matuted" --detach
+}
+
+gui_binary() {
+    local path="$bin/client/matute"
+
+    if [[ ! -x "$path" ]]; then
+        echo "run.sh: the GUI ($path) is not built yet" >&2
+        exit 1
+    fi
+
+    echo "$path"
+}
+
+case "$action" in
+    test)
+        build build/debug Debug
+        ctest --test-dir build/debug --output-on-failure
+        ;;
+
+    lint)
+        build build/debug Debug
+        # Only our sources: generated moc files are in the database too.
+        run-clang-tidy -quiet -p build/debug "^$repo/(src|tests)/.*\\.cpp\$"
+        ;;
+
+    fuzz)
+        CC=clang CXX=clang++ build build/fuzz Debug -DMATUTE_BUILD_FUZZERS=ON -DMATUTE_BUILD_TESTS=OFF -DMATUTE_BUILD_GUI=OFF
+
+        for target in protocol vt; do
+            work="build/fuzz/corpus-$target"
+            mkdir -p "$work" "build/fuzz/artifacts-$target"
+            echo "run.sh: fuzzing $target for ${fuzz_seconds}s"
+
+            "build/fuzz/tests/fuzz/fuzz_$target" \
+                -max_total_time="$fuzz_seconds" \
+                -max_len=65536 \
+                -rss_limit_mb=2048 \
+                -timeout=10 \
+                -print_final_stats=1 \
+                -artifact_prefix="build/fuzz/artifacts-$target/" \
+                "$work" "tests/fuzz/corpus/$target"
+        done
+        ;;
+
+    ctl)
+        build "$build_dir" "$config"
+        [[ $fresh -eq 1 ]] && stop_daemon
+        ensure_daemon
+        exec "$bin/ctl/matutectl" "${ctl_args[@]}"
+        ;;
+
+    daemon)
+        build "$build_dir" "$config"
+        [[ $fresh -eq 1 ]] && stop_daemon
+        unset MATUTE_LOG_FILE
+        exec "$bin/daemon/matuted"
+        ;;
+
+    gdb-daemon)
+        build "$build_dir" "$config"
+        stop_daemon
+        unset MATUTE_LOG_FILE
+        exec gdb --args "$bin/daemon/matuted"
+        ;;
+
+    screenshots)
+        build "$build_dir" "$config"
+        mkdir -p build/screenshots
+        QT_QPA_PLATFORM=offscreen "$(gui_binary)" --screenshots "$repo/build/screenshots"
+        echo "run.sh: screenshots in build/screenshots/"
+        ;;
+
+    gui|gdb)
+        build "$build_dir" "$config"
+        [[ $fresh -eq 1 ]] && stop_daemon
+        gui="$(gui_binary)"
+
+        if [[ "$action" == "gdb" ]]; then
+            exec gdb --args "$gui"
+        fi
+
+        exec "$gui"
+        ;;
+esac

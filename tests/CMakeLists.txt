@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+
+# Tests run under the same sanitizers as the binaries (Debug builds).
+set(MATUTE_LSAN_SUPPRESSIONS ${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp)
+
+function(matute_add_test name)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LIBS" ${ARGN})
+    add_executable(${name} ${ARG_SOURCES})
+    target_link_libraries(${name} PRIVATE Qt6::Test ${ARG_LIBS})
+    matute_target_defaults(${name})
+    add_test(NAME ${name} COMMAND ${name})
+
+    set_tests_properties(${name} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
+        TIMEOUT 120
+    )
+endfunction()
+
+matute_add_test(test_frame SOURCES test_frame.cpp LIBS matute_protocol)
+matute_add_test(test_rpc SOURCES test_rpc.cpp LIBS matute_protocol)
+matute_add_test(test_layout SOURCES test_layout.cpp LIBS matute_protocol)
+matute_add_test(test_agent_state SOURCES test_agent_state.cpp LIBS matute_daemon)
+matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
+
+# Drives a real daemon through matutectl and checks `dump` output.
+matute_add_test(test_integration SOURCES test_integration.cpp LIBS matute_common)
+add_dependencies(test_integration matuted matutectl)
+
+target_compile_definitions(test_integration PRIVATE
+    MATUTED_PATH="$<TARGET_FILE:matuted>"
+    MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
+)

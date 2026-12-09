@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+# Copyright (C) 2026 Merkoba
+#
+# Tests inherit the project configuration, minus two checks that fight Qt Test:
+#   bugprone-unchecked-optional-access: QVERIFY(x.has_value()) returns from the
+#     test on failure, which the check can't see through the macro.
+#   readability-identifier-naming: Qt Test requires `<test>_data` slot names.
+
+InheritParentConfig: true
+Checks: >
+  -bugprone-unchecked-optional-access,
+  -readability-identifier-naming

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+// Arbitrary bytes from a socket must never crash, hang or allocate without
+// bound: frame decoding, JSON-RPC parsing and the param/layout validators.
+
+#include "protocol/frame.h"
+#include "protocol/layout.h"
+#include "protocol/params.h"
+#include "protocol/rpc.h"
+
+#include <QByteArrayView>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace {
+
+using namespace matute::protocol;
+
+// Runs every validator a handler might apply to params.
+void exerciseParams(const QJsonObject& params)
+{
+    static_cast<void>(requireId(params, QLatin1StringView("pane")));
+    static_cast<void>(requireInt(params, QLatin1StringView("cols"), 1, 4096));
+    static_cast<void>(optionalInt(params, QLatin1StringView("cell_width"), 0, 1024));
+    static_cast<void>(requireString(params, QLatin1StringView("text"), 1024 * 1024));
+    static_cast<void>(optionalBool(params, QLatin1StringView("scrollback"), false));
+    static_cast<void>(layoutFromJson(params));
+    static_cast<void>(layoutNodeFromJson(params.value(QLatin1String("root")).toObject()));
+}
+
+void handlePayload(QByteArrayView payload)
+{
+    auto message = parseMessage(payload);
+
+    if (!message) {
+        return;
+    }
+
+    if (const auto* request = std::get_if<Request>(&*message)) {
+        exerciseParams(request->params);
+    } else if (const auto* notification = std::get_if<Notification>(&*message)) {
+        exerciseParams(notification->params);
+    } else if (const auto* response = std::get_if<Response>(&*message); response != nullptr && response->outcome) {
+        exerciseParams(response->outcome->toObject());
+    }
+}
+
+} // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
+{
+    const QByteArrayView input(data, static_cast<qsizetype>(size));
+
+    // The payload on its own, as one JSON message.
+    handlePayload(input);
+
+    // The same bytes as a stream, fed in uneven chunks like socket reads.
+    FrameDecoder decoder;
+    qsizetype offset = 0;
+    qsizetype chunk = 1;
+
+    while (offset < input.size()) {
+        const qsizetype length = std::min(chunk, input.size() - offset);
+        decoder.feed(input.sliced(offset, length));
+        offset += length;
+        chunk = chunk * 3 + 1;
+
+        for (;;) {
+            auto frame = decoder.next();
+
+            if (!frame || !*frame) {
+                break;
+            }
+
+            handlePayload((*frame)->payload);
+        }
+    }
+
+    return 0;
+}

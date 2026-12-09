@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include <QJsonObject>
+#include <QLatin1StringView>
+#include <QString>
+
+#include <cstdint>
+#include <optional>
+
+namespace matute::protocol {
+
+// Bump for any incompatible protocol change (docs/protocol.md §7).
+inline constexpr int kProtocolVersion = 1;
+
+using PaneId = std::uint64_t;
+using TabId = std::uint64_t;
+using NodeId = std::uint64_t;
+
+// Method and notification names. docs/protocol.md §5 documents each one.
+namespace method {
+
+// Handshake and session (any client → daemon)
+inline constexpr QLatin1StringView kHello{"hello"};
+inline constexpr QLatin1StringView kSessionAttach{"session.attach"};
+inline constexpr QLatin1StringView kSessionList{"session.list"};
+inline constexpr QLatin1StringView kDaemonShutdown{"daemon.shutdown"};
+
+// Layout (gui → daemon)
+inline constexpr QLatin1StringView kTabCreate{"tab.create"};
+inline constexpr QLatin1StringView kTabClose{"tab.close"};
+inline constexpr QLatin1StringView kTabCloseInfo{"tab.close_info"};
+inline constexpr QLatin1StringView kTabRename{"tab.rename"};
+inline constexpr QLatin1StringView kTabMove{"tab.move"};
+inline constexpr QLatin1StringView kTabActivate{"tab.activate"};
+inline constexpr QLatin1StringView kPaneSplit{"pane.split"};
+inline constexpr QLatin1StringView kPaneClose{"pane.close"};
+inline constexpr QLatin1StringView kPaneFocus{"pane.focus"};
+inline constexpr QLatin1StringView kPaneInfo{"pane.info"};
+inline constexpr QLatin1StringView kSplitSetRatios{"split.set_ratios"};
+
+// Pane I/O (gui → daemon)
+inline constexpr QLatin1StringView kPaneResize{"pane.resize"};
+inline constexpr QLatin1StringView kPaneInputKey{"pane.input.key"};
+inline constexpr QLatin1StringView kPaneInputText{"pane.input.text"};
+inline constexpr QLatin1StringView kPaneInputPaste{"pane.input.paste"};
+inline constexpr QLatin1StringView kPaneInputMouse{"pane.input.mouse"};
+inline constexpr QLatin1StringView kPaneInputFocus{"pane.input.focus"};
+inline constexpr QLatin1StringView kPaneReadRows{"pane.read_rows"};
+inline constexpr QLatin1StringView kPaneSelectionText{"pane.selection_text"};
+
+// matutectl → daemon
+inline constexpr QLatin1StringView kPaneDump{"pane.dump"};
+inline constexpr QLatin1StringView kPaneSendText{"pane.send_text"};
+inline constexpr QLatin1StringView kAgentNotify{"agent.notify"};
+
+// Notifications, daemon → attached gui
+inline constexpr QLatin1StringView kLayoutChanged{"layout.changed"};
+inline constexpr QLatin1StringView kScreenUpdate{"screen.update"};
+inline constexpr QLatin1StringView kPaneMeta{"pane.meta"};
+inline constexpr QLatin1StringView kPaneBell{"pane.bell"};
+inline constexpr QLatin1StringView kPaneNotification{"pane.notification"};
+inline constexpr QLatin1StringView kPaneClipboard{"pane.clipboard"};
+inline constexpr QLatin1StringView kSessionDetached{"session.detached"};
+
+} // namespace method
+
+// Agent status of a pane (docs/protocol.md §6).
+enum class AgentState {
+    None,
+    Idle,
+    Working,
+    NeedsInput,
+    Done,
+};
+
+QString agentStateName(AgentState state);
+std::optional<AgentState> agentStateFromString(QStringView text);
+
+// Higher is more urgent: needs_input > done > working > idle > none.
+int urgency(AgentState state);
+
+// Metadata the GUI shows for a pane (pane.meta notification, session.attach,
+// session.list).
+struct PaneMeta {
+    PaneId pane = 0;
+    QString title;
+    QString cwd;
+    AgentState agentState = AgentState::None;
+    QString agentName;
+    QString agentMessage;
+    bool hooked = false;
+
+    [[nodiscard]] QJsonObject toJson() const;
+    friend bool operator==(const PaneMeta&, const PaneMeta&) = default;
+};
+
+} // namespace matute::protocol

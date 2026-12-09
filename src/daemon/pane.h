@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include "daemon/agent_state.h"
+#include "daemon/pty.h"
+#include "daemon/vt_terminal.h"
+#include "protocol/messages.h"
+
+#include <QByteArray>
+#include <QObject>
+#include <QString>
+
+#include <expected>
+#include <memory>
+#include <vector>
+
+class QSocketNotifier;
+
+namespace matute::daemon {
+
+struct PaneSpawnOptions {
+    protocol::PaneId id = 0;
+    QString workingDirectory;
+    QString socketPath;
+    PtySize size;
+};
+
+// One terminal: a shell on a PTY plus its libghostty-vt state. Reads PTY
+// output without blocking (bounded per wakeup), buffers input, and reports
+// metadata changes as signals.
+class Pane : public QObject {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(Pane)
+
+public:
+    // Per wakeup, at most this much PTY output is processed before yielding to
+    // the event loop, so one noisy pane can't starve the others.
+    static constexpr qsizetype kReadBudget = qsizetype{256} * 1024;
+
+    // Input queued for a program that isn't reading is capped here.
+    static constexpr qsizetype kMaxPendingInput = qsizetype{16} * 1024 * 1024;
+
+    static std::expected<std::unique_ptr<Pane>, QString> spawn(const PaneSpawnOptions& options);
+    ~Pane() override;
+
+    [[nodiscard]] protocol::PaneId id() const { return m_id; }
+    [[nodiscard]] pid_t pid() const { return m_process.pid(); }
+    [[nodiscard]] VtTerminal& terminal() { return *m_terminal; }
+    [[nodiscard]] PtySize size() const { return m_size; }
+
+    // Title from OSC 0/2, falling back to the foreground process name.
+    [[nodiscard]] QString title() const;
+
+    // Directory from OSC 7 if the shell reports one, else the foreground
+    // process's cwd, else the shell's cwd.
+    [[nodiscard]] QString currentDirectory() const;
+
+    // Name and pid of the foreground process (tcgetpgrp on the PTY).
+    [[nodiscard]] QString foregroundCommand() const;
+    [[nodiscard]] bool foregroundIsShell() const;
+
+    [[nodiscard]] const AgentStatus& agentStatus() const { return m_agent; }
+    [[nodiscard]] protocol::PaneMeta meta() const;
+
+    // Queues bytes for the PTY (keyboard input, query replies).
+    void sendInput(QByteArrayView bytes);
+
+    // Resizes the PTY and the terminal; no-op if unchanged.
+    void resize(PtySize size);
+
+    // Agent status updates; emit metaChanged when something changed.
+    void reportAgentState(protocol::AgentState state, const QString& agent, const QString& message);
+    void acknowledgeInput();
+    void acknowledgeFocus();
+
+    // Signals the shell's process group (SIGHUP to close, SIGKILL to force).
+    void signalProcessGroup(int signalNumber) const;
+
+    // Called once waitpid() reported the shell's exit: processes remaining
+    // output, then emits exited().
+    void handleChildExit();
+
+Q_SIGNALS:
+    // Terminal contents changed (output was processed).
+    void outputProcessed(protocol::PaneId pane);
+
+    // Title, cwd or agent status changed.
+    void metaChanged(protocol::PaneId pane);
+
+    void bellRang(protocol::PaneId pane);
+    void desktopNotification(protocol::PaneId pane, const QString& title, const QString& body);
+    void clipboardWrite(protocol::PaneId pane, bool primary, const QString& text);
+
+    // Synchronized output started (true) or ended (false).
+    void renderHoldChanged(protocol::PaneId pane, bool held);
+
+    // The shell exited; the pane should be removed.
+    void exited(protocol::PaneId pane);
+
+private:
+    Pane(protocol::PaneId id, PtyProcess process, PtySize size);
+    bool initTerminal();
+    VtCallbacks makeCallbacks();
+
+    void onReadable();
+    void onWritable();
+
+    // Reads until EAGAIN/EOF or the budget runs out. Returns false on EOF/EIO.
+    bool readAvailable(qsizetype budget);
+
+    protocol::PaneId m_id;
+    PtyProcess m_process;
+    PtySize m_size;
+    std::unique_ptr<VtTerminal> m_terminal;
+    QSocketNotifier* m_readNotifier = nullptr;
+    QSocketNotifier* m_writeNotifier = nullptr;
+    QByteArray m_pendingInput;
+    std::vector<char> m_readBuffer;
+    AgentStatus m_agent;
+    QString m_shellName;
+    bool m_exited = false;
+};
+
+// Decodes an OSC 7 value ("file://host/path", percent-encoded) to a local path.
+// Returns empty for other hosts or malformed values. Bare paths pass through.
+QString decodeOsc7Path(const QString& raw);
+
+} // namespace matute::daemon

@@ -1,0 +1,473 @@
+# Matute architecture
+
+Matute is a terminal emulator and multiplexer for working with coding agents.
+Linux/Wayland only, C++23, Qt 6.8+ Widgets, libghostty-vt as the terminal
+engine. This document is the design; `docs/protocol.md` is the wire protocol.
+
+## 1. Processes
+
+```
+                 QLocalSocket (one Unix socket, length-prefixed frames)
+ ┌──────────────┐        ┌──────────────────────────────────────────────┐
+ │ matute (GUI) │◄──────►│ matuted (daemon, QtCore + QtNetwork only)    │
+ └──────────────┘        │  Session ─ Tabs ─ split tree ─ Panes          │
+ ┌──────────────┐        │  Pane = PTY master + child + VtTerminal       │
+ │ matutectl    │◄──────►│                                              │
+ │ (CLI, hooks) │        └──────────────────────────────────────────────┘
+ └──────────────┘
+```
+
+| Binary      | Links                          | Owns                                                              |
+|-------------|--------------------------------|-------------------------------------------------------------------|
+| `matuted`   | QtCore, QtNetwork, libghostty-vt (static) | PTYs, children, terminal state, layout, agent state     |
+| `matute`    | QtCore, QtGui, QtWidgets, QtNetwork, QtSvg, QtDBus | Rendering, input translation, client preferences |
+| `matutectl` | QtCore, QtNetwork              | Nothing; short blocking requests                                  |
+
+The daemon is the single source of truth. The GUI is a view that can go away
+and come back at any time; closing it detaches, it never kills anything.
+
+## 2. Daemon (`src/daemon/`)
+
+### 2.1 Event loop
+
+One `QCoreApplication` loop, one thread. Every source of work is a Qt
+notifier or timer on that loop:
+
+| Source               | Mechanism                                                                 |
+|----------------------|---------------------------------------------------------------------------|
+| Client connections   | `QLocalServer`; on accept, `getsockopt(SO_PEERCRED)` on the descriptor, drop if uid differs |
+| PTY output           | master fd `O_NONBLOCK` + `QSocketNotifier(Read)`; read until `EAGAIN` or 256 KiB budget per wakeup |
+| PTY input            | per-pane output buffer + `QSocketNotifier(Write)` enabled only while the buffer is non-empty |
+| `SIGCHLD`            | self-pipe: handler writes one byte; a Read notifier runs `waitpid(-1, WNOHANG)` in a loop |
+| `SIGTERM/INT/HUP`    | same self-pipe (separate byte value); clean shutdown from normal code      |
+| Screen flush         | one `QTimer` (16 ms), stopped while idle                                   |
+| Shutdown grace       | single-shot `QTimer` for SIGHUP → SIGKILL                                  |
+
+No worker threads, no second loop. Signal handlers only `write()` to the pipe.
+
+### 2.2 Session model (`session.h`, `layout.h`)
+
+```
+Session (one implicit session in v1; the model is a list)
+ └─ Tab        { id, name, nameIsCustom, root: Node, focusedPane }
+     └─ Node   = Split { id, orientation: horizontal|vertical, children[], ratios[] }
+               | PaneRef { paneId }
+Pane           { id, Pty, VtTerminal, title, cwd, agent state, size, ... }
+```
+
+- The split tree is n-ary (like tmux): splitting a pane in the same
+  orientation as its parent adds a sibling instead of nesting. After every
+  removal the tree is normalized: a split with one child is replaced by that
+  child, and a split nested in a split of the same orientation is merged.
+  These operations are pure functions in `layout.cpp` and unit-tested.
+- Tab order, active tab, per-tab focused pane, custom tab names and split
+  ratios all live in the daemon, so a reattaching GUI rebuilds the same view.
+- IDs are 64-bit integers, monotonically increasing per daemon run, never
+  reused.
+- When a shell exits: its pane is removed, the tree collapses, and if the tab
+  becomes empty the tab is removed. The client is told via `layout.changed`.
+  No confirmation (a shell exiting on its own never asks).
+
+### 2.3 PTY and child process (`pty.h`)
+
+- `forkpty()` with the initial window size. Before forking, the parent
+  prepares everything the child needs (argv, a complete envp array, cwd
+  string), so between `fork` and `execve` the child only calls
+  async-signal-safe functions: `chdir`, `sigprocmask`, `sigaction`
+  (reset to default), `execve`, `_exit`.
+- Command: the user's login shell from `getpwuid(getuid())->pw_shell`,
+  falling back to `$SHELL`, then `/bin/sh`, started as a login shell
+  (`argv[0] = "-<basename>"`). `MATUTE_SHELL` overrides it (tests).
+- Environment: the daemon's environment plus `MATUTE_SOCKET`,
+  `MATUTE_PANE_ID`, `TERM=xterm-256color`, `COLORTERM=truecolor`,
+  `TERM_PROGRAM=matute`, `TERM_PROGRAM_VERSION=<version>`.
+- Resize: `ioctl(TIOCSWINSZ)` with cols/rows and pixel size, then
+  `VtTerminal::resize`. Pane size is decided by the attached client; with no
+  client attached the last size is kept.
+- Foreground process: `tcgetpgrp(master)` → `/proc/<pgid>/comm`. Reported on
+  request (`pane.info`, `tab.close_info`) so the UI can say what a close would
+  kill.
+- Working directory for new panes: the focused pane's OSC 7 directory (a
+  `file://host/path` URI, percent-decoded, host must be empty, `localhost` or
+  our hostname), else `/proc/<fg pgid>/cwd`, else `/proc/<shell pid>/cwd`,
+  else `$HOME`.
+- All descriptors are `UniqueFd` (move-only RAII). The master fd is
+  `O_CLOEXEC`.
+
+### 2.4 VtTerminal (`vt_terminal.h`) — the only libghostty-vt user
+
+A small class owning one `GhosttyTerminal`, one `GhosttyRenderState` with its
+row iterator and row-cells handles, one key encoder, one mouse encoder and
+one formatter. Everything else in the codebase sees C++ types only.
+
+Setup per terminal:
+
+| What                         | libghostty-vt call                                                       |
+|------------------------------|--------------------------------------------------------------------------|
+| Create                       | `ghostty_terminal_new(nullptr, &t, cols, rows)`                          |
+| Scrollback                   | `OPT_SCROLLBACK_MAX_LINES = 10000` **and** `OPT_SCROLLBACK_MAX_BYTES = SIZE_MAX` (the byte default is only 10,000 bytes, see §8) |
+| Replies (DSR, DA, DECRQM…)   | `OPT_WRITE_PTY` → appended to the pane's PTY output buffer               |
+| Title (OSC 0/2)              | `OPT_TITLE_CHANGED`, then `ghostty_terminal_get(DATA_TITLE)`             |
+| Directory (OSC 7)            | `OPT_PWD_CHANGED`, then `DATA_PWD`                                       |
+| Bell                         | `OPT_BELL`                                                               |
+| OSC 9 / OSC 777              | `OPT_DESKTOP_NOTIFICATION`                                               |
+| OSC 52 write                 | `OPT_CLIPBOARD_WRITE`: forward `text/plain` to the client, reply SUCCESS |
+| OSC 52 read                  | no `OPT_CLIPBOARD_READ` callback installed → reads are denied            |
+| Synchronized output (2026)   | `OPT_RENDER_HOLD`: don't flush that pane while held (1 s safety timeout) |
+| Full reset (RIS)             | `OPT_RESET`: refresh title/cwd                                           |
+| XTVERSION                    | `OPT_XTVERSION` → `"matute <version>"`                                   |
+| Size reports                 | `OPT_SIZE` → current cols/rows/cell pixels                               |
+| Kitty graphics               | `OPT_KITTY_IMAGE_STORAGE_LIMIT = 0` (images are out of scope)            |
+| Terminfo name (XTGETTCAP TN) | `OPT_TERMINFO_NAME = "xterm-256color"`                                   |
+| Colors                       | `OPT_COLOR_FOREGROUND/BACKGROUND/CURSOR/PALETTE` from the client theme (§4.4) |
+
+Callbacks run synchronously inside `ghostty_terminal_vt_write` and never
+re-enter the terminal; they only record into the `Pane` (a flag, a string
+copy, bytes appended to a buffer). Effects that reach the client (bell,
+notification, clipboard, title) are queued and sent after the write returns.
+
+Capabilities used:
+
+- **Output**: `ghostty_terminal_vt_write(bytes)`.
+- **Dirty tracking**: `ghostty_render_state_update`, the global
+  `DATA_DIRTY` (FALSE / PARTIAL / FULL), `row_iterator_next_dirty`, per-row
+  cells with `ROW_CELLS_DATA_GRAPHEMES_BUF`, `STYLE`, resolved `FG_COLOR` /
+  `BG_COLOR`, raw cell `WIDE`, the cursor struct (`DATA_CURSOR`) and colors
+  (`DATA_COLORS`), then `ghostty_render_state_clean`.
+- **Modes the client needs**: `DATA_MOUSE_TRACKING`, `DATA_ACTIVE_SCREEN`,
+  `DATA_CURSOR_VISIBLE`, and `DATA_MODE` for focus reporting (1004),
+  bracketed paste (2004) and alternate scroll (1007).
+- **Scrollback reads**: `ghostty_terminal_grid_ref` with
+  `GHOSTTY_POINT_TAG_SCREEN`, then `ghostty_grid_ref_cell/row/style/graphemes`.
+  The headers say this path is not meant for 60 fps rendering; it is only used
+  for on-demand `pane.read_rows` pages (the live viewport always goes through
+  the render state). To be measured in milestone 2.
+- **Text extraction**: a formatter (`ghostty_formatter_terminal_new`, plain,
+  `UNWRAP=true`, `TRIM=true`) with `OPT_SELECTION` built from two grid refs.
+  Used for copy (`pane.selection_text`) and `matutectl dump`.
+- **Input encoding**: `ghostty_key_encoder_set_from_terminal` +
+  `ghostty_key_encoder_encode` (legacy, xterm modifyOtherKeys and the Kitty
+  keyboard protocol are all handled by the encoder);
+  `ghostty_mouse_encoder_set_from_terminal` + `_set(OPT_SIZE)` + `_encode`
+  (with `TRACK_LAST_CELL=true`); `ghostty_focus_encode` when mode 1004 is on;
+  `ghostty_terminal_paste` for pastes (bracketed paste handled by the
+  library; it writes through `OPT_WRITE_PTY`).
+
+The daemon never scrolls the libghostty viewport: it always stays on the
+active area. Scrollback browsing is entirely client-side via `read_rows`.
+
+### 2.5 Screen updates (`server.cpp`, `screen_encoder.cpp`)
+
+Per pane the daemon keeps a *pending* dirty set (bitset of viewport rows +
+`full` flag + `cursor/modes changed` flag) that accumulates across render
+state updates. This decouples "what changed in the terminal" from "what this
+client has received", which backpressure needs.
+
+1. PTY readable → read loop → `vt_write` → mark pane *touched*.
+2. If the flush timer is stopped (idle), flush **immediately** and start the
+   timer; otherwise do nothing (the next tick picks it up).
+3. Flush: for each touched visible pane not under a render hold,
+   `render_state_update`, merge its dirty rows into the pending set,
+   `render_state_clean`; then, if the client is not backpressured, encode the
+   pending rows into one `screen.update` and clear the pending set.
+4. Timer tick with nothing touched → stop the timer (idle again).
+
+So the first change after idle has zero added latency, and under sustained
+output there is at most one update per pane per ~16 ms carrying only the
+latest state; intermediate states are never queued.
+
+Backpressure: if the client socket's `bytesToWrite()` exceeds 4 MiB, screen
+updates for that client are skipped (pending sets keep accumulating). On
+`bytesWritten` dropping below 1 MiB, the flush runs again and sends the
+union, i.e. the latest state. PTY reading never stops because of a client.
+
+"Visible panes": the client tells the daemon which tab is active
+(`tab.activate`). Panes in other tabs accumulate pending state but are not
+sent until their tab becomes visible (then they go out as a full snapshot).
+Metadata (title, cwd, agent state, bell) is sent for all panes regardless.
+
+### 2.6 Agent state (`agent_state.h`)
+
+Per pane: `state ∈ {none, idle, working, needs_input, done}`, `agent`
+(string, e.g. `claude`), `message` (string), `hooked` (bool: a hook has
+registered this pane). A small pure state machine, unit-tested:
+
+| Event                                                            | Transition                      |
+|------------------------------------------------------------------|---------------------------------|
+| `agent.notify(state)` from matutectl                             | set state (sets `hooked=true`)  |
+| `agent.notify(none)` (SessionEnd)                                | state=none, `hooked=false`      |
+| OSC 7501 report, only while `hooked == false`                    | mapped state (§8 decision)      |
+| OSC 133 prompt start, only while `hooked == false`               | `working`/`needs_input` → `idle` |
+| user input to pane (key/text/paste) while `done`                 | → `idle`                        |
+| `pane.focus` that moves focus *to* this pane from another while `done` | → `idle`                  |
+| `needs_input` then `working` or `done`                           | normal set                      |
+| pane closed                                                      | gone                            |
+
+Desktop-notification policy lives in the GUI (it knows window focus and the
+active tab); the daemon only broadcasts `pane.meta` with the new state.
+
+OSC 9/777 notifications are forwarded with the pane's `hooked` flag; the GUI
+drops them for hooked panes (Claude Code can emit its own OSC notifications,
+and we don't notify twice for one event).
+
+### 2.7 Lifecycle and single instance (`main.cpp`, `runtime.h`)
+
+- Runtime dir: `$MATUTE_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/matute`. Created
+  0700; refuse to start if it exists with another owner or wider permissions.
+- Lock: `matuted.lock` in that dir, `flock(LOCK_EX|LOCK_NB)` held for the
+  daemon's life. If the lock is taken → another daemon runs → exit 0. If the
+  lock is free but `matuted.sock` exists → stale → unlink and listen.
+  Socket chmod 0600 right after `listen` (QLocalServer `UserAccessOption`
+  plus an explicit `chmod`).
+- Detaching (`matuted --detach`, used by GUI autostart): fork; child
+  `setsid`; fork again; close every fd ≥ 3 (`close_range`); stdin/stdout to
+  `/dev/null`, stderr to the log file (`MATUTE_LOG_FILE`, run.sh sets
+  `build/matuted.log`) or `/dev/null`. The parent waits until the socket
+  accepts connections (≤ 3 s).
+- `matuted` without `--detach` runs in the foreground (run.sh `--daemon`,
+  systemd unit `Type=simple`).
+- Clean shutdown (SIGTERM/INT/HUP or `daemon.shutdown`): SIGHUP every pane's
+  process group, after 1 s SIGKILL the remaining ones, unlink socket, exit.
+  Note: plain SIGTERM to the daemon also ends the sessions (their PTY master
+  goes away). That is inherent; there is nothing else to keep them alive.
+
+## 3. Protocol layer (`src/protocol/`)
+
+Shared by all three binaries, no Qt GUI types. Contents:
+
+- `frame.h/.cpp`: `FrameDecoder` (incremental, bounded, 16 MiB max frame),
+  `encodeFrame()`. The only other place allowed a `reinterpret_cast`.
+- `messages.h/.cpp`: method/notification name constants, typed structs
+  (`KeyEvent`, `MouseEvent`, `LayoutNode`, `ScreenUpdate`, …) with
+  `toJson()` / `fromJson() -> std::expected<T, ProtocolError>`. Every field
+  read from JSON is type- and range-checked.
+- `version.h`: `kProtocolVersion`.
+
+See `docs/protocol.md`.
+
+## 4. GUI client (`src/client/`)
+
+### 4.1 Structure
+
+```
+MainWindow (frameless QWidget)
+ ├─ Sidebar (custom painted)
+ │   ├─ SidebarHeader  (app mark + "Matute" + chevron → MainMenu; drag handle)
+ │   ├─ ActionRow      (New Tab | Split Right | Split Down)
+ │   └─ TabList        (QScrollArea of TabRow, overlay scrollbar)
+ ├─ 1px divider (resize handle for the sidebar)
+ └─ TerminalArea
+     └─ per tab: QStackedWidget page = tree of QSplitter (1px handles,
+        6px grab area) with TerminalView leaves
+OverlayHost (modal cards: close confirmation, About, hook results,
+             "daemon disconnected", empty state)
+```
+
+- `DaemonClient`: QLocalSocket on the main thread, JSON-RPC request/response
+  with callbacks, emits Qt signals for notifications. Autostarts `matuted
+  --detach` (sibling binary of `matute`) if the connect fails.
+- `LayoutModel`: mirror of the daemon layout; `layout.changed` replaces it,
+  and `TerminalArea` reconciles widgets by id (panes are reused, never
+  recreated, so their screen state survives tree changes).
+- `KeyBindings`: one table `{Action, QKeySequence, label}`. App bindings are
+  checked first in `TerminalView::event(ShortcutOverride)`/`keyPressEvent`;
+  everything else goes to the daemon.
+- `Theme` (`theme.h`): all UI tokens and the terminal palette, in one place.
+
+### 4.2 TerminalView
+
+- Holds a `ScreenModel` per pane: viewport rows (cells: text, style index,
+  width) received from `screen.update`, style table, cursor, modes, and a
+  `history` cache of rows fetched with `pane.read_rows`, keyed by absolute
+  screen row.
+- Paints with `QPainter` into a backing `QImage` at device-pixel
+  resolution; only dirty rows are repainted into the image, then the widget
+  blits it. Glyph runs are drawn with `QPainter::drawText` per style run
+  (Qt/fontconfig gives font fallback for missing glyphs and emoji); a
+  `QHash<GlyphKey, QStaticText>`-style cache avoids re-shaping unchanged runs.
+  Wide cells span two columns.
+- Cell metrics are computed in **device pixels**: `cellW = ceil(advance ×
+  dpr)`, `cellH = ceil((ascent+descent+leading) × dpr)`, so every cell and
+  row starts on an integer device pixel and there are no seams at fractional
+  scales (1.25, 1.5, …). Re-computed on `devicePixelRatio` change.
+- Bold, italic, faint, underline (single/double/curly/dotted/dashed, with
+  underline color), strikethrough, overline, inverse, invisible; cursor
+  styles block / hollow block (unfocused) / bar / underline, blinking when
+  the terminal asks.
+- 8 px inner padding painted in the terminal background.
+- Resize → cols/rows from the padded area → `pane.resize` (debounced to one
+  per event-loop turn).
+- IME: `WA_InputMethodEnabled`; `inputMethodQuery` returns the cursor
+  rectangle and font; preedit text is drawn at the cursor (underlined) and
+  never sent; commit text goes to the daemon as `pane.input.text`.
+- Mouse:
+  - If the daemon reports mouse tracking on and Shift is not held: press,
+    release, motion and wheel go to the daemon (`pane.input.mouse`).
+  - Otherwise: left-drag selects (character), double-click word,
+    triple-click line; selection is in absolute screen coordinates so it
+    works across scrollback. Selection → PRIMARY on release; Ctrl+Shift+C →
+    `pane.selection_text` → CLIPBOARD. Middle-click pastes PRIMARY.
+  - Wheel: scrolls local history (fetching pages with `read_rows`). On the
+    alternate screen with mode 1007 on, wheel becomes arrow keys (sent as key
+    events).
+- Focus in/out → `pane.input.focus` (the daemon only writes it if mode 1004
+  is on).
+
+### 4.3 Window, sidebar, overlays
+
+As specified in the prompt's "UI design". Highlights of the mechanics:
+frameless `QWidget` with `Qt::FramelessWindowHint`; the header calls
+`windowHandle()->startSystemMove()`; an invisible 6 px margin calls
+`startSystemResize(edges)`; `QSettings` stores `window/size`,
+`window/maximized`, `sidebar/width`, `sidebar/visible`.
+`QGuiApplication::setDesktopFileName("com.merkoba.Matute")`.
+
+### 4.4 Colors
+
+The terminal palette (16 ANSI colors, foreground, background, cursor,
+selection) is defined in the client theme file. On `session.attach` the
+client sends it to the daemon, which applies it to every terminal as the
+default colors (`OPT_COLOR_*`), so programs that query or change colors
+(OSC 4/10/11) see consistent values and the render state resolves palette
+indices to RGB. Screen updates therefore carry resolved RGB colors (or "default").
+
+### 4.5 Notifications (`notifier.h`)
+
+`org.freedesktop.Notifications.Notify` via QtDBus, with `actions =
+["default", "Show"]` and hint `desktop-entry = "com.merkoba.Matute"`.
+Sent when a pane enters `needs_input` or `done` (or an OSC 9/777 arrives for a
+non-hooked pane) and the pane is not visible to the user: its tab is not
+active, or the window is not active. Clicking: the `ActivationToken` signal
+(spec 1.2) arrives before `ActionInvoked`; the client stores the token, then
+on `ActionInvoked` sets `XDG_ACTIVATION_TOKEN` and calls
+`requestActivate()` (Qt's Wayland plugin consumes the variable for
+xdg-activation), and selects the tab/pane. If the compositor refuses focus,
+the tab is still selected.
+
+## 5. matutectl (`src/ctl/`)
+
+Blocking `QLocalSocket` with timeouts (`waitForConnected`,
+`waitForReadyRead`), no event loop.
+
+- `list`, `dump <pane>`: 2 s timeout, errors are reported.
+- `notify`: reads `MATUTE_PANE_ID`/`MATUTE_SOCKET`; if absent, or connect
+  fails, or anything goes wrong → exit 0 silently. Total budget ~200 ms.
+- `install-hooks claude` / `uninstall-hooks claude`: pure JSON merge logic in
+  `hooks.cpp` (unit-tested), file I/O with a timestamped backup, a printed
+  diff summary and a y/N prompt (`--yes` skips). The GUI menu calls the same
+  library code and shows the result in an overlay.
+
+## 6. Build (`CMakeLists.txt`, `flake.nix`, `third_party/ghostty/`)
+
+- libghostty-vt is built by `zig build` from the pinned source (path passed
+  as `-DMATUTE_GHOSTTY_SRC=...`) via an `ExternalProject`/custom command in
+  `third_party/ghostty/CMakeLists.txt`, producing the static
+  `libghostty-vt.a` and headers, imported as `ghostty::vt` with its include
+  dir marked `SYSTEM`. Debug builds use `-Doptimize=ReleaseSafe` (keeps Zig's
+  own safety checks; Debug Zig is very slow for `cat` of 100 MB), Release
+  builds `ReleaseFast`. Only `matuted` (and the VT fuzzer) link it.
+- Flake inputs: `nixpkgs`, `ghostty-vt-src` and `ghostty-vt-deps` (the
+  official release tarballs, `flake = false`). The package build passes
+  `--system <deps>` so Zig never touches the network; the devShell build
+  may use the normal Zig cache.
+- Sanitizers: `MATUTE_SANITIZE` (ON for Debug) adds
+  `-fsanitize=address,undefined -fno-omit-frame-pointer
+  -fno-sanitize-recover=undefined` to our targets; LSan suppressions in
+  `tests/lsan.supp` for system libraries only.
+- Warnings: the full list from the brief with `-Werror` on our targets only.
+- Tests: Qt Test (`QtTest`, LGPL, part of qtbase). Fuzzers: libFuzzer with
+  clang, in a separate build dir (`build-fuzz/`).
+
+## 7. Directory layout
+
+```
+CMakeLists.txt  flake.nix  flake.lock  run.sh  .clang-tidy
+README.md  AGENTS.md  CODEBASE_MAP.txt  LICENSE  LICENSING.md  THIRD_PARTY.md
+docs/architecture.md  docs/protocol.md
+third_party/ghostty/CMakeLists.txt
+src/common/      UniqueFd, logging categories, runtime paths, version
+src/protocol/    frame codec, message types, protocol version
+src/daemon/      main, Server, Session, Layout, Pane, Pty, VtTerminal, AgentState, SignalPipe
+src/client/      main, MainWindow, Sidebar, TabRow, TerminalArea, TerminalView, ScreenModel,
+                 DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots
+src/ctl/         main, commands, hooks (merge logic shared with the GUI)
+resources/       SVG icons, app mark, license texts for the About dialog
+dist/            matuted.service (systemd user), com.merkoba.Matute.desktop, icons/hicolor/*
+tests/           unit + integration tests, lsan.supp
+tests/fuzz/      fuzz_frame.cpp, fuzz_vt.cpp, corpus/
+```
+
+## 8. Corrections to the brief (found while reading the real APIs)
+
+1. **libghostty-vt has its own releases.** It is versioned separately from
+   the Ghostty app with `vt-X.Y.Z` tags. We pin **libghostty-vt 1.0.2**
+   (tag `vt-1.0.2`, Zig **0.17.x**; nixpkgs `zig_0_17` = 0.17.1). Upstream
+   publishes a source tarball and a matching *dependency tarball* for Nix and
+   offline builds (`zig build --system <deps>`); that replaces Ghostty's
+   generated Zig deps file. A git checkout needs `-Demit-lib-vt`; the source
+   tarball doesn't, so we pin the tarballs.
+2. **Scrollback default is 10,000 *bytes*, not lines** (`OPT_SCROLLBACK_MAX_BYTES`
+   default, rounded up to one ~400 KB page). We set `MAX_LINES=10000` and
+   lift the byte limit. Both limits are page-granular, so "10k lines" really
+   means "about 10k, slightly more".
+3. **The mouse encoder works in pixels**, not cells (`GhosttyMousePosition`
+   is surface-space pixels plus a `GhosttyMouseEncoderSize`). The protocol
+   therefore sends the pointer position in device pixels relative to the
+   grid origin (plus the cell coordinates for convenience); the client already
+   reports cell pixel size with `pane.resize`. This also makes SGR-Pixels
+   mouse mode (1016) work.
+4. **Key events use physical key codes** (W3C `KeyboardEvent.code` values,
+   `GhosttyKey`), plus UTF-8 text without Ctrl transformations, the unshifted
+   codepoint and consumed modifiers. The client maps Qt's
+   `nativeScanCode()` (evdev code + 8 on Wayland) to the W3C code, with a
+   `Qt::Key` fallback. The daemon maps the code name to `GhosttyKey`.
+5. **Claude Code hooks differ from the mapping in the brief** (checked
+   against code.claude.com/docs/en/hooks, December 2026):
+   - `Notification` carries `notification_type`. Relevant values:
+     `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`,
+     `agent_needs_input` (→ needs_input) and `idle_prompt` (the "waiting for
+     input" one, → ignored). `permission_prompt` only fires after ~6 s
+     without typing.
+   - A dedicated **`PermissionRequest`** event fires as soon as the
+     permission dialog is shown. We map it to `needs_input` so the badge
+     appears immediately.
+   - `AskUserQuestion` is a tool: `PreToolUse` with `tool_name ==
+     "AskUserQuestion"` → `needs_input` instead of `working`.
+   - `PostToolUseFailure` (tool failed or permission denied) → `working`;
+     `StopFailure` (turn ended by an API error) → `done` with the error as
+     message.
+   - Hook processes have no controlling terminal and inherit Claude's
+     environment, so `MATUTE_PANE_ID`/`MATUTE_SOCKET` are available.
+   - Default command-hook timeout is 600 s; we set `"timeout": 5` on our
+     entries anyway. Identical handlers in several settings files run once.
+   Final mapping is in `docs/protocol.md` §6.
+6. **Claude Code also reports status natively through OSC 7501** (the
+   "Program Status Protocol", Claude Code ≥ 2.1.295, nothing to turn on), and
+   libghostty-vt parses it (`OPT_PROGRAM_STATUS`). We use it as a fallback
+   source for panes without hooks; see the decision below.
+7. **Pastes**: `ghostty_terminal_paste` refuses "unsafe" text (newlines when
+   bracketed paste is off) with `GHOSTTY_REJECTED`. The brief has no unsafe-
+   paste confirmation, so v1 passes `allow_unsafe = true` (same as most
+   terminals' default). A confirmation overlay is an easy follow-up.
+8. **Selections across scrollback** are kept in absolute screen-row
+   coordinates. When scrollback is full and the oldest rows are pruned, those
+   coordinates shift by the pruned amount and libghostty-vt does not report
+   that count, so a selection made deep in history can drift while heavy
+   output continues. Acceptable for v1; tracked grid refs can fix it later.
+9. Nothing in the brief turned out to be impossible. Everything needed
+   (dirty rows, key/mouse/focus/paste encoding incl. Kitty keyboard,
+   scrollback, OSC 0/2/7/9/52/777 callbacks, text formatting for copy/dump)
+   exists in the public C API.
+
+### Decision: OSC 7501 (chosen option "b")
+
+Hooks are the primary agent-status source. OSC 7501 program status reports
+(`OPT_PROGRAM_STATUS`) drive the same `AgentState` only for panes that have
+**not** registered hooks (`hooked == false`). Mapping: `idle → idle`,
+`working → working`, `blocked → needs_input`, `done → done`,
+`error → done` (message "error"), `clear` (root id) → `none`. Only the root
+record (empty id) is used; child records are ignored in v1. Per the spec,
+a new shell prompt (OSC 133 `PROMPT_START`) clears `working`/`needs_input`
+records set by OSC 7501. `app` becomes the agent name (`claude-code` is
+shown as `claude`). Text is untrusted: control and bidi-override characters
+are stripped before it is shown.
