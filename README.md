@@ -7,12 +7,15 @@ first-class. Linux/Wayland only.
 - **`matuted`** — headless daemon. Owns every PTY, shell and terminal state
   (via [libghostty-vt](https://github.com/ghostty-org/ghostty)). Sessions
   survive the GUI closing.
-- **`matute`** — Qt 6 GUI that attaches to the daemon, renders panes and
-  sends input. *(Milestone 2, not built yet.)*
+- **`matute`** — Qt 6 GUI that attaches to the daemon (starting it if
+  needed), renders panes and sends input. For now it shows the active tab's
+  focused pane in a normal window; the sidebar, tabs and splits UI come in
+  milestone 3.
 - **`matutectl`** — CLI for humans, scripts and agent hooks.
 
 They talk over one Unix socket (`$XDG_RUNTIME_DIR/matute/matuted.sock`) with
-length-prefixed JSON-RPC frames. Design: [`docs/architecture.md`](docs/architecture.md),
+length-prefixed JSON-RPC frames (screen updates to the GUI as compact binary
+frames). Design: [`docs/architecture.md`](docs/architecture.md),
 wire protocol: [`docs/protocol.md`](docs/protocol.md). To find your way around
 the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
@@ -21,7 +24,9 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 Version 0.1.0, under construction:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
-2. ⏳ GUI with one interactive terminal
+2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
+   scales, seamless box drawing), keyboard incl. Kitty protocol, IME, mouse
+   reporting, selection across scrollback, clipboard and primary selection
 3. ⏳ Tabs, splits, reattach
 4. ⏳ Agent status: hooks, badges, desktop notifications
 

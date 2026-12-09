@@ -141,7 +141,8 @@ Capabilities used:
   `GHOSTTY_POINT_TAG_SCREEN`, then `ghostty_grid_ref_cell/row/style/graphemes`.
   The headers say this path is not meant for 60 fps rendering; it is only used
   for on-demand `pane.read_rows` pages (the live viewport always goes through
-  the render state). To be measured in milestone 2.
+  the render state). Measured in milestone 2: 17–26 ms per 500-row page with
+  10k lines of scrollback, so the GUI fetches 200-row pages.
 - **Text extraction**: a formatter (`ghostty_formatter_terminal_new`, plain,
   `UNWRAP=true`, `TRIM=true`) with `OPT_SELECTION` built from two grid refs.
   Used for copy (`pane.selection_text`) and `matutectl dump`. Rectangle

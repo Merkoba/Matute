@@ -179,8 +179,8 @@ Direction: C=gui client, T=matutectl, D=daemon.
   pane.dump           T->D    Server::handleDump -> VtTerminal::plainText   (T: runDump)
   pane.send_text      T->D    Server::handleSendText -> Pane::sendInput     (T: runSendText)
   agent.notify        T->D    Server::handleAgentNotify -> Pane::reportAgentState (T: runNotify)
-  pane.read_rows      C->D    Server::handleReadRows -> VtTerminal::readRows        (C: [m2 client])
-  pane.selection_text C->D    Server::handleSelectionText -> VtTerminal::selectionText   (C: [m2 client])
+  pane.read_rows      C->D    Server::handleReadRows -> VtTerminal::readRows        (C: TerminalView::fetchHistory)
+  pane.selection_text C->D    Server::handleSelectionText -> VtTerminal::selectionText   (C: TerminalView::copySelection)
 Input notifications C->D (attached client only), Server::registerInputHandlers -> inputTarget -> Pane:
   pane.input.key      Pane::handleKey -> VtTerminal::encodeKey
   pane.input.text     Pane::handleText (IME commit, raw UTF-8, never bracketed)
@@ -265,7 +265,10 @@ WHERE TO CHANGE THINGS
   Pane environment         src/daemon/pane.cpp shellEnvironment()
   Hook mapping             [m4] src/ctl/hooks.cpp
   Theme tokens / palette   src/client/theme.h
-  Keybinding table         [m2 step 8] src/client
+  Keybinding table         src/client/key_bindings.cpp kBindings
+  Selection word characters  src/client/screen_model.cpp isWordCharacter
+  Scrollback page size     src/client/terminal_view.cpp kHistoryPage
+  Unshifted-key heuristic  src/client/key_map.cpp unshiftedCodepoint / kUsLayout
   libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION
 
 ENV VARS AND PATHS
