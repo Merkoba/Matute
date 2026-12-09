@@ -5,8 +5,10 @@
 
 #include "build_info.h"
 #include "common/logging.h"
+#include "daemon/screen_flusher.h"
 #include "protocol/messages.h"
 #include "protocol/params.h"
+#include "protocol/screen.h"
 
 #include <QJsonArray>
 #include <QLocalServer>
@@ -57,6 +59,7 @@ Server::Server(Session& session, QObject* parent)
     : QObject(parent)
     , m_session(session)
     , m_server(new QLocalServer(this))
+    , m_flusher(new ScreenFlusher(session, this))
     , m_killTimer(new QTimer(this))
 {
     m_killTimer->setSingleShot(true);
@@ -66,8 +69,14 @@ Server::Server(Session& session, QObject* parent)
     connect(&m_session, &Session::layoutChanged, this, &Server::sendLayoutIfChanged);
     connect(&m_session, &Session::paneMetaChanged, this, &Server::sendPaneMetaIfChanged);
 
+    // Screen updates: the layout first (it decides which panes are visible).
+    connect(&m_session, &Session::layoutChanged, m_flusher, &ScreenFlusher::updateVisibility);
+    connect(&m_session, &Session::paneOutput, m_flusher, &ScreenFlusher::paneTouched);
+    connect(&m_session, &Session::paneRenderHold, m_flusher, &ScreenFlusher::setRenderHold);
+
     connect(&m_session, &Session::paneRemoved, this, [this](protocol::PaneId pane) {
         m_sentMeta.erase(pane);
+        m_flusher->paneRemoved(pane);
 
         // During shutdown, finish as soon as every shell is gone instead of
         // waiting out the SIGKILL grace period.
@@ -289,6 +298,91 @@ void Server::registerHandlers()
     m_handlers.insert(method::kPaneSendText, [this](ClientConnection&, const QJsonObject& p) {
         return handleSendText(p);
     });
+
+    m_handlers.insert(method::kPaneReadRows, [this](ClientConnection&, const QJsonObject& p) {
+        return handleReadRows(p);
+    });
+
+    m_handlers.insert(method::kPaneSelectionText, [this](ClientConnection&, const QJsonObject& p) {
+        return handleSelectionText(p);
+    });
+
+    registerInputHandlers();
+}
+
+void Server::registerInputHandlers()
+{
+    // Input is fire-and-forget: invalid params are logged and dropped.
+    const auto invalid = [](QLatin1StringView name, const QString& error) {
+        qCDebug(lcIpc) << "dropping" << name << error;
+    };
+
+    m_notificationHandlers.insert(method::kPaneInputKey, [this, invalid](ClientConnection& c, const QJsonObject& p) {
+        auto key = protocol::KeyInput::fromJson(p);
+
+        if (!key) {
+            invalid(method::kPaneInputKey, key.error());
+        } else if (Pane* pane = inputTarget(c, key->pane)) {
+            pane->handleKey(*key);
+        }
+    });
+
+    m_notificationHandlers.insert(method::kPaneInputText, [this, invalid](ClientConnection& c, const QJsonObject& p) {
+        auto text = protocol::TextInput::fromJson(p, false);
+
+        if (!text) {
+            invalid(method::kPaneInputText, text.error());
+        } else if (Pane* pane = inputTarget(c, text->pane)) {
+            pane->handleText(text->text);
+        }
+    });
+
+    m_notificationHandlers.insert(method::kPaneInputPaste, [this, invalid](ClientConnection& c, const QJsonObject& p) {
+        auto paste = protocol::TextInput::fromJson(p, true);
+
+        if (!paste) {
+            invalid(method::kPaneInputPaste, paste.error());
+        } else if (Pane* pane = inputTarget(c, paste->pane)) {
+            pane->handlePaste(paste->text, paste->primary);
+        }
+    });
+
+    m_notificationHandlers.insert(method::kPaneInputMouse, [this, invalid](ClientConnection& c, const QJsonObject& p) {
+        auto mouse = protocol::MouseInput::fromJson(p);
+
+        if (!mouse) {
+            invalid(method::kPaneInputMouse, mouse.error());
+        } else if (Pane* pane = inputTarget(c, mouse->pane)) {
+            pane->handleMouse(*mouse);
+        }
+    });
+
+    m_notificationHandlers.insert(method::kPaneInputFocus, [this, invalid](ClientConnection& c, const QJsonObject& p) {
+        auto focus = protocol::FocusInput::fromJson(p);
+
+        if (!focus) {
+            invalid(method::kPaneInputFocus, focus.error());
+        } else if (Pane* pane = inputTarget(c, focus->pane)) {
+            pane->handleFocus(focus->focused);
+        }
+    });
+}
+
+Pane* Server::inputTarget(const ClientConnection& connection, protocol::PaneId pane) const
+{
+    // A GUI that was taken over must not keep typing into panes.
+    if (m_attached != &connection) {
+        qCDebug(lcIpc) << "client" << connection.id() << "sent input without being attached";
+        return nullptr;
+    }
+
+    Pane* target = m_session.pane(pane);
+
+    if (target == nullptr) {
+        qCDebug(lcIpc) << "input for unknown pane" << pane;
+    }
+
+    return target;
 }
 
 void Server::onNewConnection()
@@ -364,6 +458,7 @@ void Server::onClosed(ClientConnection* connection)
         m_attached = nullptr;
         m_sentLayout.reset();
         m_sentMeta.clear();
+        m_flusher->setClient(nullptr);
     }
 
     connection->deleteLater();
@@ -406,6 +501,28 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         return std::unexpected(invalidParams(createIfEmpty.error()));
     }
 
+    // "binary" asks for screen updates as kind 0x02 frames (docs/protocol.md §5.3).
+    auto encoding = protocol::optionalString(params, QLatin1StringView("screen_encoding"), 16);
+
+    if (!encoding || (*encoding && **encoding != QLatin1String("json") && **encoding != QLatin1String("binary"))) {
+        return std::unexpected(invalidParams(QStringLiteral("'screen_encoding' must be \"json\" or \"binary\"")));
+    }
+
+    const bool binary = encoding->value_or(QString()) == QLatin1String("binary");
+
+    // The theme is optional (matutectl-style clients attach without one).
+    std::optional<protocol::TerminalTheme> theme;
+
+    if (const QJsonValue value = params.value(QLatin1String("theme")); !value.isUndefined() && !value.isNull()) {
+        auto parsed = protocol::TerminalTheme::fromJson(value.toObject());
+
+        if (!parsed) {
+            return std::unexpected(invalidParams(parsed.error()));
+        }
+
+        theme = *parsed;
+    }
+
     // Single attach slot: a new GUI takes over from the previous one.
     if (m_attached && m_attached != &connection) {
         qCInfo(lcIpc) << "client" << connection.id() << "takes over from client" << m_attached->id();
@@ -414,11 +531,19 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
 
     m_attached = &connection;
 
+    if (theme) {
+        m_session.setTheme(*theme);
+    }
+
     if (*createIfEmpty && m_session.empty()) {
         if (auto created = m_session.createTab(std::nullopt); !created) {
             return std::unexpected(created.error());
         }
     }
+
+    // Full snapshots of the visible panes follow the attach response.
+    m_flusher->updateVisibility();
+    m_flusher->setClient(&connection, binary);
 
     // The attach result carries the full state; later changes are notifications.
     const protocol::Layout layout = m_session.layout();
@@ -659,6 +784,41 @@ Server::Result Server::handleSendText(const QJsonObject& params)
     // Raw bytes, as if typed; no bracketed-paste framing.
     (*pane)->sendInput(text->toUtf8());
     return QJsonObject{};
+}
+
+Server::Result Server::handleReadRows(const QJsonObject& params)
+{
+    auto request = protocol::ReadRowsRequest::fromJson(params);
+
+    if (!request) {
+        return std::unexpected(invalidParams(request.error()));
+    }
+
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    return (*pane)->terminal().readRows(request->from, request->count).toJson();
+}
+
+Server::Result Server::handleSelectionText(const QJsonObject& params)
+{
+    auto request = protocol::SelectionRequest::fromJson(params);
+
+    if (!request) {
+        return std::unexpected(invalidParams(request.error()));
+    }
+
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    const QString text = (*pane)->terminal().selectionText(request->start, request->end, request->rectangle);
+    return QJsonObject{{QStringLiteral("text"), text}};
 }
 
 std::expected<Pane*, RpcError> Server::paneFromParams(const QJsonObject& params) const

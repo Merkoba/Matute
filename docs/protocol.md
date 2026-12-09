@@ -1,6 +1,8 @@
 # Matute protocol
 
-Protocol version: **1** (`src/protocol/version.h`, `kProtocolVersion`).
+Protocol version: **1** (`src/protocol/messages.h`, `kProtocolVersion`).
+Typed encoders/decoders for everything in §5.2 and §5.3 live in
+`src/protocol/screen.h` (shared by the daemon and the GUI).
 This file is the single reference for everything that crosses the socket.
 
 ## 1. Transport
@@ -26,8 +28,10 @@ Every message is one frame:
   receiver closes the connection. The decoder never allocates more than the
   declared length, and only after validating it.
 - `kind = 0x01`: UTF-8 JSON object (JSON-RPC 2.0 message).
-- `kind = 0x02`: binary payload, reserved for a compact `screen.update`
-  encoding (§5.3). Unknown kinds are a protocol error.
+- `kind = 0x02`: binary payload; its first byte says what it holds
+  (`1` = a binary `screen.update`, §5.3). Only the daemon sends these, and
+  only to a client that asked for them at attach; a daemon receiving one
+  closes the connection. Unknown kinds are a protocol error.
 
 ## 3. Messages (JSON-RPC 2.0 style)
 
@@ -93,7 +97,8 @@ params: {
     "foreground": "#d7dae0", "background": "#0e1014", "cursor": "#c8ccff",
     "palette": ["#......", ... 16 entries]   // 0-15; 16-255 use the xterm cube
   },
-  "create_tab_if_empty": true
+  "create_tab_if_empty": true,
+  "screen_encoding": "binary"      // optional: "json" (default) or "binary" (§5.3)
 }
 result: {
   "layout": <Layout>,              // §4.1
@@ -101,9 +106,11 @@ result: {
 }
 ```
 
-After the result, the daemon sends a full `screen.update` for each pane of
-the active tab as soon as the client has sized them (`pane.resize`); a
-pane's first update after attach is always `full: true`.
+Right after the result, the daemon sends a full `screen.update` for each
+pane of the active tab (at the pane's current size); a pane's first update
+after attach is always `full: true`, and so is the first one after a
+`pane.resize` that changes the grid, or after its tab becomes active. The
+`theme` is optional; without one the panes keep their current colors.
 
 ### 4.1 Layout
 
@@ -158,9 +165,9 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 |---------------------|--------|
 | `pane.resize` (request) | `{"pane", "cols", "rows", "cell_width", "cell_height"}` (device pixels) → `{}` |
 | `pane.input.key`    | `{"pane", "action": "press" | "repeat" | "release", "code": "KeyA", "mods": u16, "consumed_mods": u16, "text": "a", "unshifted": u32, "composing": false}` |
-| `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written as text, `GHOSTTY_PASTE_SOURCE_TEXT`) |
-| `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` |
-| `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "col": u16, "row": u16, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding) |
+| `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written to the PTY as plain UTF-8, C0 controls dropped, never paste-bracketed) |
+| `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` (`ghostty_terminal_paste`: bracketed while mode 2004 is on; ESC and other unsafe control characters in the text are replaced, so a paste can't inject escape sequences) |
+| `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding); the encoder derives cells from them |
 | `pane.input.focus`  | `{"pane", "focused": bool}` |
 
 - `code` is a W3C `KeyboardEvent.code` name (`"KeyA"`, `"Enter"`,
@@ -169,8 +176,10 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 - `mods` uses the libghostty bit layout: shift 1, ctrl 2, alt 4, super 8,
   caps 16, num 32, side bits 64–512.
 - `text` is the layout text without Ctrl transformations and never contains
-  C0 controls (the client strips them; the encoder derives control bytes
-  from `code` + `mods`).
+  C0 controls (the client strips them, and the daemon strips them again;
+  the encoder derives control bytes from `code` + `mods`). Limits: key
+  `text` ≤ 64, `pane.input.text` ≤ 64 Ki, `pane.input.paste` ≤ 4 Mi UTF-16
+  code units; longer messages are dropped.
 - The daemon encodes with the pane's encoders synced from terminal state and
   appends the bytes to the PTY output buffer. Key/text/paste input also
   snaps nothing in the daemon (its viewport never scrolls); the client
@@ -183,12 +192,29 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 
 ### 5.3 Screen updates (D→C notif `screen.update`)
 
-Encoding v1 is JSON. Rows are sent as **style runs** so typical output
-costs a few bytes per cell. Whether this is "measurably too slow" is decided
-in milestone 2 (measure encode + decode + transfer time per frame for a
-full 300×80 screen of mixed styles while `cat`-ing 100 MB). If it is, the
-same structure moves to a `kind = 0x02` frame (little-endian fixed fields,
-varint lengths) with no change to the semantics below.
+Rows are sent as **style runs** so typical output costs a few bytes per
+cell. There are two encodings of the same structure and semantics: JSON
+(below; the default, easy to read and debug) and binary (a `kind = 0x02`
+frame, §5.3.1) for clients that ask for it with
+`session.attach {"screen_encoding": "binary"}`. The GUI uses binary.
+
+Measured in milestone 2 (`./run.sh --bench`, `tests/bench_screen.cpp`,
+Release build, one desktop core), per full 300×80 frame:
+
+| Screen | Encoding | Frame size | Encode + frame | Decode + validate |
+|--------|----------|-----------:|---------------:|------------------:|
+| Worst case: a new style every ~6 cells (1370 styles) | JSON | 178 KB | 11 ms | 5.9 ms |
+| same | binary | 66 KB | 0.28 ms | 0.42 ms |
+| Plain text, a few colored lines (incl. 1.7 ms build) | JSON | 26 KB | 2.2 ms in total | |
+| same | binary | 23 KB | 1.7 ms in total | |
+
+Building a full frame from the render state costs 2.5 ms in the worst
+case. `cat` of 100 MB of worst-case output with a frame after every 256 KiB
+read: 18.5 ms per frame with JSON, 3.1 ms with binary (2.5 build + 0.6). The
+flusher caps frames at one per 16 ms anyway, so the cost bounds the frame
+rate rather than PTY reads. `pane.read_rows` through grid refs costs 17–26
+ms per 500-row page with 10k lines of scrollback, so the GUI requests
+200-row pages.
 
 ```jsonc
 {
@@ -202,6 +228,7 @@ varint lengths) with no change to the semantics below.
              "blink": true, "wide": false},
   "modes": {                      // only the UI-relevant ones
     "mouse_tracking": false,      // any of 9/1000/1002/1003
+    "mouse_motion": "none" | "drag" | "any",   // motion reports wanted: 1002 / 1003
     "alt_screen": false,
     "focus_reporting": false,     // 1004
     "bracketed_paste": true,      // 2004
@@ -211,18 +238,52 @@ varint lengths) with no change to the semantics below.
   "styles": [Style, ...],         // style table local to this message
   "lines": [Line, ...]            // dirty rows, ascending y
 }
-Style = {"fg": "#rrggbb" | null, "bg": "#rrggbb" | null, "ul": "#rrggbb" | null,
-         "flags": u16}            // GhosttyStyleFlags layout: bold 1, italic 2, faint 4, blink 8,
+Style = {"fg": "#rrggbb", "bg": "#rrggbb", "ul": "#rrggbb",
+         "flags": u16}            // every key optional: missing/null = default color, flags 0
+                                  // GhosttyStyleFlags layout: bold 1, italic 2, faint 4, blink 8,
                                   // inverse 16, invisible 32, strike 64, overline 128,
-                                  // underline kind in bits 8-10
-Line = {"y": 39, "wrapped": false, "runs": [Run, ...]}
-Run  = {"x": 0, "s": 2, "t": "hello", "w": 1}
-       // x: first column; s: index into styles; w: cell width of each cell in the run (1 or 2)
-       // t: one codepoint per cell, unless "g" is present:
+                                  // underline kind in bits 8-10 (1 single, 2 double,
+                                  // 3 curly, 4 dotted, 5 dashed)
+Line = {"y": 39, "wrapped": true, "runs": [Run, ...]}   // "wrapped" omitted = false
+Run  = {"x": 0, "s": 2, "t": "hello", "w": 2}
+       // x: first column; s: index into styles; w: cell width of each cell in the run
+       // (1 or 2, omitted = 1)
+       // t: one codepoint per cell, unless "g" is present instead:
        // "g": ["é", "x"]  one string per cell (grapheme clusters)
 ```
 
+#### 5.3.1 Binary encoding (`kind = 0x02`, payload type `1`)
+
+Little-endian; `varint` is unsigned LEB128; `rgb` is three bytes.
+
+```
+u8   type = 1
+u8   flags            bit 0 full, bit 1 colors present, bit 2 colors.cursor present
+var  pane, var seq
+u16  cols, u16 rows, u32 history_rows
+u16  cursor.x, u16 cursor.y
+u8   cursor flags     bit 0 visible, 1 in_viewport, 2 blink, 3 wide
+u8   cursor style     0 block, 1 block_hollow, 2 bar, 3 underline
+u8   mode flags       bit 0 mouse_tracking, 1 alt_screen, 2 focus_reporting, 3 bracketed_paste, 4 alt_scroll
+u8   mouse_motion     0 none, 1 drag, 2 any
+[rgb foreground, rgb background, [rgb cursor]]      if flags bit 1 (bit 2)
+var  style count, then per style:
+       u8 present (bit 0 fg, 1 bg, 2 ul), the present rgb values in that order, u16 flags
+var  line count, then per line:
+       u16 y, u8 flags (bit 0 wrapped), var run count, then per run:
+         u16 x, var style, u8 width, var cell count,
+         u8 flags (bit 0 clusters, bit 1 latin1),
+         var text length, text (latin1: one byte per character; else UTF-16LE units),
+         [var UTF-16 length of each cell]   if clusters
+```
+
+The decoder applies exactly the JSON rules below, bounds every count by
+the bytes left before allocating, and rejects trailing bytes.
+
 Rules: cells not covered by any run are blank with the default style.
+Receivers reject (drop) an update whose runs overlap, run past `cols`,
+reference a missing style, or whose lines are not in strictly ascending
+`y` below `rows`; the cursor must be inside the grid.
 `fg/bg: null` means the default color; the client resolves inverse,
 faint and bold itself. Spacer cells after a wide character are never
 listed (a `w: 2` run of n cells covers 2n columns). `Row` in `read_rows`

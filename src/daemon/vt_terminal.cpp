@@ -8,10 +8,17 @@
 
 #include <ghostty/vt.h>
 
+#include <QHash>
+
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 
 namespace matute::daemon {
 
@@ -37,6 +44,317 @@ const void* callbackPointer(Fn function)
     return reinterpret_cast<const void*>(function); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
 }
 
+
+// W3C KeyboardEvent.code names indexed by GhosttyKey value (the enum is
+// sequential; generated from key/event.h). Index 0 is GHOSTTY_KEY_UNIDENTIFIED.
+constexpr std::array<std::string_view, 176> kKeyCodeNames = {
+    "", "Backquote", "Backslash", "BracketLeft", "BracketRight", "Comma",
+    "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
+    "Digit6", "Digit7", "Digit8", "Digit9", "Equal", "IntlBackslash",
+    "IntlRo", "IntlYen", "KeyA", "KeyB", "KeyC", "KeyD",
+    "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ",
+    "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP",
+    "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV",
+    "KeyW", "KeyX", "KeyY", "KeyZ", "Minus", "Period",
+    "Quote", "Semicolon", "Slash", "AltLeft", "AltRight", "Backspace",
+    "CapsLock", "ContextMenu", "ControlLeft", "ControlRight", "Enter", "MetaLeft",
+    "MetaRight", "ShiftLeft", "ShiftRight", "Space", "Tab", "Convert",
+    "KanaMode", "NonConvert", "Delete", "End", "Help", "Home",
+    "Insert", "PageDown", "PageUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+    "ArrowUp", "NumLock", "Numpad0", "Numpad1", "Numpad2", "Numpad3",
+    "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9",
+    "NumpadAdd", "NumpadBackspace", "NumpadClear", "NumpadClearEntry", "NumpadComma", "NumpadDecimal",
+    "NumpadDivide", "NumpadEnter", "NumpadEqual", "NumpadMemoryAdd", "NumpadMemoryClear", "NumpadMemoryRecall",
+    "NumpadMemoryStore", "NumpadMemorySubtract", "NumpadMultiply", "NumpadParenLeft", "NumpadParenRight", "NumpadSubtract",
+    "NumpadSeparator", "NumpadUp", "NumpadDown", "NumpadRight", "NumpadLeft", "NumpadBegin",
+    "NumpadHome", "NumpadEnd", "NumpadInsert", "NumpadDelete", "NumpadPageUp", "NumpadPageDown",
+    "Escape", "F1", "F2", "F3", "F4", "F5",
+    "F6", "F7", "F8", "F9", "F10", "F11",
+    "F12", "F13", "F14", "F15", "F16", "F17",
+    "F18", "F19", "F20", "F21", "F22", "F23",
+    "F24", "F25", "Fn", "FnLock", "PrintScreen", "ScrollLock",
+    "Pause", "BrowserBack", "BrowserFavorites", "BrowserForward", "BrowserHome", "BrowserRefresh",
+    "BrowserSearch", "BrowserStop", "Eject", "LaunchApp1", "LaunchApp2", "LaunchMail",
+    "MediaPlayPause", "MediaSelect", "MediaStop", "MediaTrackNext", "MediaTrackPrevious", "Power",
+    "Sleep", "AudioVolumeDown", "AudioVolumeMute", "AudioVolumeUp", "WakeUp", "Copy",
+    "Cut", "Paste",
+};
+
+static_assert(kKeyCodeNames.size() == static_cast<std::size_t>(GHOSTTY_KEY_PASTE) + 1);
+
+GhosttyKey keyFromCode(const QString& code)
+{
+    // Built on first use; the daemon is single-threaded.
+    static const QHash<QString, GhosttyKey> keys = [] {
+        QHash<QString, GhosttyKey> map;
+
+        for (std::size_t i = 1; i < kKeyCodeNames.size(); ++i) {
+            map.insert(QString::fromLatin1(kKeyCodeNames.at(i)), static_cast<GhosttyKey>(i));
+        }
+
+        return map;
+    }();
+
+    return keys.value(code, GHOSTTY_KEY_UNIDENTIFIED);
+}
+
+GhosttyString toGhosttyString(const QByteArray& bytes)
+{
+    return GhosttyString{
+        reinterpret_cast<const uint8_t*>(bytes.constData()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): char bytes as uint8_t
+        static_cast<size_t>(bytes.size()),
+    };
+}
+
+// Runs an encoder into a stack buffer, retrying with the size it asks for
+// when the sequence doesn't fit. Empty on failure or when nothing is encoded.
+template <typename Encode>
+QByteArray encodeToBytes(Encode encode)
+{
+    constexpr std::size_t kMaxSequence = std::size_t{64} * 1024;
+    std::array<uint8_t, 128> buffer{};
+    size_t written = 0;
+    GhosttyResult result = encode(buffer.data(), buffer.size(), &written);
+
+    if (result == GHOSTTY_SUCCESS) {
+        return QByteArray(QByteArrayView(buffer.data(), static_cast<qsizetype>(written)));
+    }
+
+    if (result != GHOSTTY_OUT_OF_SPACE || written == 0 || written > kMaxSequence) {
+        return {};
+    }
+
+    std::vector<uint8_t> large(written);
+    result = encode(large.data(), large.size(), &written);
+
+    if (result != GHOSTTY_SUCCESS) {
+        return {};
+    }
+
+    return QByteArray(QByteArrayView(large.data(), static_cast<qsizetype>(written)));
+}
+
+using Palette = std::array<GhosttyColorRgb, 256>;
+
+// A cell keeps at most this many codepoints of its grapheme cluster.
+constexpr std::size_t kMaxGraphemeCodepoints = 16;
+
+protocol::Rgb toRgb(GhosttyColorRgb color)
+{
+    return protocol::Rgb{color.r, color.g, color.b};
+}
+
+GhosttyColorRgb toGhostty(protocol::Rgb color)
+{
+    return GhosttyColorRgb{color.r, color.g, color.b};
+}
+
+std::uint32_t clampToU32(std::size_t value)
+{
+    return static_cast<std::uint32_t>(std::min<std::size_t>(value, std::numeric_limits<std::uint32_t>::max()));
+}
+
+std::optional<protocol::Rgb> resolveColor(const GhosttyStyleColor& color, const Palette& palette)
+{
+    switch (color.tag) {
+    case GHOSTTY_STYLE_COLOR_PALETTE:
+        return toRgb(palette.at(color.value.palette));
+    case GHOSTTY_STYLE_COLOR_RGB:
+        return toRgb(color.value.rgb);
+    default:
+        return std::nullopt;
+    }
+}
+
+// The protocol style of one cell: its SGR style (nullptr for the default)
+// plus a background stored in the cell itself (e.g. erased with a colored
+// background, which leaves no text).
+protocol::Style cellStyle(GhosttyCell cell, const GhosttyStyle* style, const Palette& palette)
+{
+    protocol::Style out;
+
+    if (style != nullptr) {
+        out.fg = resolveColor(style->fg_color, palette);
+        out.bg = resolveColor(style->bg_color, palette);
+        out.underlineColor = resolveColor(style->underline_color, palette);
+        out.flags = static_cast<std::uint16_t>(style->flags & protocol::styleflag::kAllFlags);
+    }
+
+    GhosttyCellContentTag tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag);
+
+    if (tag == GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+        GhosttyColorPaletteIndex index = 0;
+
+        if (ghostty_cell_get(cell, GHOSTTY_CELL_DATA_COLOR_PALETTE, &index) == GHOSTTY_SUCCESS) {
+            out.bg = toRgb(palette.at(index));
+        }
+    } else if (tag == GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+        GhosttyColorRgb rgb{};
+
+        if (ghostty_cell_get(cell, GHOSTTY_CELL_DATA_COLOR_RGB, &rgb) == GHOSTTY_SUCCESS) {
+            out.bg = toRgb(rgb);
+        }
+    }
+
+    return out;
+}
+
+// Appends codepoints as UTF-16. Values that aren't scalar values become U+FFFD.
+void appendCodepoints(QString& out, std::span<const std::uint32_t> codepoints)
+{
+    for (const std::uint32_t codepoint : codepoints) {
+        const bool valid = codepoint <= 0x10FFFF && (codepoint < 0xD800 || codepoint > 0xDFFF);
+        out.append(QChar::fromUcs4(valid ? static_cast<char32_t>(codepoint) : U'�'));
+    }
+}
+
+// The render state fills iterator handles through a `void*` out parameter.
+template <typename Handle>
+void* handleOut(Handle& handle)
+{
+    return static_cast<void*>(&handle);
+}
+
+GhosttyCellWide cellWide(GhosttyCell cell)
+{
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    ghostty_cell_get(cell, GHOSTTY_CELL_DATA_WIDE, &wide);
+    return wide;
+}
+
+// Deduplicates the styles of one message into its style table.
+class StyleTable {
+public:
+    explicit StyleTable(std::vector<protocol::Style>& styles)
+        : m_styles(styles)
+    {
+    }
+
+    std::uint16_t indexOf(const protocol::Style& style)
+    {
+        // Neighboring cells usually share a style.
+        if (m_last && *m_last == style) {
+            return m_lastIndex;
+        }
+
+        const Key key = keyOf(style);
+        auto found = m_index.find(key);
+
+        if (found == m_index.end()) {
+            // The index is a u16. A screen with more distinct styles than that
+            // (only possible on huge grids) reuses the last entry.
+            if (m_styles.size() > std::numeric_limits<std::uint16_t>::max()) {
+                return static_cast<std::uint16_t>(m_styles.size() - 1);
+            }
+
+            m_styles.push_back(style);
+            found = m_index.emplace(key, static_cast<std::uint16_t>(m_styles.size() - 1)).first;
+        }
+
+        m_last = style;
+        m_lastIndex = found->second;
+        return m_lastIndex;
+    }
+
+private:
+    using Key = std::pair<std::uint64_t, std::uint64_t>;
+
+    struct KeyHash {
+        std::size_t operator()(const Key& key) const noexcept
+        {
+            return std::hash<std::uint64_t>{}((key.first * 0x9E3779B97F4A7C15ULL) ^ key.second);
+        }
+    };
+
+    // Packs a color into 25 bits: a presence bit and 24 bits of RGB.
+    static std::uint64_t packColor(const std::optional<protocol::Rgb>& color)
+    {
+        if (!color) {
+            return 0;
+        }
+
+        return (std::uint64_t{1} << 24U) | (std::uint64_t{color->r} << 16U) | (std::uint64_t{color->g} << 8U) | color->b;
+    }
+
+    static Key keyOf(const protocol::Style& style)
+    {
+        return Key{
+            packColor(style.fg) | (packColor(style.bg) << 25U),
+            packColor(style.underlineColor) | (std::uint64_t{style.flags} << 25U),
+        };
+    }
+
+    std::vector<protocol::Style>& m_styles;
+    std::unordered_map<Key, std::uint16_t, KeyHash> m_index;
+    std::optional<protocol::Style> m_last;
+    std::uint16_t m_lastIndex = 0;
+};
+
+// Turns one row's cells, fed left to right, into runs. Blank cells in the
+// default style are left out (the client draws uncovered cells blank), except
+// between two cells of a default-style run, where they stay as spaces so the
+// run isn't split.
+class RowBuilder {
+public:
+    explicit RowBuilder(protocol::Line& line)
+        : m_line(line)
+    {
+    }
+
+    void add(std::uint16_t x, QStringView text, std::uint8_t width, std::uint16_t style, bool defaultStyle)
+    {
+        const bool blank = text.isEmpty() || text == u" ";
+
+        if (blank && defaultStyle && width == 1) {
+            ++m_blanks;
+            return;
+        }
+
+        const bool continues = m_open && m_run.style == style && m_run.width == width;
+
+        if (continues && m_blanks > 0 && defaultStyle && width == 1 && m_run.x + m_run.columns() + m_blanks == x) {
+            for (int i = 0; i < m_blanks; ++i) {
+                m_run.appendCell(u" ");
+            }
+        }
+
+        m_blanks = 0;
+
+        if (continues && m_run.x + m_run.columns() == x) {
+            m_run.appendCell(text);
+            return;
+        }
+
+        finish();
+        m_open = true;
+        m_run.x = x;
+        m_run.style = style;
+        m_run.width = width;
+        m_run.appendCell(text);
+    }
+
+    // Emits the open run; trailing blanks are dropped.
+    void finish()
+    {
+        if (m_open) {
+            m_line.runs.push_back(std::exchange(m_run, protocol::Run{}));
+            m_open = false;
+        }
+
+        m_blanks = 0;
+    }
+
+private:
+    protocol::Line& m_line;
+
+    // The run being built, valid while m_open. (Not a std::optional: GCC
+    // reports false maybe-uninitialized warnings for optional<Run>.)
+    protocol::Run m_run;
+    bool m_open = false;
+
+    int m_blanks = 0;
+};
 } // namespace
 
 struct VtTerminal::Impl {
@@ -44,6 +362,20 @@ struct VtTerminal::Impl {
     GhosttyTerminal terminal = nullptr;
     GhosttyFormatter formatter = nullptr;
     QByteArray xtversion = QByteArrayLiteral("matute " MATUTE_VERSION);
+
+    // Render snapshot and the reusable iterators that read it.
+    GhosttyRenderState renderState = nullptr;
+    GhosttyRenderStateRowIterator rowIterator = nullptr;
+    GhosttyRenderStateRowCells rowCells = nullptr;
+
+    // Scratch buffer for one cell's text.
+    QString cellText;
+
+    // Input encoders and the reusable events they encode.
+    GhosttyKeyEncoder keyEncoder = nullptr;
+    GhosttyKeyEvent keyEvent = nullptr;
+    GhosttyMouseEncoder mouseEncoder = nullptr;
+    GhosttyMouseEvent mouseEvent = nullptr;
 
     Impl() = default;
     Impl(const Impl&) = delete;
@@ -53,6 +385,13 @@ struct VtTerminal::Impl {
 
     ~Impl()
     {
+        ghostty_mouse_event_free(mouseEvent);
+        ghostty_mouse_encoder_free(mouseEncoder);
+        ghostty_key_event_free(keyEvent);
+        ghostty_key_encoder_free(keyEncoder);
+        ghostty_render_state_row_cells_free(rowCells);
+        ghostty_render_state_row_iterator_free(rowIterator);
+        ghostty_render_state_free(renderState);
         ghostty_formatter_free(formatter);
         ghostty_terminal_free(terminal);
     }
@@ -218,6 +557,18 @@ struct VtTerminal::Impl {
         }
     }
 
+    // Paste reader: hands the one text representation (a QByteArray) to the writer.
+    static bool onReadPaste(void* userdata, GhosttyString /*mime*/, GhosttyWriter writer)
+    {
+        const auto* bytes = static_cast<const QByteArray*>(userdata);
+
+        return writer.write(
+            writer.userdata,
+            reinterpret_cast<const uint8_t*>(bytes->constData()), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): char bytes as uint8_t
+            static_cast<size_t>(bytes->size())
+        );
+    }
+
     static bool onWriter(void* userdata, const uint8_t* data, size_t len)
     {
         static_cast<QByteArray*>(userdata)->append(QByteArrayView(data, static_cast<qsizetype>(len)));
@@ -237,6 +588,162 @@ struct VtTerminal::Impl {
         }
 
         return out;
+    }
+
+    // Formats the given selection (nullptr: everything) as plain text. Soft
+    // wraps are joined, except in a rectangle, where every row is its own line.
+    [[nodiscard]] QString formatSelection(const GhosttySelection* selection) const
+    {
+        const bool unwrap = selection == nullptr || !selection->rectangle;
+        const bool restoreUnwrap = true;
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, selection);
+        QString text = QString::fromUtf8(format());
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, nullptr);
+        ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &restoreUnwrap);
+        return text;
+    }
+
+    [[nodiscard]] bool gridRef(GhosttyPointTag tag, std::uint16_t x, std::uint32_t y, GhosttyGridRef& out) const
+    {
+        GhosttyPoint point{};
+        point.tag = tag;
+        point.value.coordinate = GhosttyPointCoordinate{x, y};
+        return ghostty_terminal_grid_ref(terminal, point, &out) == GHOSTTY_SUCCESS;
+    }
+
+    template <typename T>
+    T renderGet(GhosttyRenderStateData data, T fallback) const
+    {
+        T value = fallback;
+
+        if (ghostty_render_state_get(renderState, data, &value) != GHOSTTY_SUCCESS) {
+            return fallback;
+        }
+
+        return value;
+    }
+
+    [[nodiscard]] protocol::Modes modes() const
+    {
+        protocol::Modes out;
+        out.mouseTracking = get<bool>(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, false);
+
+        if (modeEnabled(GHOSTTY_MODE_MOUSE_EVENT_ANY)) {
+            out.mouseMotion = protocol::MouseMotion::Any;
+        } else if (modeEnabled(GHOSTTY_MODE_MOUSE_EVENT_BUTTON)) {
+            out.mouseMotion = protocol::MouseMotion::Drag;
+        }
+
+        const auto screen = get<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY);
+        out.altScreen = screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+        out.focusReporting = modeEnabled(GHOSTTY_MODE_FOCUS_EVENT);
+        out.bracketedPaste = modeEnabled(GHOSTTY_MODE_BRACKETED_PASTE);
+        out.altScroll = modeEnabled(GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL);
+        return out;
+    }
+
+    // Cursor of the latest snapshot, clamped to the grid.
+    [[nodiscard]] protocol::Cursor cursor(std::uint16_t cols, std::uint16_t rows) const
+    {
+        GhosttyRenderStateCursor state = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+        protocol::Cursor out;
+
+        if (ghostty_render_state_get(renderState, GHOSTTY_RENDER_STATE_DATA_CURSOR, &state) != GHOSTTY_SUCCESS) {
+            out.inViewport = false;
+            return out;
+        }
+
+        out.visible = state.visible;
+        out.blink = state.blinking;
+
+        switch (state.visual_style) {
+        case GHOSTTY_CURSOR_STYLE_BAR:
+            out.style = protocol::CursorStyle::Bar;
+            break;
+        case GHOSTTY_CURSOR_STYLE_UNDERLINE:
+            out.style = protocol::CursorStyle::Underline;
+            break;
+        case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW:
+            out.style = protocol::CursorStyle::BlockHollow;
+            break;
+        default:
+            out.style = protocol::CursorStyle::Block;
+            break;
+        }
+
+        out.inViewport = state.viewport_has_value && cols > 0 && rows > 0;
+
+        if (!out.inViewport) {
+            return out;
+        }
+
+        std::uint16_t x = std::min<std::uint16_t>(state.viewport_x, cols - 1);
+        const std::uint16_t y = std::min<std::uint16_t>(state.viewport_y, rows - 1);
+
+        // On the right half of a wide character: report its first cell.
+        if (state.wide_tail && x > 0) {
+            --x;
+        }
+
+        GhosttyGridRef ref{};
+        GhosttyCell cell = 0;
+
+        if (gridRef(GHOSTTY_POINT_TAG_VIEWPORT, x, y, ref) && ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS) {
+            out.wide = cellWide(cell) == GHOSTTY_CELL_WIDE_WIDE;
+        }
+
+        out.x = x;
+        out.y = y;
+        return out;
+    }
+
+    // Reads the snapshot row the row iterator is on.
+    void readSnapshotRow(protocol::Line& line, std::uint16_t cols, const Palette& palette, StyleTable& styles)
+    {
+        GhosttyRow row = 0;
+
+        if (ghostty_render_state_row_get(rowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &row) == GHOSTTY_SUCCESS) {
+            bool wrapped = false;
+            ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrapped);
+            line.wrapped = wrapped;
+        }
+
+        if (ghostty_render_state_row_get(rowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, handleOut(rowCells)) != GHOSTTY_SUCCESS) {
+            return;
+        }
+
+        RowBuilder builder(line);
+        std::array<std::uint32_t, kMaxGraphemeCodepoints> codepoints{};
+        std::uint16_t x = 0;
+
+        while (x < cols && ghostty_render_state_row_cells_next(rowCells)) {
+            const std::uint16_t column = x++;
+            GhosttyCell cell = 0;
+            ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &cell);
+            const GhosttyCellWide wide = cellWide(cell);
+
+            // The right half of a wide character is covered by its first cell.
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) {
+                continue;
+            }
+
+            // OUT_OF_SPACE still fills the buffer with the first codepoints.
+            GhosttyCodepointBuffer graphemes{codepoints.data(), codepoints.size(), 0};
+            const GhosttyResult read = ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &graphemes);
+            const std::size_t length = read == GHOSTTY_SUCCESS || read == GHOSTTY_OUT_OF_SPACE ? std::min(graphemes.len, codepoints.size()) : 0;
+            bool styled = false;
+            ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING, &styled);
+            GhosttyStyle style{};
+            const bool hasStyle = styled && ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style) == GHOSTTY_SUCCESS;
+            const protocol::Style resolved = cellStyle(cell, hasStyle ? &style : nullptr, palette);
+            const std::uint8_t width = wide == GHOSTTY_CELL_WIDE_WIDE && column + 1 < cols ? 2 : 1;
+            cellText.resize(0);
+            appendCodepoints(cellText, std::span(codepoints).first(length));
+            builder.add(column, cellText, width, styles.indexOf(resolved), resolved == protocol::Style{});
+        }
+
+        builder.finish();
     }
 
     bool setOption(GhosttyTerminalOption option, const void* value) const
@@ -341,6 +848,24 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
 
     const bool unwrap = true;
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+
+    const bool rendering = ghostty_render_state_new(nullptr, &impl.renderState) == GHOSTTY_SUCCESS
+        && ghostty_render_state_row_iterator_new(nullptr, &impl.rowIterator) == GHOSTTY_SUCCESS
+        && ghostty_render_state_row_cells_new(nullptr, &impl.rowCells) == GHOSTTY_SUCCESS;
+
+    if (!rendering) {
+        return std::unexpected(QStringLiteral("creating the render state failed"));
+    }
+
+    const bool encoders = ghostty_key_encoder_new(nullptr, &impl.keyEncoder) == GHOSTTY_SUCCESS
+        && ghostty_key_event_new(nullptr, &impl.keyEvent) == GHOSTTY_SUCCESS
+        && ghostty_mouse_encoder_new(nullptr, &impl.mouseEncoder) == GHOSTTY_SUCCESS
+        && ghostty_mouse_event_new(nullptr, &impl.mouseEvent) == GHOSTTY_SUCCESS;
+
+    if (!encoders) {
+        return std::unexpected(QStringLiteral("creating the input encoders failed"));
+    }
+
     return vt;
 }
 
@@ -389,8 +914,7 @@ QString VtTerminal::rawPwd() const
 QString VtTerminal::plainText(bool includeScrollback) const
 {
     if (includeScrollback) {
-        ghostty_formatter_set(m_impl->formatter, GHOSTTY_FORMATTER_OPT_SELECTION, nullptr);
-        return QString::fromUtf8(m_impl->format());
+        return m_impl->formatSelection(nullptr);
     }
 
     // Select the viewport: top-left to bottom-right cell.
@@ -415,10 +939,7 @@ QString VtTerminal::plainText(bool includeScrollback) const
         return {};
     }
 
-    ghostty_formatter_set(m_impl->formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
-    QString text = QString::fromUtf8(m_impl->format());
-    ghostty_formatter_set(m_impl->formatter, GHOSTTY_FORMATTER_OPT_SELECTION, nullptr);
-    return text;
+    return m_impl->formatSelection(&selection);
 }
 
 QByteArray VtTerminal::encodeFocus(bool focused) const
@@ -436,6 +957,371 @@ QByteArray VtTerminal::encodeFocus(bool focused) const
     }
 
     return QByteArray(QByteArrayView(buffer.data(), static_cast<qsizetype>(written)));
+}
+
+bool ScreenDamage::empty() const
+{
+    return !full && std::ranges::none_of(rows, [](bool row) {
+        return row;
+    });
+}
+
+void ScreenDamage::clear()
+{
+    full = false;
+    std::ranges::fill(rows, false);
+}
+
+QByteArray VtTerminal::encodeKey(const protocol::KeyInput& key)
+{
+    Impl& impl = *m_impl;
+    ghostty_key_encoder_set_from_terminal(impl.keyEncoder, impl.terminal);
+    GhosttyKeyAction action = GHOSTTY_KEY_ACTION_PRESS;
+
+    if (key.action == protocol::KeyAction::Repeat) {
+        action = GHOSTTY_KEY_ACTION_REPEAT;
+    } else if (key.action == protocol::KeyAction::Release) {
+        action = GHOSTTY_KEY_ACTION_RELEASE;
+    }
+
+    // The event borrows the text, so it must outlive encoding; it is
+    // detached again before returning.
+    const QByteArray text = key.text.toUtf8();
+    ghostty_key_event_set_action(impl.keyEvent, action);
+    ghostty_key_event_set_key(impl.keyEvent, keyFromCode(key.code));
+    ghostty_key_event_set_mods(impl.keyEvent, key.mods);
+    ghostty_key_event_set_consumed_mods(impl.keyEvent, key.consumedMods);
+    ghostty_key_event_set_composing(impl.keyEvent, key.composing);
+    ghostty_key_event_set_utf8(impl.keyEvent, toGhosttyString(text));
+    ghostty_key_event_set_unshifted_codepoint(impl.keyEvent, key.unshifted);
+
+    QByteArray bytes = encodeToBytes([&impl](uint8_t* buffer, size_t length, size_t* written) {
+        return ghostty_key_encoder_encode(impl.keyEncoder, impl.keyEvent, buffer, length, written);
+    });
+
+    ghostty_key_event_set_utf8(impl.keyEvent, GhosttyString{});
+    return bytes;
+}
+
+QByteArray VtTerminal::encodeMouse(const protocol::MouseInput& mouse, std::uint32_t cellWidth, std::uint32_t cellHeight)
+{
+    Impl& impl = *m_impl;
+
+    if (!impl.get<bool>(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, false)) {
+        return {};
+    }
+
+    // The encoder needs a cell size; a pane sized without one (matutectl)
+    // reports positions as if cells were one pixel.
+    const std::uint32_t width = std::max<std::uint32_t>(cellWidth, 1);
+    const std::uint32_t height = std::max<std::uint32_t>(cellHeight, 1);
+    ghostty_mouse_encoder_set_from_terminal(impl.mouseEncoder, impl.terminal);
+    GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
+    size.screen_width = cols() * width;
+    size.screen_height = rows() * height;
+    size.cell_width = width;
+    size.cell_height = height;
+
+    // Motion within one cell is reported once (except in SGR-Pixels mode).
+    const bool trackLastCell = true;
+
+    const bool anyPressed = mouse.buttonsDown;
+    ghostty_mouse_encoder_set(impl.mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+    ghostty_mouse_encoder_set(impl.mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, &trackLastCell);
+    ghostty_mouse_encoder_set(impl.mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &anyPressed);
+    GhosttyMouseAction action = GHOSTTY_MOUSE_ACTION_PRESS;
+
+    if (mouse.action == protocol::MouseAction::Release) {
+        action = GHOSTTY_MOUSE_ACTION_RELEASE;
+    } else if (mouse.action == protocol::MouseAction::Motion) {
+        action = GHOSTTY_MOUSE_ACTION_MOTION;
+    }
+
+    // Wheel steps are presses of buttons 4-7 (xterm convention).
+    std::optional<GhosttyMouseButton> button;
+
+    switch (mouse.button) {
+    case protocol::MouseButton::Left:
+        button = GHOSTTY_MOUSE_BUTTON_LEFT;
+        break;
+    case protocol::MouseButton::Middle:
+        button = GHOSTTY_MOUSE_BUTTON_MIDDLE;
+        break;
+    case protocol::MouseButton::Right:
+        button = GHOSTTY_MOUSE_BUTTON_RIGHT;
+        break;
+    case protocol::MouseButton::WheelUp:
+        button = GHOSTTY_MOUSE_BUTTON_FOUR;
+        break;
+    case protocol::MouseButton::WheelDown:
+        button = GHOSTTY_MOUSE_BUTTON_FIVE;
+        break;
+    case protocol::MouseButton::WheelLeft:
+        button = GHOSTTY_MOUSE_BUTTON_SIX;
+        break;
+    case protocol::MouseButton::WheelRight:
+        button = GHOSTTY_MOUSE_BUTTON_SEVEN;
+        break;
+    case protocol::MouseButton::None:
+        break;
+    }
+
+    ghostty_mouse_event_set_action(impl.mouseEvent, action);
+
+    if (button) {
+        ghostty_mouse_event_set_button(impl.mouseEvent, *button);
+    } else {
+        ghostty_mouse_event_clear_button(impl.mouseEvent);
+    }
+
+    ghostty_mouse_event_set_mods(impl.mouseEvent, mouse.mods);
+    ghostty_mouse_event_set_position(impl.mouseEvent, GhosttyMousePosition{static_cast<float>(mouse.x), static_cast<float>(mouse.y)});
+
+    return encodeToBytes([&impl](uint8_t* buffer, size_t length, size_t* written) {
+        return ghostty_mouse_encoder_encode(impl.mouseEncoder, impl.mouseEvent, buffer, length, written);
+    });
+}
+
+void VtTerminal::paste(const QString& text, PasteSource source)
+{
+    if (text.isEmpty()) {
+        return;
+    }
+
+    // Both buffers are borrowed for the duration of ghostty_terminal_paste().
+    QByteArray bytes = text.toUtf8();
+    const QByteArray mimeType = QByteArrayLiteral("text/plain;charset=utf-8");
+    const GhosttyString mime = toGhosttyString(mimeType);
+    GhosttyPaste request = GHOSTTY_INIT_SIZED(GhosttyPaste);
+    request.location = source == PasteSource::Primary ? GHOSTTY_CLIPBOARD_LOCATION_PRIMARY : GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
+    request.source = GHOSTTY_PASTE_SOURCE_CLIPBOARD;
+    request.mimes = &mime;
+    request.mimes_len = 1;
+    request.reader = GhosttyMimeReader{&Impl::onReadPaste, static_cast<void*>(&bytes)};
+
+    // No unsafe-paste confirmation in v1 (docs/architecture.md §8, item 7).
+    request.allow_unsafe = true;
+
+    if (const GhosttyResult result = ghostty_terminal_paste(m_impl->terminal, &request, nullptr); result != GHOSTTY_SUCCESS) {
+        qCWarning(lcDaemon) << "paste failed, result" << static_cast<int>(result);
+    }
+}
+
+void VtTerminal::setTheme(const protocol::TerminalTheme& theme)
+{
+    Impl& impl = *m_impl;
+
+    // Start from the built-in palette so 16-255 keep the xterm cube and grays.
+    Palette palette{};
+
+    if (ghostty_terminal_get(impl.terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, palette.data()) != GHOSTTY_SUCCESS) {
+        qCWarning(lcDaemon) << "reading the default palette failed";
+        return;
+    }
+
+    for (std::size_t i = 0; i < theme.palette.size(); ++i) {
+        palette.at(i) = toGhostty(theme.palette.at(i));
+    }
+
+    const GhosttyColorRgb foreground = toGhostty(theme.foreground);
+    const GhosttyColorRgb background = toGhostty(theme.background);
+    const GhosttyColorRgb cursor = toGhostty(theme.cursor);
+    impl.setOption(GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, palette.data());
+    impl.setOption(GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &foreground);
+    impl.setOption(GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &background);
+    impl.setOption(GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor);
+}
+
+void VtTerminal::collectDamage(ScreenDamage& damage)
+{
+    Impl& impl = *m_impl;
+
+    if (ghostty_render_state_update(impl.renderState, impl.terminal) != GHOSTTY_SUCCESS) {
+        qCWarning(lcDaemon) << "render state update failed";
+        damage.full = true;
+        return;
+    }
+
+    const auto rows = impl.renderGet<std::uint16_t>(GHOSTTY_RENDER_STATE_DATA_ROWS, 0);
+
+    // A new size invalidates every row the client has.
+    if (damage.rows.size() != rows) {
+        damage.rows.assign(rows, false);
+        damage.full = true;
+    }
+
+    const auto dirty = impl.renderGet<GhosttyRenderStateDirty>(GHOSTTY_RENDER_STATE_DATA_DIRTY, GHOSTTY_RENDER_STATE_DIRTY_FULL);
+
+    if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) {
+        damage.full = true;
+    } else if (dirty == GHOSTTY_RENDER_STATE_DIRTY_PARTIAL
+               && ghostty_render_state_get(impl.renderState, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, handleOut(impl.rowIterator)) == GHOSTTY_SUCCESS) {
+        std::uint16_t y = 0;
+
+        while (ghostty_render_state_row_iterator_next_dirty(impl.rowIterator, &y)) {
+            if (y < rows) {
+                damage.rows[y] = true;
+            }
+        }
+    }
+
+    ghostty_render_state_clean(impl.renderState);
+}
+
+void VtTerminal::buildUpdate(const ScreenDamage& damage, protocol::ScreenUpdate& update)
+{
+    Impl& impl = *m_impl;
+    const auto cols = impl.renderGet<std::uint16_t>(GHOSTTY_RENDER_STATE_DATA_COLS, 0);
+    const auto rows = impl.renderGet<std::uint16_t>(GHOSTTY_RENDER_STATE_DATA_ROWS, 0);
+    GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    ghostty_render_state_get(impl.renderState, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
+    Palette palette{};
+    std::ranges::copy(colors.palette, palette.begin());
+    update.full = damage.full;
+    update.cols = cols;
+    update.rows = rows;
+    update.historyRows = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, 0));
+    update.cursor = impl.cursor(cols, rows);
+    update.modes = impl.modes();
+
+    update.colors = protocol::ScreenColors{
+        toRgb(colors.foreground),
+        toRgb(colors.background),
+        colors.cursor_has_value ? std::optional(toRgb(colors.cursor)) : std::nullopt,
+    };
+
+    update.styles.clear();
+    update.lines.clear();
+
+    if (ghostty_render_state_get(impl.renderState, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, handleOut(impl.rowIterator)) != GHOSTTY_SUCCESS) {
+        return;
+    }
+
+    StyleTable styles(update.styles);
+    std::uint16_t y = 0;
+
+    while (y < rows && ghostty_render_state_row_iterator_next(impl.rowIterator)) {
+        const std::uint16_t row = y++;
+        const bool damaged = damage.full || (row < damage.rows.size() && damage.rows[row]);
+
+        if (!damaged) {
+            continue;
+        }
+
+        protocol::Line line;
+        line.y = row;
+        impl.readSnapshotRow(line, cols, palette, styles);
+
+        // A full update clears the client's rows, so blank ones can be left out.
+        if (damage.full && line.runs.empty() && !line.wrapped) {
+            continue;
+        }
+
+        update.lines.push_back(std::move(line));
+    }
+}
+
+protocol::RowsPage VtTerminal::readRows(std::uint32_t from, std::uint16_t count) const
+{
+    Impl& impl = *m_impl;
+    protocol::RowsPage page;
+    const auto total = impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0);
+    page.totalRows = clampToU32(total);
+    page.historyRows = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, 0));
+    const std::uint16_t width = cols();
+    Palette palette{};
+
+    if (ghostty_terminal_get(impl.terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, palette.data()) != GHOSTTY_SUCCESS) {
+        return page;
+    }
+
+    StyleTable styles(page.styles);
+    std::array<std::uint32_t, kMaxGraphemeCodepoints> codepoints{};
+    QString text;
+    const std::uint64_t end = std::min<std::uint64_t>(std::uint64_t{from} + count, total);
+
+    for (std::uint64_t y = from; y < end; ++y) {
+        protocol::Line line;
+        line.y = static_cast<std::uint32_t>(y);
+        RowBuilder builder(line);
+
+        for (std::uint16_t x = 0; x < width; ++x) {
+            GhosttyGridRef ref{};
+
+            if (!impl.gridRef(GHOSTTY_POINT_TAG_SCREEN, x, line.y, ref)) {
+                break;
+            }
+
+            if (x == 0) {
+                GhosttyRow row = 0;
+                bool wrapped = false;
+
+                if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS && ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrapped) == GHOSTTY_SUCCESS) {
+                    line.wrapped = wrapped;
+                }
+            }
+
+            GhosttyCell cell = 0;
+
+            if (ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS) {
+                continue;
+            }
+
+            const GhosttyCellWide wide = cellWide(cell);
+
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL) {
+                continue;
+            }
+
+            // Unlike the render state, this leaves the buffer untouched when the
+            // cluster doesn't fit; such cells (over 16 codepoints) are shown blank.
+            std::size_t length = 0;
+
+            if (ghostty_grid_ref_graphemes(&ref, codepoints.data(), codepoints.size(), &length) != GHOSTTY_SUCCESS) {
+                length = 0;
+            }
+
+            bool styled = false;
+            ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_STYLING, &styled);
+            GhosttyStyle style{};
+            const bool hasStyle = styled && ghostty_grid_ref_style(&ref, &style) == GHOSTTY_SUCCESS;
+            const protocol::Style resolved = cellStyle(cell, hasStyle ? &style : nullptr, palette);
+            const std::uint8_t cellWidth = wide == GHOSTTY_CELL_WIDE_WIDE && x + 1 < width ? 2 : 1;
+            text.resize(0);
+            appendCodepoints(text, std::span(codepoints).first(std::min(length, codepoints.size())));
+            builder.add(x, text, cellWidth, styles.indexOf(resolved), resolved == protocol::Style{});
+        }
+
+        builder.finish();
+        page.rows.push_back(std::move(line));
+    }
+
+    return page;
+}
+
+QString VtTerminal::selectionText(protocol::ScreenPoint start, protocol::ScreenPoint end, bool rectangle) const
+{
+    const std::uint16_t width = cols();
+
+    if (width == 0) {
+        return {};
+    }
+
+    // A linear selection is read top to bottom whichever way it was dragged.
+    if (!rectangle && (end.y < start.y || (end.y == start.y && end.x < start.x))) {
+        std::swap(start, end);
+    }
+
+    GhosttySelection selection{};
+    selection.rectangle = rectangle;
+    const bool resolved = m_impl->gridRef(GHOSTTY_POINT_TAG_SCREEN, std::min<std::uint16_t>(start.x, width - 1), start.y, selection.start)
+        && m_impl->gridRef(GHOSTTY_POINT_TAG_SCREEN, std::min<std::uint16_t>(end.x, width - 1), end.y, selection.end);
+
+    if (!resolved) {
+        return {};
+    }
+
+    return m_impl->formatSelection(&selection);
 }
 
 } // namespace matute::daemon

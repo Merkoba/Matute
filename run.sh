@@ -18,6 +18,7 @@
 #   ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
 #   ./run.sh --lint        run clang-tidy over our sources
 #   ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
+#   ./run.sh --bench       build Release and run the screen update benchmark
 
 set -euo pipefail
 
@@ -46,6 +47,7 @@ while [[ $# -gt 0 ]]; do
         --test) action="test" ;;
         --screenshots) action="screenshots" ;;
         --lint) action="lint" ;;
+        --bench) action="bench" ;;
         --fuzz)
             action="fuzz"
 
@@ -61,7 +63,7 @@ while [[ $# -gt 0 ]]; do
             break
             ;;
         -h|--help)
-            sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -78,6 +80,8 @@ bin="$build_dir/src"
 
 export MATUTE_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/matute-dev"
 export MATUTE_LOG_FILE="$repo/build/matuted.log"
+# GUI preferences (QSettings) for development runs, away from the installed app's.
+export MATUTE_CONFIG_DIR="$repo/build/config"
 export LSAN_OPTIONS="suppressions=$repo/tests/lsan.supp:print_suppressions=0"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1"
@@ -129,6 +133,11 @@ case "$action" in
     test)
         build build/debug Debug
         ctest --test-dir build/debug --output-on-failure
+        ;;
+
+    bench)
+        build build/release Release
+        build/release/tests/bench_screen
         ;;
 
     lint)

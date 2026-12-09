@@ -2,9 +2,13 @@
 // Copyright (C) 2026 Merkoba
 
 // Starts a real matuted (foreground) in a temporary runtime directory with a
-// scripted shell, and drives it through matutectl.
+// scripted shell, and drives it through matutectl and a raw protocol client.
+
+#include "protocol/screen.h"
+#include "test_client.h"
 
 #include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,6 +17,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+
+#include <algorithm>
 
 #include <sys/stat.h>
 
@@ -25,6 +31,8 @@ private Q_SLOTS:
     void startsWithoutTabs();
     void newTabRunsShell();
     void sendTextReachesShell();
+    void guiInputReachesShell();
+    void screenUpdates();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
     void shellExitClosesTab();
@@ -43,6 +51,8 @@ private:
 
     // Polls `dump` until it contains needle or the timeout expires.
     bool waitForDump(qint64 pane, const QString& needle, int timeoutMs = 10000);
+
+    [[nodiscard]] QString socketPath() const;
 
     QTemporaryDir m_dir;
     QProcess m_daemon;
@@ -168,6 +178,218 @@ void TestIntegration::sendTextReachesShell()
     QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("99"), QStringLiteral("x")}).exitCode, 1);
 }
 
+QString TestIntegration::socketPath() const
+{
+    return m_env.value(QStringLiteral("MATUTE_RUNTIME_DIR")) + QStringLiteral("/matuted.sock");
+}
+
+void TestIntegration::guiInputReachesShell()
+{
+    using namespace matute::protocol;
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+
+    const QJsonObject size{
+        {QStringLiteral("pane"), 1},
+        {QStringLiteral("cols"), 40},
+        {QStringLiteral("rows"), 10},
+        {QStringLiteral("cell_width"), 9},
+        {QStringLiteral("cell_height"), 18},
+    };
+
+    QVERIFY(gui.call(QStringLiteral("pane.resize"), size).has_value());
+
+    // A connection that isn't attached can't type.
+    TestClient other;
+    QVERIFY(other.connect(socketPath(), QStringLiteral("ctl")));
+    other.notify(QStringLiteral("pane.input.text"), TextInput{1, QStringLiteral("ignored\r")}.toJson(false));
+    QThread::msleep(100);
+
+    // IME-style text, then Enter as a key event.
+    gui.notify(QStringLiteral("pane.input.text"), TextInput{1, QStringLiteral("typed")}.toJson(false));
+    KeyInput enter;
+    enter.pane = 1;
+    enter.code = QStringLiteral("Enter");
+    gui.notify(QStringLiteral("pane.input.key"), enter.toJson());
+    QVERIFY(waitForDump(1, QStringLiteral("got:typed")));
+    QVERIFY(!ctl({QStringLiteral("dump"), QString::number(1)}).out.contains(QStringLiteral("ignored")));
+
+    // The echoed line can be read back as rows and as selection text.
+    auto rows = gui.call(QStringLiteral("pane.read_rows"), ReadRowsRequest{1, 0, 200}.toJson());
+    QVERIFY(rows.has_value());
+    auto page = RowsPage::fromJson(rows->toObject(), 40);
+    QVERIFY(page.has_value());
+    std::optional<std::uint32_t> echoed;
+
+    for (const Line& line : page->rows) {
+        if (!line.runs.empty() && line.runs.front().text.startsWith(QLatin1String("got:typed"))) {
+            echoed = line.y;
+        }
+    }
+
+    QVERIFY(echoed.has_value());
+    const SelectionRequest selection{1, ScreenPoint{0, *echoed}, ScreenPoint{39, *echoed}, false};
+    auto text = gui.call(QStringLiteral("pane.selection_text"), selection.toJson());
+    QVERIFY(text.has_value());
+    QCOMPARE(text->toObject().value(QLatin1String("text")).toString(), QStringLiteral("got:typed"));
+
+    // Bad params are errors, not crashes.
+    auto bad = gui.call(QStringLiteral("pane.read_rows"), QJsonObject{{QStringLiteral("pane"), 1}, {QStringLiteral("from"), 0}, {QStringLiteral("count"), 9999}});
+    QVERIFY(!bad.has_value());
+    QCOMPARE(bad.error().value(QLatin1String("code")).toInt(), -32602);
+    gui.disconnect();
+    other.disconnect();
+}
+
+void TestIntegration::screenUpdates()
+{
+    using namespace matute::protocol;
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    TerminalTheme theme;
+    theme.foreground = Rgb{0xd7, 0xda, 0xe0};
+    theme.background = Rgb{0x0e, 0x10, 0x14};
+    theme.cursor = Rgb{0xc8, 0xcc, 0xff};
+    theme.palette.fill(Rgb{0x80, 0x80, 0x80});
+
+    const QJsonObject attach{
+        {QStringLiteral("theme"), theme.toJson()},
+        {QStringLiteral("create_tab_if_empty"), false},
+    };
+
+    QVERIFY(gui.call(QStringLiteral("session.attach"), attach).has_value());
+
+    // Decodes with the client's validation; fails the test on bad updates.
+    const auto decode = [](const QJsonObject& json) {
+        auto update = ScreenUpdate::fromJson(json);
+
+        if (!update) {
+            qWarning() << "invalid screen.update:" << update.error();
+            return ScreenUpdate{};
+        }
+
+        return *update;
+    };
+
+    const auto showsText = [&decode](const QString& needle) {
+        return [&decode, needle](const QJsonObject& json) {
+            const ScreenUpdate update = decode(json);
+
+            return std::ranges::any_of(update.lines, [&needle](const Line& line) {
+                return std::ranges::any_of(line.runs, [&needle](const Run& run) {
+                    return run.text.contains(needle);
+                });
+            });
+        };
+    };
+
+    // Attach: a full snapshot with the client's colors.
+    auto first = gui.waitForNotification(QStringLiteral("screen.update"));
+    QVERIFY(first.has_value());
+    ScreenUpdate snapshot = decode(*first);
+    QCOMPARE(snapshot.pane, PaneId{1});
+    QVERIFY(snapshot.full);
+    QVERIFY(snapshot.colors.has_value());
+    QCOMPARE(snapshot.colors->background, theme.background);
+
+    // Resize: the next update is full and has the new size.
+    const QJsonObject size{
+        {QStringLiteral("pane"), 1},
+        {QStringLiteral("cols"), 50},
+        {QStringLiteral("rows"), 12},
+        {QStringLiteral("cell_width"), 9},
+        {QStringLiteral("cell_height"), 18},
+    };
+
+    QVERIFY(gui.call(QStringLiteral("pane.resize"), size).has_value());
+
+    auto resized = gui.waitForNotification(QStringLiteral("screen.update"), [&decode](const QJsonObject& json) {
+        return decode(json).cols == 50;
+    });
+
+    QVERIFY(resized.has_value());
+    QVERIFY(decode(*resized).full);
+
+    // Typing: an incremental update with the echoed line.
+    gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("abc\n")}.toJson(true));
+    auto typed = gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:abc")));
+    QVERIFY(typed.has_value());
+    QVERIFY(!decode(*typed).full);
+
+    // A burst of output is coalesced: at most about one update per flush
+    // interval, however many lines the shell prints.
+    QString burst;
+
+    for (int i = 0; i < 2000; ++i) {
+        burst.append(QStringLiteral("x\n"));
+    }
+
+    burst.append(QStringLiteral("burst-done\n"));
+    int updates = 0;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, burst}.toJson(true));
+    const auto burstDone = showsText(QStringLiteral("got:burst-done"));
+
+    auto done = gui.waitForNotification(
+        QStringLiteral("screen.update"),
+        [&updates, &burstDone](const QJsonObject& json) {
+            ++updates;
+            return burstDone(json);
+        },
+        30000
+    );
+
+    QVERIFY(done.has_value());
+    const qint64 maxUpdates = elapsed.elapsed() / 16 + 5;
+    qInfo() << "burst:" << updates << "updates in" << elapsed.elapsed() << "ms";
+    QVERIFY2(updates <= maxUpdates, qPrintable(QStringLiteral("%1 updates, at most %2 expected").arg(updates).arg(maxUpdates)));
+
+    // Synchronized output holds the pane, but never longer than the safety
+    // timeout. The escape goes in raw (send-text): pastes are sanitized.
+    QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral("\\e[?2026h\\n")}).exitCode, 0);
+    QThread::msleep(100);
+    gui.waitForNotification(QStringLiteral("no.such.notification"), {}, 50);
+    gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("held\n")}.toJson(true));
+    QVERIFY(!gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:held")), 400).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:held")), 3000).has_value());
+    QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral("\\e[?2026l\\n")}).exitCode, 0);
+
+    // Only the active tab is sent; a tab that becomes visible gets a full snapshot.
+    auto created = gui.call(QStringLiteral("tab.create"), {});
+    QVERIFY(created.has_value());
+    const auto newPane = static_cast<PaneId>(created->toObject().value(QLatin1String("pane")).toInteger());
+    const auto originalTab = created->toObject().value(QLatin1String("tab")).toInteger();
+
+    auto newSnapshot = gui.waitForNotification(QStringLiteral("screen.update"), [&decode, newPane](const QJsonObject& json) {
+        return decode(json).pane == newPane;
+    });
+
+    QVERIFY(newSnapshot.has_value());
+    QVERIFY(decode(*newSnapshot).full);
+    gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("while-hidden\n")}.toJson(true));
+    QVERIFY(waitForDump(1, QStringLiteral("got:while-hidden")));
+    QVERIFY(!gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:while-hidden")), 200).has_value());
+
+    // The first tab's id: the one in the layout that isn't the new tab.
+    const QJsonArray tabs = listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray();
+    qint64 firstTab = 0;
+
+    for (const auto& tab : tabs) {
+        if (tab.toObject().value(QLatin1String("id")).toInteger() != originalTab) {
+            firstTab = tab.toObject().value(QLatin1String("id")).toInteger();
+        }
+    }
+
+    QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), firstTab}}).has_value());
+    auto shown = gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:while-hidden")));
+    QVERIFY(shown.has_value());
+    QVERIFY(decode(*shown).full);
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), originalTab}}).has_value());
+    gui.disconnect();
+}
+
 void TestIntegration::notifyUpdatesState()
 {
     QProcessEnvironment inPane;
@@ -215,9 +437,13 @@ void TestIntegration::notifyOutsideMatuteIsSilent()
 
 void TestIntegration::shellExitClosesTab()
 {
-    QCOMPARE(ctl({QStringLiteral("new-tab")}).exitCode, 0);
+    // Output: "tab <id> pane <id>".
+    const Result created = ctl({QStringLiteral("new-tab")});
+    QCOMPARE(created.exitCode, 0);
+    const QString pane = created.out.trimmed().section(QLatin1Char(' '), 3, 3);
+    QVERIFY(!pane.isEmpty());
     QCOMPARE(listJson().value(QLatin1String("panes")).toArray().size(), 2);
-    QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("3"), QStringLiteral("exit\\n")}).exitCode, 0);
+    QCOMPARE(ctl({QStringLiteral("send-text"), pane, QStringLiteral("exit\\n")}).exitCode, 0);
     QDeadlineTimer deadline(10000);
 
     while (listJson().value(QLatin1String("panes")).toArray().size() != 1 && !deadline.hasExpired()) {

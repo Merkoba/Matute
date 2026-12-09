@@ -1,0 +1,754 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/terminal_view.h"
+
+#include "client/daemon_client.h"
+#include "client/key_map.h"
+#include "client/theme.h"
+#include "common/logging.h"
+
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QApplication>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace matute::client {
+
+namespace method = protocol::method;
+
+namespace {
+
+// Scrollback rows fetched per pane.read_rows request (the grid-ref path costs
+// about 0.06 ms per row, docs/protocol.md §5.3).
+constexpr int kHistoryPage = 200;
+
+// One wheel notch in QWheelEvent::angleDelta units.
+constexpr int kWheelStep = 120;
+
+protocol::MouseButton toButton(Qt::MouseButton button)
+{
+    switch (button) {
+    case Qt::LeftButton:
+        return protocol::MouseButton::Left;
+    case Qt::MiddleButton:
+        return protocol::MouseButton::Middle;
+    case Qt::RightButton:
+        return protocol::MouseButton::Right;
+    default:
+        return protocol::MouseButton::None;
+    }
+}
+
+// The button a drag report names: the first one held, left before middle before right.
+protocol::MouseButton heldButton(Qt::MouseButtons buttons)
+{
+    for (const Qt::MouseButton button : {Qt::LeftButton, Qt::MiddleButton, Qt::RightButton}) {
+        if (buttons.testFlag(button)) {
+            return toButton(button);
+        }
+    }
+
+    return protocol::MouseButton::None;
+}
+
+std::uint16_t mouseMods(Qt::KeyboardModifiers modifiers)
+{
+    std::uint16_t bits = 0;
+
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
+        bits |= protocol::mods::kShift;
+    }
+
+    if (modifiers.testFlag(Qt::ControlModifier)) {
+        bits |= protocol::mods::kCtrl;
+    }
+
+    if (modifiers.testFlag(Qt::AltModifier)) {
+        bits |= protocol::mods::kAlt;
+    }
+
+    if (modifiers.testFlag(Qt::MetaModifier)) {
+        bits |= protocol::mods::kSuper;
+    }
+
+    return bits;
+}
+
+} // namespace
+
+TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
+    : QWidget(parent)
+    , m_daemon(daemon)
+    , m_renderer(theme::terminalFont())
+    , m_resizeTimer(new QTimer(this))
+    , m_blinkTimer(new QTimer(this))
+{
+    setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_InputMethodEnabled);
+    setFocusPolicy(Qt::StrongFocus);
+    setMinimumSize(80, 40);
+    m_resizeTimer->setSingleShot(true);
+    m_resizeTimer->setInterval(0);
+    m_blinkTimer->setInterval(theme::kCursorBlinkMs);
+
+    connect(m_resizeTimer, &QTimer::timeout, this, [this] {
+        sendResize(false);
+    });
+
+    connect(m_blinkTimer, &QTimer::timeout, this, [this] {
+        m_blinkOn = !m_blinkOn;
+        update();
+    });
+}
+
+TerminalView::~TerminalView() = default;
+
+void TerminalView::setPane(protocol::PaneId pane)
+{
+    if (pane == m_pane) {
+        return;
+    }
+
+    m_pane = pane;
+    m_model.reset();
+    m_sentGrid = QSize();
+    m_selecting = false;
+    m_reportedButtons = Qt::NoButton;
+    m_fetching = false;
+    m_fetchAgain = false;
+    markAllDirty();
+
+    if (pane != 0) {
+        scheduleResize();
+    }
+}
+
+void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
+{
+    if (screen.pane != m_pane) {
+        return;
+    }
+
+    const ModelDamage damage = m_model.apply(screen);
+
+    // Motion reports for hovering only while the program asks for all motion.
+    setMouseTracking(m_model.modes().mouseTracking && m_model.modes().mouseMotion == protocol::MouseMotion::Any);
+
+    if (damage.all || m_dirtyRows.size() != m_model.rows() || !m_model.following()) {
+        // Scrolled back, the viewport rows sit elsewhere on screen: redraw all.
+        markAllDirty();
+    } else {
+        for (std::size_t y = 0; y < damage.rows.size(); ++y) {
+            if (damage.rows[y]) {
+                m_dirtyRows[y] = true;
+            }
+        }
+    }
+
+    // New output restarts the blink with the cursor visible.
+    m_blinkOn = true;
+    updateBlink();
+    update();
+}
+
+void TerminalView::resendSize()
+{
+    sendResize(true);
+}
+
+void TerminalView::scheduleResize()
+{
+    m_resizeTimer->start();
+}
+
+void TerminalView::sendResize(bool force)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    const CellMetrics& metrics = m_renderer.metrics();
+    const QSize grid = metrics.gridSize(size());
+    const QSize cell(metrics.cellWidth, metrics.cellHeight);
+
+    if (!force && grid == m_sentGrid && cell == m_sentCell) {
+        return;
+    }
+
+    m_sentGrid = grid;
+    m_sentCell = cell;
+
+    const QJsonObject params{
+        {QStringLiteral("pane"), static_cast<qint64>(m_pane)},
+        {QStringLiteral("cols"), grid.width()},
+        {QStringLiteral("rows"), grid.height()},
+        {QStringLiteral("cell_width"), cell.width()},
+        {QStringLiteral("cell_height"), cell.height()},
+    };
+
+    qCDebug(lcUi) << "pane" << m_pane << "resize to" << grid;
+    m_daemon.request(method::kPaneResize, params);
+}
+
+void TerminalView::resizeEvent(QResizeEvent* /*event*/)
+{
+    markAllDirty();
+    scheduleResize();
+}
+
+bool TerminalView::event(QEvent* event)
+{
+    // Every key belongs to the terminal or to our own binding table, so no
+    // Qt shortcut may take one first.
+    if (event->type() == QEvent::ShortcutOverride) {
+        event->accept();
+        return true;
+    }
+
+    // Moving to a screen with another scale: new cell metrics, maybe a new grid.
+    if (event->type() == QEvent::DevicePixelRatioChange) {
+        if (m_renderer.setDevicePixelRatio(devicePixelRatio())) {
+            markAllDirty();
+            scheduleResize();
+        }
+    }
+
+    return QWidget::event(event);
+}
+
+void TerminalView::focusInEvent(QFocusEvent* event)
+{
+    m_blinkOn = true;
+    updateBlink();
+    sendFocus(true);
+    update();
+    QWidget::focusInEvent(event);
+}
+
+void TerminalView::focusOutEvent(QFocusEvent* event)
+{
+    updateBlink();
+    sendFocus(false);
+    update();
+    QWidget::focusOutEvent(event);
+}
+
+bool TerminalView::focusNextPrevChild(bool /*next*/)
+{
+    return false;
+}
+
+void TerminalView::keyPressEvent(QKeyEvent* event)
+{
+    if (const auto action = actionForKey(*event)) {
+        runAction(*action);
+        return;
+    }
+
+    sendKey(*event, event->isAutoRepeat() ? protocol::KeyAction::Repeat : protocol::KeyAction::Press);
+    returnToBottom();
+}
+
+void TerminalView::keyReleaseEvent(QKeyEvent* event)
+{
+    // Auto-repeat arrives as repeated presses; bound keys never reach the terminal.
+    if (event->isAutoRepeat() || actionForKey(*event)) {
+        return;
+    }
+
+    sendKey(*event, protocol::KeyAction::Release);
+}
+
+void TerminalView::sendKey(const QKeyEvent& event, protocol::KeyAction action)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    protocol::KeyInput key = translateKey(event, action);
+
+    if (key.code.isEmpty() && key.text.isEmpty()) {
+        qCDebug(lcUi) << "unmapped key" << event.key() << "scan code" << event.nativeScanCode();
+        return;
+    }
+
+    key.pane = m_pane;
+    m_daemon.notify(method::kPaneInputKey, key.toJson());
+
+    // Typing shows the cursor steadily.
+    m_blinkOn = true;
+}
+
+void TerminalView::sendFocus(bool focused)
+{
+    if (m_pane != 0) {
+        m_daemon.notify(method::kPaneInputFocus, protocol::FocusInput{m_pane, focused}.toJson());
+    }
+}
+
+void TerminalView::inputMethodEvent(QInputMethodEvent* event)
+{
+    if (!event->commitString().isEmpty() && m_pane != 0) {
+        m_daemon.notify(method::kPaneInputText, protocol::TextInput{m_pane, event->commitString()}.toJson(false));
+        returnToBottom();
+    }
+
+    m_preedit = event->preeditString();
+    update();
+    event->accept();
+}
+
+QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    switch (query) {
+    case Qt::ImEnabled:
+        return true;
+    case Qt::ImCursorRectangle: {
+        // Candidate windows open next to the terminal cursor.
+        const protocol::Cursor& cursor = m_model.cursor();
+        return m_renderer.metrics().cellRect(cursor.x, cursor.y).toAlignedRect();
+    }
+    case Qt::ImFont:
+        return theme::terminalFont();
+    case Qt::ImHints:
+        return static_cast<int>(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase | Qt::ImhMultiLine);
+    case Qt::ImSurroundingText:
+    case Qt::ImCurrentSelection:
+        return QString();
+    case Qt::ImCursorPosition:
+    case Qt::ImAnchorPosition:
+        return 0;
+    default:
+        return QWidget::inputMethodQuery(query);
+    }
+}
+
+void TerminalView::runAction(Action action)
+{
+    switch (action) {
+    case Action::Copy:
+        copySelection(QClipboard::Clipboard);
+        break;
+    case Action::Paste:
+        pasteText(QGuiApplication::clipboard()->text(QClipboard::Clipboard), false);
+        break;
+    }
+}
+
+void TerminalView::pasteText(const QString& text, bool primary)
+{
+    if (m_pane == 0 || text.isEmpty()) {
+        return;
+    }
+
+    QString pasted = text;
+
+    // The daemon drops larger pastes; send what fits.
+    if (pasted.size() > protocol::kMaxPasteText) {
+        qCWarning(lcUi) << "paste truncated from" << pasted.size() << "to" << protocol::kMaxPasteText << "characters";
+        pasted.truncate(protocol::kMaxPasteText);
+    }
+
+    m_daemon.notify(method::kPaneInputPaste, protocol::TextInput{m_pane, pasted, primary}.toJson(true));
+    returnToBottom();
+}
+
+void TerminalView::returnToBottom()
+{
+    if (!m_model.following()) {
+        m_model.scrollToBottom();
+        repaintAll();
+    }
+}
+
+void TerminalView::repaintAll()
+{
+    markAllDirty();
+    update();
+}
+
+TerminalView::PointerCell TerminalView::pointerCell(QPointF position) const
+{
+    const CellMetrics& metrics = m_renderer.metrics();
+    const QPointF device((position.x() * metrics.dpr) - metrics.padding, (position.y() * metrics.dpr) - metrics.padding);
+    const int cols = std::max<int>(m_model.cols(), 1);
+    const int rows = std::max<int>(m_model.rows(), 1);
+    const int column = std::clamp(static_cast<int>(std::floor(device.x() / metrics.cellWidth)), 0, cols - 1);
+    const int row = std::clamp(static_cast<int>(std::floor(device.y() / metrics.cellHeight)), 0, rows - 1);
+    return PointerCell{protocol::ScreenPoint{static_cast<std::uint16_t>(column), m_model.viewTop() + static_cast<std::uint32_t>(row)}, device};
+}
+
+bool TerminalView::reportsMouse(Qt::KeyboardModifiers modifiers) const
+{
+    return m_model.modes().mouseTracking && !modifiers.testFlag(Qt::ShiftModifier);
+}
+
+void TerminalView::sendMouse(protocol::MouseAction action, protocol::MouseButton button, const QMouseEvent& event)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    const PointerCell pointer = pointerCell(event.position());
+    protocol::MouseInput mouse;
+    mouse.pane = m_pane;
+    mouse.action = action;
+    mouse.button = button;
+    mouse.mods = mouseMods(event.modifiers());
+    mouse.x = pointer.device.x();
+    mouse.y = pointer.device.y();
+    mouse.buttonsDown = event.buttons() != Qt::NoButton;
+    m_daemon.notify(method::kPaneInputMouse, mouse.toJson());
+}
+
+void TerminalView::mousePressEvent(QMouseEvent* event)
+{
+    setFocus(Qt::MouseFocusReason);
+
+    if (event->button() == Qt::LeftButton) {
+        m_leftDown = true;
+    }
+
+    if (reportsMouse(event->modifiers())) {
+        m_reportedButtons |= event->button();
+        sendMouse(protocol::MouseAction::Press, toButton(event->button()), *event);
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton) {
+        handleSelectionPress(*event);
+    } else if (event->button() == Qt::MiddleButton && QGuiApplication::clipboard()->supportsSelection()) {
+        pasteText(QGuiApplication::clipboard()->text(QClipboard::Selection), true);
+    }
+}
+
+void TerminalView::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    // Platforms deliver the second press as well, then this event; presses
+    // are counted (and reported) there. A double-click without a press in
+    // progress (synthesized events) counts as the press itself.
+    if (!m_leftDown) {
+        mousePressEvent(event);
+    }
+
+    event->accept();
+}
+
+void TerminalView::handleSelectionPress(const QMouseEvent& event)
+{
+    const protocol::ScreenPoint cell = pointerCell(event.position()).cell;
+    const bool sameSpot = m_lastClick.isValid() && m_lastClick.elapsed() < QApplication::doubleClickInterval() && cell == m_lastClickCell;
+    m_clicks = sameSpot ? (m_clicks % 3) + 1 : 1;
+    m_lastClick.start();
+    m_lastClickCell = cell;
+
+    SelectionMode mode = SelectionMode::Character;
+
+    if (m_clicks == 2) {
+        mode = SelectionMode::Word;
+    } else if (m_clicks == 3) {
+        mode = SelectionMode::Line;
+    }
+
+    m_model.startSelection(cell, mode, event.modifiers().testFlag(Qt::AltModifier));
+    m_selecting = true;
+    update();
+}
+
+void TerminalView::mouseMoveEvent(QMouseEvent* event)
+{
+    if (reportsMouse(event->modifiers())) {
+        const protocol::MouseMotion motion = m_model.modes().mouseMotion;
+        const bool dragging = event->buttons() != Qt::NoButton;
+
+        if (motion == protocol::MouseMotion::Any || (motion == protocol::MouseMotion::Drag && dragging)) {
+            sendMouse(protocol::MouseAction::Motion, heldButton(event->buttons()), *event);
+        }
+
+        return;
+    }
+
+    if (!m_selecting || !event->buttons().testFlag(Qt::LeftButton)) {
+        return;
+    }
+
+    // Dragging past the top or bottom edge scrolls (one row per move event).
+    if (event->position().y() < 0) {
+        scrollView(-1);
+    } else if (event->position().y() > height()) {
+        scrollView(1);
+    }
+
+    m_model.extendSelection(pointerCell(event->position()).cell);
+    update();
+}
+
+void TerminalView::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_leftDown = false;
+    }
+
+    // Report releases of buttons the program saw pressed, even if Shift is
+    // now held or tracking just ended.
+    if (m_reportedButtons.testFlag(event->button())) {
+        m_reportedButtons &= ~event->button();
+        sendMouse(protocol::MouseAction::Release, toButton(event->button()), *event);
+        return;
+    }
+
+    if (event->button() != Qt::LeftButton || !m_selecting) {
+        return;
+    }
+
+    m_selecting = false;
+    const auto range = m_model.selectionRange();
+
+    // A plain click (no drag) clears the selection.
+    if (m_clicks == 1 && range && range->first == range->second) {
+        m_model.clearSelection();
+        update();
+        return;
+    }
+
+    if (QGuiApplication::clipboard()->supportsSelection()) {
+        copySelection(QClipboard::Selection);
+    }
+}
+
+void TerminalView::wheelEvent(QWheelEvent* event)
+{
+    // Whole notches only; touchpads deliver fractions that add up.
+    m_wheelRemainder += event->angleDelta();
+    const int vertical = m_wheelRemainder.y() / kWheelStep;
+    const int horizontal = m_wheelRemainder.x() / kWheelStep;
+    m_wheelRemainder -= QPoint(horizontal * kWheelStep, vertical * kWheelStep);
+
+    if (vertical == 0 && horizontal == 0) {
+        return;
+    }
+
+    if (reportsMouse(event->modifiers())) {
+        const PointerCell pointer = pointerCell(event->position());
+        protocol::MouseInput mouse;
+        mouse.pane = m_pane;
+        mouse.mods = mouseMods(event->modifiers());
+        mouse.x = pointer.device.x();
+        mouse.y = pointer.device.y();
+
+        const auto send = [this, &mouse](int steps, protocol::MouseButton positive, protocol::MouseButton negative) {
+            mouse.button = steps > 0 ? positive : negative;
+
+            for (int i = 0; i < std::abs(steps); ++i) {
+                m_daemon.notify(method::kPaneInputMouse, mouse.toJson());
+            }
+        };
+
+        send(vertical, protocol::MouseButton::WheelUp, protocol::MouseButton::WheelDown);
+        send(horizontal, protocol::MouseButton::WheelLeft, protocol::MouseButton::WheelRight);
+        return;
+    }
+
+    const int lines = vertical * QApplication::wheelScrollLines();
+
+    // Alternate screen with alternate scroll (1007): the wheel becomes arrows.
+    if (m_model.modes().altScreen && m_model.modes().altScroll) {
+        protocol::KeyInput arrow;
+        arrow.pane = m_pane;
+        arrow.code = lines > 0 ? QStringLiteral("ArrowUp") : QStringLiteral("ArrowDown");
+
+        for (int i = 0; i < std::abs(lines); ++i) {
+            m_daemon.notify(method::kPaneInputKey, arrow.toJson());
+        }
+
+        return;
+    }
+
+    // Wheel up (positive) goes back in history.
+    scrollView(-lines);
+}
+
+void TerminalView::scrollView(int rows)
+{
+    if (m_model.scrollBy(rows)) {
+        fetchHistory();
+        repaintAll();
+    }
+}
+
+void TerminalView::fetchHistory()
+{
+    if (m_pane == 0 || m_model.following()) {
+        return;
+    }
+
+    if (m_fetching) {
+        m_fetchAgain = true;
+        return;
+    }
+
+    // The visible rows plus some margin above, for the next scroll steps.
+    const std::uint32_t top = m_model.viewTop();
+    const std::uint32_t margin = kHistoryPage / 4;
+    const std::uint32_t from = top > margin ? top - margin : 0;
+    const std::vector<std::uint32_t> missing = m_model.missingHistory(from, m_model.rows() + margin);
+
+    if (missing.empty()) {
+        return;
+    }
+
+    const std::uint32_t first = missing.front();
+    const auto count = static_cast<std::uint16_t>(std::min<std::uint32_t>(missing.back() - first + 1, kHistoryPage));
+    m_fetching = true;
+    const protocol::PaneId pane = m_pane;
+
+    m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, pane](const DaemonClient::Reply& reply) {
+        m_fetching = false;
+
+        if (!reply || pane != m_pane) {
+            return;
+        }
+
+        auto page = protocol::RowsPage::fromJson(reply->toObject(), m_model.cols());
+
+        if (!page) {
+            qCWarning(lcUi) << "invalid scrollback page:" << page.error();
+            return;
+        }
+
+        m_model.storeHistory(*page);
+        repaintAll();
+
+        if (std::exchange(m_fetchAgain, false)) {
+            fetchHistory();
+        }
+    });
+}
+
+void TerminalView::copySelection(QClipboard::Mode mode)
+{
+    const auto range = m_model.selectionRange();
+
+    if (m_pane == 0 || !range) {
+        return;
+    }
+
+    // The daemon has every row (also scrollback we never fetched) and joins
+    // soft-wrapped lines.
+    const protocol::SelectionRequest request{m_pane, range->first, range->second, m_model.selectionIsRectangle()};
+
+    m_daemon.request(method::kPaneSelectionText, request.toJson(), [mode](const DaemonClient::Reply& reply) {
+        if (reply) {
+            const QString text = reply->toObject().value(QLatin1String("text")).toString();
+
+            if (!text.isEmpty()) {
+                QGuiApplication::clipboard()->setText(text, mode);
+            }
+        }
+    });
+}
+
+void TerminalView::updateBlink()
+{
+    const bool blink = hasFocus() && m_model.cursor().blink && m_model.cursor().visible;
+
+    if (blink && !m_blinkTimer->isActive()) {
+        m_blinkTimer->start();
+    } else if (!blink) {
+        m_blinkTimer->stop();
+        m_blinkOn = true;
+    }
+}
+
+void TerminalView::markAllDirty()
+{
+    m_allDirty = true;
+}
+
+void TerminalView::ensureImage()
+{
+    const qreal dpr = devicePixelRatio();
+
+    if (m_renderer.setDevicePixelRatio(dpr)) {
+        m_allDirty = true;
+        scheduleResize();
+    }
+
+    const QSize deviceSize(static_cast<int>(std::lround(width() * dpr)), static_cast<int>(std::lround(height() * dpr)));
+
+    if (m_image.size() != deviceSize || m_image.devicePixelRatio() != dpr) {
+        m_image = QImage(deviceSize, QImage::Format_ARGB32_Premultiplied);
+        m_image.setDevicePixelRatio(dpr);
+        m_allDirty = true;
+    }
+}
+
+void TerminalView::renderDirtyRows()
+{
+    const int rows = m_model.rows();
+    QPainter painter(&m_image);
+
+    if (m_allDirty) {
+        m_renderer.paintPadding(painter, size(), m_model.colors());
+        m_dirtyRows.assign(static_cast<std::size_t>(rows), true);
+        m_allDirty = false;
+    }
+
+    const std::uint32_t top = m_model.viewTop();
+
+    for (int y = 0; y < rows; ++y) {
+        if (m_dirtyRows[static_cast<std::size_t>(y)]) {
+            m_renderer.paintRow(painter, y, m_model.rowAt(top + static_cast<std::uint32_t>(y)), m_model.cols(), m_model.colors());
+            m_dirtyRows[static_cast<std::size_t>(y)] = false;
+        }
+    }
+}
+
+void TerminalView::paintEvent(QPaintEvent* /*event*/)
+{
+    ensureImage();
+
+    if (!m_model.ready()) {
+        QPainter painter(this);
+        painter.fillRect(rect(), theme::color(theme::kBgTerminal));
+        return;
+    }
+
+    renderDirtyRows();
+    QPainter painter(this);
+    painter.drawImage(QPointF(0, 0), m_image);
+    const protocol::Cursor& cursor = m_model.cursor();
+    const bool showCursor = m_model.following() && cursor.visible && cursor.inViewport && cursor.y < m_model.rows();
+
+    // The cursor is drawn over the blitted image, so blinking never touches rows.
+    if (showCursor && (m_blinkOn || !hasFocus()) && m_preedit.isEmpty()) {
+        m_renderer.paintCursor(painter, cursor.y, cursor, m_model.rowAt(m_model.historyRows() + cursor.y), hasFocus(), m_model.colors());
+    }
+
+    if (showCursor && !m_preedit.isEmpty()) {
+        m_renderer.paintPreedit(painter, cursor, m_preedit, m_model.colors());
+    }
+
+    if (m_model.hasSelection()) {
+        const std::uint32_t top = m_model.viewTop();
+
+        for (int y = 0; y < int{m_model.rows()}; ++y) {
+            if (const auto columns = m_model.selectedColumns(top + static_cast<std::uint32_t>(y))) {
+                m_renderer.paintSelection(painter, y, columns->first, columns->second);
+            }
+        }
+    }
+}
+
+} // namespace matute::client

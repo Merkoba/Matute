@@ -61,11 +61,21 @@ void ClientConnection::closeAfterFlush()
 
 void ClientConnection::sendFrame(const QByteArray& json)
 {
+    writeFrame(protocol::FrameKind::Json, json);
+}
+
+void ClientConnection::sendBinary(const QByteArray& payload)
+{
+    writeFrame(protocol::FrameKind::Binary, payload);
+}
+
+void ClientConnection::writeFrame(protocol::FrameKind kind, const QByteArray& payload)
+{
     if (m_socket->state() != QLocalSocket::ConnectedState) {
         return;
     }
 
-    auto frame = protocol::encodeFrame(protocol::FrameKind::Json, json);
+    auto frame = protocol::encodeFrame(kind, payload);
 
     if (!frame) {
         qCWarning(lcIpc) << "client" << m_id << "outgoing message too large, dropped";

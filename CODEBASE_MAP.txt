@@ -8,7 +8,7 @@ OVERVIEW
 Three binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
   matuted   (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
                           QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
-  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. [milestone 2, not present yet]
+  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. (m2: one window, active tab's focused pane)
   matutectl (src/ctl)     CLI for humans, scripts, agent hooks; blocking calls, no event loop.
 Shared: src/protocol (framing, JSON-RPC, layout tree), src/common (fds, logging, paths).
 Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp -> session.cpp -> pane.cpp.
@@ -52,6 +52,10 @@ src/protocol/ (library matute_protocol)
   messages.h/.cpp       kProtocolVersion, method:: name constants, AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
   layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/containsPane/panesInOrder (pure, unit-tested).
+  screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
+                        ScreenUpdate, RowsPage, TerminalTheme, KeyInput (mods::), TextInput, MouseInput, FocusInput,
+                        ReadRowsRequest, SelectionRequest; toJson/fromJson with bounds checks; grid limits kMaxGrid*;
+                        ScreenUpdate::toBinary/fromBinary (kind 0x02 payload, BinaryWriter/BinaryReader, Latin-1 runs).
 
 src/daemon/   (library matute_daemon + executable matuted)
   main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, Server, reapChildren().
@@ -60,15 +64,61 @@ src/daemon/   (library matute_daemon + executable matuted)
   pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
                         signalGroup; loginShell(), processName(), processWorkingDirectory().
   vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks), write, resize, title, rawPwd,
-                        plainText (formatter), encodeFocus. VtCallbacks, ProgramStatusReport (OSC 7501).
+                        encodeKey (kKeyCodeNames: W3C code -> GhosttyKey), encodeMouse, paste (PasteSource), encodeFocus,
+                        plainText/selectionText (formatter), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
+                        (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages).
+                        Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
+                        VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
-                        notifier, meta()/title()/currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
+                        notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), meta()/title()/
+                        currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
   agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus/PromptStart, sanitizeAgentText.
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
-                        focusPane/setRatios/layout(); owns panes (retired panes destroyed next loop turn).
-  client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, backpressure (4 MiB/1 MiB).
-  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, attach slot (takeover),
+                        focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes); owns panes (retired
+                        panes destroyed next loop turn).
+  client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, sendBinary (kind 0x02),
+                        backpressure (4 MiB/1 MiB).
+  screen_flusher.h/.cpp ScreenFlusher: screen.update to the attached client. Per pane ScreenDamage + touched + render hold
+                        (1 s safety) + seq + last sent Header; 16 ms QTimer stopped while idle (first change flushes at once);
+                        active tab only (updateVisibility -> full snapshot); skips while congested, resumes on drained;
+                        binary or JSON per client (setClient(client, binary)).
+  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, input notification handlers
+                        (registerInputHandlers, inputTarget: attached client only), attach slot (takeover),
                         layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
+
+src/client/   (library matute_client + executable matute)
+  main.cpp              QApplication setup (org/app names, desktop file name), MATUTE_CONFIG_DIR -> QSettings path, MainWindow.
+  main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
+                        while not attached; shows the active tab's focused pane in one TerminalView (applyLayout); window
+                        title from pane.meta (updateTitle); OSC 52 pane.clipboard -> QClipboard.
+  terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
+                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
+                        keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
+                        commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input;
+                        mouse: reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion), else selection
+                        (click count, Alt = rectangle, drag autoscroll, PRIMARY on release), middle-click paste, wheel ->
+                        history (scrollView, fetchHistory: pane.read_rows pages of kHistoryPage) or arrows (alt screen + 1007);
+                        copySelection -> pane.selection_text -> clipboard.
+  terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): paintRow (backgrounds, QRawFont glyph
+                        runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
+                        paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
+  box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
+                        blocks/eighths/quadrants/shades) so lines join across cells and rows.
+  screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
+                        (storeHistory, missingHistory, trim), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
+                        cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
+  key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
+                        codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
+                        else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
+  key_bindings.h/.cpp   Action enum + kBindings table (Copy, Paste); actionForKey.
+  screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
+                        -selection-1x.
+  daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
+                        notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
+                        `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
+                        version-mismatch states.
+  theme.h/.cpp          All UI color tokens (k*), terminal palette (kAnsiPalette, fg/bg/cursor/selection), padding, fonts,
+                        terminalTheme() for session.attach.
 
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
@@ -81,20 +131,37 @@ tests/
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
   test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.
+  test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
+                        updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
-  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding.
-  test_integration.cpp  Real matuted + matutectl: new-tab, send-text, dump, notify, shell exit, second daemon, shutdown.
+  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
+                        snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
+  test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
+                        (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
+                        render hold, tab visibility), dump, notify, shell exit, second daemon, shutdown.
+  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, char/word/line/rectangle
+                        selection) and TerminalRenderer
+                        (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
+  test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings.
+  test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
+                        MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
+                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom.
+  bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
+  test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
-  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators.
-  fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream).
+  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder (JSON and binary,
+                        binary round trip must re-decode).
+  fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
+                        ScreenUpdate::fromJson, readRows, selectionText.
   fuzz/corpus/protocol/, fuzz/corpus/vt/   Seed corpora.
 
 PROTOCOL / RPC METHODS (routes)
 -------------------------------
 Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or handleX). Names: src/protocol/messages.h.
 Direction: C=gui client, T=matutectl, D=daemon.
-  hello               C/T->D  Server::handleHello                 (C: [m2] / T: ctl/rpc_client.cpp RpcClient::connect)
-  session.attach      C->D    Server::handleAttach                (C: [m2])
+  hello               C/T->D  Server::handleHello                 (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect)
+  session.attach      C->D    Server::handleAttach (theme, screen_encoding) -> Session::setTheme, ScreenFlusher::setClient
+                              (C: DaemonClient::onConnected, asks for binary)
   session.list        T->D    Server::handleList                  (T: commands.cpp runList)
   daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown)
   tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab)
@@ -112,9 +179,17 @@ Direction: C=gui client, T=matutectl, D=daemon.
   pane.dump           T->D    Server::handleDump -> VtTerminal::plainText   (T: runDump)
   pane.send_text      T->D    Server::handleSendText -> Pane::sendInput     (T: runSendText)
   agent.notify        T->D    Server::handleAgentNotify -> Pane::reportAgentState (T: runNotify)
-  [m2] pane.input.key/text/paste/mouse/focus (C->D notifications), pane.read_rows, pane.selection_text
+  pane.read_rows      C->D    Server::handleReadRows -> VtTerminal::readRows        (C: TerminalView::fetchHistory)
+  pane.selection_text C->D    Server::handleSelectionText -> VtTerminal::selectionText   (C: TerminalView::copySelection)
+Input notifications C->D (attached client only), Server::registerInputHandlers -> inputTarget -> Pane:
+  pane.input.key      Pane::handleKey -> VtTerminal::encodeKey
+  pane.input.text     Pane::handleText (IME commit, raw UTF-8, never bracketed)
+  pane.input.paste    Pane::handlePaste -> VtTerminal::paste (bracketed under 2004)
+  pane.input.mouse    Pane::handleMouse -> VtTerminal::encodeMouse
+  pane.input.focus    Pane::handleFocus -> VtTerminal::encodeFocus
 Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
-  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached; [m2] screen.update
+  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached;
+  screen.update (ScreenFlusher::send, see KEY FLOWS): JSON notification, or a kind 0x02 frame for binary clients
 
 CLI COMMANDS
 ------------
@@ -129,18 +204,29 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   [m4] install-hooks claude, uninstall-hooks claude
 matuted (src/daemon/main.cpp): --detach, --version, --help
 run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint --fuzz [SECS]
+  --bench
   build(), stop_daemon(), ensure_daemon(), gui_binary() helpers; one case branch per action.
 
 KEYBINDINGS AND UI ACTIONS
 --------------------------
-[milestone 2/3: src/client keybinding table]
+Table: src/client/key_bindings.cpp kBindings (Action enum in key_bindings.h); checked first in TerminalView::keyPressEvent
+(actionForKey), then everything else goes to the daemon. TerminalView::event accepts every ShortcutOverride.
+  Ctrl+Shift+C   Action::Copy    TerminalView::runAction -> copySelection -> pane.selection_text -> CLIPBOARD
+  (mouse)        left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
+                 Shift overrides program mouse tracking; wheel scrolls history.
+  Ctrl+Shift+V   Action::Paste   TerminalView::runAction -> pasteText -> pane.input.paste
+  [m3] new tab, close pane, splits, focus moves, tab switching, sidebar, main menu.
 
 KEY FLOWS
 ---------
 PTY output -> terminal state:
   QSocketNotifier(Read) -> pane.cpp Pane::onReadable -> Pane::readAvailable (budget) -> VtTerminal::write
   -> callbacks (VtTerminal::Impl::on*) -> Pane signals -> Session signals -> Server notifications.
-  [m2] -> flush timer -> screen.update -> GUI.
+  -> Session::paneOutput -> ScreenFlusher::paneTouched -> schedule (idle: flush now + start 16 ms timer)
+  -> flush: VtTerminal::collectDamage (unless held) -> send (not congested): VtTerminal::buildUpdate -> screen.update.
+  Attach/tab switch: ScreenFlusher::setClient/updateVisibility -> requireFull -> full snapshot.
+Input from the GUI: pane.input.* notification -> Server::registerInputHandlers lambda -> <Input>::fromJson -> inputTarget
+  -> Pane::handle* -> VtTerminal::encode*/paste -> Pane::sendInput -> Pane::onWritable.
 Input from ctl: commands.cpp runSendText -> pane.send_text -> Server::handleSendText -> Pane::sendInput
   -> Pane::onWritable (write notifier enabled while buffer non-empty).
 New tab: commands.cpp runNewTab -> tab.create -> Server::handleTabCreate -> Session::createTab -> Session::spawnPane
@@ -152,8 +238,19 @@ Agent hook: matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pan
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
 OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
+Screen to pixels: binary frame -> DaemonClient::onReadyRead (ScreenUpdate::fromBinary) [or JSON: handleNotification] -> screenUpdate
+  -> TerminalView::applyUpdate -> ScreenModel::apply (ModelDamage) -> dirty rows -> paintEvent -> renderDirtyRows
+  (TerminalRenderer::paintRow into the QImage) -> blit -> paintCursor.
+Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
+  -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
+Copy: selection (ScreenModel, absolute coords) -> copySelection -> pane.selection_text -> VtTerminal::selectionText -> QClipboard.
+Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
+GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
+  -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
-[m2/m3] keystroke -> PTY; split/new tab/close tab with confirmation; attach/reattach; notifications.
+Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
+  -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
+[m3] split/new tab/close tab with confirmation; notifications.
 
 WHERE TO CHANGE THINGS
 ----------------------
@@ -164,9 +261,14 @@ WHERE TO CHANGE THINGS
   Backpressure limits      src/daemon/client_connection.h kBackpressureHigh/Low
   Max frame size           src/protocol/frame.h kMaxFrameSize
   Shutdown grace period    src/daemon/server.cpp kKillGraceMs
+  Flush interval / render-hold timeout   src/daemon/screen_flusher.h kFlushIntervalMs / kRenderHoldTimeoutMs
   Pane environment         src/daemon/pane.cpp shellEnvironment()
   Hook mapping             [m4] src/ctl/hooks.cpp
-  Theme tokens / palette / keybinding table   [m2] src/client
+  Theme tokens / palette   src/client/theme.h
+  Keybinding table         src/client/key_bindings.cpp kBindings
+  Selection word characters  src/client/screen_model.cpp isWordCharacter
+  Scrollback page size     src/client/terminal_view.cpp kHistoryPage
+  Unshifted-key heuristic  src/client/key_map.cpp unshiftedCodepoint / kUsLayout
   libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION
 
 ENV VARS AND PATHS
@@ -177,7 +279,9 @@ ENV VARS AND PATHS
   MATUTE_LOG           debug log category filter                                        common/logging.cpp
   MATUTE_LOG_FILE      detached daemon's stderr (run.sh: build/matuted.log)            daemon/lifecycle.cpp
   MATUTE_SHELL         shell override (tests)                                           daemon/pty.cpp loginShell
+  MATUTE_DAEMON        matuted binary the GUI autostarts                                client/daemon_client.cpp daemonPath
+  MATUTE_CONFIG_DIR    GUI QSettings directory (run.sh: build/config)                   client/main.cpp configureSettings
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
-  QSettings keys  [m2]
+  QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized   client/main_window.cpp

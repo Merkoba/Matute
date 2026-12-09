@@ -2,12 +2,13 @@
 // Copyright (C) 2026 Merkoba
 
 // Arbitrary bytes from a socket must never crash, hang or allocate without
-// bound: frame decoding, JSON-RPC parsing and the param/layout validators.
+// bound: frame decoding, JSON-RPC parsing and the param/layout/screen validators.
 
 #include "protocol/frame.h"
 #include "protocol/layout.h"
 #include "protocol/params.h"
 #include "protocol/rpc.h"
+#include "protocol/screen.h"
 
 #include <QByteArrayView>
 
@@ -28,6 +29,38 @@ void exerciseParams(const QJsonObject& params)
     static_cast<void>(optionalBool(params, QLatin1StringView("scrollback"), false));
     static_cast<void>(layoutFromJson(params));
     static_cast<void>(layoutNodeFromJson(params.value(QLatin1String("root")).toObject()));
+
+    // Screen contents and input events (protocol/screen.h).
+    static_cast<void>(ScreenUpdate::fromJson(params));
+    static_cast<void>(RowsPage::fromJson(params, 80));
+    static_cast<void>(TerminalTheme::fromJson(params.value(QLatin1String("theme")).toObject()));
+    static_cast<void>(KeyInput::fromJson(params));
+    static_cast<void>(TextInput::fromJson(params, false));
+    static_cast<void>(TextInput::fromJson(params, true));
+    static_cast<void>(MouseInput::fromJson(params));
+    static_cast<void>(FocusInput::fromJson(params));
+    static_cast<void>(ReadRowsRequest::fromJson(params));
+    static_cast<void>(SelectionRequest::fromJson(params));
+
+    // Decoded runs are iterated by the client renderer.
+    if (auto update = ScreenUpdate::fromJson(params)) {
+        for (const Line& line : update->lines) {
+            for (const Run& run : line.runs) {
+                static_cast<void>(run.cells());
+            }
+        }
+    }
+}
+
+// Binary frames: the screen update decoder, and re-encoding what it accepts.
+void handleBinary(QByteArrayView payload)
+{
+    auto update = ScreenUpdate::fromBinary(payload);
+
+    if (update && !ScreenUpdate::fromBinary(update->toBinary())) {
+        // Anything accepted must survive its own encoding.
+        __builtin_trap();
+    }
 }
 
 void handlePayload(QByteArrayView payload)
@@ -53,8 +86,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 {
     const QByteArrayView input(data, static_cast<qsizetype>(size));
 
-    // The payload on its own, as one JSON message.
+    // The payload on its own, as one JSON message and as a binary one.
     handlePayload(input);
+    handleBinary(input);
 
     // The same bytes as a stream, fed in uneven chunks like socket reads.
     FrameDecoder decoder;
@@ -74,7 +108,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 break;
             }
 
-            handlePayload((*frame)->payload);
+            if ((*frame)->kind == FrameKind::Binary) {
+                handleBinary((*frame)->payload);
+            } else {
+                handlePayload((*frame)->payload);
+            }
         }
     }
 

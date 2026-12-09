@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/screen_model.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
+namespace matute::client {
+
+namespace {
+
+// Characters that belong to a word for double-click selection, besides
+// letters and digits: enough for paths, URLs and identifiers.
+bool isWordCharacter(QStringView cell)
+{
+    if (cell.isEmpty()) {
+        return false;
+    }
+
+    const QChar c = cell[0];
+    return c.isLetterOrNumber() || c.isMark() || QStringView(u"_-./~:@+%#?&=$").contains(c);
+}
+
+bool before(const protocol::ScreenPoint& a, const protocol::ScreenPoint& b)
+{
+    return a.y < b.y || (a.y == b.y && a.x < b.x);
+}
+
+// Resolves the runs of a decoded line against its message's style table.
+// Decoding already checked every style index.
+Row toRow(const protocol::Line& line, const std::vector<protocol::Style>& styles)
+{
+    Row row;
+    row.wrapped = line.wrapped;
+    row.runs.reserve(line.runs.size());
+
+    for (const protocol::Run& run : line.runs) {
+        row.runs.push_back(StyledRun{run, styles.at(run.style)});
+    }
+
+    return row;
+}
+
+} // namespace
+
+bool ModelDamage::any() const
+{
+    return all || std::ranges::any_of(rows, [](bool row) {
+        return row;
+    });
+}
+
+ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
+{
+    ModelDamage damage;
+    const bool resized = update.cols != m_cols || update.rows != m_rows;
+
+    // Reflow (new width) or a cleared scrollback (fewer rows) invalidates
+    // the cached history's row numbers.
+    if (update.cols != m_cols || update.historyRows < m_historyRows) {
+        m_history.clear();
+
+        // Reflowed or cleared text no longer sits where the selection was made.
+        m_selection.reset();
+    }
+
+    m_cols = update.cols;
+    m_rows = update.rows;
+    m_historyRows = update.historyRows;
+    m_cursor = update.cursor;
+    m_modes = update.modes;
+
+    if (update.colors && *update.colors != m_colors) {
+        m_colors = *update.colors;
+        damage.all = true;
+    }
+
+    if (update.full || resized) {
+        m_viewport.assign(m_rows, Row{});
+        damage.all = true;
+        m_ready = true;
+    }
+
+
+
+    damage.rows.assign(m_rows, damage.all);
+
+    for (const protocol::Line& line : update.lines) {
+        // Decoding guarantees y < rows.
+        m_viewport.at(line.y) = toRow(line, update.styles);
+        damage.rows.at(line.y) = true;
+    }
+
+    // Scrolled back past the start of history (e.g. after a clear): clamp.
+    if (m_scrolledTop && *m_scrolledTop >= m_historyRows) {
+        m_scrolledTop.reset();
+        damage.all = true;
+    }
+
+    return damage;
+}
+
+void ScreenModel::storeHistory(const protocol::RowsPage& page)
+{
+    // The page may be stale: rows that have meanwhile been cleared, or a
+    // differently sized screen, are ignored.
+    if (page.historyRows != m_historyRows) {
+        return;
+    }
+
+    for (const protocol::Line& line : page.rows) {
+        if (line.y < m_historyRows) {
+            m_history[line.y] = toRow(line, page.styles);
+        }
+    }
+
+    trimHistory();
+}
+
+void ScreenModel::reset()
+{
+    *this = ScreenModel();
+}
+
+const Row* ScreenModel::rowAt(std::uint32_t absolute) const
+{
+    if (absolute >= m_historyRows) {
+        const std::uint32_t y = absolute - m_historyRows;
+        return y < m_viewport.size() ? &m_viewport[y] : nullptr;
+    }
+
+    const auto found = m_history.find(absolute);
+    return found == m_history.end() ? nullptr : &found->second;
+}
+
+std::uint32_t ScreenModel::viewTop() const
+{
+    return m_scrolledTop.value_or(m_historyRows);
+}
+
+bool ScreenModel::scrollBy(int delta)
+{
+    const std::int64_t target = std::clamp<std::int64_t>(std::int64_t{viewTop()} + delta, 0, m_historyRows);
+    const std::uint32_t before = viewTop();
+
+    if (std::cmp_greater_equal(target, m_historyRows)) {
+        m_scrolledTop.reset();
+    } else {
+        m_scrolledTop = static_cast<std::uint32_t>(target);
+    }
+
+    return viewTop() != before;
+}
+
+void ScreenModel::scrollToBottom()
+{
+    m_scrolledTop.reset();
+}
+
+std::vector<std::uint32_t> ScreenModel::missingHistory(std::uint32_t from, std::uint32_t count) const
+{
+    std::vector<std::uint32_t> missing;
+    const std::uint64_t end = std::min<std::uint64_t>(std::uint64_t{from} + count, m_historyRows);
+
+    for (std::uint64_t y = from; y < end; ++y) {
+        if (!m_history.contains(static_cast<std::uint32_t>(y))) {
+            missing.push_back(static_cast<std::uint32_t>(y));
+        }
+    }
+
+    return missing;
+}
+
+QStringView ScreenModel::cellText(std::uint32_t row, int column) const
+{
+    const Row* found = rowAt(row);
+
+    if (found == nullptr) {
+        return {};
+    }
+
+    for (const StyledRun& styled : found->runs) {
+        const int start = styled.run.x;
+
+        if (column < start || column >= start + styled.run.columns()) {
+            continue;
+        }
+
+        const auto cells = styled.run.cells();
+        return cells.at(static_cast<std::size_t>((column - start) / styled.run.width));
+    }
+
+    return {};
+}
+
+void ScreenModel::startSelection(protocol::ScreenPoint at, SelectionMode mode, bool rectangle)
+{
+    m_selection = Selection{at, at, mode, rectangle};
+}
+
+void ScreenModel::extendSelection(protocol::ScreenPoint to)
+{
+    if (m_selection) {
+        m_selection->head = to;
+    }
+}
+
+void ScreenModel::clearSelection()
+{
+    m_selection.reset();
+}
+
+std::optional<std::pair<protocol::ScreenPoint, protocol::ScreenPoint>> ScreenModel::selectionRange() const
+{
+    if (!m_selection || m_cols == 0) {
+        return std::nullopt;
+    }
+
+    protocol::ScreenPoint start = m_selection->anchor;
+    protocol::ScreenPoint end = m_selection->head;
+
+    if (m_selection->rectangle) {
+        // Opposite corners: normalize each axis on its own.
+        return std::pair{
+            protocol::ScreenPoint{std::min(start.x, end.x), std::min(start.y, end.y)},
+            protocol::ScreenPoint{std::max(start.x, end.x), std::max(start.y, end.y)},
+        };
+    }
+
+    if (before(end, start)) {
+        std::swap(start, end);
+    }
+
+    const auto lastColumn = static_cast<std::uint16_t>(m_cols - 1);
+    start.x = std::min(start.x, lastColumn);
+    end.x = std::min(end.x, lastColumn);
+
+    if (m_selection->mode == SelectionMode::Line) {
+        start.x = 0;
+        end.x = lastColumn;
+    } else if (m_selection->mode == SelectionMode::Word) {
+        // Grow each end over word characters on its row.
+        while (start.x > 0 && isWordCharacter(cellText(start.y, start.x)) && isWordCharacter(cellText(start.y, start.x - 1))) {
+            --start.x;
+        }
+
+        while (end.x < lastColumn && isWordCharacter(cellText(end.y, end.x)) && isWordCharacter(cellText(end.y, end.x + 1))) {
+            ++end.x;
+        }
+    }
+
+    return std::pair{start, end};
+}
+
+std::optional<std::pair<int, int>> ScreenModel::selectedColumns(std::uint32_t row) const
+{
+    const auto range = selectionRange();
+
+    if (!range || row < range->first.y || row > range->second.y) {
+        return std::nullopt;
+    }
+
+    if (selectionIsRectangle()) {
+        return std::pair{int{range->first.x}, int{range->second.x}};
+    }
+
+    const int first = row == range->first.y ? range->first.x : 0;
+    const int last = row == range->second.y ? range->second.x : m_cols - 1;
+    return std::pair{first, last};
+}
+
+void ScreenModel::trimHistory()
+{
+    if (m_history.size() <= kMaxCachedHistory) {
+        return;
+    }
+
+    // Keep the rows closest to the view.
+    const std::int64_t center = viewTop();
+
+    std::vector<std::uint32_t> keys;
+    keys.reserve(m_history.size());
+
+    for (const auto& [y, row] : m_history) {
+        keys.push_back(y);
+    }
+
+    std::ranges::sort(keys, [center](std::uint32_t a, std::uint32_t b) {
+        return std::abs(std::int64_t{a} - center) > std::abs(std::int64_t{b} - center);
+    });
+
+    const std::size_t excess = m_history.size() - kMaxCachedHistory;
+
+    for (std::size_t i = 0; i < excess; ++i) {
+        m_history.erase(keys[i]);
+    }
+}
+
+} // namespace matute::client

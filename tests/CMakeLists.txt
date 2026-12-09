@@ -20,14 +20,31 @@ endfunction()
 matute_add_test(test_frame SOURCES test_frame.cpp LIBS matute_protocol)
 matute_add_test(test_rpc SOURCES test_rpc.cpp LIBS matute_protocol)
 matute_add_test(test_layout SOURCES test_layout.cpp LIBS matute_protocol)
+matute_add_test(test_screen SOURCES test_screen.cpp LIBS matute_protocol)
 matute_add_test(test_agent_state SOURCES test_agent_state.cpp LIBS matute_daemon)
 matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
 
-# Drives a real daemon through matutectl and checks `dump` output.
-matute_add_test(test_integration SOURCES test_integration.cpp LIBS matute_common)
+# Drives a real daemon through matutectl and a raw protocol client (test_client.h).
+matute_add_test(test_integration SOURCES test_integration.cpp test_client.cpp test_client.h LIBS matute_common matute_protocol Qt6::Network)
 add_dependencies(test_integration matuted matutectl)
 
 target_compile_definitions(test_integration PRIVATE
     MATUTED_PATH="$<TARGET_FILE:matuted>"
     MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
 )
+
+# GUI: screen model + renderer (offscreen), and the daemon connection against
+# a real (auto-started) matuted.
+if(TARGET matute_client)
+    matute_add_test(test_client_render SOURCES test_client_render.cpp LIBS matute_client)
+    matute_add_test(test_key_map SOURCES test_key_map.cpp LIBS matute_client)
+    matute_add_test(test_daemon_client SOURCES test_daemon_client.cpp LIBS matute_client)
+    add_dependencies(test_daemon_client matuted)
+    target_compile_definitions(test_daemon_client PRIVATE MATUTED_PATH="$<TARGET_FILE:matuted>")
+endif()
+
+# Screen update benchmark: built with the tests but not run by ctest
+# (./run.sh --bench runs it from the Release build).
+add_executable(bench_screen bench_screen.cpp)
+target_link_libraries(bench_screen PRIVATE Qt6::Test matute_daemon)
+matute_target_defaults(bench_screen)

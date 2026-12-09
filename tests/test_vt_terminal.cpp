@@ -6,6 +6,11 @@
 
 #include <QTest>
 
+#include <algorithm>
+#include <utility>
+
+using matute::protocol::ScreenUpdate;
+
 using namespace matute::daemon;
 
 class TestVtTerminal : public QObject {
@@ -22,6 +27,27 @@ private Q_SLOTS:
     void programStatus();
     void resize();
     void osc7Decoding();
+    void snapshotFullThenPartial();
+    void damageAccumulates();
+    void stylesUseTheme();
+    void blanksAndBackgrounds();
+    void wideAndClusters();
+    void cursorAndModes();
+    void readRowsFromScrollback();
+    void selectionText();
+    void encodeKeys();
+    void encodeKittyKeys();
+    void pasteBracketing();
+    void encodeMouse();
+    void renderHoldCallback();
+
+private:
+    static matute::protocol::KeyInput key(const char* code, std::uint16_t mods = 0, const char* text = "", char32_t unshifted = 0);
+    // Text of a line, with uncovered cells as spaces and trailing ones trimmed.
+    static QString lineText(const matute::protocol::Line& line);
+
+    // Takes a snapshot and builds an update from everything that changed.
+    static matute::protocol::ScreenUpdate snapshot(VtTerminal& vt, ScreenDamage& damage);
 };
 
 void TestVtTerminal::writesText()
@@ -171,6 +197,352 @@ void TestVtTerminal::osc7Decoding()
     QCOMPARE(decodeOsc7Path(QStringLiteral("file://elsewhere.example/home")), QString());
     QCOMPARE(decodeOsc7Path(QStringLiteral("http://localhost/x")), QString());
     QCOMPARE(decodeOsc7Path(QString()), QString());
+}
+
+QString TestVtTerminal::lineText(const matute::protocol::Line& line)
+{
+    QString text;
+
+    for (const auto& run : line.runs) {
+        while (std::cmp_less(text.size(), run.x)) {
+            text.append(QLatin1Char(' '));
+        }
+
+        for (const QStringView cell : run.cells()) {
+            text.append(cell);
+
+            // Wide cells cover two columns.
+            for (std::uint8_t i = 1; i < run.width; ++i) {
+                text.append(QLatin1Char(' '));
+            }
+        }
+    }
+
+    return text.trimmed();
+}
+
+ScreenUpdate TestVtTerminal::snapshot(VtTerminal& vt, ScreenDamage& damage)
+{
+    ScreenUpdate update;
+    vt.collectDamage(damage);
+    vt.buildUpdate(damage, update);
+    damage.clear();
+    return update;
+}
+
+void TestVtTerminal::snapshotFullThenPartial()
+{
+    auto vt = VtTerminal::create(20, 4, {});
+    QVERIFY(vt.has_value());
+    (*vt)->write("hello");
+    ScreenDamage damage;
+    ScreenUpdate first = snapshot(**vt, damage);
+    QVERIFY(first.full);
+    QCOMPARE(first.cols, 20);
+    QCOMPARE(first.rows, 4);
+    QCOMPARE(first.lines.size(), std::size_t{1});
+    QCOMPARE(lineText(first.lines[0]), QStringLiteral("hello"));
+    QCOMPARE(first.cursor.x, 5);
+    QCOMPARE(first.cursor.y, 0);
+
+    // Nothing changed: no rows.
+    ScreenUpdate idle = snapshot(**vt, damage);
+    QVERIFY(!idle.full);
+    QVERIFY(idle.lines.empty());
+
+    (*vt)->write("\r\n\r\nworld");
+    ScreenUpdate second = snapshot(**vt, damage);
+    QVERIFY(!second.full);
+    QVERIFY(!second.lines.empty());
+    QCOMPARE(second.lines.back().y, 2U);
+    QCOMPARE(lineText(second.lines.back()), QStringLiteral("world"));
+
+    // The bottom row was never touched, so it is not resent.
+    QVERIFY(second.lines.back().y < 3);
+    QVERIFY(std::ranges::none_of(second.lines, [](const auto& line) {
+        return line.y == 3;
+    }));
+}
+
+void TestVtTerminal::damageAccumulates()
+{
+    auto vt = VtTerminal::create(20, 4, {});
+    QVERIFY(vt.has_value());
+    ScreenDamage damage;
+    snapshot(**vt, damage);
+
+    // Two snapshots without sending in between: the union goes out.
+    (*vt)->write("a");
+    (*vt)->collectDamage(damage);
+    (*vt)->write("\r\n\r\n\r\nb");
+    (*vt)->collectDamage(damage);
+    ScreenUpdate update;
+    (*vt)->buildUpdate(damage, update);
+    QVERIFY(!update.full);
+    QCOMPARE(update.lines.front().y, 0U);
+    QCOMPARE(lineText(update.lines.front()), QStringLiteral("a"));
+    QCOMPARE(update.lines.back().y, 3U);
+    QCOMPARE(lineText(update.lines.back()), QStringLiteral("b"));
+}
+
+void TestVtTerminal::stylesUseTheme()
+{
+    auto vt = VtTerminal::create(30, 2, {});
+    QVERIFY(vt.has_value());
+    matute::protocol::TerminalTheme theme;
+    theme.foreground = {200, 200, 200};
+    theme.background = {10, 10, 10};
+    theme.cursor = {255, 255, 0};
+    theme.palette.fill({0, 0, 0});
+    theme.palette[1] = {0x11, 0x22, 0x33};
+    (*vt)->setTheme(theme);
+    (*vt)->write("\x1b[1;31mred\x1b[0m \x1b[4:3;38;2;1;2;3mcurly\x1b[0m");
+    ScreenDamage damage;
+    ScreenUpdate update = snapshot(**vt, damage);
+    QVERIFY(update.colors.has_value());
+    QCOMPARE(update.colors->background, (matute::protocol::Rgb{10, 10, 10}));
+    const auto& runs = update.lines.at(0).runs;
+    // The default-style space between the two styled runs is left uncovered.
+    QCOMPARE(runs.size(), std::size_t{2});
+    const auto& red = update.styles.at(runs[0].style);
+    QCOMPARE(red.fg, std::optional(matute::protocol::Rgb{0x11, 0x22, 0x33}));
+    QVERIFY(red.has(matute::protocol::styleflag::kBold));
+    QCOMPARE(runs[1].x, 4);
+    const auto& curly = update.styles.at(runs[1].style);
+    QCOMPARE(curly.fg, std::optional(matute::protocol::Rgb{1, 2, 3}));
+    QCOMPARE(curly.underline(), matute::protocol::Underline::Curly);
+}
+
+void TestVtTerminal::blanksAndBackgrounds()
+{
+    auto vt = VtTerminal::create(20, 2, {});
+    QVERIFY(vt.has_value());
+
+    // Gaps inside default text stay in one run; a colored erase is kept.
+    (*vt)->write("ab   cd\r\n\x1b[44m\x1b[K\x1b[0m");
+    ScreenDamage damage;
+    ScreenUpdate update = snapshot(**vt, damage);
+    QCOMPARE(update.lines.size(), std::size_t{2});
+    QCOMPARE(update.lines[0].runs.size(), std::size_t{1});
+    QCOMPARE(update.lines[0].runs[0].text, QStringLiteral("ab   cd"));
+    const auto& erased = update.lines[1].runs;
+    QCOMPARE(erased.size(), std::size_t{1});
+    QCOMPARE(erased[0].columns(), 20);
+    QVERIFY(update.styles.at(erased[0].style).bg.has_value());
+}
+
+void TestVtTerminal::wideAndClusters()
+{
+    auto vt = VtTerminal::create(20, 2, {});
+    QVERIFY(vt.has_value());
+    (*vt)->write("a\xe6\x97\xa5\xe6\x9c\xac" "e\xcc\x81");
+    ScreenDamage damage;
+    ScreenUpdate update = snapshot(**vt, damage);
+    const auto& runs = update.lines.at(0).runs;
+    QCOMPARE(runs.size(), std::size_t{3});
+    QCOMPARE(runs[1].x, 1);
+    QCOMPARE(runs[1].width, 2);
+    QCOMPARE(runs[1].text, QStringLiteral("日本"));
+    QCOMPARE(runs[2].x, 5);
+    QCOMPARE(runs[2].cells().at(0).toString(), QStringLiteral("é"));
+
+    // Every update the daemon builds must pass the client's validation.
+    update.pane = 1;
+    const auto decoded = ScreenUpdate::fromJson(update.toJson());
+    QVERIFY2(decoded.has_value(), decoded ? "" : qPrintable(decoded.error()));
+}
+
+void TestVtTerminal::cursorAndModes()
+{
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+    (*vt)->write("\x1b[5 q\x1b[?1002h\x1b[?2004h\x1b[?1004h");
+    ScreenDamage damage;
+    ScreenUpdate update = snapshot(**vt, damage);
+    QCOMPARE(update.cursor.style, matute::protocol::CursorStyle::Bar);
+    QVERIFY(update.cursor.blink);
+    QVERIFY(update.modes.mouseTracking);
+    QCOMPARE(update.modes.mouseMotion, matute::protocol::MouseMotion::Drag);
+    QVERIFY(update.modes.bracketedPaste);
+    QVERIFY(update.modes.focusReporting);
+    QVERIFY(!update.modes.altScreen);
+
+    (*vt)->write("\x1b[?1049h\x1b[?25l\x1b[?1003h");
+    update = snapshot(**vt, damage);
+    QVERIFY(update.modes.altScreen);
+    QVERIFY(!update.cursor.visible);
+    QCOMPARE(update.modes.mouseMotion, matute::protocol::MouseMotion::Any);
+}
+
+void TestVtTerminal::readRowsFromScrollback()
+{
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+
+    for (int i = 1; i <= 10; ++i) {
+        (*vt)->write(QByteArray("\x1b[3") + QByteArray::number(i % 8) + "mline " + QByteArray::number(i) + "\x1b[0m\r\n");
+    }
+
+    ScreenDamage damage;
+    ScreenUpdate update = snapshot(**vt, damage);
+    const auto page = (*vt)->readRows(0, 4);
+    QCOMPARE(page.historyRows, update.historyRows);
+    QCOMPARE(page.totalRows, update.historyRows + 3);
+    QCOMPARE(page.rows.size(), std::size_t{4});
+    QCOMPARE(lineText(page.rows[0]), QStringLiteral("line 1"));
+    QCOMPARE(lineText(page.rows[3]), QStringLiteral("line 4"));
+    QCOMPARE(page.rows[3].y, 3U);
+    QVERIFY(page.styles.at(page.rows[0].runs[0].style).fg.has_value());
+
+    // Past the end: only the rows that exist.
+    QCOMPARE((*vt)->readRows(page.totalRows - 1, 10).rows.size(), std::size_t{1});
+    QVERIFY((*vt)->readRows(page.totalRows, 10).rows.empty());
+}
+
+void TestVtTerminal::selectionText()
+{
+    auto vt = VtTerminal::create(10, 4, {});
+    QVERIFY(vt.has_value());
+
+    // "abcdefghijKLM" soft-wraps after 10 columns.
+    (*vt)->write("abcdefghijKLM\r\nnext   ");
+    ScreenDamage damage;
+    const ScreenUpdate update = snapshot(**vt, damage);
+    const std::uint32_t top = update.historyRows;
+    QVERIFY(update.lines.at(0).wrapped);
+    QCOMPARE((*vt)->selectionText({8, top}, {2, top + 1}, false), QStringLiteral("ijKLM"));
+
+    // Dragged backwards: same text.
+    QCOMPARE((*vt)->selectionText({2, top + 1}, {8, top}, false), QStringLiteral("ijKLM"));
+    QCOMPARE((*vt)->selectionText({0, top + 2}, {9, top + 2}, false), QStringLiteral("next"));
+    QCOMPARE((*vt)->selectionText({0, top}, {1, top + 2}, true), QStringLiteral("ab\nKL\nne"));
+    QVERIFY((*vt)->selectionText({0, top + 100}, {1, top + 100}, false).isEmpty());
+}
+
+matute::protocol::KeyInput TestVtTerminal::key(const char* code, std::uint16_t mods, const char* text, char32_t unshifted)
+{
+    matute::protocol::KeyInput event;
+    event.pane = 1;
+    event.code = QString::fromLatin1(code);
+    event.mods = mods;
+    event.text = QString::fromUtf8(text);
+    event.unshifted = static_cast<std::uint32_t>(unshifted);
+    return event;
+}
+
+void TestVtTerminal::encodeKeys()
+{
+    namespace mods = matute::protocol::mods;
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+    QCOMPARE(t.encodeKey(key("KeyA", 0, "a", 'a')), QByteArray("a"));
+    QCOMPARE(t.encodeKey(key("KeyC", mods::kCtrl, "c", 'c')), QByteArray("\x03"));
+    QCOMPARE(t.encodeKey(key("KeyB", mods::kAlt, "b", 'b')), QByteArray("\x1b" "b"));
+    QCOMPARE(t.encodeKey(key("Enter")), QByteArray("\r"));
+    QCOMPARE(t.encodeKey(key("ArrowUp")), QByteArray("\x1b[A"));
+    QCOMPARE(t.encodeKey(key("F5")), QByteArray("\x1b[15~"));
+
+    // Layout text the code table doesn't know still types.
+    QCOMPARE(t.encodeKey(key("NoSuchKey", 0, "é")), QByteArray("é"));
+
+    // Modifier keys alone and releases produce nothing in legacy mode.
+    QVERIFY(t.encodeKey(key("ShiftLeft", mods::kShift)).isEmpty());
+    auto release = key("KeyA", 0, "a", 'a');
+    release.action = matute::protocol::KeyAction::Release;
+    QVERIFY(t.encodeKey(release).isEmpty());
+
+    // Application cursor keys (DECCKM).
+    t.write("\x1b[?1h");
+    QCOMPARE(t.encodeKey(key("ArrowUp")), QByteArray("\x1bOA"));
+}
+
+void TestVtTerminal::encodeKittyKeys()
+{
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+
+    // Push "disambiguate escape codes" (flag 1).
+    t.write("\x1b[>1u");
+    QCOMPARE(t.encodeKey(key("Escape")), QByteArray("\x1b[27u"));
+    QCOMPARE(t.encodeKey(key("KeyC", matute::protocol::mods::kCtrl, "c", 'c')), QByteArray("\x1b[99;5u"));
+    QCOMPARE(t.encodeKey(key("KeyA", 0, "a", 'a')), QByteArray("a"));
+}
+
+void TestVtTerminal::pasteBracketing()
+{
+    QByteArray written;
+    VtCallbacks callbacks;
+
+    callbacks.writeToPty = [&written](QByteArrayView bytes) {
+        written.append(bytes);
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+    t.paste(QStringLiteral("ls\n"), PasteSource::Clipboard);
+    QVERIFY(written.startsWith("ls"));
+    QVERIFY(!written.contains("\x1b[200~"));
+    written.clear();
+    t.write("\x1b[?2004h");
+    t.paste(QStringLiteral("hi"), PasteSource::Primary);
+    QCOMPARE(written, QByteArray("\x1b[200~hi\x1b[201~"));
+    written.clear();
+
+    // Escapes inside pasted text never reach the program raw.
+    t.paste(QStringLiteral("a\x1b[31mb"), PasteSource::Clipboard);
+    QVERIFY(!written.contains("\x1b[31m"));
+}
+
+void TestVtTerminal::encodeMouse()
+{
+    auto vt = VtTerminal::create(20, 5, {});
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+    matute::protocol::MouseInput press;
+    press.pane = 1;
+    press.action = matute::protocol::MouseAction::Press;
+    press.button = matute::protocol::MouseButton::Left;
+    press.x = 25;
+    press.y = 45;
+
+    // Tracking off: nothing is reported.
+    QVERIFY(t.encodeMouse(press, 10, 20).isEmpty());
+
+    // Normal tracking, SGR format: column 3, row 3 (1-based).
+    t.write("\x1b[?1000h\x1b[?1006h");
+    QCOMPARE(t.encodeMouse(press, 10, 20), QByteArray("\x1b[<0;3;3M"));
+    auto release = press;
+    release.action = matute::protocol::MouseAction::Release;
+    QCOMPARE(t.encodeMouse(release, 10, 20), QByteArray("\x1b[<0;3;3m"));
+    auto wheel = press;
+    wheel.button = matute::protocol::MouseButton::WheelDown;
+    QCOMPARE(t.encodeMouse(wheel, 10, 20), QByteArray("\x1b[<65;3;3M"));
+
+    // Plain motion isn't reported in normal tracking mode.
+    auto motion = press;
+    motion.action = matute::protocol::MouseAction::Motion;
+    motion.button = matute::protocol::MouseButton::None;
+    QVERIFY(t.encodeMouse(motion, 10, 20).isEmpty());
+}
+
+void TestVtTerminal::renderHoldCallback()
+{
+    std::vector<bool> holds;
+    VtCallbacks callbacks;
+
+    callbacks.renderHold = [&holds](bool held) {
+        holds.push_back(held);
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    (*vt)->write("got:\x1b[?2026h\r\n");
+    (*vt)->write("held\r\n");
+    (*vt)->write("\x1b[?2026l");
+    QCOMPARE(holds, (std::vector<bool>{true, false}));
 }
 
 QTEST_GUILESS_MAIN(TestVtTerminal)

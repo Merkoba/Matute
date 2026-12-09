@@ -141,10 +141,16 @@ Capabilities used:
   `GHOSTTY_POINT_TAG_SCREEN`, then `ghostty_grid_ref_cell/row/style/graphemes`.
   The headers say this path is not meant for 60 fps rendering; it is only used
   for on-demand `pane.read_rows` pages (the live viewport always goes through
-  the render state). To be measured in milestone 2.
+  the render state). Measured in milestone 2: 17–26 ms per 500-row page with
+  10k lines of scrollback, so the GUI fetches 200-row pages.
 - **Text extraction**: a formatter (`ghostty_formatter_terminal_new`, plain,
   `UNWRAP=true`, `TRIM=true`) with `OPT_SELECTION` built from two grid refs.
-  Used for copy (`pane.selection_text`) and `matutectl dump`.
+  Used for copy (`pane.selection_text`) and `matutectl dump`. Rectangle
+  selections turn `UNWRAP` off for the call, so each row stays one line.
+- **Run building** (`StyleTable`, `RowBuilder` in `vt_terminal.cpp`): cells
+  become style runs; blank default-style cells are left out (uncovered cells
+  are blank on the client) except inside a default-style run; colors are
+  resolved to RGB with the snapshot's palette; one style table per message.
 - **Input encoding**: `ghostty_key_encoder_set_from_terminal` +
   `ghostty_key_encoder_encode` (legacy, xterm modifyOtherKeys and the Kitty
   keyboard protocol are all handled by the encoder);
@@ -156,7 +162,7 @@ Capabilities used:
 The daemon never scrolls the libghostty viewport: it always stays on the
 active area. Scrollback browsing is entirely client-side via `read_rows`.
 
-### 2.5 Screen updates (`server.cpp`, `screen_encoder.cpp`)
+### 2.5 Screen updates (`screen_flusher.cpp`, `vt_terminal.cpp`)
 
 Per pane the daemon keeps a *pending* dirty set (bitset of viewport rows +
 `full` flag + `cursor/modes changed` flag) that accumulates across render
@@ -180,6 +186,18 @@ Backpressure: if the client socket's `bytesToWrite()` exceeds 4 MiB, screen
 updates for that client are skipped (pending sets keep accumulating). On
 `bytesWritten` dropping below 1 MiB, the flush runs again and sends the
 union, i.e. the latest state. PTY reading never stops because of a client.
+
+Implementation: `ScreenFlusher` (owned by `Server`) keeps per pane a
+`ScreenDamage` (filled by `VtTerminal::collectDamage`), a *touched* flag, the
+render-hold state, a `seq` counter and the header (size, scrollback, cursor,
+modes, colors) last sent. An update without rows goes out only when that
+header changed; colors are included only when full or changed. Clients
+that attach with `"screen_encoding": "binary"` (the GUI) get each update
+as a `kind = 0x02` frame (`ScreenUpdate::toBinary`), others a JSON
+notification; the benchmark in protocol.md §5.3 decided this. With no
+client attached nothing is snapshotted; attaching marks every visible pane
+for a full snapshot, sent on the next loop turn (after the attach
+response). Synchronized output (2026) holds a pane for at most 1 s.
 
 "Visible panes": the client tells the daemon which tab is active
 (`tab.activate`). Panes in other tabs accumulate pending state but are not
@@ -237,11 +255,15 @@ Shared by all three binaries, no Qt GUI types. Contents:
 
 - `frame.h/.cpp`: `FrameDecoder` (incremental, bounded, 16 MiB max frame),
   `encodeFrame()`. The only other place allowed a `reinterpret_cast`.
-- `messages.h/.cpp`: method/notification name constants, typed structs
-  (`KeyEvent`, `MouseEvent`, `LayoutNode`, `ScreenUpdate`, …) with
-  `toJson()` / `fromJson() -> std::expected<T, ProtocolError>`. Every field
-  read from JSON is type- and range-checked.
-- `version.h`: `kProtocolVersion`.
+- `messages.h/.cpp`: `kProtocolVersion`, method/notification name
+  constants, `AgentState`, `PaneMeta`.
+- `layout.h/.cpp`: the split tree and its JSON form.
+- `screen.h/.cpp`: `ScreenUpdate`, `RowsPage`, `TerminalTheme` and the input
+  events (`KeyInput`, `TextInput`, `MouseInput`, `FocusInput`,
+  `ReadRowsRequest`, `SelectionRequest`) with `toJson()` /
+  `fromJson() -> std::expected<T, QString>`.
+- `params.h/.cpp`: the validated readers the above are built on. Every
+  field read from JSON is type- and range-checked.
 
 See `docs/protocol.md`.
 
@@ -269,23 +291,41 @@ OverlayHost (modal cards: close confirmation, About, hook results,
 - `LayoutModel`: mirror of the daemon layout; `layout.changed` replaces it,
   and `TerminalArea` reconciles widgets by id (panes are reused, never
   recreated, so their screen state survives tree changes).
-- `KeyBindings`: one table `{Action, QKeySequence, label}`. App bindings are
-  checked first in `TerminalView::event(ShortcutOverride)`/`keyPressEvent`;
-  everything else goes to the daemon.
+- `KeyBindings` (`key_bindings.cpp`): one table `{Action, QKeyCombination,
+  label}`. `TerminalView::event` accepts every `ShortcutOverride` (no Qt
+  shortcut takes a key first) and `keyPressEvent` checks the table before
+  sending anything to the daemon; Tab never moves focus.
+- `KeyMap` (`key_map.cpp`): physical key from `nativeScanCode() - 8` (evdev)
+  with a `Qt::Key` fallback; the unshifted codepoint is a heuristic (a typed
+  letter's lowercase form, else the US layout's character for the key), so
+  Kitty keyboard reports are exact on US layouts and for letters on others
+  (decided in milestone 2; libxkbcommon would make it exact everywhere).
 - `Theme` (`theme.h`): all UI tokens and the terminal palette, in one place.
 
 ### 4.2 TerminalView
 
-- Holds a `ScreenModel` per pane: viewport rows (cells: text, style index,
-  width) received from `screen.update`, style table, cursor, modes, and a
-  `history` cache of rows fetched with `pane.read_rows`, keyed by absolute
-  screen row.
+- Holds a `ScreenModel` per pane: viewport rows as style runs (each run
+  carries its resolved `Style`) received from `screen.update`, cursor,
+  modes, colors, and a `history` cache of rows fetched with
+  `pane.read_rows`, keyed by absolute screen row (dropped on a width change
+  or when scrollback shrinks; at most 5000 rows, farthest from the view
+  first). The view either follows the output or sits at an absolute top row.
 - Paints with `QPainter` into a backing `QImage` at device-pixel
   resolution; only dirty rows are repainted into the image, then the widget
-  blits it. Glyph runs are drawn with `QPainter::drawText` per style run
-  (Qt/fontconfig gives font fallback for missing glyphs and emoji); a
-  `QHash<GlyphKey, QStaticText>`-style cache avoids re-shaping unchanged runs.
-  Wide cells span two columns.
+  blits it; the cursor is drawn over the blit (blinking never touches rows).
+  Painting lives in `TerminalRenderer`, shared with `--screenshots`.
+  Plain-ASCII runs the primary font covers are drawn as one `QGlyphRun` per
+  run from a `QRawFont`, each glyph placed on the cell grid (no shaping, no
+  drift between font advance and cell width). Other text is drawn cell by
+  cell with `drawText`, so Qt/fontconfig fallback handles CJK, emoji and
+  symbols. Wide cells span two columns.
+- Box drawing (U+2500–U+257F) and block elements (U+2580–U+259F) are drawn
+  procedurally (`box_drawing.cpp`): lines per direction and weight from a
+  table generated from the Unicode names, arcs, dashes, diagonals, eighths,
+  quadrants and shades. Font glyphs for them only span ascent + descent and
+  leave gaps between rows; the shapes fill the cell exactly.
+- The terminal font is converted to a pixel size at screen DPI once (a
+  `QImage` defaults to 72 DPI, which would shrink point-size fonts).
 - Cell metrics are computed in **device pixels**: `cellW = ceil(advance ×
   dpr)`, `cellH = ceil((ascent+descent+leading) × dpr)`, so every cell and
   row starts on an integer device pixel and there are no seams at fractional
@@ -307,9 +347,14 @@ OverlayHost (modal cards: close confirmation, About, hook results,
     triple-click line; selection is in absolute screen coordinates so it
     works across scrollback. Selection → PRIMARY on release; Ctrl+Shift+C →
     `pane.selection_text` → CLIPBOARD. Middle-click pastes PRIMARY.
-  - Wheel: scrolls local history (fetching pages with `read_rows`). On the
-    alternate screen with mode 1007 on, wheel becomes arrow keys (sent as key
-    events).
+  - Wheel: scrolls local history (fetching 200-row pages with `read_rows`
+    for the visible rows plus a margin; rows not fetched yet paint blank for
+    a moment). On the alternate screen with mode 1007 on, wheel becomes arrow
+    keys (sent as key events). Typing, pasting or an IME commit returns to
+    the live output.
+  - Alt+drag makes a rectangular selection. Qt 6 delivers a double click as
+    press, release, press, double-click, release; clicks are counted on the
+    presses.
 - Focus in/out → `pane.input.focus` (the daemon only writes it if mode 1004
   is on).
 
@@ -394,7 +439,7 @@ src/ctl/         main, commands, hooks (merge logic shared with the GUI)
 resources/       SVG icons, app mark, license texts for the About dialog
 dist/            matuted.service (systemd user), com.merkoba.Matute.desktop, icons/hicolor/*
 tests/           unit + integration tests, lsan.supp
-tests/fuzz/      fuzz_frame.cpp, fuzz_vt.cpp, corpus/
+tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ```
 
 ## 8. Corrections to the brief (found while reading the real APIs)

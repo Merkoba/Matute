@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "protocol/screen.h"
+
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QString>
@@ -11,8 +13,23 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace matute::daemon {
+
+// Viewport rows that changed since a client last received them. Accumulates
+// across render snapshots so a backpressured client later gets the union
+// (docs/architecture.md §2.5).
+struct ScreenDamage {
+    // Every row (and the colors) must be resent.
+    bool full = false;
+
+    // One flag per viewport row.
+    std::vector<bool> rows;
+
+    [[nodiscard]] bool empty() const;
+    void clear();
+};
 
 // OSC 7501 program status, reduced to what Matute uses.
 struct ProgramStatusReport {
@@ -56,6 +73,11 @@ struct VtCallbacks {
     std::function<void()> fullReset;
 };
 
+enum class PasteSource {
+    Clipboard,
+    Primary,
+};
+
 // The single wrapper around libghostty-vt. Nothing else in Matute includes
 // <ghostty/vt.h>. Not copyable or movable: the library holds a pointer to it.
 class VtTerminal {
@@ -96,6 +118,42 @@ public:
     // Bytes for the PTY that encode a focus change, if the program enabled
     // focus reporting (mode 1004); empty otherwise.
     [[nodiscard]] QByteArray encodeFocus(bool focused) const;
+
+    // Encodes a key event for the terminal's current keyboard modes (legacy,
+    // xterm modifyOtherKeys, Kitty). Empty if the key produces no input.
+    [[nodiscard]] QByteArray encodeKey(const protocol::KeyInput& key);
+
+    // Encodes a mouse event for the program's tracking mode and format, with
+    // the pane's cell size in device pixels. Empty when the event isn't
+    // reported (tracking off, or motion the mode doesn't want).
+    [[nodiscard]] QByteArray encodeMouse(const protocol::MouseInput& mouse, std::uint32_t cellWidth, std::uint32_t cellHeight);
+
+    // Pastes text the way the program expects it (bracketed while mode 2004
+    // is on). The bytes go out through VtCallbacks::writeToPty. Text that
+    // could inject commands is allowed (no confirmation in v1).
+    void paste(const QString& text, PasteSource source);
+
+    // Default colors (OSC 4/10/11 can still override them per terminal).
+    // Palette entries 16-255 keep the standard xterm cube and grays.
+    void setTheme(const protocol::TerminalTheme& theme);
+
+    // Takes a new render snapshot of the terminal and adds the rows that
+    // changed since the previous snapshot to damage.
+    void collectDamage(ScreenDamage& damage);
+
+    // Fills update from the latest snapshot (call collectDamage() first):
+    // size, scrollback, cursor, modes, colors and the damaged rows (every
+    // non-blank row when damage.full). pane and seq are left to the caller.
+    void buildUpdate(const ScreenDamage& damage, protocol::ScreenUpdate& update);
+
+    // Rows [from, from + count) in absolute screen coordinates (0 = oldest
+    // scrollback row); rows past the end are omitted. Slower than the
+    // snapshot path; meant for on-demand scrollback pages.
+    [[nodiscard]] protocol::RowsPage readRows(std::uint32_t from, std::uint16_t count) const;
+
+    // Text between two cells in absolute screen coordinates (both included),
+    // soft wraps joined and trailing spaces trimmed. Empty if out of range.
+    [[nodiscard]] QString selectionText(protocol::ScreenPoint start, protocol::ScreenPoint end, bool rectangle) const;
 
 private:
     struct Impl;

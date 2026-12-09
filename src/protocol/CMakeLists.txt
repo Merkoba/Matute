@@ -12,6 +12,8 @@ add_library(matute_protocol STATIC
     params.h
     rpc.cpp
     rpc.h
+    screen.cpp
+    screen.h
 )
 
 target_link_libraries(matute_protocol PUBLIC matute_common Qt6::Core)

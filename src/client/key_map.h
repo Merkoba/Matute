@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include "protocol/screen.h"
+
+#include <QString>
+
+#include <cstdint>
+
+class QKeyEvent;
+
+namespace matute::client {
+
+// Translates a Qt key event into the protocol's key event: physical key as a
+// W3C KeyboardEvent.code name, libghostty modifier bits, the layout text
+// without Ctrl transformations (C0 controls stripped), the unshifted
+// codepoint and the modifiers consumed producing the text.
+protocol::KeyInput translateKey(const QKeyEvent& event, protocol::KeyAction action);
+
+// W3C code for a Linux evdev key code (on Wayland and X11,
+// QKeyEvent::nativeScanCode() - 8). Empty if unknown.
+QString codeForEvdev(std::uint32_t evdev);
+
+// W3C code for a Qt key, for events without a usable scan code. Shifted US
+// symbols map to their key ('!' -> Digit1). Empty if unknown.
+QString codeForQtKey(int key, bool keypad);
+
+// The key's codepoint without Shift. Heuristic (no xkbcommon): a single
+// letter of text gives its lowercase form, so non-US letter layouts work;
+// everything else uses the US layout's character for the code. 0 if unknown.
+std::uint32_t unshiftedCodepoint(const QString& code, const QString& text);
+
+} // namespace matute::client

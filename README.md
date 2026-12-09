@@ -7,12 +7,15 @@ first-class. Linux/Wayland only.
 - **`matuted`** — headless daemon. Owns every PTY, shell and terminal state
   (via [libghostty-vt](https://github.com/ghostty-org/ghostty)). Sessions
   survive the GUI closing.
-- **`matute`** — Qt 6 GUI that attaches to the daemon, renders panes and
-  sends input. *(Milestone 2, not built yet.)*
+- **`matute`** — Qt 6 GUI that attaches to the daemon (starting it if
+  needed), renders panes and sends input. For now it shows the active tab's
+  focused pane in a normal window; the sidebar, tabs and splits UI come in
+  milestone 3.
 - **`matutectl`** — CLI for humans, scripts and agent hooks.
 
 They talk over one Unix socket (`$XDG_RUNTIME_DIR/matute/matuted.sock`) with
-length-prefixed JSON-RPC frames. Design: [`docs/architecture.md`](docs/architecture.md),
+length-prefixed JSON-RPC frames (screen updates to the GUI as compact binary
+frames). Design: [`docs/architecture.md`](docs/architecture.md),
 wire protocol: [`docs/protocol.md`](docs/protocol.md). To find your way around
 the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
@@ -21,7 +24,9 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 Version 0.1.0, under construction:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
-2. ⏳ GUI with one interactive terminal
+2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
+   scales, seamless box drawing), keyboard incl. Kitty protocol, IME, mouse
+   reporting, selection across scrollback, clipboard and primary selection
 3. ⏳ Tabs, splits, reattach
 4. ⏳ Agent status: hooks, badges, desktop notifications
 
@@ -54,6 +59,7 @@ against a separate **dev daemon** so it never touches an installed Matute.
 ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
 ./run.sh --lint        run clang-tidy over our sources
 ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
+./run.sh --bench       build Release and run the screen update benchmark
 ```
 
 The first build takes a few minutes because it compiles libghostty-vt with
@@ -74,6 +80,8 @@ Try the daemon without the GUI:
 - `run.sh` sets `MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev`, so the dev
   socket and lock live apart from an installed Matute.
 - The detached dev daemon logs to `build/matuted.log` (`MATUTE_LOG_FILE`).
+- The dev GUI keeps its settings (window size) in `build/config/`
+  (`MATUTE_CONFIG_DIR`), never in your real `~/.config/Merkoba/Matute.conf`.
   `./run.sh --daemon` logs to the terminal instead.
 - Debug builds log verbosely. Filter with `MATUTE_LOG`, a comma-separated
   list of categories: `matute.daemon`, `matute.ipc`, `matute.ui`,
@@ -119,6 +127,8 @@ which Matute picks up without any setup.
 | `MATUTE_LOG` | Debug log filter (see above) |
 | `MATUTE_LOG_FILE` | Where a detached daemon writes its log |
 | `MATUTE_SHELL` | Shell to start instead of the login shell (used by tests) |
+| `MATUTE_DAEMON` | `matuted` binary the GUI starts when no daemon is running (default: next to `matute`, then `$PATH`) |
+| `MATUTE_CONFIG_DIR` | Directory for the GUI's settings file instead of `~/.config` (`run.sh` uses `build/config`) |
 
 Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,
 `TERM_PROGRAM=matute` and `TERM_PROGRAM_VERSION`.

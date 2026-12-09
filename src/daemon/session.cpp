@@ -54,6 +54,11 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
 
     Pane* pane = created->get();
     const protocol::PaneId id = pane->id();
+
+    if (m_theme) {
+        pane->terminal().setTheme(*m_theme);
+    }
+
     connect(pane, &Pane::outputProcessed, this, &Session::paneOutput);
     connect(pane, &Pane::metaChanged, this, &Session::paneMetaChanged);
     connect(pane, &Pane::bellRang, this, &Session::paneBell);
@@ -315,6 +320,15 @@ void Session::handleChildExit(pid_t pid)
             pane->handleChildExit();
             return;
         }
+    }
+}
+
+void Session::setTheme(const protocol::TerminalTheme& theme)
+{
+    m_theme = theme;
+
+    for (const auto& [id, pane] : m_panes) {
+        pane->terminal().setTheme(theme);
     }
 }
 

@@ -258,6 +258,52 @@ void Pane::sendInput(QByteArrayView bytes)
     m_writeNotifier->setEnabled(true);
 }
 
+void Pane::handleKey(const protocol::KeyInput& key)
+{
+    const QByteArray bytes = m_terminal->encodeKey(key);
+
+    // Modifier-only presses and releases encode to nothing; they aren't typing.
+    if (!bytes.isEmpty()) {
+        sendInput(bytes);
+        acknowledgeInput();
+    }
+}
+
+void Pane::handleText(const QString& text)
+{
+    // An IME commit is typed text: written as is, never paste-bracketed
+    // (libghostty's "text" paste source would still bracket it under 2004).
+    // Control characters have no business in a commit and are dropped.
+    QString typed = text;
+
+    typed.removeIf([](QChar c) {
+        return c.unicode() < 0x20 || c.unicode() == 0x7F;
+    });
+
+    if (!typed.isEmpty()) {
+        sendInput(typed.toUtf8());
+        acknowledgeInput();
+    }
+}
+
+void Pane::handlePaste(const QString& text, bool primary)
+{
+    if (!text.isEmpty()) {
+        m_terminal->paste(text, primary ? PasteSource::Primary : PasteSource::Clipboard);
+        acknowledgeInput();
+    }
+}
+
+void Pane::handleMouse(const protocol::MouseInput& mouse)
+{
+    sendInput(m_terminal->encodeMouse(mouse, m_size.cellWidth, m_size.cellHeight));
+}
+
+void Pane::handleFocus(bool focused)
+{
+    sendInput(m_terminal->encodeFocus(focused));
+}
+
 void Pane::resize(PtySize size)
 {
     if (size.cols == 0 || size.rows == 0) {
