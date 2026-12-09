@@ -287,9 +287,15 @@ OverlayHost (modal cards: close confirmation, About, hook results,
 - `LayoutModel`: mirror of the daemon layout; `layout.changed` replaces it,
   and `TerminalArea` reconciles widgets by id (panes are reused, never
   recreated, so their screen state survives tree changes).
-- `KeyBindings`: one table `{Action, QKeySequence, label}`. App bindings are
-  checked first in `TerminalView::event(ShortcutOverride)`/`keyPressEvent`;
-  everything else goes to the daemon.
+- `KeyBindings` (`key_bindings.cpp`): one table `{Action, QKeyCombination,
+  label}`. `TerminalView::event` accepts every `ShortcutOverride` (no Qt
+  shortcut takes a key first) and `keyPressEvent` checks the table before
+  sending anything to the daemon; Tab never moves focus.
+- `KeyMap` (`key_map.cpp`): physical key from `nativeScanCode() - 8` (evdev)
+  with a `Qt::Key` fallback; the unshifted codepoint is a heuristic (a typed
+  letter's lowercase form, else the US layout's character for the key), so
+  Kitty keyboard reports are exact on US layouts and for letters on others
+  (decided in milestone 2; libxkbcommon would make it exact everywhere).
 - `Theme` (`theme.h`): all UI tokens and the terminal palette, in one place.
 
 ### 4.2 TerminalView

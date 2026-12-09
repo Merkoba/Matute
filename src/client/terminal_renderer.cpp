@@ -380,6 +380,21 @@ void TerminalRenderer::paintCursor(
     }
 }
 
+void TerminalRenderer::paintPreedit(QPainter& painter, const protocol::Cursor& cursor, const QString& text, const protocol::ScreenColors& colors) const
+{
+    const QFontMetricsF metrics(m_fonts[0].font);
+    const qreal cell = m_metrics.cellWidth / m_metrics.dpr;
+    const int cells = std::max(1, static_cast<int>(std::ceil((metrics.horizontalAdvance(text) / cell) - 1e-3)));
+    const QRectF area = m_metrics.cellRect(cursor.x, cursor.y, cells);
+    const qreal baseline = (m_metrics.padding + (cursor.y * m_metrics.cellHeight) + m_metrics.baseline) / m_metrics.dpr;
+    painter.fillRect(area, toColor(colors.background));
+    painter.setFont(m_fonts[0].font);
+    painter.setPen(toColor(colors.foreground));
+    painter.drawText(QPointF(area.left(), baseline), text);
+    const qreal line = m_metrics.lineWidth / m_metrics.dpr;
+    painter.fillRect(QRectF(area.left(), area.top() + (m_metrics.underline / m_metrics.dpr), area.width(), line), toColor(colors.foreground));
+}
+
 void TerminalRenderer::paintSelection(QPainter& painter, int y, int from, int to) const
 {
     if (to < from) {

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "client/key_bindings.h"
 #include "client/screen_model.h"
 #include "client/terminal_renderer.h"
 #include "protocol/messages.h"
@@ -20,8 +21,10 @@ class DaemonClient;
 
 // Shows one pane: applies its screen updates to a ScreenModel, repaints the
 // changed rows into a backing image at device resolution and blits it, draws
-// the cursor on top, and tells the daemon its grid size (pane.resize) when
-// the widget or the font metrics change.
+// the cursor and IME preedit on top, and tells the daemon its grid size
+// (pane.resize) when the widget or the font metrics change. Keys go through
+// the app bindings first, then to the daemon as pane.input.key; IME commits
+// as pane.input.text; focus changes as pane.input.focus.
 class TerminalView : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TerminalView)
@@ -48,6 +51,13 @@ protected:
     bool event(QEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void inputMethodEvent(QInputMethodEvent* event) override;
+    [[nodiscard]] QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
+    // Tab and Backtab are terminal input, never focus navigation.
+    bool focusNextPrevChild(bool next) override;
 
 private:
     // Schedules a pane.resize for the next event-loop turn (one per turn).
@@ -65,6 +75,14 @@ private:
     // Cursor blinking runs only while focused and the program asks for it.
     void updateBlink();
 
+    void runAction(Action action);
+    void sendKey(const QKeyEvent& event, protocol::KeyAction action);
+    void sendFocus(bool focused);
+    void pasteText(const QString& text, bool primary);
+
+    // Typing returns a scrolled-back view to the live output.
+    void returnToBottom();
+
     DaemonClient& m_daemon;
     protocol::PaneId m_pane = 0;
     ScreenModel m_model;
@@ -75,6 +93,9 @@ private:
     QTimer* m_resizeTimer;
     QTimer* m_blinkTimer;
     bool m_blinkOn = true;
+
+    // IME composition in progress, drawn at the cursor and never sent.
+    QString m_preedit;
 
     // The grid size and cell size last sent with pane.resize.
     QSize m_sentGrid;

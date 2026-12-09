@@ -88,7 +88,9 @@ src/client/   (library matute_client + executable matute)
   main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
                         while not attached; shows the active tab's focused pane in one TerminalView (applyLayout).
   terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
-                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes.
+                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
+                        keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
+                        commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input.
   terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): paintRow (backgrounds, QRawFont glyph
                         runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
                         paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
@@ -96,6 +98,10 @@ src/client/   (library matute_client + executable matute)
                         blocks/eighths/quadrants/shades) so lines join across cells and rows.
   screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
                         (storeHistory, missingHistory, trim), view position (viewTop/scrollBy/scrollToBottom), ModelDamage.
+  key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
+                        codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
+                        else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
+  key_bindings.h/.cpp   Action enum + kBindings table (Copy, Paste); actionForKey.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png + unfocused.
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
@@ -124,7 +130,9 @@ tests/
                         render hold, tab visibility), dump, notify, shell exit, second daemon, shutdown.
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
-  test_daemon_client.cpp  DaemonClient vs a real matuted: autostart, attach, first full update, requests, reconnect.
+  test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings.
+  test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
+                        MainWindow typing (keys + IME commit) until the shell echoes it.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
@@ -186,7 +194,11 @@ run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ct
 
 KEYBINDINGS AND UI ACTIONS
 --------------------------
-[milestone 2/3: src/client keybinding table]
+Table: src/client/key_bindings.cpp kBindings (Action enum in key_bindings.h); checked first in TerminalView::keyPressEvent
+(actionForKey), then everything else goes to the daemon. TerminalView::event accepts every ShortcutOverride.
+  Ctrl+Shift+C   Action::Copy    TerminalView::runAction (selection -> pane.selection_text -> CLIPBOARD) [step 9]
+  Ctrl+Shift+V   Action::Paste   TerminalView::runAction -> pasteText -> pane.input.paste
+  [m3] new tab, close pane, splits, focus moves, tab switching, sidebar, main menu.
 
 KEY FLOWS
 ---------
@@ -216,7 +228,9 @@ Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendRes
 GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
   -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
-[m2/m3] keystroke -> PTY; split/new tab/close tab with confirmation; attach/reattach; notifications.
+Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
+  -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
+[m3] split/new tab/close tab with confirmation; notifications.
 
 WHERE TO CHANGE THINGS
 ----------------------

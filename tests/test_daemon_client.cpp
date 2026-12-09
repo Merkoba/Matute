@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
-// DaemonClient against a real matuted: autostart, attach, first screen
-// update, requests, and reconnecting after the daemon goes away.
+// The GUI against a real matuted: DaemonClient autostart, attach, first
+// screen update, requests, reconnecting after the daemon goes away, and
+// typing into a MainWindow (keys and IME commits) until the shell echoes it.
 
 #include "client/daemon_client.h"
+#include "client/main_window.h"
+#include "client/terminal_view.h"
 
 #include <QDir>
 #include <QFile>
+#include <QInputMethodEvent>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -24,8 +29,12 @@ private Q_SLOTS:
     void cleanupTestCase();
     void autostartsAndAttaches();
     void reconnectsAfterShutdown();
+    void typingReachesShell();
 
 private:
+    // The view's visible text, one line per row.
+    static QString screenText(const matute::client::TerminalView& view);
+
     // Shuts the daemon down through the client and waits for the socket to go.
     void shutdownDaemon(DaemonClient& client);
 
@@ -54,6 +63,9 @@ void TestDaemonClient::initTestCase()
     qputenv("MATUTE_SHELL", shell.toLocal8Bit());
     qunsetenv("MATUTE_SOCKET");
     qunsetenv("MATUTE_LOG_FILE");
+
+    // MainWindow reads (and on close writes) QSettings: keep them in the temp dir.
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_dir.filePath(QStringLiteral("config")));
 }
 
 void TestDaemonClient::cleanupTestCase()
@@ -142,5 +154,53 @@ void TestDaemonClient::reconnectsAfterShutdown()
     shutdownDaemon(client);
 }
 
-QTEST_GUILESS_MAIN(TestDaemonClient)
+QString TestDaemonClient::screenText(const matute::client::TerminalView& view)
+{
+    const auto& model = view.model();
+    QString text;
+
+    for (std::uint32_t y = 0; y < model.rows(); ++y) {
+        if (const auto* row = model.rowAt(model.historyRows() + y)) {
+            for (const auto& styled : row->runs) {
+                text += styled.run.text;
+            }
+        }
+
+        text += QLatin1Char('\n');
+    }
+
+    return text;
+}
+
+void TestDaemonClient::typingReachesShell()
+{
+    matute::client::MainWindow window;
+    window.show();
+    window.start();
+    auto* view = window.findChild<matute::client::TerminalView*>();
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && view->model().ready(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
+
+    // Synthesized keys have no scan code: this goes through the Qt key fallback.
+    QTest::keyClicks(view, QStringLiteral("hello"));
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:hello")), 10000);
+
+    // An IME commit is typed text.
+    QInputMethodEvent commit;
+    commit.setCommitString(QStringLiteral("日本"));
+    QCoreApplication::sendEvent(view, &commit);
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:日本")), 10000);
+
+    // A second client takes over (the window stops retrying) and shuts down.
+    DaemonClient other;
+    QSignalSpy attached(&other, &DaemonClient::attached);
+    other.start();
+    QVERIFY(attached.wait(10000));
+    shutdownDaemon(other);
+}
+
+QTEST_MAIN(TestDaemonClient)
 #include "test_daemon_client.moc"

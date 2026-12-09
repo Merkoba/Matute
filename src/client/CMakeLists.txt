@@ -7,6 +7,10 @@ add_library(matute_client STATIC
     box_drawing.h
     daemon_client.cpp
     daemon_client.h
+    key_bindings.cpp
+    key_bindings.h
+    key_map.cpp
+    key_map.h
     main_window.cpp
     main_window.h
     screen_model.cpp

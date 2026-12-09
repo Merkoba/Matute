@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include <QKeyCombination>
+#include <QString>
+
+#include <optional>
+#include <span>
+
+class QKeyEvent;
+
+namespace matute::client {
+
+// App actions bound to keys. The table in key_bindings.cpp is the single
+// place keys are assigned (so they can become configurable later).
+enum class Action {
+    Copy,
+    Paste,
+};
+
+struct KeyBinding {
+    Action action;
+    QKeyCombination keys;
+
+    // Shown in menus and tooltips.
+    QString label;
+};
+
+std::span<const KeyBinding> keyBindings();
+
+// The action a key press triggers, if any. App bindings are checked before
+// anything goes to the terminal.
+std::optional<Action> actionForKey(const QKeyEvent& event);
+
+} // namespace matute::client

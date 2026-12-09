@@ -66,6 +66,10 @@ public:
     // Paints the cursor at screen row y over an already painted row.
     void paintCursor(QPainter& painter, int y, const protocol::Cursor& cursor, const Row* row, bool focused, const protocol::ScreenColors& colors) const;
 
+    // Draws IME preedit text at the cursor: on the terminal background,
+    // underlined, covering as many cells as it needs.
+    void paintPreedit(QPainter& painter, const protocol::Cursor& cursor, const QString& text, const protocol::ScreenColors& colors) const;
+
     // Highlights cells [from, to] (inclusive) of screen row y.
     void paintSelection(QPainter& painter, int y, int from, int to) const;
 

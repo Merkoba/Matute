@@ -4,9 +4,14 @@
 #include "client/terminal_view.h"
 
 #include "client/daemon_client.h"
+#include "client/key_map.h"
 #include "client/theme.h"
 #include "common/logging.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QTimer>
@@ -25,6 +30,7 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     , m_blinkTimer(new QTimer(this))
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
     setMinimumSize(80, 40);
     m_resizeTimer->setSingleShot(true);
@@ -131,6 +137,13 @@ void TerminalView::resizeEvent(QResizeEvent* /*event*/)
 
 bool TerminalView::event(QEvent* event)
 {
+    // Every key belongs to the terminal or to our own binding table, so no
+    // Qt shortcut may take one first.
+    if (event->type() == QEvent::ShortcutOverride) {
+        event->accept();
+        return true;
+    }
+
     // Moving to a screen with another scale: new cell metrics, maybe a new grid.
     if (event->type() == QEvent::DevicePixelRatioChange) {
         if (m_renderer.setDevicePixelRatio(devicePixelRatio())) {
@@ -146,6 +159,7 @@ void TerminalView::focusInEvent(QFocusEvent* event)
 {
     m_blinkOn = true;
     updateBlink();
+    sendFocus(true);
     update();
     QWidget::focusInEvent(event);
 }
@@ -153,8 +167,138 @@ void TerminalView::focusInEvent(QFocusEvent* event)
 void TerminalView::focusOutEvent(QFocusEvent* event)
 {
     updateBlink();
+    sendFocus(false);
     update();
     QWidget::focusOutEvent(event);
+}
+
+bool TerminalView::focusNextPrevChild(bool /*next*/)
+{
+    return false;
+}
+
+void TerminalView::keyPressEvent(QKeyEvent* event)
+{
+    if (const auto action = actionForKey(*event)) {
+        runAction(*action);
+        return;
+    }
+
+    sendKey(*event, event->isAutoRepeat() ? protocol::KeyAction::Repeat : protocol::KeyAction::Press);
+    returnToBottom();
+}
+
+void TerminalView::keyReleaseEvent(QKeyEvent* event)
+{
+    // Auto-repeat arrives as repeated presses; bound keys never reach the terminal.
+    if (event->isAutoRepeat() || actionForKey(*event)) {
+        return;
+    }
+
+    sendKey(*event, protocol::KeyAction::Release);
+}
+
+void TerminalView::sendKey(const QKeyEvent& event, protocol::KeyAction action)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    protocol::KeyInput key = translateKey(event, action);
+
+    if (key.code.isEmpty() && key.text.isEmpty()) {
+        qCDebug(lcUi) << "unmapped key" << event.key() << "scan code" << event.nativeScanCode();
+        return;
+    }
+
+    key.pane = m_pane;
+    m_daemon.notify(method::kPaneInputKey, key.toJson());
+
+    // Typing shows the cursor steadily.
+    m_blinkOn = true;
+}
+
+void TerminalView::sendFocus(bool focused)
+{
+    if (m_pane != 0) {
+        m_daemon.notify(method::kPaneInputFocus, protocol::FocusInput{m_pane, focused}.toJson());
+    }
+}
+
+void TerminalView::inputMethodEvent(QInputMethodEvent* event)
+{
+    if (!event->commitString().isEmpty() && m_pane != 0) {
+        m_daemon.notify(method::kPaneInputText, protocol::TextInput{m_pane, event->commitString()}.toJson(false));
+        returnToBottom();
+    }
+
+    m_preedit = event->preeditString();
+    update();
+    event->accept();
+}
+
+QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery query) const
+{
+    switch (query) {
+    case Qt::ImEnabled:
+        return true;
+    case Qt::ImCursorRectangle: {
+        // Candidate windows open next to the terminal cursor.
+        const protocol::Cursor& cursor = m_model.cursor();
+        return m_renderer.metrics().cellRect(cursor.x, cursor.y).toAlignedRect();
+    }
+    case Qt::ImFont:
+        return theme::terminalFont();
+    case Qt::ImHints:
+        return static_cast<int>(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase | Qt::ImhMultiLine);
+    case Qt::ImSurroundingText:
+    case Qt::ImCurrentSelection:
+        return QString();
+    case Qt::ImCursorPosition:
+    case Qt::ImAnchorPosition:
+        return 0;
+    default:
+        return QWidget::inputMethodQuery(query);
+    }
+}
+
+void TerminalView::runAction(Action action)
+{
+    switch (action) {
+    case Action::Copy:
+        // Selections arrive in milestone 2 step 9.
+        break;
+    case Action::Paste:
+        pasteText(QGuiApplication::clipboard()->text(QClipboard::Clipboard), false);
+        break;
+    }
+}
+
+void TerminalView::pasteText(const QString& text, bool primary)
+{
+    if (m_pane == 0 || text.isEmpty()) {
+        return;
+    }
+
+    QString pasted = text;
+
+    // The daemon drops larger pastes; send what fits.
+    if (pasted.size() > protocol::kMaxPasteText) {
+        qCWarning(lcUi) << "paste truncated from" << pasted.size() << "to" << protocol::kMaxPasteText << "characters";
+        pasted.truncate(protocol::kMaxPasteText);
+    }
+
+    m_daemon.notify(method::kPaneInputPaste, protocol::TextInput{m_pane, pasted, primary}.toJson(true));
+    returnToBottom();
+}
+
+void TerminalView::returnToBottom()
+{
+    if (!m_model.following()) {
+        m_model.scrollToBottom();
+        markAllDirty();
+        update();
+    }
 }
 
 void TerminalView::updateBlink()
@@ -230,8 +374,12 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
     const bool showCursor = m_model.following() && cursor.visible && cursor.inViewport && cursor.y < m_model.rows();
 
     // The cursor is drawn over the blitted image, so blinking never touches rows.
-    if (showCursor && (m_blinkOn || !hasFocus())) {
+    if (showCursor && (m_blinkOn || !hasFocus()) && m_preedit.isEmpty()) {
         m_renderer.paintCursor(painter, cursor.y, cursor, m_model.rowAt(m_model.historyRows() + cursor.y), hasFocus(), m_model.colors());
+    }
+
+    if (showCursor && !m_preedit.isEmpty()) {
+        m_renderer.paintPreedit(painter, cursor, m_preedit, m_model.colors());
     }
 }
 
