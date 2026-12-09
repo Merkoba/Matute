@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include "client/daemon_client.h"
+#include "protocol/layout.h"
+
+#include <QWidget>
+
+namespace matute::client {
+
+// The top-level window. Milestone 2: a normal (decorated) window showing the
+// active tab's focused pane; while not attached it shows the connection
+// state instead. Remembers its size and maximized state (QSettings
+// window/size, window/maximized). Closing it detaches; nothing is killed.
+class MainWindow : public QWidget {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(MainWindow)
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    // Starts connecting to the daemon.
+    void start();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void restoreSettings();
+    void saveSettings() const;
+
+    // Text shown instead of a terminal; empty while attached.
+    [[nodiscard]] QString statusText() const;
+
+    void applyLayout(const protocol::Layout& layout);
+
+    DaemonClient* m_daemon;
+    protocol::Layout m_layout;
+};
+
+} // namespace matute::client

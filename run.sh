@@ -80,6 +80,8 @@ bin="$build_dir/src"
 
 export MATUTE_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/matute-dev"
 export MATUTE_LOG_FILE="$repo/build/matuted.log"
+# GUI preferences (QSettings) for development runs, away from the installed app's.
+export MATUTE_CONFIG_DIR="$repo/build/config"
 export LSAN_OPTIONS="suppressions=$repo/tests/lsan.supp:print_suppressions=0"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1"

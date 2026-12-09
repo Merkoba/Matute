@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/theme.h"
+
+namespace matute::client::theme {
+
+namespace {
+
+constexpr int kTerminalPointSize = 11;
+
+protocol::Rgb toRgb(QRgb color)
+{
+    return protocol::Rgb{
+        static_cast<std::uint8_t>(qRed(color)),
+        static_cast<std::uint8_t>(qGreen(color)),
+        static_cast<std::uint8_t>(qBlue(color)),
+    };
+}
+
+} // namespace
+
+QFont terminalFont()
+{
+    QFont font;
+    font.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("monospace")});
+    font.setStyleHint(QFont::Monospace, QFont::PreferDefault);
+    font.setFixedPitch(true);
+    font.setPointSize(kTerminalPointSize);
+
+    // Cell metrics come from whole-pixel advances; kerning would only shift
+    // glyphs inside their cells.
+    font.setKerning(false);
+
+    return font;
+}
+
+protocol::TerminalTheme terminalTheme()
+{
+    protocol::TerminalTheme out;
+    out.foreground = toRgb(kTerminalForeground);
+    out.background = toRgb(kTerminalBackground);
+    out.cursor = toRgb(kTerminalCursor);
+
+    for (std::size_t i = 0; i < kAnsiPalette.size(); ++i) {
+        out.palette.at(i) = toRgb(kAnsiPalette.at(i));
+    }
+
+    return out;
+}
+
+} // namespace matute::client::theme

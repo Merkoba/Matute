@@ -8,7 +8,7 @@ OVERVIEW
 Three binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
   matuted   (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
                           QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
-  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. [milestone 2, not present yet]
+  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. (m2: one window, active tab's focused pane)
   matutectl (src/ctl)     CLI for humans, scripts, agent hooks; blocking calls, no event loop.
 Shared: src/protocol (framing, JSON-RPC, layout tree), src/common (fds, logging, paths).
 Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp -> session.cpp -> pane.cpp.
@@ -83,6 +83,17 @@ src/daemon/   (library matute_daemon + executable matuted)
                         (registerInputHandlers, inputTarget: attached client only), attach slot (takeover),
                         layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
 
+src/client/   (library matute_client + executable matute)
+  main.cpp              QApplication setup (org/app names, desktop file name), MATUTE_CONFIG_DIR -> QSettings path, MainWindow.
+  main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
+                        while not attached, follows layout.changed.
+  daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
+                        notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
+                        `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
+                        version-mismatch states.
+  theme.h/.cpp          All UI color tokens (k*), terminal palette (kAnsiPalette, fg/bg/cursor/selection), padding, fonts,
+                        terminalTheme() for session.attach.
+
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
   commands.h/.cpp       runList/runDump/runNotify/runNewTab/runSendText/runShutdown, printUsage.
@@ -101,6 +112,7 @@ tests/
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
                         render hold, tab visibility), dump, notify, shell exit, second daemon, shutdown.
+  test_daemon_client.cpp  DaemonClient vs a real matuted: autostart, attach, first full update, requests, reconnect.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
@@ -113,8 +125,8 @@ PROTOCOL / RPC METHODS (routes)
 -------------------------------
 Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or handleX). Names: src/protocol/messages.h.
 Direction: C=gui client, T=matutectl, D=daemon.
-  hello               C/T->D  Server::handleHello                 (C: [m2] / T: ctl/rpc_client.cpp RpcClient::connect)
-  session.attach      C->D    Server::handleAttach -> Session::setTheme, ScreenFlusher::setClient   (C: [m2])
+  hello               C/T->D  Server::handleHello                 (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect)
+  session.attach      C->D    Server::handleAttach -> Session::setTheme, ScreenFlusher::setClient   (C: DaemonClient::onConnected)
   session.list        T->D    Server::handleList                  (T: commands.cpp runList)
   daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown)
   tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab)
@@ -185,6 +197,8 @@ Agent hook: matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pan
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
 OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
+GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
+  -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
 [m2/m3] keystroke -> PTY; split/new tab/close tab with confirmation; attach/reattach; notifications.
 
@@ -200,7 +214,8 @@ WHERE TO CHANGE THINGS
   Flush interval / render-hold timeout   src/daemon/screen_flusher.h kFlushIntervalMs / kRenderHoldTimeoutMs
   Pane environment         src/daemon/pane.cpp shellEnvironment()
   Hook mapping             [m4] src/ctl/hooks.cpp
-  Theme tokens / palette / keybinding table   [m2] src/client
+  Theme tokens / palette   src/client/theme.h
+  Keybinding table         [m2 step 8] src/client
   libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION
 
 ENV VARS AND PATHS
@@ -211,7 +226,9 @@ ENV VARS AND PATHS
   MATUTE_LOG           debug log category filter                                        common/logging.cpp
   MATUTE_LOG_FILE      detached daemon's stderr (run.sh: build/matuted.log)            daemon/lifecycle.cpp
   MATUTE_SHELL         shell override (tests)                                           daemon/pty.cpp loginShell
+  MATUTE_DAEMON        matuted binary the GUI autostarts                                client/daemon_client.cpp daemonPath
+  MATUTE_CONFIG_DIR    GUI QSettings directory (run.sh: build/config)                   client/main.cpp configureSettings
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
-  QSettings keys  [m2]
+  QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized   client/main_window.cpp

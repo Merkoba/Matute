@@ -75,6 +75,8 @@ Try the daemon without the GUI:
 - `run.sh` sets `MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev`, so the dev
   socket and lock live apart from an installed Matute.
 - The detached dev daemon logs to `build/matuted.log` (`MATUTE_LOG_FILE`).
+- The dev GUI keeps its settings (window size) in `build/config/`
+  (`MATUTE_CONFIG_DIR`), never in your real `~/.config/Merkoba/Matute.conf`.
   `./run.sh --daemon` logs to the terminal instead.
 - Debug builds log verbosely. Filter with `MATUTE_LOG`, a comma-separated
   list of categories: `matute.daemon`, `matute.ipc`, `matute.ui`,
@@ -120,6 +122,8 @@ which Matute picks up without any setup.
 | `MATUTE_LOG` | Debug log filter (see above) |
 | `MATUTE_LOG_FILE` | Where a detached daemon writes its log |
 | `MATUTE_SHELL` | Shell to start instead of the login shell (used by tests) |
+| `MATUTE_DAEMON` | `matuted` binary the GUI starts when no daemon is running (default: next to `matute`, then `$PATH`) |
+| `MATUTE_CONFIG_DIR` | Directory for the GUI's settings file instead of `~/.config` (`run.sh` uses `build/config`) |
 
 Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,
 `TERM_PROGRAM=matute` and `TERM_PROGRAM_VERSION`.
