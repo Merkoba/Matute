@@ -8,6 +8,8 @@
 #include "client/terminal_renderer.h"
 #include "protocol/messages.h"
 
+#include <QClipboard>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QWidget>
 
@@ -24,7 +26,11 @@ class DaemonClient;
 // the cursor and IME preedit on top, and tells the daemon its grid size
 // (pane.resize) when the widget or the font metrics change. Keys go through
 // the app bindings first, then to the daemon as pane.input.key; IME commits
-// as pane.input.text; focus changes as pane.input.focus.
+// as pane.input.text; focus changes as pane.input.focus. The mouse goes to
+// the program while it tracks the mouse (unless Shift is held); otherwise it
+// selects (drag, double-click word, triple-click line, Alt for a rectangle),
+// middle-click pastes the primary selection and the wheel scrolls history,
+// fetched on demand with pane.read_rows.
 class TerminalView : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TerminalView)
@@ -44,6 +50,7 @@ public:
     void resendSize();
 
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
+    [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -58,6 +65,12 @@ protected:
 
     // Tab and Backtab are terminal input, never focus navigation.
     bool focusNextPrevChild(bool next) override;
+
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
 
 private:
     // Schedules a pane.resize for the next event-loop turn (one per turn).
@@ -83,6 +96,31 @@ private:
     // Typing returns a scrolled-back view to the live output.
     void returnToBottom();
 
+    // Grid position under a point: the absolute cell (clamped to the grid)
+    // and the device-pixel offset from the grid origin for mouse reports.
+    struct PointerCell {
+        protocol::ScreenPoint cell;
+        QPointF device;
+    };
+
+    [[nodiscard]] PointerCell pointerCell(QPointF position) const;
+
+    // The program gets the mouse (tracking on, Shift not held).
+    [[nodiscard]] bool reportsMouse(Qt::KeyboardModifiers modifiers) const;
+
+    void sendMouse(protocol::MouseAction action, protocol::MouseButton button, const QMouseEvent& event);
+    void handleSelectionPress(const QMouseEvent& event);
+
+    // Scrolls the view through history and fetches rows it doesn't have.
+    void scrollView(int rows);
+    void fetchHistory();
+
+    // Copies the selection's text (from the daemon) to a clipboard.
+    void copySelection(QClipboard::Mode mode);
+
+    // Rows marked dirty when the selection or the scroll position changes.
+    void repaintAll();
+
     DaemonClient& m_daemon;
     protocol::PaneId m_pane = 0;
     ScreenModel m_model;
@@ -96,6 +134,25 @@ private:
 
     // IME composition in progress, drawn at the cursor and never sent.
     QString m_preedit;
+
+    // Click counting for word/line selection.
+    int m_clicks = 0;
+    QElapsedTimer m_lastClick;
+    protocol::ScreenPoint m_lastClickCell;
+    bool m_selecting = false;
+
+    // The left button is down (a press arrived without its release yet).
+    bool m_leftDown = false;
+
+    // Wheel deltas below one step (touchpads), in eighths of a degree.
+    QPoint m_wheelRemainder;
+
+    // Mouse buttons the program saw pressed (to report releases and drags).
+    Qt::MouseButtons m_reportedButtons;
+
+    // A read_rows request is in flight; another one follows if needed.
+    bool m_fetching = false;
+    bool m_fetchAgain = false;
 
     // The grid size and cell size last sent with pane.resize.
     QSize m_sentGrid;

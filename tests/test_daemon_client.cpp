@@ -9,8 +9,11 @@
 #include "client/main_window.h"
 #include "client/terminal_view.h"
 
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
+#include <QWheelEvent>
 #include <QInputMethodEvent>
 #include <QSettings>
 #include <QSignalSpy>
@@ -30,6 +33,7 @@ private Q_SLOTS:
     void autostartsAndAttaches();
     void reconnectsAfterShutdown();
     void typingReachesShell();
+    void scrollbackSelectionAndClipboard();
 
 private:
     // The view's visible text, one line per row.
@@ -195,6 +199,62 @@ void TestDaemonClient::typingReachesShell()
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:日本")), 10000);
 
     // A second client takes over (the window stops retrying) and shuts down.
+    DaemonClient other;
+    QSignalSpy attached(&other, &DaemonClient::attached);
+    other.start();
+    QVERIFY(attached.wait(10000));
+    shutdownDaemon(other);
+}
+
+void TestDaemonClient::scrollbackSelectionAndClipboard()
+{
+    matute::client::MainWindow window;
+    window.resize(700, 300);
+    window.show();
+    window.start();
+    auto* view = window.findChild<matute::client::TerminalView*>();
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && screenText(*view).contains(QStringLiteral("client test ready")), 15000);
+
+    // Paste 150 lines through the Ctrl+Shift+V binding.
+    QString lines;
+
+    for (int i = 1; i <= 150; ++i) {
+        lines += QStringLiteral("line-%1\n").arg(i);
+    }
+
+    QGuiApplication::clipboard()->setText(lines);
+    QTest::keyClick(view, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:line-150")), 15000);
+    const auto& model = view->model();
+    QVERIFY(model.historyRows() > 100);
+
+    // Wheel back into history: the view stops following and fetches the rows.
+    const QPointF center(view->width() / 2.0, view->height() / 2.0);
+    QWheelEvent wheel(center, view->mapToGlobal(center), QPoint(), QPoint(0, 120 * 10), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(view, &wheel);
+    QVERIFY(!model.following());
+    QTRY_VERIFY_WITH_TIMEOUT(model.rowAt(model.viewTop()) != nullptr, 10000);
+
+    // Double-click a word on the top visible (scrollback) row, copy it.
+    const auto& metrics = view->metrics();
+    const std::uint32_t row = model.viewTop();
+    QVERIFY(model.cellText(row, 0) == u"g" || model.cellText(row, 0) == u"l");
+    const QPoint word(static_cast<int>((metrics.padding + (metrics.cellWidth * 2)) / metrics.dpr), static_cast<int>((metrics.padding + (metrics.cellHeight / 2.0)) / metrics.dpr));
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, word);
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, word);
+    QVERIFY(model.hasSelection());
+    QGuiApplication::clipboard()->clear();
+    QTest::keyClick(view, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(!QGuiApplication::clipboard()->text().isEmpty(), 5000);
+    const QString copied = QGuiApplication::clipboard()->text();
+    QVERIFY2(copied.startsWith(QLatin1String("got:line-")) || copied.startsWith(QLatin1String("line-")), qPrintable(copied));
+    QVERIFY(!copied.contains(QLatin1Char(' ')));
+
+    // Typing returns to the live output.
+    QTest::keyClick(view, Qt::Key_A);
+    QVERIFY(model.following());
+
     DaemonClient other;
     QSignalSpy attached(&other, &DaemonClient::attached);
     other.start();

@@ -343,9 +343,14 @@ OverlayHost (modal cards: close confirmation, About, hook results,
     triple-click line; selection is in absolute screen coordinates so it
     works across scrollback. Selection → PRIMARY on release; Ctrl+Shift+C →
     `pane.selection_text` → CLIPBOARD. Middle-click pastes PRIMARY.
-  - Wheel: scrolls local history (fetching pages with `read_rows`). On the
-    alternate screen with mode 1007 on, wheel becomes arrow keys (sent as key
-    events).
+  - Wheel: scrolls local history (fetching 200-row pages with `read_rows`
+    for the visible rows plus a margin; rows not fetched yet paint blank for
+    a moment). On the alternate screen with mode 1007 on, wheel becomes arrow
+    keys (sent as key events). Typing, pasting or an IME commit returns to
+    the live output.
+  - Alt+drag makes a rectangular selection. Qt 6 delivers a double click as
+    press, release, press, double-click, release; clicks are counted on the
+    presses.
 - Focus in/out → `pane.input.focus` (the daemon only writes it if mode 1004
   is on).
 

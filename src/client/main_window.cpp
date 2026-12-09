@@ -7,7 +7,9 @@
 #include "client/theme.h"
 #include "common/logging.h"
 
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QGuiApplication>
 #include <QPainter>
 #include <QSettings>
 #include <QVBoxLayout>
@@ -40,7 +42,13 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_daemon, &DaemonClient::stateChanged, this, &MainWindow::updateVisibility);
 
-    connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout) {
+    connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout, const QList<QJsonObject>& panes) {
+        m_titles.clear();
+
+        for (const QJsonObject& meta : panes) {
+            m_titles[static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger())] = meta.value(QLatin1String("title")).toString();
+        }
+
         applyLayout(attachedLayout);
 
         // The daemon may have kept another size while we were away.
@@ -49,6 +57,27 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_daemon, &DaemonClient::layoutChanged, this, &MainWindow::applyLayout);
     connect(m_daemon, &DaemonClient::screenUpdate, m_view, &TerminalView::applyUpdate);
+
+    connect(m_daemon, &DaemonClient::paneMeta, this, [this](const QJsonObject& meta) {
+        m_titles[static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger())] = meta.value(QLatin1String("title")).toString();
+        updateTitle();
+    });
+
+    // OSC 52: a program in a pane set the clipboard (reads are always denied).
+    connect(m_daemon, &DaemonClient::paneClipboard, this, [](protocol::PaneId /*pane*/, bool primary, const QString& text) {
+        QClipboard* clipboard = QGuiApplication::clipboard();
+
+        if (!primary || clipboard->supportsSelection()) {
+            clipboard->setText(text, primary ? QClipboard::Selection : QClipboard::Clipboard);
+        }
+    });
+}
+
+void MainWindow::updateTitle()
+{
+    const auto found = m_titles.find(m_view->pane());
+    const QString title = found == m_titles.end() ? QString() : found->second;
+    setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
 }
 
 MainWindow::~MainWindow() = default;
@@ -115,6 +144,7 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
 
     m_view->setPane(active == layout.tabs.end() ? 0 : active->focusedPane);
     updateVisibility();
+    updateTitle();
 }
 
 void MainWindow::updateVisibility()

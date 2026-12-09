@@ -86,23 +86,30 @@ src/daemon/   (library matute_daemon + executable matuted)
 src/client/   (library matute_client + executable matute)
   main.cpp              QApplication setup (org/app names, desktop file name), MATUTE_CONFIG_DIR -> QSettings path, MainWindow.
   main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
-                        while not attached; shows the active tab's focused pane in one TerminalView (applyLayout).
+                        while not attached; shows the active tab's focused pane in one TerminalView (applyLayout); window
+                        title from pane.meta (updateTitle); OSC 52 pane.clipboard -> QClipboard.
   terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
                         repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
-                        commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input.
+                        commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input;
+                        mouse: reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion), else selection
+                        (click count, Alt = rectangle, drag autoscroll, PRIMARY on release), middle-click paste, wheel ->
+                        history (scrollView, fetchHistory: pane.read_rows pages of kHistoryPage) or arrows (alt screen + 1007);
+                        copySelection -> pane.selection_text -> clipboard.
   terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): paintRow (backgrounds, QRawFont glyph
                         runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
                         paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
   box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
                         blocks/eighths/quadrants/shades) so lines join across cells and rows.
   screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
-                        (storeHistory, missingHistory, trim), view position (viewTop/scrollBy/scrollToBottom), ModelDamage.
+                        (storeHistory, missingHistory, trim), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
+                        cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
                         else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
   key_bindings.h/.cpp   Action enum + kBindings table (Copy, Paste); actionForKey.
-  screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png + unfocused.
+  screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
+                        -selection-1x.
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
@@ -128,11 +135,13 @@ tests/
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
                         render hold, tab visibility), dump, notify, shell exit, second daemon, shutdown.
-  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow) and TerminalRenderer
+  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, char/word/line/rectangle
+                        selection) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
   test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings.
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
-                        MainWindow typing (keys + IME commit) until the shell echoes it.
+                        MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
+                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
@@ -196,7 +205,9 @@ KEYBINDINGS AND UI ACTIONS
 --------------------------
 Table: src/client/key_bindings.cpp kBindings (Action enum in key_bindings.h); checked first in TerminalView::keyPressEvent
 (actionForKey), then everything else goes to the daemon. TerminalView::event accepts every ShortcutOverride.
-  Ctrl+Shift+C   Action::Copy    TerminalView::runAction (selection -> pane.selection_text -> CLIPBOARD) [step 9]
+  Ctrl+Shift+C   Action::Copy    TerminalView::runAction -> copySelection -> pane.selection_text -> CLIPBOARD
+  (mouse)        left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
+                 Shift overrides program mouse tracking; wheel scrolls history.
   Ctrl+Shift+V   Action::Paste   TerminalView::runAction -> pasteText -> pane.input.paste
   [m3] new tab, close pane, splits, focus moves, tab switching, sidebar, main menu.
 
@@ -224,6 +235,9 @@ Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acqu
 Screen to pixels: screen.update -> DaemonClient::handleNotification (ScreenUpdate::fromJson) -> screenUpdate
   -> TerminalView::applyUpdate -> ScreenModel::apply (ModelDamage) -> dirty rows -> paintEvent -> renderDirtyRows
   (TerminalRenderer::paintRow into the QImage) -> blit -> paintCursor.
+Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
+  -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
+Copy: selection (ScreenModel, absolute coords) -> copySelection -> pane.selection_text -> VtTerminal::selectionText -> QClipboard.
 Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
 GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
   -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.

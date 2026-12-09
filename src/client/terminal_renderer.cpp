@@ -423,6 +423,12 @@ QImage TerminalRenderer::renderScreen(const ScreenModel& model, QSize logicalSiz
         paintCursor(painter, cursor.y, cursor, model.rowAt(model.historyRows() + cursor.y), focused, model.colors());
     }
 
+    for (int y = 0; y < int{model.rows()}; ++y) {
+        if (const auto columns = model.selectedColumns(static_cast<std::uint32_t>(top + y))) {
+            paintSelection(painter, y, columns->first, columns->second);
+        }
+    }
+
     return image;
 }
 

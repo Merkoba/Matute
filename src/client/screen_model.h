@@ -5,9 +5,12 @@
 
 #include "protocol/screen.h"
 
+#include <QStringView>
+
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace matute::client {
@@ -21,6 +24,21 @@ struct StyledRun {
 struct Row {
     std::vector<StyledRun> runs;
     bool wrapped = false;
+};
+
+enum class SelectionMode {
+    Character,
+    Word,
+    Line,
+};
+
+// A selection in absolute screen coordinates: where it started (anchor) and
+// where the pointer is (head), in any order.
+struct Selection {
+    protocol::ScreenPoint anchor;
+    protocol::ScreenPoint head;
+    SelectionMode mode = SelectionMode::Character;
+    bool rectangle = false;
 };
 
 // Viewport rows the view must repaint after an update.
@@ -80,6 +98,23 @@ public:
     // Rows in [from, from + count) that are scrollback and not cached.
     [[nodiscard]] std::vector<std::uint32_t> missingHistory(std::uint32_t from, std::uint32_t count) const;
 
+    // Text of one cell ("" when blank or unknown); the first cell of a wide
+    // character for its second column.
+    [[nodiscard]] QStringView cellText(std::uint32_t row, int column) const;
+
+    void startSelection(protocol::ScreenPoint at, SelectionMode mode, bool rectangle);
+    void extendSelection(protocol::ScreenPoint to);
+    void clearSelection();
+    [[nodiscard]] bool hasSelection() const { return m_selection.has_value(); }
+
+    // The selected range, ordered and expanded to whole words or lines:
+    // start <= end, both inclusive. nullopt without a selection.
+    [[nodiscard]] std::optional<std::pair<protocol::ScreenPoint, protocol::ScreenPoint>> selectionRange() const;
+    [[nodiscard]] bool selectionIsRectangle() const { return m_selection && m_selection->rectangle; }
+
+    // Selected columns [first, last] of an absolute row, if any.
+    [[nodiscard]] std::optional<std::pair<int, int>> selectedColumns(std::uint32_t row) const;
+
 private:
     // Drops cached rows far from the view once the cache is over its limit.
     void trimHistory();
@@ -100,6 +135,8 @@ private:
 
     // Absolute top row while scrolled back; unset while following.
     std::optional<std::uint32_t> m_scrolledTop;
+
+    std::optional<Selection> m_selection;
 
     bool m_ready = false;
 };

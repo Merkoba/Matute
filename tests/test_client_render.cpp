@@ -22,6 +22,9 @@ private Q_SLOTS:
     void partialUpdateDamagesRows();
     void historyCacheAndScrolling();
     void historyInvalidatedByReflow();
+    void characterSelection();
+    void wordAndLineSelection();
+    void rectangleSelection();
     void metricsAreWholeDevicePixels();
     void boxDrawingHasNoSeams();
     void sampleScreenIsValid();
@@ -148,6 +151,69 @@ void TestClientRender::historyInvalidatedByReflow()
     // New width: the daemon reflowed, cached row numbers are meaningless.
     model.apply(update(20, 3, 6, true));
     QVERIFY(model.rowAt(5) == nullptr);
+}
+
+void TestClientRender::characterSelection()
+{
+    ScreenModel model;
+    auto screen = update(10, 4, 0, true);
+    screen.lines = {line(0, QStringLiteral("abcdefghij")), line(1, QStringLiteral("klmnopqrst"))};
+    model.apply(screen);
+
+    // Dragged backwards: the range is still in reading order.
+    model.startSelection({4, 1}, client::SelectionMode::Character, false);
+    model.extendSelection({7, 0});
+    const auto range = model.selectionRange();
+    QVERIFY(range.has_value());
+    QCOMPARE(range->first, (protocol::ScreenPoint{7, 0}));
+    QCOMPARE(range->second, (protocol::ScreenPoint{4, 1}));
+    QCOMPARE(model.selectedColumns(0), (std::optional<std::pair<int, int>>{{7, 9}}));
+    QCOMPARE(model.selectedColumns(1), (std::optional<std::pair<int, int>>{{0, 4}}));
+    QVERIFY(!model.selectedColumns(2).has_value());
+
+    // A new width (reflow) drops the selection.
+    model.apply(update(12, 4, 0, true));
+    QVERIFY(!model.hasSelection());
+}
+
+void TestClientRender::wordAndLineSelection()
+{
+    ScreenModel model;
+    auto screen = update(30, 2, 0, true);
+    screen.lines = {line(0, QStringLiteral("ls ~/src/bar.txt done"))};
+    model.apply(screen);
+    QCOMPARE(model.cellText(0, 9).toString(), QStringLiteral("b"));
+    QVERIFY(model.cellText(0, 25).isEmpty());
+
+    // Double-click inside a path selects the whole path.
+    model.startSelection({10, 0}, client::SelectionMode::Word, false);
+    auto range = model.selectionRange();
+    QCOMPARE(range->first, (protocol::ScreenPoint{3, 0}));
+    QCOMPARE(range->second, (protocol::ScreenPoint{15, 0}));
+
+    // On a space the word is just that cell.
+    model.startSelection({2, 0}, client::SelectionMode::Word, false);
+    range = model.selectionRange();
+    QCOMPARE(range->first, range->second);
+
+    model.startSelection({5, 0}, client::SelectionMode::Line, false);
+    model.extendSelection({1, 1});
+    range = model.selectionRange();
+    QCOMPARE(range->first, (protocol::ScreenPoint{0, 0}));
+    QCOMPARE(range->second, (protocol::ScreenPoint{29, 1}));
+}
+
+void TestClientRender::rectangleSelection()
+{
+    ScreenModel model;
+    model.apply(update(10, 4, 0, true));
+    model.startSelection({6, 3}, client::SelectionMode::Character, true);
+    model.extendSelection({2, 1});
+    QVERIFY(model.selectionIsRectangle());
+    const auto range = model.selectionRange();
+    QCOMPARE(range->first, (protocol::ScreenPoint{2, 1}));
+    QCOMPARE(range->second, (protocol::ScreenPoint{6, 3}));
+    QCOMPARE(model.selectedColumns(2), (std::optional<std::pair<int, int>>{{2, 6}}));
 }
 
 void TestClientRender::metricsAreWholeDevicePixels()

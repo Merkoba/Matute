@@ -253,6 +253,11 @@ int renderScreenshots(const QString& dir)
 
         if (scale == 1.0) {
             failures += saveImage(renderer.renderScreen(model, kScreenshotSize, false), dir + QStringLiteral("/terminal-unfocused-1x.png"));
+
+            // A selection over the listing and the box below it.
+            model.startSelection(protocol::ScreenPoint{16, 1}, SelectionMode::Character, false);
+            model.extendSelection(protocol::ScreenPoint{10, 3});
+            failures += saveImage(renderer.renderScreen(model, kScreenshotSize, true), dir + QStringLiteral("/terminal-selection-1x.png"));
         }
     }
 

@@ -8,6 +8,8 @@
 
 #include <QWidget>
 
+#include <map>
+
 namespace matute::client {
 
 class TerminalView;
@@ -44,9 +46,15 @@ private:
     // Shows the terminal while attached, the status text otherwise.
     void updateVisibility();
 
+    // Window title from the shown pane's title (OSC 0/2 or its program).
+    void updateTitle();
+
     DaemonClient* m_daemon;
     TerminalView* m_view;
     protocol::Layout m_layout;
+
+    // Latest title of every pane (pane.meta, attach result).
+    std::map<protocol::PaneId, QString> m_titles;
 };
 
 } // namespace matute::client

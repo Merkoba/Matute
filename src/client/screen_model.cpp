@@ -11,6 +11,23 @@ namespace matute::client {
 
 namespace {
 
+// Characters that belong to a word for double-click selection, besides
+// letters and digits: enough for paths, URLs and identifiers.
+bool isWordCharacter(QStringView cell)
+{
+    if (cell.isEmpty()) {
+        return false;
+    }
+
+    const QChar c = cell[0];
+    return c.isLetterOrNumber() || c.isMark() || QStringView(u"_-./~:@+%#?&=$").contains(c);
+}
+
+bool before(const protocol::ScreenPoint& a, const protocol::ScreenPoint& b)
+{
+    return a.y < b.y || (a.y == b.y && a.x < b.x);
+}
+
 // Resolves the runs of a decoded line against its message's style table.
 // Decoding already checked every style index.
 Row toRow(const protocol::Line& line, const std::vector<protocol::Style>& styles)
@@ -44,6 +61,9 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
     // the cached history's row numbers.
     if (update.cols != m_cols || update.historyRows < m_historyRows) {
         m_history.clear();
+
+        // Reflowed or cleared text no longer sits where the selection was made.
+        m_selection.reset();
     }
 
     m_cols = update.cols;
@@ -62,6 +82,8 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
         damage.all = true;
         m_ready = true;
     }
+
+
 
     damage.rows.assign(m_rows, damage.all);
 
@@ -149,6 +171,104 @@ std::vector<std::uint32_t> ScreenModel::missingHistory(std::uint32_t from, std::
     }
 
     return missing;
+}
+
+QStringView ScreenModel::cellText(std::uint32_t row, int column) const
+{
+    const Row* found = rowAt(row);
+
+    if (found == nullptr) {
+        return {};
+    }
+
+    for (const StyledRun& styled : found->runs) {
+        const int start = styled.run.x;
+
+        if (column < start || column >= start + styled.run.columns()) {
+            continue;
+        }
+
+        const auto cells = styled.run.cells();
+        return cells.at(static_cast<std::size_t>((column - start) / styled.run.width));
+    }
+
+    return {};
+}
+
+void ScreenModel::startSelection(protocol::ScreenPoint at, SelectionMode mode, bool rectangle)
+{
+    m_selection = Selection{at, at, mode, rectangle};
+}
+
+void ScreenModel::extendSelection(protocol::ScreenPoint to)
+{
+    if (m_selection) {
+        m_selection->head = to;
+    }
+}
+
+void ScreenModel::clearSelection()
+{
+    m_selection.reset();
+}
+
+std::optional<std::pair<protocol::ScreenPoint, protocol::ScreenPoint>> ScreenModel::selectionRange() const
+{
+    if (!m_selection || m_cols == 0) {
+        return std::nullopt;
+    }
+
+    protocol::ScreenPoint start = m_selection->anchor;
+    protocol::ScreenPoint end = m_selection->head;
+
+    if (m_selection->rectangle) {
+        // Opposite corners: normalize each axis on its own.
+        return std::pair{
+            protocol::ScreenPoint{std::min(start.x, end.x), std::min(start.y, end.y)},
+            protocol::ScreenPoint{std::max(start.x, end.x), std::max(start.y, end.y)},
+        };
+    }
+
+    if (before(end, start)) {
+        std::swap(start, end);
+    }
+
+    const auto lastColumn = static_cast<std::uint16_t>(m_cols - 1);
+    start.x = std::min(start.x, lastColumn);
+    end.x = std::min(end.x, lastColumn);
+
+    if (m_selection->mode == SelectionMode::Line) {
+        start.x = 0;
+        end.x = lastColumn;
+    } else if (m_selection->mode == SelectionMode::Word) {
+        // Grow each end over word characters on its row.
+        while (start.x > 0 && isWordCharacter(cellText(start.y, start.x)) && isWordCharacter(cellText(start.y, start.x - 1))) {
+            --start.x;
+        }
+
+        while (end.x < lastColumn && isWordCharacter(cellText(end.y, end.x)) && isWordCharacter(cellText(end.y, end.x + 1))) {
+            ++end.x;
+        }
+    }
+
+    return std::pair{start, end};
+}
+
+std::optional<std::pair<int, int>> ScreenModel::selectedColumns(std::uint32_t row) const
+{
+    const auto range = selectionRange();
+
+    if (!range || row < range->first.y || row > range->second.y) {
+        return std::nullopt;
+    }
+
+    if (selectionIsRectangle()) {
+        return std::pair{int{range->first.x}, int{range->second.x}};
+    }
+
+    const int first = row == range->first.y ? range->first.x : 0;
+    const int last = row == range->second.y ? range->second.x : m_cols - 1;
+    return std::pair{first, last};
 }
 
 void ScreenModel::trimHistory()

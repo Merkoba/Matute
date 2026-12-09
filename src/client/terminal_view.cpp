@@ -10,17 +10,82 @@
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QApplication>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace matute::client {
 
 namespace method = protocol::method;
+
+namespace {
+
+// Scrollback rows fetched per pane.read_rows request (the grid-ref path costs
+// about 0.06 ms per row, docs/protocol.md §5.3).
+constexpr int kHistoryPage = 200;
+
+// One wheel notch in QWheelEvent::angleDelta units.
+constexpr int kWheelStep = 120;
+
+protocol::MouseButton toButton(Qt::MouseButton button)
+{
+    switch (button) {
+    case Qt::LeftButton:
+        return protocol::MouseButton::Left;
+    case Qt::MiddleButton:
+        return protocol::MouseButton::Middle;
+    case Qt::RightButton:
+        return protocol::MouseButton::Right;
+    default:
+        return protocol::MouseButton::None;
+    }
+}
+
+// The button a drag report names: the first one held, left before middle before right.
+protocol::MouseButton heldButton(Qt::MouseButtons buttons)
+{
+    for (const Qt::MouseButton button : {Qt::LeftButton, Qt::MiddleButton, Qt::RightButton}) {
+        if (buttons.testFlag(button)) {
+            return toButton(button);
+        }
+    }
+
+    return protocol::MouseButton::None;
+}
+
+std::uint16_t mouseMods(Qt::KeyboardModifiers modifiers)
+{
+    std::uint16_t bits = 0;
+
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
+        bits |= protocol::mods::kShift;
+    }
+
+    if (modifiers.testFlag(Qt::ControlModifier)) {
+        bits |= protocol::mods::kCtrl;
+    }
+
+    if (modifiers.testFlag(Qt::AltModifier)) {
+        bits |= protocol::mods::kAlt;
+    }
+
+    if (modifiers.testFlag(Qt::MetaModifier)) {
+        bits |= protocol::mods::kSuper;
+    }
+
+    return bits;
+}
+
+} // namespace
 
 TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     : QWidget(parent)
@@ -58,6 +123,10 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_pane = pane;
     m_model.reset();
     m_sentGrid = QSize();
+    m_selecting = false;
+    m_reportedButtons = Qt::NoButton;
+    m_fetching = false;
+    m_fetchAgain = false;
     markAllDirty();
 
     if (pane != 0) {
@@ -72,6 +141,9 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
     }
 
     const ModelDamage damage = m_model.apply(screen);
+
+    // Motion reports for hovering only while the program asks for all motion.
+    setMouseTracking(m_model.modes().mouseTracking && m_model.modes().mouseMotion == protocol::MouseMotion::Any);
 
     if (damage.all || m_dirtyRows.size() != m_model.rows() || !m_model.following()) {
         // Scrolled back, the viewport rows sit elsewhere on screen: redraw all.
@@ -266,7 +338,7 @@ void TerminalView::runAction(Action action)
 {
     switch (action) {
     case Action::Copy:
-        // Selections arrive in milestone 2 step 9.
+        copySelection(QClipboard::Clipboard);
         break;
     case Action::Paste:
         pasteText(QGuiApplication::clipboard()->text(QClipboard::Clipboard), false);
@@ -296,9 +368,295 @@ void TerminalView::returnToBottom()
 {
     if (!m_model.following()) {
         m_model.scrollToBottom();
-        markAllDirty();
-        update();
+        repaintAll();
     }
+}
+
+void TerminalView::repaintAll()
+{
+    markAllDirty();
+    update();
+}
+
+TerminalView::PointerCell TerminalView::pointerCell(QPointF position) const
+{
+    const CellMetrics& metrics = m_renderer.metrics();
+    const QPointF device((position.x() * metrics.dpr) - metrics.padding, (position.y() * metrics.dpr) - metrics.padding);
+    const int cols = std::max<int>(m_model.cols(), 1);
+    const int rows = std::max<int>(m_model.rows(), 1);
+    const int column = std::clamp(static_cast<int>(std::floor(device.x() / metrics.cellWidth)), 0, cols - 1);
+    const int row = std::clamp(static_cast<int>(std::floor(device.y() / metrics.cellHeight)), 0, rows - 1);
+    return PointerCell{protocol::ScreenPoint{static_cast<std::uint16_t>(column), m_model.viewTop() + static_cast<std::uint32_t>(row)}, device};
+}
+
+bool TerminalView::reportsMouse(Qt::KeyboardModifiers modifiers) const
+{
+    return m_model.modes().mouseTracking && !modifiers.testFlag(Qt::ShiftModifier);
+}
+
+void TerminalView::sendMouse(protocol::MouseAction action, protocol::MouseButton button, const QMouseEvent& event)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    const PointerCell pointer = pointerCell(event.position());
+    protocol::MouseInput mouse;
+    mouse.pane = m_pane;
+    mouse.action = action;
+    mouse.button = button;
+    mouse.mods = mouseMods(event.modifiers());
+    mouse.x = pointer.device.x();
+    mouse.y = pointer.device.y();
+    mouse.buttonsDown = event.buttons() != Qt::NoButton;
+    m_daemon.notify(method::kPaneInputMouse, mouse.toJson());
+}
+
+void TerminalView::mousePressEvent(QMouseEvent* event)
+{
+    setFocus(Qt::MouseFocusReason);
+
+    if (event->button() == Qt::LeftButton) {
+        m_leftDown = true;
+    }
+
+    if (reportsMouse(event->modifiers())) {
+        m_reportedButtons |= event->button();
+        sendMouse(protocol::MouseAction::Press, toButton(event->button()), *event);
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton) {
+        handleSelectionPress(*event);
+    } else if (event->button() == Qt::MiddleButton && QGuiApplication::clipboard()->supportsSelection()) {
+        pasteText(QGuiApplication::clipboard()->text(QClipboard::Selection), true);
+    }
+}
+
+void TerminalView::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    // Platforms deliver the second press as well, then this event; presses
+    // are counted (and reported) there. A double-click without a press in
+    // progress (synthesized events) counts as the press itself.
+    if (!m_leftDown) {
+        mousePressEvent(event);
+    }
+
+    event->accept();
+}
+
+void TerminalView::handleSelectionPress(const QMouseEvent& event)
+{
+    const protocol::ScreenPoint cell = pointerCell(event.position()).cell;
+    const bool sameSpot = m_lastClick.isValid() && m_lastClick.elapsed() < QApplication::doubleClickInterval() && cell == m_lastClickCell;
+    m_clicks = sameSpot ? (m_clicks % 3) + 1 : 1;
+    m_lastClick.start();
+    m_lastClickCell = cell;
+
+    SelectionMode mode = SelectionMode::Character;
+
+    if (m_clicks == 2) {
+        mode = SelectionMode::Word;
+    } else if (m_clicks == 3) {
+        mode = SelectionMode::Line;
+    }
+
+    m_model.startSelection(cell, mode, event.modifiers().testFlag(Qt::AltModifier));
+    m_selecting = true;
+    update();
+}
+
+void TerminalView::mouseMoveEvent(QMouseEvent* event)
+{
+    if (reportsMouse(event->modifiers())) {
+        const protocol::MouseMotion motion = m_model.modes().mouseMotion;
+        const bool dragging = event->buttons() != Qt::NoButton;
+
+        if (motion == protocol::MouseMotion::Any || (motion == protocol::MouseMotion::Drag && dragging)) {
+            sendMouse(protocol::MouseAction::Motion, heldButton(event->buttons()), *event);
+        }
+
+        return;
+    }
+
+    if (!m_selecting || !event->buttons().testFlag(Qt::LeftButton)) {
+        return;
+    }
+
+    // Dragging past the top or bottom edge scrolls (one row per move event).
+    if (event->position().y() < 0) {
+        scrollView(-1);
+    } else if (event->position().y() > height()) {
+        scrollView(1);
+    }
+
+    m_model.extendSelection(pointerCell(event->position()).cell);
+    update();
+}
+
+void TerminalView::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_leftDown = false;
+    }
+
+    // Report releases of buttons the program saw pressed, even if Shift is
+    // now held or tracking just ended.
+    if (m_reportedButtons.testFlag(event->button())) {
+        m_reportedButtons &= ~event->button();
+        sendMouse(protocol::MouseAction::Release, toButton(event->button()), *event);
+        return;
+    }
+
+    if (event->button() != Qt::LeftButton || !m_selecting) {
+        return;
+    }
+
+    m_selecting = false;
+    const auto range = m_model.selectionRange();
+
+    // A plain click (no drag) clears the selection.
+    if (m_clicks == 1 && range && range->first == range->second) {
+        m_model.clearSelection();
+        update();
+        return;
+    }
+
+    if (QGuiApplication::clipboard()->supportsSelection()) {
+        copySelection(QClipboard::Selection);
+    }
+}
+
+void TerminalView::wheelEvent(QWheelEvent* event)
+{
+    // Whole notches only; touchpads deliver fractions that add up.
+    m_wheelRemainder += event->angleDelta();
+    const int vertical = m_wheelRemainder.y() / kWheelStep;
+    const int horizontal = m_wheelRemainder.x() / kWheelStep;
+    m_wheelRemainder -= QPoint(horizontal * kWheelStep, vertical * kWheelStep);
+
+    if (vertical == 0 && horizontal == 0) {
+        return;
+    }
+
+    if (reportsMouse(event->modifiers())) {
+        const PointerCell pointer = pointerCell(event->position());
+        protocol::MouseInput mouse;
+        mouse.pane = m_pane;
+        mouse.mods = mouseMods(event->modifiers());
+        mouse.x = pointer.device.x();
+        mouse.y = pointer.device.y();
+
+        const auto send = [this, &mouse](int steps, protocol::MouseButton positive, protocol::MouseButton negative) {
+            mouse.button = steps > 0 ? positive : negative;
+
+            for (int i = 0; i < std::abs(steps); ++i) {
+                m_daemon.notify(method::kPaneInputMouse, mouse.toJson());
+            }
+        };
+
+        send(vertical, protocol::MouseButton::WheelUp, protocol::MouseButton::WheelDown);
+        send(horizontal, protocol::MouseButton::WheelLeft, protocol::MouseButton::WheelRight);
+        return;
+    }
+
+    const int lines = vertical * QApplication::wheelScrollLines();
+
+    // Alternate screen with alternate scroll (1007): the wheel becomes arrows.
+    if (m_model.modes().altScreen && m_model.modes().altScroll) {
+        protocol::KeyInput arrow;
+        arrow.pane = m_pane;
+        arrow.code = lines > 0 ? QStringLiteral("ArrowUp") : QStringLiteral("ArrowDown");
+
+        for (int i = 0; i < std::abs(lines); ++i) {
+            m_daemon.notify(method::kPaneInputKey, arrow.toJson());
+        }
+
+        return;
+    }
+
+    // Wheel up (positive) goes back in history.
+    scrollView(-lines);
+}
+
+void TerminalView::scrollView(int rows)
+{
+    if (m_model.scrollBy(rows)) {
+        fetchHistory();
+        repaintAll();
+    }
+}
+
+void TerminalView::fetchHistory()
+{
+    if (m_pane == 0 || m_model.following()) {
+        return;
+    }
+
+    if (m_fetching) {
+        m_fetchAgain = true;
+        return;
+    }
+
+    // The visible rows plus some margin above, for the next scroll steps.
+    const std::uint32_t top = m_model.viewTop();
+    const std::uint32_t margin = kHistoryPage / 4;
+    const std::uint32_t from = top > margin ? top - margin : 0;
+    const std::vector<std::uint32_t> missing = m_model.missingHistory(from, m_model.rows() + margin);
+
+    if (missing.empty()) {
+        return;
+    }
+
+    const std::uint32_t first = missing.front();
+    const auto count = static_cast<std::uint16_t>(std::min<std::uint32_t>(missing.back() - first + 1, kHistoryPage));
+    m_fetching = true;
+    const protocol::PaneId pane = m_pane;
+
+    m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, pane](const DaemonClient::Reply& reply) {
+        m_fetching = false;
+
+        if (!reply || pane != m_pane) {
+            return;
+        }
+
+        auto page = protocol::RowsPage::fromJson(reply->toObject(), m_model.cols());
+
+        if (!page) {
+            qCWarning(lcUi) << "invalid scrollback page:" << page.error();
+            return;
+        }
+
+        m_model.storeHistory(*page);
+        repaintAll();
+
+        if (std::exchange(m_fetchAgain, false)) {
+            fetchHistory();
+        }
+    });
+}
+
+void TerminalView::copySelection(QClipboard::Mode mode)
+{
+    const auto range = m_model.selectionRange();
+
+    if (m_pane == 0 || !range) {
+        return;
+    }
+
+    // The daemon has every row (also scrollback we never fetched) and joins
+    // soft-wrapped lines.
+    const protocol::SelectionRequest request{m_pane, range->first, range->second, m_model.selectionIsRectangle()};
+
+    m_daemon.request(method::kPaneSelectionText, request.toJson(), [mode](const DaemonClient::Reply& reply) {
+        if (reply) {
+            const QString text = reply->toObject().value(QLatin1String("text")).toString();
+
+            if (!text.isEmpty()) {
+                QGuiApplication::clipboard()->setText(text, mode);
+            }
+        }
+    });
 }
 
 void TerminalView::updateBlink()
@@ -380,6 +738,16 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
 
     if (showCursor && !m_preedit.isEmpty()) {
         m_renderer.paintPreedit(painter, cursor, m_preedit, m_model.colors());
+    }
+
+    if (m_model.hasSelection()) {
+        const std::uint32_t top = m_model.viewTop();
+
+        for (int y = 0; y < int{m_model.rows()}; ++y) {
+            if (const auto columns = m_model.selectedColumns(top + static_cast<std::uint32_t>(y))) {
+                m_renderer.paintSelection(painter, y, columns->first, columns->second);
+            }
+        }
     }
 }
 
