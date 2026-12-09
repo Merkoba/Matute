@@ -1,6 +1,8 @@
 # Matute protocol
 
-Protocol version: **1** (`src/protocol/version.h`, `kProtocolVersion`).
+Protocol version: **1** (`src/protocol/messages.h`, `kProtocolVersion`).
+Typed encoders/decoders for everything in §5.2 and §5.3 live in
+`src/protocol/screen.h` (shared by the daemon and the GUI).
 This file is the single reference for everything that crosses the socket.
 
 ## 1. Transport
@@ -160,7 +162,7 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 | `pane.input.key`    | `{"pane", "action": "press" | "repeat" | "release", "code": "KeyA", "mods": u16, "consumed_mods": u16, "text": "a", "unshifted": u32, "composing": false}` |
 | `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written as text, `GHOSTTY_PASTE_SOURCE_TEXT`) |
 | `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` |
-| `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "col": u16, "row": u16, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding) |
+| `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding); the encoder derives cells from them |
 | `pane.input.focus`  | `{"pane", "focused": bool}` |
 
 - `code` is a W3C `KeyboardEvent.code` name (`"KeyA"`, `"Enter"`,
@@ -169,8 +171,10 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 - `mods` uses the libghostty bit layout: shift 1, ctrl 2, alt 4, super 8,
   caps 16, num 32, side bits 64–512.
 - `text` is the layout text without Ctrl transformations and never contains
-  C0 controls (the client strips them; the encoder derives control bytes
-  from `code` + `mods`).
+  C0 controls (the client strips them, and the daemon strips them again;
+  the encoder derives control bytes from `code` + `mods`). Limits: key
+  `text` ≤ 64, `pane.input.text` ≤ 64 Ki, `pane.input.paste` ≤ 4 Mi UTF-16
+  code units; longer messages are dropped.
 - The daemon encodes with the pane's encoders synced from terminal state and
   appends the bytes to the PTY output buffer. Key/text/paste input also
   snaps nothing in the daemon (its viewport never scrolls); the client
@@ -202,6 +206,7 @@ varint lengths) with no change to the semantics below.
              "blink": true, "wide": false},
   "modes": {                      // only the UI-relevant ones
     "mouse_tracking": false,      // any of 9/1000/1002/1003
+    "mouse_motion": "none" | "drag" | "any",   // motion reports wanted: 1002 / 1003
     "alt_screen": false,
     "focus_reporting": false,     // 1004
     "bracketed_paste": true,      // 2004
@@ -211,18 +216,24 @@ varint lengths) with no change to the semantics below.
   "styles": [Style, ...],         // style table local to this message
   "lines": [Line, ...]            // dirty rows, ascending y
 }
-Style = {"fg": "#rrggbb" | null, "bg": "#rrggbb" | null, "ul": "#rrggbb" | null,
-         "flags": u16}            // GhosttyStyleFlags layout: bold 1, italic 2, faint 4, blink 8,
+Style = {"fg": "#rrggbb", "bg": "#rrggbb", "ul": "#rrggbb",
+         "flags": u16}            // every key optional: missing/null = default color, flags 0
+                                  // GhosttyStyleFlags layout: bold 1, italic 2, faint 4, blink 8,
                                   // inverse 16, invisible 32, strike 64, overline 128,
-                                  // underline kind in bits 8-10
-Line = {"y": 39, "wrapped": false, "runs": [Run, ...]}
-Run  = {"x": 0, "s": 2, "t": "hello", "w": 1}
-       // x: first column; s: index into styles; w: cell width of each cell in the run (1 or 2)
-       // t: one codepoint per cell, unless "g" is present:
+                                  // underline kind in bits 8-10 (1 single, 2 double,
+                                  // 3 curly, 4 dotted, 5 dashed)
+Line = {"y": 39, "wrapped": true, "runs": [Run, ...]}   // "wrapped" omitted = false
+Run  = {"x": 0, "s": 2, "t": "hello", "w": 2}
+       // x: first column; s: index into styles; w: cell width of each cell in the run
+       // (1 or 2, omitted = 1)
+       // t: one codepoint per cell, unless "g" is present instead:
        // "g": ["é", "x"]  one string per cell (grapheme clusters)
 ```
 
 Rules: cells not covered by any run are blank with the default style.
+Receivers reject (drop) an update whose runs overlap, run past `cols`,
+reference a missing style, or whose lines are not in strictly ascending
+`y` below `rows`; the cursor must be inside the grid.
 `fg/bg: null` means the default color; the client resolves inverse,
 faint and bold itself. Spacer cells after a wide character are never
 listed (a `w: 2` run of n cells covers 2n columns). `Row` in `read_rows`

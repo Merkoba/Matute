@@ -52,6 +52,9 @@ src/protocol/ (library matute_protocol)
   messages.h/.cpp       kProtocolVersion, method:: name constants, AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
   layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/containsPane/panesInOrder (pure, unit-tested).
+  screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
+                        ScreenUpdate, RowsPage, TerminalTheme, KeyInput (mods::), TextInput, MouseInput, FocusInput,
+                        ReadRowsRequest, SelectionRequest; toJson/fromJson with bounds checks; grid limits kMaxGrid*.
 
 src/daemon/   (library matute_daemon + executable matuted)
   main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, Server, reapChildren().
@@ -81,11 +84,12 @@ tests/
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
   test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.
+  test_screen.cpp       Screen/input wire types: round trips, run cells/clusters, rejection of malformed updates.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding.
   test_integration.cpp  Real matuted + matutectl: new-tab, send-text, dump, notify, shell exit, second daemon, shutdown.
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
-  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators.
+  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder.
   fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream).
   fuzz/corpus/protocol/, fuzz/corpus/vt/   Seed corpora.
 

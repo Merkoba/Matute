@@ -2,12 +2,13 @@
 // Copyright (C) 2026 Merkoba
 
 // Arbitrary bytes from a socket must never crash, hang or allocate without
-// bound: frame decoding, JSON-RPC parsing and the param/layout validators.
+// bound: frame decoding, JSON-RPC parsing and the param/layout/screen validators.
 
 #include "protocol/frame.h"
 #include "protocol/layout.h"
 #include "protocol/params.h"
 #include "protocol/rpc.h"
+#include "protocol/screen.h"
 
 #include <QByteArrayView>
 
@@ -28,6 +29,27 @@ void exerciseParams(const QJsonObject& params)
     static_cast<void>(optionalBool(params, QLatin1StringView("scrollback"), false));
     static_cast<void>(layoutFromJson(params));
     static_cast<void>(layoutNodeFromJson(params.value(QLatin1String("root")).toObject()));
+
+    // Screen contents and input events (protocol/screen.h).
+    static_cast<void>(ScreenUpdate::fromJson(params));
+    static_cast<void>(RowsPage::fromJson(params, 80));
+    static_cast<void>(TerminalTheme::fromJson(params.value(QLatin1String("theme")).toObject()));
+    static_cast<void>(KeyInput::fromJson(params));
+    static_cast<void>(TextInput::fromJson(params, false));
+    static_cast<void>(TextInput::fromJson(params, true));
+    static_cast<void>(MouseInput::fromJson(params));
+    static_cast<void>(FocusInput::fromJson(params));
+    static_cast<void>(ReadRowsRequest::fromJson(params));
+    static_cast<void>(SelectionRequest::fromJson(params));
+
+    // Decoded runs are iterated by the client renderer.
+    if (auto update = ScreenUpdate::fromJson(params)) {
+        for (const Line& line : update->lines) {
+            for (const Run& run : line.runs) {
+                static_cast<void>(run.cells());
+            }
+        }
+    }
 }
 
 void handlePayload(QByteArrayView payload)

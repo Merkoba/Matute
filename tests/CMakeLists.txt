@@ -20,6 +20,7 @@ endfunction()
 matute_add_test(test_frame SOURCES test_frame.cpp LIBS matute_protocol)
 matute_add_test(test_rpc SOURCES test_rpc.cpp LIBS matute_protocol)
 matute_add_test(test_layout SOURCES test_layout.cpp LIBS matute_protocol)
+matute_add_test(test_screen SOURCES test_screen.cpp LIBS matute_protocol)
 matute_add_test(test_agent_state SOURCES test_agent_state.cpp LIBS matute_daemon)
 matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
 

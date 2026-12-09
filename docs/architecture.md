@@ -237,11 +237,15 @@ Shared by all three binaries, no Qt GUI types. Contents:
 
 - `frame.h/.cpp`: `FrameDecoder` (incremental, bounded, 16 MiB max frame),
   `encodeFrame()`. The only other place allowed a `reinterpret_cast`.
-- `messages.h/.cpp`: method/notification name constants, typed structs
-  (`KeyEvent`, `MouseEvent`, `LayoutNode`, `ScreenUpdate`, …) with
-  `toJson()` / `fromJson() -> std::expected<T, ProtocolError>`. Every field
-  read from JSON is type- and range-checked.
-- `version.h`: `kProtocolVersion`.
+- `messages.h/.cpp`: `kProtocolVersion`, method/notification name
+  constants, `AgentState`, `PaneMeta`.
+- `layout.h/.cpp`: the split tree and its JSON form.
+- `screen.h/.cpp`: `ScreenUpdate`, `RowsPage`, `TerminalTheme` and the input
+  events (`KeyInput`, `TextInput`, `MouseInput`, `FocusInput`,
+  `ReadRowsRequest`, `SelectionRequest`) with `toJson()` /
+  `fromJson() -> std::expected<T, QString>`.
+- `params.h/.cpp`: the validated readers the above are built on. Every
+  field read from JSON is type- and range-checked.
 
 See `docs/protocol.md`.
 
@@ -394,7 +398,7 @@ src/ctl/         main, commands, hooks (merge logic shared with the GUI)
 resources/       SVG icons, app mark, license texts for the About dialog
 dist/            matuted.service (systemd user), com.merkoba.Matute.desktop, icons/hicolor/*
 tests/           unit + integration tests, lsan.supp
-tests/fuzz/      fuzz_frame.cpp, fuzz_vt.cpp, corpus/
+tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ```
 
 ## 8. Corrections to the brief (found while reading the real APIs)
