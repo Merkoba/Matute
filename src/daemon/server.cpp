@@ -574,6 +574,15 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         return std::unexpected(invalidParams(settings.error()));
     }
 
+    applySessionSettings(*settings);
+
+    // Before taking the attach slot: a failed attach leaves the previous GUI attached.
+    if (*createIfEmpty && m_session.empty()) {
+        if (auto created = m_session.createTab(std::nullopt); !created) {
+            return std::unexpected(created.error());
+        }
+    }
+
     // Single attach slot: a new GUI takes over from the previous one.
     if (m_attached && m_attached != &connection) {
         qCInfo(lcIpc) << "client" << connection.id() << "takes over from client" << m_attached->id();
@@ -581,13 +590,6 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
     }
 
     m_attached = &connection;
-    applySessionSettings(*settings);
-
-    if (*createIfEmpty && m_session.empty()) {
-        if (auto created = m_session.createTab(std::nullopt); !created) {
-            return std::unexpected(created.error());
-        }
-    }
 
     // Full snapshots of the visible panes follow the attach response.
     m_flusher->updateVisibility();

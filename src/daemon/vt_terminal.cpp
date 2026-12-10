@@ -44,7 +44,6 @@ const void* callbackPointer(Fn function)
     return reinterpret_cast<const void*>(function); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
 }
 
-
 // W3C KeyboardEvent.code names indexed by GhosttyKey value (the enum is
 // sequential; generated from key/event.h). Index 0 is GHOSTTY_KEY_UNIDENTIFIED.
 constexpr std::array<std::string_view, 176> kKeyCodeNames = {

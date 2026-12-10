@@ -680,8 +680,16 @@ std::expected<void, QString> writeConfigText(const QString& path, const QString&
         return std::unexpected(QStringLiteral("can't create %1").arg(info.absolutePath()));
     }
 
-    // A symlinked config (dotfiles repos) is written through the link.
-    const QString target = info.isSymLink() ? info.symLinkTarget() : path;
+    // A symlinked config (dotfiles repos) is written through the link, to the
+    // final file of a chain of links (symLinkTarget() only follows one, so
+    // the save would replace an intermediate link). A broken link creates
+    // its immediate target.
+    QString target = path;
+
+    if (info.isSymLink()) {
+        const QString canonical = info.canonicalFilePath();
+        target = canonical.isEmpty() ? info.symLinkTarget() : canonical;
+    }
     QSaveFile file(target);
 
     if (!file.open(QIODevice::WriteOnly)) {

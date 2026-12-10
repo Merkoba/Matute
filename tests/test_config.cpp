@@ -694,6 +694,14 @@ void TestConfig::readAndWrite()
     QVERIFY(writeConfigText(link, QStringLiteral("[font]\nsize = 12\n")));
     QVERIFY(QFileInfo(link).isSymLink());
     QCOMPARE(*readConfigText(path), QStringLiteral("[font]\nsize = 12\n"));
+
+    // A chain of links reaches the real file; the links in between stay links.
+    const QString outer = dir.filePath(QStringLiteral("outer.toml"));
+    QVERIFY(QFile::link(link, outer));
+    QVERIFY(writeConfigText(outer, QStringLiteral("[font]\nsize = 13\n")));
+    QVERIFY(QFileInfo(outer).isSymLink());
+    QVERIFY(QFileInfo(link).isSymLink());
+    QCOMPARE(*readConfigText(path), QStringLiteral("[font]\nsize = 13\n"));
 }
 
 QTEST_GUILESS_MAIN(TestConfig)
