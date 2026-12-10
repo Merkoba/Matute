@@ -140,7 +140,6 @@ private:
     std::vector<std::unique_ptr<Pane>> m_retired;
     protocol::TabId m_activeTab = 0;
     std::uint64_t m_nextId = 1;
-    PtySize m_lastSize;
     std::optional<protocol::TerminalTheme> m_theme;
     QString m_shell;
     std::size_t m_scrollbackLines = VtTerminal::kDefaultScrollbackLines;

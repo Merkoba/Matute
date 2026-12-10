@@ -3,6 +3,8 @@
 
 #include "protocol/rpc.h"
 
+#include "protocol/params.h"
+
 #include <QJsonDocument>
 #include <QJsonParseError>
 
@@ -11,9 +13,6 @@
 namespace matute::protocol {
 
 namespace {
-
-// Largest integer a JSON number (double) represents exactly.
-constexpr double kMaxSafeInteger = 9007199254740991.0;
 
 // Reads an integer id; JSON numbers are doubles, so check integrality and range.
 std::expected<RpcId, QString> readId(const QJsonValue& value)
@@ -24,7 +23,7 @@ std::expected<RpcId, QString> readId(const QJsonValue& value)
 
     const double number = value.toDouble();
 
-    if (!std::isfinite(number) || std::trunc(number) != number || std::fabs(number) > kMaxSafeInteger) {
+    if (!std::isfinite(number) || std::trunc(number) != number || std::fabs(number) > static_cast<double>(kMaxSafeInteger)) {
         return std::unexpected(QStringLiteral("id must be an integer"));
     }
 

@@ -300,7 +300,7 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         layout.tabs.push_back(std::move(tab));
     }
 
-    auto active = optionalInt(object, QLatin1StringView("active_tab"), 0, 9007199254740991);
+    auto active = optionalInt(object, QLatin1StringView("active_tab"), 0, kMaxSafeInteger);
 
     if (!active) {
         return std::unexpected(active.error());

@@ -13,6 +13,9 @@
 
 namespace matute::protocol {
 
+// Largest integer a JSON number (a double) holds exactly: 2^53 - 1.
+inline constexpr std::int64_t kMaxSafeInteger = 9007199254740991;
+
 // Validated readers for JSON-RPC params. Every value that comes off the socket
 // goes through one of these, so type and range checks live in one place. Errors
 // are human-readable and end up in an InvalidParams response.

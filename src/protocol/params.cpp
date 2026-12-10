@@ -11,8 +11,6 @@ namespace matute::protocol {
 
 namespace {
 
-constexpr std::int64_t kMaxSafeInteger = 9007199254740991;
-
 QString keyName(QLatin1StringView key)
 {
     return key.toString();

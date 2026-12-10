@@ -415,6 +415,17 @@ void TestIntegration::screenUpdates()
     QVERIFY(shown.has_value());
     QVERIFY(decode(*shown).full);
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), originalTab}}).has_value());
+
+    // Attaching again on the same connection also starts with a full snapshot,
+    // though nothing changed on screen.
+    QVERIFY(gui.call(QStringLiteral("session.attach"), attach).has_value());
+
+    auto reattached = gui.waitForNotification(QStringLiteral("screen.update"), [&decode](const QJsonObject& json) {
+        const ScreenUpdate update = decode(json);
+        return update.pane == PaneId{1} && update.full;
+    });
+
+    QVERIFY(reattached.has_value());
     gui.disconnect();
 }
 

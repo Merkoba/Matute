@@ -185,7 +185,7 @@ Direction: **C→D** client (GUI) to daemon, **T→D** matutectl to daemon,
 | `pane.split`      | `{"pane": id, "direction": "right" | "down"}`                 | `{"pane": new id}`     |
 | `pane.close`      | `{"pane": id}` (SIGHUP its process group)                      | `{}`                   |
 | `pane.focus`      | `{"pane": id}` (sets the tab's focused pane; acknowledges `done`, §6) | `{}`           |
-| `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
+| `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
 | `split.set_ratios`| `{"node": id, "ratios": [..]}` (after the user drags a divider) | `{}`                 |
 
 Layouts stay within the bounds the parsers accept (nesting depth 32, 64

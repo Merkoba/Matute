@@ -776,7 +776,7 @@ Server::Result Server::handleSetRatios(const QJsonObject& params)
     auto node = protocol::requireId(params, QLatin1StringView("node"));
     const QJsonArray values = params.value(QLatin1String("ratios")).toArray();
 
-    if (!node || values.size() < 2 || values.size() > 64) {
+    if (!node || values.size() < 2 || values.size() > protocol::kMaxSplitChildren) {
         return std::unexpected(invalidParams(QStringLiteral("invalid ratios")));
     }
 

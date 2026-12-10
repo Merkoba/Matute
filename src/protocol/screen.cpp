@@ -20,9 +20,6 @@ namespace {
 
 constexpr std::int64_t kMaxU32 = std::numeric_limits<std::uint32_t>::max();
 
-// Largest integer a JSON number (a double) holds exactly.
-constexpr std::int64_t kMaxSafeInteger = 9007199254740991;
-
 // Longest grapheme cluster accepted in one cell (UTF-16 code units).
 constexpr qsizetype kMaxClusterLength = 64;
 
@@ -1008,7 +1005,7 @@ QJsonObject ScreenUpdate::toJson() const
 std::expected<ScreenUpdate, QString> ScreenUpdate::fromJson(const QJsonObject& json)
 {
     auto pane = requireId(json, QLatin1StringView("pane"));
-    auto seq = requireInt(json, QLatin1StringView("seq"), 0, std::int64_t{9007199254740991});
+    auto seq = requireInt(json, QLatin1StringView("seq"), 0, kMaxSafeInteger);
     auto full = optionalBool(json, QLatin1StringView("full"), false);
     auto cols = requireInt(json, QLatin1StringView("cols"), 1, kMaxGridCols);
     auto rows = requireInt(json, QLatin1StringView("rows"), 1, kMaxGridRows);
@@ -1157,8 +1154,8 @@ std::expected<ScreenUpdate, QString> ScreenUpdate::fromBinary(QByteArrayView byt
     ScreenUpdate update;
     const std::uint8_t header = in.u8();
     update.full = (header & flag::kFull) != 0;
-    update.pane = in.varint(9007199254740991ULL);
-    update.seq = in.varint(9007199254740991ULL);
+    update.pane = in.varint(static_cast<std::uint64_t>(kMaxSafeInteger));
+    update.seq = in.varint(static_cast<std::uint64_t>(kMaxSafeInteger));
     update.cols = in.u16();
     update.rows = in.u16();
     update.historyRows = in.u32();

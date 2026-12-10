@@ -11,6 +11,7 @@
 #include <QStandardPaths>
 
 #include <array>
+#include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <fcntl.h>
@@ -176,8 +177,10 @@ std::optional<pid_t> PtyProcess::foregroundProcessGroup() const
 
 void PtyProcess::signalGroup(int signalNumber) const
 {
-    if (m_pid > 0) {
-        ::kill(-m_pid, signalNumber);
+    // Right after forkpty() the child may not have called setsid() yet, so
+    // its group doesn't exist: signal the shell itself then.
+    if (m_pid > 0 && ::kill(-m_pid, signalNumber) != 0 && errno == ESRCH) {
+        ::kill(m_pid, signalNumber);
     }
 }
 

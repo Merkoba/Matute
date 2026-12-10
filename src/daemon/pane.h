@@ -25,6 +25,9 @@ struct PaneSpawnOptions {
     protocol::PaneId id = 0;
     QString workingDirectory;
     QString socketPath;
+
+    // The PtySize default (80x24) for every new pane: the GUI sends
+    // pane.resize as soon as it lays the pane out.
     PtySize size;
 
     // From the GUI's settings: the shell (empty: the login shell) and the

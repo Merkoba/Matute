@@ -90,7 +90,10 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
     std::unique_ptr<Pane> pane(new Pane(options.id, std::move(*process), options.size));
     pane->m_shellName = QFileInfo(shell).fileName();
 
+    // No pane will own the shell: kill it rather than rely on the hangup from
+    // ~Pane (a shell may ignore SIGHUP), as PtyProcess::spawn does.
     if (!pane->initTerminal(options.scrollbackLines)) {
+        pane->signalProcessGroup(SIGKILL);
         return std::unexpected(QStringLiteral("could not create the terminal state"));
     }
 

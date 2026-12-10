@@ -60,7 +60,8 @@ public:
     // tcgetpgrp() on the master: the process group currently in the foreground.
     [[nodiscard]] std::optional<pid_t> foregroundProcessGroup() const;
 
-    // Sends a signal to the child's process group (the shell is a session leader).
+    // Sends a signal to the child's process group (the shell is a session
+    // leader), or to the child alone while that group doesn't exist yet.
     void signalGroup(int signalNumber) const;
 
 private:

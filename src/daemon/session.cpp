@@ -46,7 +46,6 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     options.id = m_nextId++;
     options.workingDirectory = workingDirectory;
     options.socketPath = m_socketPath;
-    options.size = m_lastSize;
     options.shell = m_shell;
     options.scrollbackLines = m_scrollbackLines;
     auto created = Pane::spawn(options);

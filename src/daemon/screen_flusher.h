@@ -43,8 +43,9 @@ public:
 
     // The client that receives updates, or nullptr, and whether it wants
     // binary (kind 0x02) updates instead of JSON notifications. Every visible
-    // pane's next update to a new client is a full snapshot; it is sent on the
-    // next event loop turn (after the attach response).
+    // pane's next update after this call is a full snapshot (also when the
+    // same client attaches again); it is sent on the next event loop turn
+    // (after the attach response).
     void setClient(ClientConnection* client, bool binary = false);
 
     // A pane's terminal contents (or size) changed.

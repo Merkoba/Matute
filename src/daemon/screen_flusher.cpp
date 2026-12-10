@@ -29,25 +29,27 @@ void ScreenFlusher::setClient(ClientConnection* client, bool binary)
 {
     m_binary = binary;
 
-    if (m_client == client) {
-        return;
-    }
+    if (m_client != client) {
+        if (m_client) {
+            disconnect(m_client, &ClientConnection::drained, this, nullptr);
+        }
 
-    if (m_client) {
-        disconnect(m_client, &ClientConnection::drained, this, nullptr);
-    }
+        m_client = client;
 
-    m_client = client;
+        // A drained socket gets the accumulated damage right away.
+        if (client != nullptr) {
+            connect(client, &ClientConnection::drained, this, [this] {
+                schedule();
+            });
+        }
+    }
 
     if (client == nullptr) {
         return;
     }
 
-    // A drained socket gets the accumulated damage right away.
-    connect(client, &ClientConnection::drained, this, [this] {
-        schedule();
-    });
-
+    // Also when the same connection attaches again: an attach always starts
+    // with full snapshots (it may have reset its screens, or switched encoding).
     for (auto& [id, state] : m_panes) {
         state.sent.reset();
     }
