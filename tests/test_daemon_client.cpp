@@ -100,8 +100,8 @@ public:
     using Notifier::Notifier;
 
 protected:
-    void send(std::uint32_t, const QString&, const QString&, SentCallback sent) override { sent(0); }
-    void close(std::uint32_t) override {}
+    void send(std::uint32_t /*replacesId*/, const QString& /*summary*/, const QString& /*body*/, SentCallback sent) override { sent(0); }
+    void close(std::uint32_t /*id*/) override {}
 };
 
 class EchoingNotifier : public matute::client::Notifier {
@@ -111,7 +111,7 @@ public:
     std::vector<std::uint32_t> closed;
 
 protected:
-    void send(std::uint32_t, const QString&, const QString&, SentCallback sent) override { sent(m_nextId++); }
+    void send(std::uint32_t /*replacesId*/, const QString& /*summary*/, const QString& /*body*/, SentCallback sent) override { sent(m_nextId++); }
 
     void close(std::uint32_t id) override
     {

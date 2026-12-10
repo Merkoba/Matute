@@ -451,9 +451,12 @@ void TestHooks::backsUpAndKeepsPermissions()
     QVERIFY(::stat(path.toLocal8Bit().constData(), &info) == 0);
     QCOMPARE(info.st_mode & 0777U, 0640U);
 
-    // The backup is created with the original's mode, never wider.
+    // The backup is created with the original's mode, never wider. It goes
+    // through open(), so the umask still narrows it (0600 under umask 077).
+    const mode_t mask = ::umask(0);
+    ::umask(mask);
     QVERIFY(::stat(result->backupPath.toLocal8Bit().constData(), &info) == 0);
-    QCOMPARE(info.st_mode & 0777U, 0640U);
+    QCOMPARE(info.st_mode & 0777U, 0640U & ~mask);
 
     // Uninstall in the same second: a second backup, not an overwrite.
     auto undo = planClaudeHooks(HookAction::Uninstall, path, {});
