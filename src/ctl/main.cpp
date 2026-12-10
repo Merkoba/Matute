@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Merkoba
 
 #include "build_info.h"
+#include "version.h"
 #include "ctl/commands.h"
 
 #include <QCoreApplication>

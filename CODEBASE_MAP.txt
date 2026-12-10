@@ -18,11 +18,15 @@ FILE INDEX
 ----------
 Root
   CMakeLists.txt        Project (VERSION 1.0.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
-                        matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), build_info target,
+                        matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), -O1 for fuzz builds,
+                        version.h (configure_file), build_info target,
                         systemd unit install. src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
-  cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_VERSION, MATUTE_BUILD_COMMIT) every build.
+  cmake/version.h.in    -> build/<cfg>/generated/version.h (MATUTE_VERSION) at configure time; include this for the version.
+  cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_BUILD_COMMIT) every build; changes with
+                        each commit/dirty flip, so only the files that show the commit include it (daemon/ctl main, About).
   flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs);
-                        pkgs.tomlplusplus (headers) in the devShell and the package.
+                        pkgs.tomlplusplus (headers) in the devShell and the package. devShell disables fortify
+                        hardening (the cc wrapper would add -O2 to Debug builds).
                         Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default.
   run.sh                Dev entry point (enters nix develop itself); see CLI section.
   check.sh              Full check the user runs occasionally: run.sh --test + --lint-all (+ --fuzz [SECS]).

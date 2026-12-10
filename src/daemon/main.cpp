@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Merkoba
 
 #include "build_info.h"
+#include "version.h"
 #include "common/logging.h"
 #include "common/runtime_paths.h"
 #include "daemon/lifecycle.h"

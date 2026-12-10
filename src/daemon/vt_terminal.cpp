@@ -3,7 +3,7 @@
 
 #include "daemon/vt_terminal.h"
 
-#include "build_info.h"
+#include "version.h"
 #include "common/logging.h"
 
 #include <ghostty/vt.h>

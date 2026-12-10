@@ -3,7 +3,7 @@
 
 #include "daemon/server.h"
 
-#include "build_info.h"
+#include "version.h"
 #include "common/logging.h"
 #include "common/peer_credentials.h"
 #include "daemon/screen_flusher.h"

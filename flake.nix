@@ -105,6 +105,12 @@
         MATUTE_GHOSTTY_SRC = "${ghostty-vt-src}";
         MATUTE_GHOSTTY_DEPS = "${ghostty-vt-deps}";
 
+        # The cc wrapper's fortify hardening silently adds -O2 to every
+        # compile, turning the Debug (ASan/UBSan) build into an optimized one:
+        # 2-3x slower to compile and worse to debug. ASan already catches
+        # what fortify would in dev builds; the package keeps fortify.
+        hardeningDisable = [ "fortify" "fortify3" ];
+
         # Make the Wayland platform plugin, SVG image plugin etc. visible to
         # unwrapped dev binaries.
         shellHook = ''

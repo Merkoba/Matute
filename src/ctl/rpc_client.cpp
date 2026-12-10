@@ -3,7 +3,7 @@
 
 #include "ctl/rpc_client.h"
 
-#include "build_info.h"
+#include "version.h"
 #include "protocol/messages.h"
 
 #include <QFileInfo>

@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+//
+// Generated from cmake/version.h.in at configure time. Do not edit.
+#pragma once
+
+#define MATUTE_VERSION "@PROJECT_VERSION@"

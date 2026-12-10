@@ -3,7 +3,7 @@
 
 #include "ctl/commands.h"
 
-#include "build_info.h"
+#include "version.h"
 #include "common/runtime_paths.h"
 #include "config/config_file.h"
 #include "config/schema.h"

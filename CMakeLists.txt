@@ -31,6 +31,13 @@ set(MATUTE_BUILD_COMMIT "" CACHE STRING "Build commit shown in About (empty: ask
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Network)
 
+# Fuzz builds are Debug (asserts on) but want speed: -O1 is libFuzzer's
+# recommended level. Set before any of our targets so the code under test
+# gets it too, not just the harnesses.
+if(MATUTE_BUILD_FUZZERS)
+    add_compile_options(-O1)
+endif()
+
 if(MATUTE_BUILD_GUI)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Widgets Svg DBus)
 endif()
@@ -68,12 +75,16 @@ function(matute_target_defaults target)
     endif()
 endfunction()
 
-# Build version and commit, regenerated on every build (only rewritten when it changes).
+# App version, written at configure time so it only changes on a version bump.
+# Most sources need just this; the commit lives in build_info.h, which changes
+# with every commit and dirty/clean flip.
+configure_file(cmake/version.h.in ${CMAKE_BINARY_DIR}/generated/version.h @ONLY)
+
+# Build commit, regenerated on every build (only rewritten when it changes).
 add_custom_target(matute_build_info
     COMMAND ${CMAKE_COMMAND}
         -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
         -DOUTPUT=${CMAKE_BINARY_DIR}/generated/build_info.h
-        -DVERSION=${PROJECT_VERSION}
         -DFORCED_COMMIT=${MATUTE_BUILD_COMMIT}
         -P ${CMAKE_SOURCE_DIR}/cmake/build_info.cmake
     BYPRODUCTS ${CMAKE_BINARY_DIR}/generated/build_info.h

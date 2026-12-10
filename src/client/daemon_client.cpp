@@ -3,7 +3,7 @@
 
 #include "client/daemon_client.h"
 
-#include "build_info.h"
+#include "version.h"
 #include "client/theme.h"
 #include "common/logging.h"
 #include "common/peer_credentials.h"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
-#include "build_info.h"
+#include "version.h"
 #include "client/main_window.h"
 #include "client/screenshots.h"
 #include "client/theme.h"

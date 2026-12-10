@@ -4,6 +4,7 @@
 #include "client/about.h"
 
 #include "build_info.h"
+#include "version.h"
 #include "client/overlay.h"
 #include "client/theme.h"
 

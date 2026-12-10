@@ -3,7 +3,7 @@
 
 #include "daemon/pane.h"
 
-#include "build_info.h"
+#include "version.h"
 #include "common/logging.h"
 
 #include <QDir>
