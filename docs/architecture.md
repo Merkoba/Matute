@@ -574,6 +574,25 @@ tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
      environment, so `MATUTE_PANE_ID`/`MATUTE_SOCKET` are available.
    - Default command-hook timeout is 600 s; we set `"timeout": 5` on our
      entries anyway. Identical handlers in several settings files run once.
+   Re-checked for milestone 4 (December 2026), which added:
+   - `Stop` does **not** fire when the user interrupts a turn (Esc) or
+     denies a permission; hooked panes therefore accept OSC 7501 reports
+     that end a turn (see the decision below).
+   - `SessionStart` also fires after compaction (`source: "compact"`,
+     possibly mid-turn): no state change for that source.
+   - `Elicitation` / `ElicitationResult` (an MCP server asking the user)
+     fire immediately: `needs_input` / `working`.
+   - `StopFailure`'s readable text is `last_assistant_message`; `error` is a
+     category.
+   - New notification types (`agent_completed`, `elicitation_complete`,
+     `elicitation_response`, `auth_storage_failure`, `quota_auto_resume_*`,
+     `plugin_notification`) change nothing.
+   - Payloads can be megabytes (tool input/output); `--claude-hook` reads a
+     bounded prefix and recovers `hook_event_name`/`tool_name` from it.
+   - Settings-file hooks run only in folders whose workspace trust dialog
+     was accepted. `CLAUDE_CONFIG_DIR` relocates `~/.claude`. Claude Code
+     rewrites `settings.json` itself (`/config`, `/model`), so installs
+     re-check the file right before writing, and keep its key order.
    Final mapping is in `docs/protocol.md` §6.
 6. **Claude Code also reports status natively through OSC 7501** (the
    "Program Status Protocol", Claude Code ≥ 2.1.295, nothing to turn on), and

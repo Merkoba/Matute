@@ -31,7 +31,9 @@ Version 0.1.0, under construction:
    rename, reorder, context menu), split panes, close confirmations, main
    menu, About with license texts, connection cards (lost daemon, takeover,
    incompatible daemon with restart)
-4. ⏳ Agent status: hooks, badges, desktop notifications
+4. ✅ Agent status: `matutectl notify` and Claude Code hooks (install and
+   remove from the CLI or the menu), tab badges, the needs-input pane line,
+   desktop notifications with click-to-raise
 
 ## Requirements
 
@@ -101,6 +103,7 @@ Try the daemon without the GUI:
 ./run.sh --ctl send-text 1 'ls -la\n'
 ./run.sh --ctl dump 1
 ./run.sh --ctl list
+MATUTE_PANE_ID=1 ./run.sh --ctl notify --state needs_input --agent claude   # badge on pane 1
 ./run.sh --ctl shutdown                        # kill all dev sessions
 ```
 
@@ -147,10 +150,49 @@ Stopping the daemon (or the unit) ends every terminal session.
 
 ### Claude Code hooks
 
-*(Milestone 4.)* `matutectl install-hooks claude` will add hooks to
-`~/.claude/settings.json` so Matute can show what each agent is doing.
-Meanwhile, Claude Code ≥ 2.1.295 already reports its status through OSC 7501,
-which Matute picks up without any setup.
+Matute shows what each agent is doing in the sidebar: a spinner while it
+works, a pulsing amber dot when it needs your input (and an amber line on
+top of that pane when the tab is split), a green check when it is done. A
+tab shows the most urgent state of its panes; hover the indicator for the
+agent's message. The check stays until you look at the pane (switch to it
+from elsewhere) or type into it. When a pane needs input or finishes while
+you can't see it (another tab, or the window isn't focused), a desktop
+notification appears; clicking it raises Matute and selects that pane (if
+the compositor allows raising; otherwise the pane is selected for when you
+get there).
+
+Hooks make this precise. Install them once, from the main menu (**Install
+Claude Code Hooks…**) or the command line:
+
+```
+matutectl install-hooks claude              # shows the change, asks y/N
+matutectl install-hooks claude --yes        # no question
+matutectl uninstall-hooks claude            # removes exactly Matute's entries
+matutectl install-hooks claude --settings /path/to/settings.json
+```
+
+This edits `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`):
+it adds one `matutectl notify --agent claude --claude-hook` handler to the
+events Matute maps (SessionStart, UserPromptSubmit, PreToolUse,
+PermissionRequest, PostToolUse, PostToolUseFailure, Elicitation,
+ElicitationResult, Notification, Stop, StopFailure, SessionEnd). Your own
+hooks and every other setting stay as they are, in the same order; the
+previous file is saved as `settings.json.matute-backup-<date>-<time>`.
+Running it again changes nothing; after moving Matute it updates the path.
+A symlinked settings file is edited through the link. The hook exits at once
+outside Matute and never takes more than ~200 ms, so it is harmless in other
+terminals. Claude Code runs settings-file hooks only in folders you have
+trusted, and picks the change up without a restart.
+
+Without hooks, Claude Code ≥ 2.1.295 still reports its status through OSC
+7501, which Matute picks up by itself. With hooks, OSC 7501 is only used to
+notice turns that end without a hook (pressing Esc, denying a permission).
+Other programs' OSC 9/777 notifications also become desktop notifications
+(not for panes with hooks, so Claude doesn't notify twice).
+
+Scripts can set a pane's state too: `matutectl notify --state working
+--agent mytool --message "building"` (inside a Matute pane; states `none`,
+`idle`, `working`, `needs_input`, `done`).
 
 ## Environment variables
 
@@ -164,6 +206,7 @@ which Matute picks up without any setup.
 | `MATUTE_SHELL` | Shell to start instead of the login shell (used by tests) |
 | `MATUTE_DAEMON` | `matuted` binary the GUI starts when no daemon is running (default: next to `matute`, then `$PATH`) |
 | `MATUTE_CONFIG_DIR` | Directory for the GUI's settings file instead of `~/.config` (`run.sh` uses `build/config`) |
+| `CLAUDE_CONFIG_DIR` | Claude Code's own setting: `install-hooks` and the menu edit `$CLAUDE_CONFIG_DIR/settings.json` instead of `~/.claude/settings.json` |
 
 Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,
 `TERM_PROGRAM=matute` and `TERM_PROGRAM_VERSION`.
