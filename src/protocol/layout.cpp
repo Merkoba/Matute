@@ -154,7 +154,7 @@ std::expected<LayoutNode, QString> parseNode(const QJsonObject& object, int dept
     const QJsonArray defaults = object.value(QLatin1String("default_ratios")).toArray();
 
     if (defaults.size() == children.size()) {
-        for (const QJsonValue& value : defaults) {
+        for (const auto& value : defaults) {
             const double ratio = value.toDouble(-1);
 
             if (!value.isDouble() || !std::isfinite(ratio) || ratio <= 0.0) {
@@ -515,8 +515,16 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
         auto command = optionalString(object, QLatin1StringView("command"), kMaxTemplateText);
         auto focus = optionalBool(object, QLatin1StringView("focus"), false);
 
-        if (!cwd || !command || !focus) {
-            return std::unexpected(!cwd ? cwd.error() : !command ? command.error() : focus.error());
+        if (!cwd) {
+            return std::unexpected(cwd.error());
+        }
+
+        if (!command) {
+            return std::unexpected(command.error());
+        }
+
+        if (!focus) {
+            return std::unexpected(focus.error());
         }
 
         if (++panes > kMaxTemplatePanes) {

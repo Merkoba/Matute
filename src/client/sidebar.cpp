@@ -169,6 +169,11 @@ Sidebar::Sidebar(QWidget* parent)
     m_filter->setFont(theme::uiFont(theme::kUiTextPx));
     m_filter->installEventFilter(this);
 
+    // Only a click focuses it: as the first focusable widget it would
+    // otherwise take the focus when the window activates (before the
+    // terminals exist), and the attach then leaves it there.
+    m_filter->setFocusPolicy(Qt::ClickFocus);
+
     m_filter->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 3px 8px; "
                                            "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
                                 .arg(

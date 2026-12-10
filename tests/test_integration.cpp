@@ -81,6 +81,7 @@ void TestIntegration::initTestCase()
     QVERIFY(::chmod(runtime.toLocal8Bit().constData(), 0700) == 0);
 
     // A predictable "shell": prints a marker, then echoes lines until "exit".
+    // "run <command>" also runs the command (layouts type real commands).
     const QString shell = m_dir.filePath(QStringLiteral("shell.sh"));
     QFile script(shell);
     QVERIFY(script.open(QIODevice::WriteOnly));
@@ -91,6 +92,7 @@ void TestIntegration::initTestCase()
         "while IFS= read -r line; do\n"
         "  if [ \"$line\" = exit ]; then exit 0; fi\n"
         "  echo \"got:$line\"\n"
+        "  case \"$line\" in \"run \"*) eval \"${line#run }\" ;; esac\n"
         "done\n"
     );
 
@@ -458,8 +460,8 @@ void TestIntegration::newTabFromLayout()
                               "focus = \"right\"\n"
                               "\n"
                               "[layouts.dev.panes]\n"
-                              "top = { command = \"echo layout-$((40 + 2))\" }\n"
-                              "right = { cwd = \"sub\", command = \"pwd\" }\n")
+                              "top = { command = \"run echo layout-$((40 + 2))\" }\n"
+                              "right = { cwd = \"sub\", command = \"run pwd\" }\n")
                    .arg(work)
                    .toUtf8());
 

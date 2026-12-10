@@ -870,7 +870,9 @@ void TestDaemonClient::newTabPicker()
     window.start();
     const auto& layout = window.currentLayout();
     QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
-    const matute::config::Settings previous = theme::settings();
+
+    // A copy on purpose: theme::settings() is the global the test replaces.
+    const matute::config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
 
     const auto openMenu = [&window]() -> PopupMenu* {
         for (PopupMenu* menu : window.findChildren<PopupMenu*>()) {
@@ -1430,7 +1432,12 @@ void TestDaemonClient::reattachRestoresEverything()
     matute::client::MainWindow window;
     window.resize(1000, 600);
     window.show();
+
+    // Offscreen, a new window isn't activated on its own (a compositor would).
+    window.activateWindow();
+
     window.start();
+
     QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 15000);
     QTRY_COMPARE_WITH_TIMEOUT(window.currentLayout(), before, 5000);
     const auto& area = window.terminalArea();

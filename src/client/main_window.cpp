@@ -880,6 +880,7 @@ void MainWindow::openNewTab(bool animate)
     // Layouts by last use (never used ones after, in file order).
     const QStringList recent = QSettings().value(kRecentLayoutsKey).toStringList();
     std::vector<const config::LayoutDefinition*> ordered;
+    ordered.reserve(layouts.size());
 
     for (const config::LayoutDefinition& layout : layouts) {
         ordered.push_back(&layout);
@@ -1436,6 +1437,7 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     if (focus == nullptr || focus == this || qobject_cast<TerminalView*>(focus) != nullptr) {
         m_area->focusTerminal();
     }
+
     updateTitle();
 }
 

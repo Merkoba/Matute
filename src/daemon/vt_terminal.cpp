@@ -377,8 +377,8 @@ struct VtTerminal::Impl {
     GhosttyMouseEncoder mouseEncoder = nullptr;
     GhosttyMouseEvent mouseEvent = nullptr;
 
-    // Follows the newest row of the primary screen to count the rows dropped
-    // off the top of the scrollback (see updateHistoryDropped()).
+    // Follows the top row of the primary screen's active area to count the
+    // rows dropped off the top of the scrollback (see updateHistoryDropped()).
     GhosttyTrackedGridRef historyAnchor = nullptr;
     std::uint32_t anchorY = 0;
     std::uint64_t historyDropped = 0;
@@ -777,12 +777,17 @@ struct VtTerminal::Impl {
         return value;
     }
 
-    // Brings historyDropped up to date. The anchor sits on the newest row;
-    // when the scrollback is full, old rows are pruned and the anchor's screen
-    // row number falls by as many (clearing the scrollback counts the same
-    // way). An anchor that was pruned itself (more output than the whole
-    // buffer since the last call) means an unknown number: count at least
-    // every row there was, so clients drop all of their cached history.
+    // Brings historyDropped up to date. The anchor sits on the top row of the
+    // active area; when the scrollback is full, old rows are pruned and the
+    // anchor's screen row number falls by as many (clearing the scrollback
+    // counts the same way). An anchor that was pruned itself (more output
+    // than the whole buffer since the last call) means an unknown number:
+    // count at least every row there was, so clients drop all of their
+    // cached history.
+    //
+    // Not the bottom row: a tracked ref keeps its row alive, and a blank
+    // bottom row that can't be trimmed makes a shrinking resize push the
+    // screen's text into the scrollback instead.
     std::uint64_t updateHistoryDropped()
     {
         // The alternate screen has no scrollback; the anchor stays on the primary.
@@ -805,17 +810,18 @@ struct VtTerminal::Impl {
             }
         }
 
-        // Re-anchor on the newest row. On failure the old anchor (and anchorY,
-        // its current row) stay valid for the next call.
-        GhosttyPoint newest{};
-        newest.tag = GHOSTTY_POINT_TAG_SCREEN;
-        newest.value.coordinate = GhosttyPointCoordinate{0, total - 1};
+        // Re-anchor on the active area's top row. On failure the old anchor
+        // (and anchorY, its current row) stay valid for the next call.
+        const auto history = std::min(clampToU32(get<std::size_t>(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, 0)), total - 1);
+        GhosttyPoint top{};
+        top.tag = GHOSTTY_POINT_TAG_SCREEN;
+        top.value.coordinate = GhosttyPointCoordinate{0, history};
 
-        const GhosttyResult anchored = historyAnchor == nullptr ? ghostty_terminal_grid_ref_track(terminal, newest, &historyAnchor)
-                                                                : ghostty_tracked_grid_ref_set(historyAnchor, terminal, newest);
+        const GhosttyResult anchored = historyAnchor == nullptr ? ghostty_terminal_grid_ref_track(terminal, top, &historyAnchor)
+                                                                : ghostty_tracked_grid_ref_set(historyAnchor, terminal, top);
 
         if (anchored == GHOSTTY_SUCCESS) {
-            anchorY = total - 1;
+            anchorY = history;
         }
 
         return historyDropped;

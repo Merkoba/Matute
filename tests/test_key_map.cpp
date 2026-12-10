@@ -147,7 +147,7 @@ void TestKeyMap::bindings()
         keys.insert(binding.keys.toCombined());
     }
 
-    QCOMPARE(actions.size(), static_cast<int>(Action::MainMenu) + 1);
+    QCOMPARE(actions.size(), static_cast<int>(Action::Settings) + 1);
     QCOMPARE(shortcutText(Action::SplitRight), QStringLiteral("Ctrl+Shift+D"));
 }
 

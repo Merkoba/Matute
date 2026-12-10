@@ -401,7 +401,11 @@ int renderWindowScreenshots(const QString& dir)
             "scrollback-lines = 50000\n"
         );
 
-        static_cast<void>(config::writeConfigText(path, sample));
+        if (auto written = config::writeConfigText(path, sample); !written) {
+            qWarning().noquote() << "screenshots: cannot write the sample config:" << written.error();
+            ++failures;
+        }
+
         SettingsStore store(path);
         store.load();
         SettingsWindow settings(store);
@@ -459,7 +463,8 @@ int renderWindowScreenshots(const QString& dir)
 
     // The New Tab layout picker, with two layouts.
     {
-        const config::Settings previous = theme::settings();
+        // A copy on purpose: theme::settings() is the global this replaces below.
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
         config::Settings withLayouts = previous;
 
         withLayouts.layouts = config::parseSettings(QStringLiteral("[layouts.dev]\nshape = \"editor:60 / (shell | logs | tests)\"\n"

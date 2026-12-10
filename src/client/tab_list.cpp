@@ -355,6 +355,7 @@ void TabList::finishFilter(bool pickFirst)
 std::vector<protocol::TabId> TabList::visibleTabs() const
 {
     std::vector<protocol::TabId> tabs;
+    tabs.reserve(static_cast<std::size_t>(std::max(visibleCount(), 0)));
 
     for (int i = 0; i < visibleCount(); ++i) {
         tabs.push_back(tabAt(i).id);

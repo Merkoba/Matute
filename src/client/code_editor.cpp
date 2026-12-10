@@ -57,7 +57,7 @@ QRgb severityColor(config::Severity severity)
 // Index of the first non-space character, or the size for a blank line.
 int firstNonSpace(const QString& text)
 {
-    const auto found = std::ranges::find_if(text, [](QChar c) {
+    const auto* const found = std::ranges::find_if(text, [](QChar c) {
         return !c.isSpace();
     });
 
@@ -524,8 +524,7 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
 bool CodeEditor::event(QEvent* event)
 {
     // Hovering a marked range shows its message.
-    if (event->type() == QEvent::ToolTip) {
-        auto* help = static_cast<QHelpEvent*>(event);
+    if (auto* help = dynamic_cast<QHelpEvent*>(event); help != nullptr && event->type() == QEvent::ToolTip) {
         const QPoint point = help->pos() - QPoint(viewportMargins().left(), viewportMargins().top());
         const config::Diagnostic* diagnostic = diagnosticAt(cursorForPosition(point).position());
 

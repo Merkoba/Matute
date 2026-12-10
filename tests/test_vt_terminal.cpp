@@ -35,6 +35,8 @@ private Q_SLOTS:
     void cursorAndModes();
     void readRowsFromScrollback();
     void countsRowsDroppedFromFullScrollback();
+    void countsUnknownDropsAsEverything();
+    void shrinkKeepsTextAfterSnapshots();
     void selectionText();
     void encodeKeys();
     void encodeKittyKeys();
@@ -402,15 +404,16 @@ void TestVtTerminal::readRowsFromScrollback()
 
 void TestVtTerminal::countsRowsDroppedFromFullScrollback()
 {
-    // A small scrollback fills up quickly and starts dropping its oldest rows.
-    auto vt = VtTerminal::create(20, 3, {}, 100);
+    // libghostty prunes whole pages (about 2,200 rows at 20 columns), so a
+    // limit of several pages keeps most of them while the oldest are dropped.
+    auto vt = VtTerminal::create(20, 3, {}, 8000);
     QVERIFY(vt.has_value());
     ScreenDamage damage;
     std::uint64_t previous = 0;
     int written = 0;
 
     // Absolute row y holds "line N" with N = dropped + y + 1, whenever the
-    // counter is read (small batches, so the anchor itself is never pruned).
+    // counter is read.
     const auto check = [&](const ScreenUpdate& update) {
         QVERIFY(update.historyDropped >= previous);
         previous = update.historyDropped;
@@ -422,7 +425,7 @@ void TestVtTerminal::countsRowsDroppedFromFullScrollback()
     };
 
     for (int batch = 0; batch < 400; ++batch) {
-        for (int i = 0; i < 50; ++i) {
+        for (int i = 0; i < 100; ++i) {
             (*vt)->write("line " + QByteArray::number(++written) + "\r\n");
         }
 
@@ -435,12 +438,62 @@ void TestVtTerminal::countsRowsDroppedFromFullScrollback()
 
     QVERIFY(previous > 0);
 
-    // Clearing the scrollback (ED 3) drops every history row: row 0 is now
-    // the viewport top.
+    // Clearing the scrollback (ED 3) drops every history row.
+    const std::uint32_t history = snapshot(**vt, damage).historyRows;
     (*vt)->write("\x1b[3J");
     const ScreenUpdate cleared = snapshot(**vt, damage);
     QCOMPARE(cleared.historyRows, 0U);
-    QVERIFY(cleared.historyDropped >= previous);
+    QVERIFY(cleared.historyDropped >= previous + history);
+}
+
+void TestVtTerminal::countsUnknownDropsAsEverything()
+{
+    // A limit under one page: each prune takes the whole history, newest row
+    // included. The exact number is unknown then, but the counter must grow
+    // by at least the history there was, so clients drop all of it.
+    auto vt = VtTerminal::create(20, 3, {}, 100);
+    QVERIFY(vt.has_value());
+    ScreenDamage damage;
+    ScreenUpdate last = snapshot(**vt, damage);
+    bool pruned = false;
+
+    for (int batch = 0; batch < 100 && !pruned; ++batch) {
+        for (int i = 0; i < 50; ++i) {
+            (*vt)->write("line\r\n");
+        }
+
+        const ScreenUpdate update = snapshot(**vt, damage);
+
+        if (update.historyRows < last.historyRows) {
+            pruned = true;
+            QVERIFY(update.historyDropped - last.historyDropped >= last.historyRows);
+        }
+
+        last = update;
+    }
+
+    QVERIFY(pruned);
+}
+
+void TestVtTerminal::shrinkKeepsTextAfterSnapshots()
+{
+    // A pane starts at the default size, then the GUI shrinks it to its real
+    // one. The snapshot (and the dropped-rows bookkeeping it does) must not
+    // stop the blank rows below the cursor from being trimmed, or the text
+    // would be pushed into the scrollback, leaving a blank screen.
+    auto vt = VtTerminal::create(80, 24, {});
+    QVERIFY(vt.has_value());
+    (*vt)->write("client test ready\r\n");
+    ScreenDamage damage;
+    static_cast<void>(snapshot(**vt, damage));
+    static_cast<void>((*vt)->readRows(0, 1));
+    QVERIFY((*vt)->resize(36, 14, 8, 16));
+    const ScreenUpdate update = snapshot(**vt, damage);
+    QCOMPARE(update.historyRows, 0U);
+    QCOMPARE(update.cursor.y, std::uint16_t{1});
+    QVERIFY(!update.lines.empty());
+    QCOMPARE(update.lines.front().y, 0U);
+    QCOMPARE(lineText(update.lines.front()), QStringLiteral("client test ready"));
 }
 
 void TestVtTerminal::selectionText()

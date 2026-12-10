@@ -15,8 +15,8 @@ namespace {
 // layout's directory (or stay relative to the tab's when it has none).
 QString joinDirectory(const QString& layoutCwd, const QString& paneCwd)
 {
-    const QString base = config::expandHome(layoutCwd);
-    const QString own = config::expandHome(paneCwd);
+    QString base = config::expandHome(layoutCwd);
+    QString own = config::expandHome(paneCwd);
 
     if (own.isEmpty()) {
         return base;

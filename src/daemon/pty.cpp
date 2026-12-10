@@ -199,7 +199,7 @@ QString resolveShell(const QString& configured)
         return loginShell();
     }
 
-    const QString path = configured.contains(QLatin1Char('/')) ? configured : QStandardPaths::findExecutable(configured);
+    QString path = configured.contains(QLatin1Char('/')) ? configured : QStandardPaths::findExecutable(configured);
 
     if (!path.isEmpty() && QFileInfo(path).isExecutable() && !QFileInfo(path).isDir()) {
         return path;

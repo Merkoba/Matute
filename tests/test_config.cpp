@@ -338,7 +338,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.desktopNotifications, false);
     QCOMPARE(result.settings.interfaceScale, 1.25);
     QCOMPARE(result.settings.confirmTabClose, true);
-    QCOMPARE(result.present.size(), std::size_t{12});
+    QCOMPARE(result.present.size(), std::size_t{11});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));

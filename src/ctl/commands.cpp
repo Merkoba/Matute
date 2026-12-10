@@ -646,7 +646,14 @@ int runConfig(const QStringList& args)
     const config::ParseResult result = config::parseSettings(*text);
 
     for (const config::Diagnostic& diagnostic : result.diagnostics) {
-        const char* kind = diagnostic.severity == config::Severity::Error ? "error" : (diagnostic.severity == config::Severity::Warning ? "warning" : "note");
+        const char* kind = "note";
+
+        if (diagnostic.severity == config::Severity::Error) {
+            kind = "error";
+        } else if (diagnostic.severity == config::Severity::Warning) {
+            kind = "warning";
+        }
+
         std::println("{}:{}:{}: {}: {}", path.toStdString(), diagnostic.line, diagnostic.column, kind, diagnostic.message.toStdString());
     }
 

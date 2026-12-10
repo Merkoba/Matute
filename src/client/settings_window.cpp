@@ -76,7 +76,7 @@ QIcon dotIcon(QRgb color, qreal dpr)
     painter.setPen(Qt::NoPen);
     painter.setBrush(theme::color(color));
     painter.drawEllipse(QRectF(3, 3, 6, 6));
-    return QIcon(pixmap);
+    return {pixmap};
 }
 
 QString plural(int count, const QString& word)

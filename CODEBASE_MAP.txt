@@ -114,7 +114,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         encodeKey (kKeyCodeNames: W3C code -> GhosttyKey), encodeMouse, paste (PasteSource), encodeFocus,
                         plainText/selectionText (formatter), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
                         (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages),
-                        historyDropped counter (tracked grid ref on the newest row; rows pruned from a full scrollback).
+                        historyDropped counter (tracked grid ref on the active area's top row; rows pruned from a full scrollback).
                         Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
                         VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write

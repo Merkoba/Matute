@@ -163,6 +163,7 @@ public:
     {
         std::ranges::sort(m_layoutLines, {}, &std::pair<int, std::size_t>::first);
         std::vector<LayoutDefinition> layouts;
+        layouts.reserve(m_layoutLines.size());
 
         for (const auto& [line, index] : m_layoutLines) {
             layouts.push_back(std::move(result.settings.layouts.at(index)));

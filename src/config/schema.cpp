@@ -380,7 +380,14 @@ QString closestMatch(QStringView word, const QStringList& candidates)
     }
 
     // Short words tolerate fewer edits, or everything would match "a".
-    const int allowed = target.size() <= 4 ? 1 : (target.size() <= 8 ? 2 : 3);
+    int allowed = 3;
+
+    if (target.size() <= 4) {
+        allowed = 1;
+    } else if (target.size() <= 8) {
+        allowed = 2;
+    }
+
     QString best;
     int bestScore = std::numeric_limits<int>::max();
 
