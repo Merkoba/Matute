@@ -14,6 +14,8 @@ wires up the hooks, and even without them Matute picks up Claude Code's status
 on its own. You stop babysitting terminals and start running agents in
 parallel.
 
+![Matute with Claude Code sessions in the sidebar: done tabs with a green check, a working tab with a spinner](img/screenshot.png)
+
 Under the hood it's a power-user terminal in its own right, free and open
 source (GPLv3), made for Linux and Wayland. Every shell lives in a background
 daemon, so closing the window loses nothing: reopen it and your tabs, splits
@@ -26,6 +28,8 @@ live. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostt
 sharp on HiDPI and fractional scaling, with the Kitty keyboard protocol, IME
 and true color. And `matutectl` lets scripts and your own tools drive it all
 from the command line.
+
+![A tab split into three panes, each with its own header](img/splits.png)
 
 ## How it's built
 
@@ -141,6 +145,8 @@ Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use
 **Quit and Kill All Sessions…** in the main menu.
 
+<p align="center"><img src="img/menu.png" alt="The main menu" width="320"></p>
+
 If an older daemon is still running after an update (a different protocol
 version), the window says so and offers to restart it (its sessions end).
 
@@ -164,6 +170,8 @@ opens a window with two tabs:
   by Matute itself, so it always matches the version you run. Put the cursor
   on a setting and press **Copy to My Settings** (Ctrl+Enter) to add it to
   your file under the right table.
+
+![The settings window: My Settings with a hint below the editor](img/settings.png)
 
 To make the whole interface bigger (sidebar, menus, dialogs), set a zoom:
 
@@ -283,6 +291,8 @@ you can't see it (another tab, or the window isn't focused), a desktop
 notification appears; clicking it raises Matute and selects that pane (if
 the compositor allows raising; otherwise the pane is selected for when you
 get there).
+
+<p align="center"><img src="img/notification.png" alt="Desktop notification: Claude is done" width="331"></p>
 
 Hooks make this precise. Install them once, from the main menu (**Install
 Claude Code Hooks…**) or the command line:
