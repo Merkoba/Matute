@@ -53,6 +53,11 @@ public:
     void setDimmed(bool dimmed);
     [[nodiscard]] bool dimmed() const { return m_dimmed; }
 
+    // A 2px attention line along the top edge (needs_input pane in a split),
+    // inside the padding so it never covers text.
+    void setAttention(bool attention);
+    [[nodiscard]] bool attention() const { return m_attention; }
+
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
     [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
 
@@ -94,6 +99,7 @@ private:
 
     // Paints the rows marked dirty into the backing image.
     void renderDirtyRows();
+    void paintAttention(QPainter& painter) const;
 
     void markAllDirty();
 
@@ -145,6 +151,7 @@ private:
     bool m_blinkOn = true;
 
     bool m_dimmed = false;
+    bool m_attention = false;
 
     // IME composition in progress, drawn at the cursor and never sent.
     QString m_preedit;

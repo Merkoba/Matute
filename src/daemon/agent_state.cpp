@@ -61,10 +61,46 @@ bool applyFocusArrived(AgentStatus& status)
     return applyUserInput(status);
 }
 
+// A hooked pane takes from OSC 7501 only the end of a turn that no hook
+// reports: Claude Code's Stop hook does not fire when the user interrupts a
+// turn (Esc) or denies a permission prompt, which would leave the pane
+// working (or needs_input) until the next prompt.
+bool applyHookedProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
+{
+    if (status.state != AgentState::Working && status.state != AgentState::NeedsInput) {
+        return false;
+    }
+
+    switch (report.state) {
+    case ProgramStatusReport::State::Idle:
+        status.state = AgentState::Idle;
+        status.message.clear();
+        return true;
+    case ProgramStatusReport::State::Done:
+        status.state = AgentState::Done;
+        status.message = sanitizeAgentText(report.message);
+        return true;
+    case ProgramStatusReport::State::Error:
+        status.state = AgentState::Done;
+        status.message = report.message.isEmpty() ? QStringLiteral("error") : sanitizeAgentText(report.message);
+        return true;
+    case ProgramStatusReport::State::Working:
+    case ProgramStatusReport::State::Blocked:
+    case ProgramStatusReport::State::Clear:
+        return false;
+    }
+
+    return false;
+}
+
 bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
 {
-    if (status.hooked || !report.id.isEmpty()) {
+    if (!report.id.isEmpty()) {
         return false;
+    }
+
+    if (status.hooked) {
+        return applyHookedProgramStatus(status, report);
     }
 
     AgentStatus next = status;
@@ -105,12 +141,15 @@ bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
 
 bool applyPromptStart(AgentStatus& status)
 {
-    if (status.hooked) {
+    if (status.state != AgentState::Working && status.state != AgentState::NeedsInput) {
         return false;
     }
 
-    if (status.state != AgentState::Working && status.state != AgentState::NeedsInput) {
-        return false;
+    // The shell prompt is back while a hooked agent was mid-turn: it ended
+    // without SessionEnd (killed or crashed). Unregister it.
+    if (status.hooked) {
+        status = AgentStatus{};
+        return true;
     }
 
     status.state = AgentState::Idle;

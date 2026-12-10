@@ -468,6 +468,13 @@ void DaemonClient::handleNotification(const protocol::Notification& notification
             primary,
             params.value(QLatin1String("text")).toString()
         );
+    } else if (name == method::kPaneNotification) {
+        Q_EMIT paneNotification(
+            static_cast<protocol::PaneId>(params.value(QLatin1String("pane")).toInteger()),
+            params.value(QLatin1String("title")).toString(),
+            params.value(QLatin1String("body")).toString(),
+            params.value(QLatin1String("hooked")).toBool()
+        );
     } else if (name == method::kSessionDetached) {
         const QString reason = params.value(QLatin1String("reason")).toString();
         qCInfo(lcIpc) << "detached by the daemon:" << reason;

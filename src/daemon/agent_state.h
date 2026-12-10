@@ -34,12 +34,15 @@ bool applyUserInput(AgentStatus& status);
 // Focus moved to this pane from a different one: acknowledges `done`.
 bool applyFocusArrived(AgentStatus& status);
 
-// An OSC 7501 program status report. Only used while no hook is registered,
-// and only for the root record.
+// An OSC 7501 program status report (root record only). Drives the pane
+// while no hook is registered; for a hooked pane only idle/done/error may end
+// working or needs_input (turns ended by an interrupt fire no hook).
 bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report);
 
 // OSC 133 prompt start: per the program status spec, working and blocked
-// records set by OSC 7501 end when the shell prompt returns.
+// records set by OSC 7501 end when the shell prompt returns. A hooked pane
+// still working or needing input when the prompt returns lost its agent
+// without SessionEnd and goes back to none (unregistered).
 bool applyPromptStart(AgentStatus& status);
 
 // Removes control and bidi-override characters from untrusted text and

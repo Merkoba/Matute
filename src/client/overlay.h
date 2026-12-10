@@ -50,6 +50,7 @@ public:
     ~Overlay() override;
 
     void setTitle(const QString& title);
+    [[nodiscard]] QString title() const;
     void setMessage(const QString& message);
     void setShowMark(bool show);
 

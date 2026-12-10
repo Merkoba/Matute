@@ -7,18 +7,21 @@
 
 #include "client/daemon_client.h"
 #include "client/main_window.h"
+#include "client/notifier.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
+#include "ctl/hook_setup.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
 
 #include <QClipboard>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
@@ -47,6 +50,41 @@ namespace {
 // points there while it lives): answers hello with a version mismatch, like
 // a daemon from another release, or accepts hello and refuses everything
 // else (session.attach included).
+// Records what MainWindow shows and withdraws instead of talking to D-Bus;
+// click() plays the server's ActivationToken + ActionInvoked signals.
+class FakeNotifier : public matute::client::Notifier {
+public:
+    struct Shown {
+        std::uint32_t id = 0;
+        QString summary;
+        QString body;
+    };
+
+    using Notifier::Notifier;
+
+    std::vector<Shown> shown;
+    std::vector<std::uint32_t> closed;
+
+    void click(std::uint32_t id, const QString& token)
+    {
+        handleActivationToken(id, token);
+        handleActionInvoked(id, QStringLiteral("default"));
+    }
+
+protected:
+    void send(std::uint32_t replacesId, const QString& summary, const QString& body, SentCallback sent) override
+    {
+        const std::uint32_t id = replacesId != 0 ? replacesId : m_nextId++;
+        shown.push_back({id, summary, body});
+        sent(id);
+    }
+
+    void close(std::uint32_t id) override { closed.push_back(id); }
+
+private:
+    std::uint32_t m_nextId = 1;
+};
+
 class FakeDaemon {
 public:
     explicit FakeDaemon(bool refuseHello)
@@ -125,6 +163,10 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
+    void agentBadgesAndAttention();
+    void desktopNotifications();
+    void oscNotificationsAndAttach();
+    void hooksFromTheMenu();
     void closingABusyPaneAsks();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
@@ -169,6 +211,11 @@ void TestDaemonClient::initTestCase()
     qputenv("MATUTE_SHELL", shell.toLocal8Bit());
     qunsetenv("MATUTE_SOCKET");
     qunsetenv("MATUTE_LOG_FILE");
+
+    // The hook menu items edit $CLAUDE_CONFIG_DIR/settings.json; they find
+    // matutectl in $PATH (this binary has no sibling).
+    qputenv("CLAUDE_CONFIG_DIR", m_dir.filePath(QStringLiteral("claude")).toLocal8Bit());
+    qputenv("PATH", QFileInfo(QStringLiteral(MATUTECTL_PATH)).absolutePath().toLocal8Bit() + ':' + qgetenv("PATH"));
 
     // MainWindow reads (and on close writes) QSettings: keep them in the temp dir.
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_dir.filePath(QStringLiteral("config")));
@@ -573,6 +620,279 @@ void TestDaemonClient::splitsFocusAndRatios()
 
 // Ctrl+Shift+W on a pane running a program asks first (Escape keeps it),
 // then closes it once confirmed.
+void TestDaemonClient::agentBadgesAndAttention()
+{
+    using matute::client::Action;
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& area = window.terminalArea();
+    const auto& tabs = window.tabList();
+    const PaneId first = area.focusedPane();
+
+    // What a hook would send, through the same request.
+    const auto notify = [&window](PaneId pane, const char* state) {
+        window.daemon().request(
+            QStringLiteral("agent.notify"),
+            {{QStringLiteral("pane"), static_cast<qint64>(pane)}, {QStringLiteral("state"), QLatin1String(state)}, {QStringLiteral("agent"), QStringLiteral("claude")}}
+        );
+    };
+
+    const auto stateOf = [&window](PaneId pane) {
+        const auto found = window.paneInfo().find(pane);
+        return found == window.paneInfo().end() ? AgentState::None : found->second.agentState;
+    };
+
+    // One pane: needs_input animates the tab, but no attention line.
+    notify(first, "needs_input");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(first), AgentState::NeedsInput, 5000);
+    QVERIFY(tabs.isAnimating());
+    QVERIFY(!area.viewFor(first)->attention());
+
+    // Split: now the pane gets the line, the new pane none.
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(area.focusedPane() != first && area.viewFor(area.focusedPane()) != nullptr, 10000);
+    const PaneId second = area.focusedPane();
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(first)->attention(), 5000);
+    QVERIFY(!area.viewFor(second)->attention());
+
+    // Done: no line, nothing moving (a still check).
+    notify(first, "done");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(first), AgentState::Done, 5000);
+    QVERIFY(!area.viewFor(first)->attention());
+    QVERIFY(!tabs.isAnimating());
+
+    // Moving focus to the finished pane acknowledges it (daemon side).
+    window.runAction(Action::FocusLeft);
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(first), AgentState::Idle, 5000);
+
+    // Working animates only while the window is shown.
+    notify(second, "working");
+    QTRY_VERIFY_WITH_TIMEOUT(tabs.isAnimating(), 5000);
+    window.hide();
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.isAnimating(), 5000);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(tabs.isAnimating(), 5000);
+
+    // SessionEnd: back to nothing.
+    notify(second, "none");
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.isAnimating(), 5000);
+    shutdownDaemon(window.daemon());
+}
+
+namespace {
+
+// What a hook would send, through the window's own connection.
+void notifyAgent(matute::client::MainWindow& window, matute::protocol::PaneId pane, const char* state, const QString& message = {})
+{
+    window.daemon().request(
+        QStringLiteral("agent.notify"),
+        {{QStringLiteral("pane"), static_cast<qint64>(pane)},
+         {QStringLiteral("state"), QLatin1String(state)},
+         {QStringLiteral("agent"), QStringLiteral("claude")},
+         {QStringLiteral("message"), message}}
+    );
+}
+
+bool agentStateIs(const matute::client::MainWindow& window, matute::protocol::PaneId pane, matute::protocol::AgentState state)
+{
+    const auto found = window.paneInfo().find(pane);
+    return found != window.paneInfo().end() && found->second.agentState == state;
+}
+
+} // namespace
+
+void TestDaemonClient::desktopNotifications()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    auto* notifier = new FakeNotifier(&window);
+    window.setNotifier(notifier);
+    window.resize(1000, 600);
+    window.show();
+    window.activateWindow();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+    const PaneId agentPane = area.focusedPane();
+    const TabId agentTab = layout.activeTab;
+
+    const auto notify = [&window](PaneId pane, const char* state, const QString& message = {}) {
+        notifyAgent(window, pane, state, message);
+    };
+
+    // Visible pane (active tab, active window): nothing.
+    notify(agentPane, "needs_input");
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, agentPane, matute::protocol::AgentState::NeedsInput), 5000);
+    QVERIFY(notifier->shown.empty());
+
+    // In a background tab: done notifies; working again withdraws it.
+    window.runAction(Action::NewTab);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.activeTab != agentTab && area.focusedPane() != 0, 10000);
+    notify(agentPane, "done");
+    QTRY_COMPARE_WITH_TIMEOUT(notifier->shown.size(), std::size_t{1}, 5000);
+    QCOMPARE(notifier->shown.back().summary, QStringLiteral("Claude is done"));
+    notify(agentPane, "working");
+    QTRY_COMPARE_WITH_TIMEOUT(notifier->closed.size(), std::size_t{1}, 5000);
+    QVERIFY(notifier->shownPanes().empty());
+
+    // needs_input with a message; clicking selects the pane's tab and pane.
+    notify(agentPane, "needs_input", QStringLiteral("Permission: Bash"));
+    QTRY_COMPARE_WITH_TIMEOUT(notifier->shown.size(), std::size_t{2}, 5000);
+    QCOMPARE(notifier->shown.back().summary, QStringLiteral("Claude needs your input"));
+    QVERIFY(notifier->shown.back().body.startsWith(QStringLiteral("Permission: Bash\n")));
+    notifier->click(notifier->shown.back().id, QStringLiteral("token-from-the-server"));
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, agentTab, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), agentPane, 5000);
+    qunsetenv("XDG_ACTIVATION_TOKEN");
+
+    // Window not active: even the active tab's pane notifies; coming back
+    // to the window withdraws what is now on screen.
+    QWidget other;
+    other.show();
+    other.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isActiveWindow(), 5000);
+    notify(agentPane, "done");
+    QTRY_COMPARE_WITH_TIMEOUT(notifier->shown.size(), std::size_t{3}, 5000);
+    const std::size_t closedBefore = notifier->closed.size();
+    window.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(notifier->closed.size(), closedBefore + 1, 5000);
+
+    shutdownDaemon(window.daemon());
+}
+
+void TestDaemonClient::oscNotificationsAndAttach()
+{
+    using matute::client::Action;
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    auto* notifier = new FakeNotifier(&window);
+    window.setNotifier(notifier);
+    window.resize(1000, 600);
+    window.show();
+    window.activateWindow();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+    const PaneId background = window.terminalArea().focusedPane();
+    window.runAction(Action::NewTab);
+    QTRY_VERIFY_WITH_TIMEOUT(window.terminalArea().focusedPane() != background && window.terminalArea().focusedPane() != 0, 10000);
+
+    // The test shell echoes the line, so the sequence reaches the terminal.
+    const auto osc = [&window](PaneId pane, const QString& title) {
+        window.daemon().request(
+            QStringLiteral("pane.send_text"),
+            {{QStringLiteral("pane"), static_cast<qint64>(pane)}, {QStringLiteral("text"), QStringLiteral("\x1b]777;notify;%1;finished\x07\r").arg(title)}}
+        );
+    };
+
+    // OSC 777 from a background pane without hooks: notifies.
+    osc(background, QStringLiteral("Build"));
+    QTRY_COMPARE_WITH_TIMEOUT(notifier->shown.size(), std::size_t{1}, 5000);
+    QCOMPARE(notifier->shown.back().summary, QStringLiteral("Build"));
+    QVERIFY(notifier->shown.back().body.startsWith(QStringLiteral("finished")));
+
+    // Once the pane has hooks, its own OSC notifications are dropped.
+    notifyAgent(window, background, "idle");
+    QTRY_VERIFY_WITH_TIMEOUT(window.paneInfo().contains(background) && window.paneInfo().at(background).hooked, 5000);
+    osc(background, QStringLiteral("Again"));
+    QTest::qWait(500);
+    QCOMPARE(notifier->shown.size(), std::size_t{1});
+
+    // A new window attaching to a pane already waiting doesn't notify for it.
+    notifyAgent(window, background, "needs_input");
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, background, AgentState::NeedsInput), 5000);
+    matute::client::MainWindow second;
+    auto* secondNotifier = new FakeNotifier(&second);
+    second.setNotifier(secondNotifier);
+    second.show();
+    second.start();
+    QVERIFY(waitForFocusedView(second) != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(second, background, AgentState::NeedsInput), 5000);
+    QTest::qWait(300);
+    QVERIFY(secondNotifier->shown.empty());
+    shutdownDaemon(second.daemon());
+}
+
+void TestDaemonClient::hooksFromTheMenu()
+{
+    using matute::client::Overlay;
+
+    // No daemon needed: the menu items only edit Claude Code's settings.
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    const QString settings = m_dir.filePath(QStringLiteral("claude/settings.json"));
+    QCOMPARE(matute::ctl::defaultClaudeSettingsPath(), settings);
+    QCOMPARE(matute::client::matutectlPath(), QStringLiteral(MATUTECTL_PATH));
+
+    const auto card = [&window]() -> Overlay* {
+        return window.overlay();
+    };
+
+    const auto press = [&card](const QString& label) {
+        QTest::mouseClick(card()->button(label), Qt::LeftButton);
+    };
+
+    // Cancel changes nothing.
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr, 5000);
+    QCOMPARE(card()->title(), QStringLiteral("Install Claude Code hooks?"));
+    press(QStringLiteral("Cancel"));
+    QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
+    QVERIFY(!QFile::exists(settings));
+
+    // Install: the file gets our command, the result card says so.
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr, 5000);
+    press(QStringLiteral("Install Hooks"));
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Claude Code hooks installed"), 5000);
+    QFile file(settings);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains(QStringLiteral("'%1' notify --agent claude --claude-hook").arg(QStringLiteral(MATUTECTL_PATH)).toUtf8()));
+    file.close();
+    press(QStringLiteral("OK"));
+    QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
+
+    // Again: nothing to do.
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Hooks already installed"), 5000);
+    press(QStringLiteral("OK"));
+
+    // Remove (with Ctrl+Enter, the accept key).
+    window.manageClaudeHooks(false);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Remove Claude Code hooks?"), 5000);
+    QTest::keyClick(card(), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Claude Code hooks removed"), 5000);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("{}\n"));
+    file.close();
+    press(QStringLiteral("OK"));
+
+    // A file that isn't JSON is reported and left alone.
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("{oops");
+    file.close();
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Couldn't install the hooks"), 5000);
+    press(QStringLiteral("OK"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("{oops"));
+}
+
 void TestDaemonClient::closingABusyPaneAsks()
 {
     using matute::client::Action;

@@ -250,6 +250,14 @@ void TerminalView::setDimmed(bool dimmed)
     }
 }
 
+void TerminalView::setAttention(bool attention)
+{
+    if (attention != m_attention) {
+        m_attention = attention;
+        update(0, 0, width(), theme::kAttentionLineWidth);
+    }
+}
+
 void TerminalView::focusOutEvent(QFocusEvent* event)
 {
     updateBlink();
@@ -744,6 +752,7 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
             painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::kUnfocusedDim)));
         }
 
+        paintAttention(painter);
         return;
     }
 
@@ -775,6 +784,16 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
     // Over everything (one translucent fill, rows stay untouched).
     if (m_dimmed) {
         painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::kUnfocusedDim)));
+    }
+
+    paintAttention(painter);
+}
+
+void TerminalView::paintAttention(QPainter& painter) const
+{
+    // Not dimmed: the pane wants the user even when it isn't focused.
+    if (m_attention) {
+        painter.fillRect(QRect(0, 0, width(), theme::kAttentionLineWidth), theme::color(theme::kStateAttention));
     }
 }
 

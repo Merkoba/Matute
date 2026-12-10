@@ -214,8 +214,10 @@ registered this pane). A small pure state machine, unit-tested:
 |------------------------------------------------------------------|---------------------------------|
 | `agent.notify(state)` from matutectl                             | set state (sets `hooked=true`)  |
 | `agent.notify(none)` (SessionEnd)                                | state=none, `hooked=false`      |
-| OSC 7501 report, only while `hooked == false`                    | mapped state (§8 decision)      |
-| OSC 133 prompt start, only while `hooked == false`               | `working`/`needs_input` → `idle` |
+| OSC 7501 report while `hooked == false`                          | mapped state (§8 decision)      |
+| OSC 7501 `idle`/`done`/`error` while `hooked` and `working`/`needs_input` | that state (turn ended without a hook, e.g. Esc) |
+| OSC 133 prompt start while `hooked == false`                     | `working`/`needs_input` → `idle` |
+| OSC 133 prompt start while `hooked` and `working`/`needs_input`  | `none`, `hooked=false` (agent gone without SessionEnd) |
 | user input to pane (key/text/paste) while `done`                 | → `idle`                        |
 | `pane.focus` that moves focus *to* this pane from another while `done` | → `idle`                  |
 | `needs_input` then `working` or `done`                           | normal set                      |
@@ -402,10 +404,15 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 - Close confirmations: closing a tab always asks (`tab.close_info`:
   "2 panes · running: claude, vim"); closing one pane of a split asks only
   if `pane.info` reports a foreground program other than the shell.
-- Main menu: New Tab, Split Right/Down, Toggle Sidebar, About, Minimize,
-  Maximize/Restore, Close Window, Quit and Kill All Sessions… (confirmation,
-  `daemon.shutdown`, `DaemonClient::stop()` so no new daemon starts, then
-  the window closes). Claude Code hook items arrive in milestone 4.
+- Main menu: New Tab, Split Right/Down, Toggle Sidebar, Install/Remove
+  Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
+  and Kill All Sessions… (confirmation, `daemon.shutdown`,
+  `DaemonClient::stop()` so no new daemon starts, then the window closes).
+- The hook items run the same plan/apply code as `matutectl install-hooks`
+  (`ctl/hook_setup.h`, linked into the GUI) on the default settings file:
+  a confirmation card (what changes, the file, the matutectl path: the one
+  next to `matute` as invoked, else the build tree's, else `$PATH`), then a
+  result card (backup path, or the error; invalid files are never touched).
 - About lists the third-party components (`about.cpp`, in sync with
   `THIRD_PARTY.md`) and shows their full license texts, compiled in from
   `resources/licenses/`.
@@ -440,16 +447,34 @@ indices to RGB. Screen updates therefore carry resolved RGB colors (or "default"
 
 ### 4.5 Notifications (`notifier.h`)
 
-`org.freedesktop.Notifications.Notify` via QtDBus, with `actions =
-["default", "Show"]` and hint `desktop-entry = "com.merkoba.Matute"`.
-Sent when a pane enters `needs_input` or `done` (or an OSC 9/777 arrives for a
-non-hooked pane) and the pane is not visible to the user: its tab is not
-active, or the window is not active. Clicking: the `ActivationToken` signal
-(spec 1.2) arrives before `ActionInvoked`; the client stores the token, then
-on `ActionInvoked` sets `XDG_ACTIVATION_TOKEN` and calls
-`requestActivate()` (Qt's Wayland plugin consumes the variable for
-xdg-activation), and selects the tab/pane. If the compositor refuses focus,
-the tab is still selected.
+`org.freedesktop.Notifications.Notify` via QtDBus (`DbusNotifier`), with
+`actions = ["default", "Show"]`, hints `desktop-entry = "com.merkoba.Matute"`
+and normal urgency, at most one notification per pane (`replaces_id`). Body
+text comes from programs, so it is HTML-escaped when the server advertises
+`body-markup`. All calls are asynchronous; the GUI never waits on D-Bus.
+
+Policy (`MainWindow::notifyAgentChange`, `notifyFromPane`):
+
+- A pane **entering** `needs_input` or `done` (a live `pane.meta` change, never
+  the state found at attach) notifies if the user can't see it: its tab is
+  not the active one, or the window is not active. Summary "Claude needs your
+  input" / "Claude is done", body: the agent's message and the tab name.
+- OSC 9/777 (`pane.notification`) notifies under the same visibility rule,
+  except for panes with hooks (`hooked`), whose agent reports through them.
+- A pane **leaving** `needs_input`/`done` withdraws its notification
+  (`CloseNotification`), and so does becoming visible (tab switch or the
+  window getting active) or closing.
+
+Clicking: the `ActivationToken` signal (spec 1.2) arrives before
+`ActionInvoked`; the client stores the token, then on `ActionInvoked("default")`
+sets `XDG_ACTIVATION_TOKEN` and calls `activateWindow()` (Qt's xdg-shell
+plugin hands the variable to xdg-activation on `requestActivate`), and sends
+`pane.focus`, which selects the tab and pane (and acknowledges `done`). If
+the compositor refuses focus, the tab is still selected.
+
+Tests replace the notifier with a fake (`MainWindow::setNotifier`), and the
+test environment points `DBUS_SESSION_BUS_ADDRESS` at nothing so no test
+can post a real notification.
 
 ## 5. matutectl (`src/ctl/`)
 
@@ -460,9 +485,10 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
 - `notify`: reads `MATUTE_PANE_ID`/`MATUTE_SOCKET`; if absent, or connect
   fails, or anything goes wrong → exit 0 silently. Total budget ~200 ms.
 - `install-hooks claude` / `uninstall-hooks claude`: pure JSON merge logic in
-  `hooks.cpp` (unit-tested), file I/O with a timestamped backup, a printed
-  diff summary and a y/N prompt (`--yes` skips). The GUI menu calls the same
-  library code and shows the result in an overlay.
+  `hooks.cpp` over an order-preserving JSON document (`json_document.cpp`),
+  file I/O in `hook_setup.cpp` (changed-meanwhile check, timestamped backup,
+  atomic write), a printed summary and a y/N prompt (`--yes` skips). The GUI
+  menu calls the same library code and shows the result in an overlay.
 
 ## 6. Build (`CMakeLists.txt`, `flake.nix`, `third_party/ghostty/`)
 
@@ -548,6 +574,25 @@ tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
      environment, so `MATUTE_PANE_ID`/`MATUTE_SOCKET` are available.
    - Default command-hook timeout is 600 s; we set `"timeout": 5` on our
      entries anyway. Identical handlers in several settings files run once.
+   Re-checked for milestone 4 (December 2026), which added:
+   - `Stop` does **not** fire when the user interrupts a turn (Esc) or
+     denies a permission; hooked panes therefore accept OSC 7501 reports
+     that end a turn (see the decision below).
+   - `SessionStart` also fires after compaction (`source: "compact"`,
+     possibly mid-turn): no state change for that source.
+   - `Elicitation` / `ElicitationResult` (an MCP server asking the user)
+     fire immediately: `needs_input` / `working`.
+   - `StopFailure`'s readable text is `last_assistant_message`; `error` is a
+     category.
+   - New notification types (`agent_completed`, `elicitation_complete`,
+     `elicitation_response`, `auth_storage_failure`, `quota_auto_resume_*`,
+     `plugin_notification`) change nothing.
+   - Payloads can be megabytes (tool input/output); `--claude-hook` reads a
+     bounded prefix and recovers `hook_event_name`/`tool_name` from it.
+   - Settings-file hooks run only in folders whose workspace trust dialog
+     was accepted. `CLAUDE_CONFIG_DIR` relocates `~/.claude`. Claude Code
+     rewrites `settings.json` itself (`/config`, `/model`), so installs
+     re-check the file right before writing, and keep its key order.
    Final mapping is in `docs/protocol.md` §6.
 6. **Claude Code also reports status natively through OSC 7501** (the
    "Program Status Protocol", Claude Code ≥ 2.1.295, nothing to turn on), and
@@ -570,8 +615,10 @@ tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ### Decision: OSC 7501 (chosen option "b")
 
 Hooks are the primary agent-status source. OSC 7501 program status reports
-(`OPT_PROGRAM_STATUS`) drive the same `AgentState` only for panes that have
-**not** registered hooks (`hooked == false`). Mapping: `idle → idle`,
+(`OPT_PROGRAM_STATUS`) drive the same `AgentState` for panes that have
+**not** registered hooks (`hooked == false`). For hooked panes they may only
+end a turn (`idle`/`done`/`error` while `working`/`needs_input`), because
+Claude Code fires no hook when a turn is interrupted (milestone 4 decision). Mapping: `idle → idle`,
 `working → working`, `blocked → needs_input`, `done → done`,
 `error → done` (message "error"), `clear` (root id) → `none`. Only the root
 record (empty id) is used; child records are ignored in v1. Per the spec,

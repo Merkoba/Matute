@@ -347,8 +347,19 @@ state of its panes: `needs_input > done > working > idle > none`.
 Panes whose agent has not registered hooks (`hooked == false`) take their
 state from OSC 7501 program status reports instead: `idle → idle`,
 `working → working`, `blocked → needs_input`, `done → done`,
-`error → done`, root `clear → none`. As soon as a hook reports for the pane,
-OSC 7501 is ignored for it until `SessionEnd` (`none`) clears `hooked`.
+`error → done`, root `clear → none`. Child records (non-empty id) are ignored.
+
+Once a hook has reported for the pane, OSC 7501 can only **end** a turn:
+while the pane is `working` or `needs_input`, a root `idle`, `done` or `error`
+report applies (Claude Code's `Stop` hook does not fire when the user
+interrupts a turn or denies a permission prompt, so without this the pane
+would stay `working`). Everything else from OSC 7501 is ignored until
+`SessionEnd` (`none`) clears `hooked`.
+
+A shell prompt (OSC 133 `PROMPT_START`) ends `working`/`needs_input` too: to
+`idle` for OSC 7501 panes (per the program status spec), and to `none`
+(unregistered) for a hooked pane, whose agent evidently exited without
+`SessionEnd`. `done` stays until acknowledged.
 
 ### `matutectl notify`
 
@@ -363,26 +374,41 @@ budget ~200 ms; stdin is read with the same deadline.
 
 ### Claude Code hook mapping (`src/ctl/hooks.cpp`, one table)
 
-Verified against code.claude.com/docs/en/hooks (December 2026).
+Verified against code.claude.com/docs/en/hooks (December 2026, re-checked for
+milestone 4).
 
 | Hook event           | Condition on stdin payload                                                        | State        |
 |----------------------|------------------------------------------------------------------------------------|--------------|
-| `SessionStart`       | —                                                                                  | `idle` (registers the pane) |
+| `SessionStart`       | `source == "compact"` (fires after auto-compaction, possibly mid-turn)             | no change    |
+| `SessionStart`       | otherwise (`startup`, `resume`, `clear`, `fork`)                                   | `idle` (registers the pane) |
 | `UserPromptSubmit`   | —                                                                                  | `working`    |
-| `PreToolUse`         | `tool_name == "AskUserQuestion"`                                                   | `needs_input` |
+| `PreToolUse`         | `tool_name == "AskUserQuestion"`                                                   | `needs_input` ("Question") |
 | `PreToolUse`         | otherwise                                                                          | `working`    |
-| `PermissionRequest`  | —                                                                                  | `needs_input` |
+| `PermissionRequest`  | —                                                                                  | `needs_input` ("Permission: <tool_name>") |
 | `PostToolUse`        | —                                                                                  | `working`    |
 | `PostToolUseFailure` | —                                                                                  | `working`    |
-| `Notification`       | `notification_type ∈ {permission_prompt, elicitation_dialog, elicitation_url_dialog, agent_needs_input}` | `needs_input` |
-| `Notification`       | anything else (`idle_prompt`, `auth_success`, …)                                    | no change    |
+| `Elicitation`        | — (an MCP server asks the user for input)                                          | `needs_input` (its `message`) |
+| `ElicitationResult`  | —                                                                                  | `working`    |
+| `Notification`       | `notification_type ∈ {permission_prompt, elicitation_dialog, elicitation_url_dialog, agent_needs_input}` | `needs_input` (its `message`) |
+| `Notification`       | anything else (`idle_prompt`, `auth_success`, `agent_completed`, …)                 | no change    |
 | `Stop`               | —                                                                                  | `done`       |
-| `StopFailure`        | —                                                                                  | `done` (message: the error) |
+| `StopFailure`        | —                                                                                  | `done` (message: `last_assistant_message`, else `error`) |
 | `SessionEnd`         | —                                                                                  | `none`       |
 
-`message` comes from the payload's `message` field when present (Notification).
-`idle_prompt` is ignored entirely: after `Stop` the pane is already `done`,
-and a "still waiting" nag must not raise a new alert.
+Every other event (`SubagentStop`, `PreCompact`, `CwdChanged`, …) changes
+nothing and is not installed. `idle_prompt` is ignored entirely: it arrives
+~60 s after `Stop`, when the pane is already `done`, and a "still waiting"
+nag must not raise a new alert.
+
+Payloads can be megabytes (tool input and output). `--claude-hook` reads
+stdin for at most 150 ms and 256 KiB; if the JSON is cut short it still
+takes `hook_event_name` and `tool_name`, which Claude writes before the large
+fields. Outside a pane (`MATUTE_PANE_ID` unset) it exits at once without
+reading stdin, so hooks cost nothing in other terminals.
+
+`Stop` does not fire when the user interrupts a turn (Esc) or denies a
+permission prompt; see "OSC 7501 fallback" for how such a pane leaves
+`working`/`needs_input`.
 
 ### `install-hooks claude`
 
@@ -407,16 +433,35 @@ matcher group per event above, appended to any existing groups:
 }
 ```
 
+- The file is `--settings PATH`, else `$CLAUDE_CONFIG_DIR/settings.json`,
+  else `~/.claude/settings.json` (Claude Code's own rule). A missing or blank
+  file counts as `{}`; a symlinked file is written through the link.
+- The matutectl path is the one it was started as, made absolute but with
+  symlinks not resolved (`argv[0]`, or its `$PATH` match), so a profile path
+  like `/etc/profiles/per-user/me/bin/matutectl` survives package upgrades.
+  The GUI uses the `matutectl` next to its own binary.
 - Ours are recognized by a command that ends with
-  `matutectl' notify --agent claude --claude-hook` (any path), so a moved
-  binary is updated in place, re-running changes nothing, and uninstall
-  removes exactly our handlers (and groups/events left empty by that).
-- Everything else in the file is preserved, including key order and unknown
-  fields. Before writing: a backup `settings.json.matute-backup-<timestamp>`,
-  a summary of the change, and a confirmation prompt (`--yes` to skip). The
-  write is atomic (temp file + rename).
+  `matutectl' notify --agent claude --claude-hook` (any path, quoted or not),
+  so a moved binary is updated in place (other fields of the handler kept),
+  re-running changes nothing, duplicates of ours and ours on events this
+  version no longer uses are removed, and uninstall removes exactly our
+  handlers (and the groups/events/`hooks` object left empty by that, never
+  ones that were already empty).
+- Everything else in the file is preserved, including key order, number
+  formatting and unknown fields (`src/ctl/json_document`; output is
+  2-space indented like Claude Code's own writes). Invalid JSON or an
+  unexpected structure (`hooks` not an object, an event not a list) is
+  reported and never overwritten.
+- Before writing: a summary of the change and a confirmation prompt (`--yes`
+  to skip). The file is re-read right before writing and the write is
+  refused if it changed meanwhile (Claude Code writes it too, e.g. `/model`).
+  Then a backup `settings.json.matute-backup-<yyyyMMdd-HHmmss>` (never
+  overwriting an older one) and an atomic replace (temp file + rename,
+  `QSaveFile`) keeping the file's permissions.
 - `matcher` is omitted (matches everything; events without matcher support
   ignore it anyway).
+- Claude Code runs settings-file hooks only in folders whose workspace trust
+  dialog was accepted; running sessions pick up the edit by themselves.
 
 ## 7. Versioning rules
 

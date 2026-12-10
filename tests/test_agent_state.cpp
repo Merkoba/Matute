@@ -96,9 +96,34 @@ void TestAgentState::needsInputClearedByWorking()
 
 void TestAgentState::programStatusIgnoredWhenHooked()
 {
+    using State = ProgramStatusReport::State;
     AgentStatus status;
+    applyHookReport(status, AgentState::Idle, QStringLiteral("claude"), {});
+
+    // Nothing starts or blocks a hooked pane but its hooks.
+    QVERIFY(!applyProgramStatus(status, report(State::Working)));
+    QVERIFY(!applyProgramStatus(status, report(State::Blocked)));
+    QVERIFY(!applyProgramStatus(status, report(State::Done)));
+    QVERIFY(!applyProgramStatus(status, report(State::Clear)));
+    QCOMPARE(status.state, AgentState::Idle);
+
+    // Interrupted turn (no Stop hook): idle from OSC 7501 ends working.
     applyHookReport(status, AgentState::Working, QStringLiteral("claude"), {});
-    QVERIFY(!applyProgramStatus(status, report(ProgramStatusReport::State::Done)));
+    QVERIFY(applyProgramStatus(status, report(State::Idle, QStringLiteral("claude-code"))));
+    QCOMPARE(status.state, AgentState::Idle);
+    QVERIFY(status.hooked);
+    QCOMPARE(status.agent, QStringLiteral("claude"));
+
+    // Denied permission: needs_input ends the same way; done/error too.
+    applyHookReport(status, AgentState::NeedsInput, QStringLiteral("claude"), QStringLiteral("Permission: Bash"));
+    QVERIFY(!applyProgramStatus(status, report(State::Working)));
+    QVERIFY(applyProgramStatus(status, report(State::Error)));
+    QCOMPARE(status.state, AgentState::Done);
+    QCOMPARE(status.message, QStringLiteral("error"));
+
+    // Child records stay ignored.
+    applyHookReport(status, AgentState::Working, QStringLiteral("claude"), {});
+    QVERIFY(!applyProgramStatus(status, report(State::Idle, {}, QStringLiteral("child"))));
     QCOMPARE(status.state, AgentState::Working);
 }
 
@@ -140,10 +165,19 @@ void TestAgentState::promptStartEndsWorking()
     QVERIFY(!applyPromptStart(status));
     QCOMPARE(status.state, AgentState::Done);
 
-    // Hooked panes are driven by hooks only.
+    // A hooked agent that was mid-turn when the shell prompt came back is gone.
     AgentStatus hooked;
-    applyHookReport(hooked, AgentState::Working, {}, {});
+    applyHookReport(hooked, AgentState::Working, QStringLiteral("claude"), {});
+    QVERIFY(applyPromptStart(hooked));
+    QCOMPARE(hooked.state, AgentState::None);
+    QVERIFY(!hooked.hooked);
+    QVERIFY(hooked.agent.isEmpty());
+
+    // One that finished keeps its check (and registration) until seen.
+    applyHookReport(hooked, AgentState::Done, QStringLiteral("claude"), {});
     QVERIFY(!applyPromptStart(hooked));
+    QCOMPARE(hooked.state, AgentState::Done);
+    QVERIFY(hooked.hooked);
 }
 
 void TestAgentState::sanitizeStripsControlAndBidi()
