@@ -20,6 +20,9 @@ namespace {
 
 constexpr std::int64_t kMaxU32 = std::numeric_limits<std::uint32_t>::max();
 
+// Largest integer a JSON number (a double) holds exactly.
+constexpr std::int64_t kMaxSafeInteger = 9007199254740991;
+
 // Longest grapheme cluster accepted in one cell (UTF-16 code units).
 constexpr qsizetype kMaxClusterLength = 64;
 
@@ -980,6 +983,7 @@ QJsonObject ScreenUpdate::toJson() const
         {QStringLiteral("cols"), cols},
         {QStringLiteral("rows"), rows},
         {QStringLiteral("history_rows"), static_cast<qint64>(historyRows)},
+        {QStringLiteral("history_dropped"), static_cast<qint64>(historyDropped)},
         {QStringLiteral("cursor"), cursorToJson(cursor)},
         {QStringLiteral("modes"), modesToJson(modes)},
         {QStringLiteral("styles"), stylesToJson(styles)},
@@ -1001,8 +1005,9 @@ std::expected<ScreenUpdate, QString> ScreenUpdate::fromJson(const QJsonObject& j
     auto cols = requireInt(json, QLatin1StringView("cols"), 1, kMaxGridCols);
     auto rows = requireInt(json, QLatin1StringView("rows"), 1, kMaxGridRows);
     auto history = requireInt(json, QLatin1StringView("history_rows"), 0, kMaxU32);
+    auto dropped = optionalInt(json, QLatin1StringView("history_dropped"), 0, kMaxSafeInteger);
 
-    if (!pane || !seq || !full || !cols || !rows || !history) {
+    if (!pane || !seq || !full || !cols || !rows || !history || !dropped) {
         return std::unexpected(QStringLiteral("invalid screen update header"));
     }
 
@@ -1013,6 +1018,7 @@ std::expected<ScreenUpdate, QString> ScreenUpdate::fromJson(const QJsonObject& j
     update.cols = static_cast<std::uint16_t>(*cols);
     update.rows = static_cast<std::uint16_t>(*rows);
     update.historyRows = static_cast<std::uint32_t>(*history);
+    update.historyDropped = static_cast<std::uint64_t>(dropped->value_or(0));
     auto cursor = cursorFromJson(json.value(QLatin1String("cursor")), update.cols, update.rows);
     auto modes = modesFromJson(json.value(QLatin1String("modes")));
     auto styles = stylesFromJson(json.value(QLatin1String("styles")));
@@ -1059,6 +1065,7 @@ QByteArray ScreenUpdate::toBinary() const
     out.u16(cols);
     out.u16(rows);
     out.u32(historyRows);
+    out.varint(historyDropped);
     out.u16(cursor.x);
     out.u16(cursor.y);
     out.u8(flagIf(cursor.visible, flag::kVisible) | flagIf(cursor.inViewport, flag::kInViewport) | flagIf(cursor.blink, flag::kBlink) | flagIf(cursor.wide, flag::kWide));
@@ -1147,6 +1154,7 @@ std::expected<ScreenUpdate, QString> ScreenUpdate::fromBinary(QByteArrayView byt
     update.cols = in.u16();
     update.rows = in.u16();
     update.historyRows = in.u32();
+    update.historyDropped = in.varint(static_cast<std::uint64_t>(kMaxSafeInteger));
 
     if (!in.ok() || update.pane == 0 || update.cols == 0 || update.cols > kMaxGridCols || update.rows == 0 || update.rows > kMaxGridRows) {
         return fail("header");
@@ -1275,6 +1283,7 @@ QJsonObject RowsPage::toJson() const
     return QJsonObject{
         {QStringLiteral("total_rows"), static_cast<qint64>(totalRows)},
         {QStringLiteral("history_rows"), static_cast<qint64>(historyRows)},
+        {QStringLiteral("history_dropped"), static_cast<qint64>(historyDropped)},
         {QStringLiteral("styles"), stylesToJson(styles)},
         {QStringLiteral("rows"), rowArray},
     };
@@ -1284,9 +1293,10 @@ std::expected<RowsPage, QString> RowsPage::fromJson(const QJsonObject& json, int
 {
     auto total = requireInt(json, QLatin1StringView("total_rows"), 0, kMaxU32);
     auto history = requireInt(json, QLatin1StringView("history_rows"), 0, kMaxU32);
+    auto dropped = optionalInt(json, QLatin1StringView("history_dropped"), 0, kMaxSafeInteger);
     auto styles = stylesFromJson(json.value(QLatin1String("styles")));
 
-    if (!total || !history || cols < 1 || cols > kMaxGridCols) {
+    if (!total || !history || !dropped || cols < 1 || cols > kMaxGridCols) {
         return std::unexpected(QStringLiteral("invalid rows page"));
     }
 
@@ -1297,6 +1307,7 @@ std::expected<RowsPage, QString> RowsPage::fromJson(const QJsonObject& json, int
     RowsPage page;
     page.totalRows = static_cast<std::uint32_t>(*total);
     page.historyRows = static_cast<std::uint32_t>(*history);
+    page.historyDropped = static_cast<std::uint64_t>(dropped->value_or(0));
     page.styles = std::move(*styles);
     auto rows = linesFromJson(json.value(QLatin1String("rows")), cols, kMaxU32, kMaxReadRows, page.styles.size());
 

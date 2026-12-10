@@ -119,9 +119,18 @@ private:
     // Drops cached rows far from the view once the cache is over its limit.
     void trimHistory();
 
+    // Renumbers after `dropped` rows left the top of the scrollback: cached
+    // rows, the scroll position and the selection move up with their text;
+    // what was in the dropped rows is forgotten.
+    void shiftHistory(std::uint64_t dropped);
+
     std::uint16_t m_cols = 0;
     std::uint16_t m_rows = 0;
     std::uint32_t m_historyRows = 0;
+
+    // The daemon's dropped-rows counter the row numbers are based on.
+    std::uint64_t m_historyDropped = 0;
+
     protocol::Cursor m_cursor;
     protocol::Modes m_modes;
     protocol::ScreenColors m_colors{

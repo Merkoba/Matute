@@ -1,6 +1,6 @@
 # Matute protocol
 
-Protocol version: **2** (`src/protocol/messages.h`, `kProtocolVersion`).
+Protocol version: **4** (`src/protocol/messages.h`, `kProtocolVersion`).
 Typed encoders/decoders for everything in §5.2 and §5.3 live in
 `src/protocol/screen.h` (shared by the daemon and the GUI).
 This file is the single reference for everything that crosses the socket.
@@ -186,6 +186,10 @@ Direction: **C→D** client (GUI) to daemon, **T→D** matutectl to daemon,
 | `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
 | `split.set_ratios`| `{"node": id, "ratios": [..]}` (after the user drags a divider) | `{}`                 |
 
+Layouts stay within the bounds the parsers accept (nesting depth 32, 64
+children per split, 1024 tabs): `pane.split` and `tab.create` fail with
+`-32600` instead of building a layout past them.
+
 `tab.create`'s `layout` builds the new tab from a template instead of one
 shell: the §4.1 node shapes without ids. A split is
 `{"type": "split", "orientation": "horizontal" | "vertical", "children": [...],
@@ -230,7 +234,7 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 
 | Method                      | Dir     | Params → Result |
 |-----------------------------|---------|-----------------|
-| `pane.read_rows` (request)  | C→D     | `{"pane", "from": u32, "count": u16 (≤ 500)}` → `{"total_rows", "history_rows", "rows": [Row, ...]}` — `from` is an absolute screen row (0 = oldest scrollback row); rows past the end are omitted |
+| `pane.read_rows` (request)  | C→D     | `{"pane", "from": u32, "count": u16 (≤ 500)}` → `{"total_rows", "history_rows", "history_dropped", "rows": [Row, ...]}` — `from` is an absolute screen row (0 = oldest scrollback row); rows past the end are omitted; `history_dropped` as in §5.3 (the numbering the rows were read with) |
 | `pane.selection_text` (request) | C→D | `{"pane", "start": {"x", "y"}, "end": {"x", "y"}, "rectangle": false}` (absolute screen coords, inclusive) → `{"text": "..."}` (unwrapped, trailing spaces trimmed) |
 
 ### 5.3 Screen updates (D→C notif `screen.update`)
@@ -266,6 +270,8 @@ ms per 500-row page with 10k lines of scrollback, so the GUI requests
   "full": false,                  // true: every viewport row is included, discard old rows
   "cols": 120, "rows": 40,
   "history_rows": 3120,           // scrollback rows above the viewport (absolute row of viewport top)
+  "history_dropped": 51200,       // rows dropped off the top of a full scrollback so far (only grows);
+                                  // a growth of n moves every absolute row number up by n
   "cursor": {"x": 4, "y": 39, "visible": true, "in_viewport": true,
              "style": "block" | "block_hollow" | "bar" | "underline",
              "blink": true, "wide": false},
@@ -303,7 +309,7 @@ Little-endian; `varint` is unsigned LEB128; `rgb` is three bytes.
 u8   type = 1
 u8   flags            bit 0 full, bit 1 colors present, bit 2 colors.cursor present
 var  pane, var seq
-u16  cols, u16 rows, u32 history_rows
+u16  cols, u16 rows, u32 history_rows, var history_dropped
 u16  cursor.x, u16 cursor.y
 u8   cursor flags     bit 0 visible, 1 in_viewport, 2 blink, 3 wide
 u8   cursor style     0 block, 1 block_hollow, 2 bar, 3 underline
@@ -513,4 +519,5 @@ matcher group per event above, appended to any existing groups:
 - History: 1 = milestone 1 (layout and ctl only); 2 = milestone 2+ (screen
   updates, input, `read_rows`, binary frames); 3 = `tab.create` builds
   layouts (`layout`, `name`); an older daemon would ignore them and open a
-  single pane.
+  single pane. 4 = `history_dropped` in screen updates and `read_rows` pages (a new
+  field in the binary header, which older decoders reject).

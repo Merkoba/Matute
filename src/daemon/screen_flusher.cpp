@@ -190,6 +190,7 @@ void ScreenFlusher::send(Pane& pane, PaneState& state)
         update.cols,
         update.rows,
         update.historyRows,
+        update.historyDropped,
         update.cursor,
         update.modes,
         update.colors,
@@ -211,6 +212,7 @@ void ScreenFlusher::send(Pane& pane, PaneState& state)
     update.pane = pane.id();
     update.seq = ++state.seq;
     state.sent = header;
+
     if (m_binary) {
         m_client->sendBinary(update.toBinary());
     } else {

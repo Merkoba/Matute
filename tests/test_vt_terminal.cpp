@@ -34,6 +34,7 @@ private Q_SLOTS:
     void wideAndClusters();
     void cursorAndModes();
     void readRowsFromScrollback();
+    void countsRowsDroppedFromFullScrollback();
     void selectionText();
     void encodeKeys();
     void encodeKittyKeys();
@@ -397,6 +398,49 @@ void TestVtTerminal::readRowsFromScrollback()
     // Past the end: only the rows that exist.
     QCOMPARE((*vt)->readRows(page.totalRows - 1, 10).rows.size(), std::size_t{1});
     QVERIFY((*vt)->readRows(page.totalRows, 10).rows.empty());
+}
+
+void TestVtTerminal::countsRowsDroppedFromFullScrollback()
+{
+    // A small scrollback fills up quickly and starts dropping its oldest rows.
+    auto vt = VtTerminal::create(20, 3, {}, 100);
+    QVERIFY(vt.has_value());
+    ScreenDamage damage;
+    std::uint64_t previous = 0;
+    int written = 0;
+
+    // Absolute row y holds "line N" with N = dropped + y + 1, whenever the
+    // counter is read (small batches, so the anchor itself is never pruned).
+    const auto check = [&](const ScreenUpdate& update) {
+        QVERIFY(update.historyDropped >= previous);
+        previous = update.historyDropped;
+        const auto page = (*vt)->readRows(0, 2);
+        QCOMPARE(page.historyDropped, update.historyDropped);
+        QCOMPARE(page.rows.size(), std::size_t{2});
+        QCOMPARE(lineText(page.rows[0]), QStringLiteral("line %1").arg(update.historyDropped + 1));
+        QCOMPARE(lineText(page.rows[1]), QStringLiteral("line %1").arg(update.historyDropped + 2));
+    };
+
+    for (int batch = 0; batch < 400; ++batch) {
+        for (int i = 0; i < 50; ++i) {
+            (*vt)->write("line " + QByteArray::number(++written) + "\r\n");
+        }
+
+        check(snapshot(**vt, damage));
+
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+    }
+
+    QVERIFY(previous > 0);
+
+    // Clearing the scrollback (ED 3) drops every history row: row 0 is now
+    // the viewport top.
+    (*vt)->write("\x1b[3J");
+    const ScreenUpdate cleared = snapshot(**vt, damage);
+    QCOMPARE(cleared.historyRows, 0U);
+    QVERIFY(cleared.historyDropped >= previous);
 }
 
 void TestVtTerminal::selectionText()

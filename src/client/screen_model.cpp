@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
+#include <map>
+#include <optional>
 #include <utility>
 
 namespace matute::client {
@@ -57,9 +60,23 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
     ModelDamage damage;
     const bool resized = update.cols != m_cols || update.rows != m_rows;
 
-    // Reflow (new width) or a cleared scrollback (fewer rows) invalidates
-    // the cached history's row numbers.
-    if (update.cols != m_cols || update.historyRows < m_historyRows) {
+    // Rows dropped off the top of a full (or cleared) scrollback: everything
+    // numbered below moved up. The counter only grows; a smaller one means a
+    // different numbering altogether, so nothing cached can be trusted.
+    std::uint64_t dropped = 0;
+
+    if (update.historyDropped != m_historyDropped) {
+        dropped = update.historyDropped > m_historyDropped ? update.historyDropped - m_historyDropped : std::numeric_limits<std::uint64_t>::max();
+        m_historyDropped = update.historyDropped;
+        shiftHistory(dropped);
+    }
+
+    // Reflow (new width) or scrollback that shrank by more than the dropped
+    // rows explain (cleared, or rows pulled back into a taller viewport)
+    // invalidates the cached history's row numbers.
+    const bool shrank = std::uint64_t{update.historyRows} + std::min<std::uint64_t>(dropped, m_historyRows) < m_historyRows;
+
+    if (update.cols != m_cols || shrank) {
         m_history.clear();
 
         // Reflowed or cleared text no longer sits where the selection was made.
@@ -83,8 +100,6 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
         m_ready = true;
     }
 
-
-
     damage.rows.assign(m_rows, damage.all);
 
     for (const protocol::Line& line : update.lines) {
@@ -104,9 +119,9 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
 
 void ScreenModel::storeHistory(const protocol::RowsPage& page)
 {
-    // The page may be stale: rows that have meanwhile been cleared, or a
-    // differently sized screen, are ignored.
-    if (page.historyRows != m_historyRows) {
+    // The page may be stale: rows that have meanwhile been cleared or dropped
+    // (numbered differently), or a differently sized screen, are ignored.
+    if (page.historyRows != m_historyRows || page.historyDropped != m_historyDropped) {
         return;
     }
 
@@ -269,6 +284,44 @@ std::optional<std::pair<int, int>> ScreenModel::selectedColumns(std::uint32_t ro
     const int first = row == range->first.y ? range->first.x : 0;
     const int last = row == range->second.y ? range->second.x : m_cols - 1;
     return std::pair{first, last};
+}
+
+void ScreenModel::shiftHistory(std::uint64_t dropped)
+{
+    const auto shift = [dropped](std::uint32_t y) -> std::optional<std::uint32_t> {
+        if (y < dropped) {
+            return std::nullopt;
+        }
+
+        return static_cast<std::uint32_t>(y - dropped);
+    };
+
+    std::map<std::uint32_t, Row> moved;
+
+    for (auto& [y, row] : m_history) {
+        if (const auto to = shift(y)) {
+            moved.emplace(*to, std::move(row));
+        }
+    }
+
+    m_history = std::move(moved);
+
+    // A view scrolled into what was dropped stops at the oldest row left.
+    if (m_scrolledTop) {
+        m_scrolledTop = shift(*m_scrolledTop).value_or(0);
+    }
+
+    if (m_selection) {
+        const auto anchor = shift(m_selection->anchor.y);
+        const auto head = shift(m_selection->head.y);
+
+        if (anchor && head) {
+            m_selection->anchor.y = *anchor;
+            m_selection->head.y = *head;
+        } else {
+            m_selection.reset();
+        }
+    }
 }
 
 void ScreenModel::trimHistory()

@@ -144,13 +144,15 @@ public:
     void collectDamage(ScreenDamage& damage);
 
     // Fills update from the latest snapshot (call collectDamage() first):
-    // size, scrollback, cursor, modes, colors and the damaged rows (every
-    // non-blank row when damage.full). pane and seq are left to the caller.
+    // size, scrollback (and the rows dropped from it), cursor, modes, colors
+    // and the damaged rows (every non-blank row when damage.full). pane and
+    // seq are left to the caller.
     void buildUpdate(const ScreenDamage& damage, protocol::ScreenUpdate& update);
 
     // Rows [from, from + count) in absolute screen coordinates (0 = oldest
     // scrollback row); rows past the end are omitted. Slower than the
-    // snapshot path; meant for on-demand scrollback pages.
+    // snapshot path; meant for on-demand scrollback pages. Also brings the
+    // dropped-rows counter up to date (the page carries it).
     [[nodiscard]] protocol::RowsPage readRows(std::uint32_t from, std::uint16_t count) const;
 
     // Text between two cells in absolute screen coordinates (both included),

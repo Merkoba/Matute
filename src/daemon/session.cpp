@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <utility>
 
 namespace matute::daemon {
 
@@ -87,6 +88,11 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
 
 std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protocol::PaneId> cwdFromPane, const protocol::LayoutTemplate* layout, const QString& name)
 {
+    // The GUI's layout parser rejects more tabs than this.
+    if (std::cmp_greater_equal(m_tabs.size(), protocol::kMaxLayoutTabs)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("too many tabs")));
+    }
+
     QString cwd;
     Pane* source = nullptr;
 
@@ -195,6 +201,16 @@ std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId pa
 
     if (source == nullptr || tab == nullptr) {
         return std::unexpected(noSuchPane(paneId));
+    }
+
+    // Try the split on a copy first (the ids don't matter): a tree the GUI's
+    // layout parser rejects (too deep or too wide) would leave it unable to
+    // show the session at all.
+    protocol::LayoutNode trial = tab->root;
+    protocol::splitPane(trial, paneId, m_nextId, orientation, m_nextId);
+
+    if (!protocol::withinLimits(trial)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("the tab has too many splits")));
     }
 
     const protocol::TabId tabId = tab->id;

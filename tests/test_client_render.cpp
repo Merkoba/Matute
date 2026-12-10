@@ -22,6 +22,7 @@ private Q_SLOTS:
     void partialUpdateDamagesRows();
     void historyCacheAndScrolling();
     void historyInvalidatedByReflow();
+    void historyShiftsWhenRowsAreDropped();
     void characterSelection();
     void wordAndLineSelection();
     void rectangleSelection();
@@ -151,6 +152,49 @@ void TestClientRender::historyInvalidatedByReflow()
     // New width: the daemon reflowed, cached row numbers are meaningless.
     model.apply(update(20, 3, 6, true));
     QVERIFY(model.rowAt(5) == nullptr);
+}
+
+void TestClientRender::historyShiftsWhenRowsAreDropped()
+{
+    // A full scrollback: 100 rows, staying at 100 as old ones are dropped.
+    ScreenModel model;
+    model.apply(update(10, 3, 100, true));
+    protocol::RowsPage page;
+    page.historyRows = 100;
+    page.styles = {protocol::Style{}};
+    page.rows = {line(2, QStringLiteral("gone")), line(50, QStringLiteral("kept")), line(51, QStringLiteral("next"))};
+    model.storeHistory(page);
+    QVERIFY(model.scrollBy(-50));
+    QCOMPARE(model.viewTop(), 50U);
+    model.startSelection({0, 50}, client::SelectionMode::Character, false);
+    model.extendSelection({3, 51});
+
+    // Ten rows dropped: the same text now sits ten rows higher, and the view
+    // and the selection stay on it.
+    auto dropped = update(10, 3, 100, false);
+    dropped.historyDropped = 10;
+    model.apply(dropped);
+    QCOMPARE(model.rowAt(40)->runs.at(0).run.text, QStringLiteral("kept"));
+    QCOMPARE(model.rowAt(41)->runs.at(0).run.text, QStringLiteral("next"));
+    QVERIFY(model.rowAt(50) == nullptr);
+    QCOMPARE(model.viewTop(), 40U);
+    QCOMPARE(model.selectionRange()->first, (protocol::ScreenPoint{0, 40}));
+
+    // A page read with the old numbering is ignored; one with the new is kept.
+    page.rows = {line(60, QStringLiteral("stale"))};
+    model.storeHistory(page);
+    QVERIFY(model.rowAt(60) == nullptr);
+    page.historyDropped = 10;
+    model.storeHistory(page);
+    QCOMPARE(model.rowAt(60)->runs.at(0).run.text, QStringLiteral("stale"));
+
+    // Dropping the rows under the view stops it at the oldest row left; a
+    // selection that lost its rows goes away.
+    dropped.historyDropped = 55;
+    model.apply(dropped);
+    QCOMPARE(model.viewTop(), 0U);
+    QVERIFY(!model.hasSelection());
+    QCOMPARE(model.rowAt(15)->runs.at(0).run.text, QStringLiteral("stale"));
 }
 
 void TestClientRender::characterSelection()

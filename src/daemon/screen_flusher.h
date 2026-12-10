@@ -65,6 +65,7 @@ private:
         std::uint16_t cols = 0;
         std::uint16_t rows = 0;
         std::uint32_t historyRows = 0;
+        std::uint64_t historyDropped = 0;
         protocol::Cursor cursor;
         protocol::Modes modes;
         std::optional<protocol::ScreenColors> colors;

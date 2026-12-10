@@ -92,6 +92,12 @@ QJsonObject toJson(const LayoutTemplate& layout);
 // Validates the whole tree (bounds, ratios, at most one focused pane).
 std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object);
 
+// Bounds the layout parsers accept. The daemon must never build a layout
+// beyond them, or the GUI would reject it.
+inline constexpr int kMaxLayoutDepth = 32;
+inline constexpr qsizetype kMaxSplitChildren = 64;
+inline constexpr qsizetype kMaxLayoutTabs = 1024;
+
 // JSON (docs/protocol.md §4.1). The parsers validate structure, ids, ratios
 // and nesting depth, and never trust the input.
 QJsonObject toJson(const LayoutNode& node);
@@ -102,6 +108,10 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object);
 // Pure tree operations, used by the daemon and unit-tested.
 
 [[nodiscard]] bool containsPane(const LayoutNode& root, PaneId pane);
+
+// True if the tree stays within kMaxLayoutDepth (depth is that of `node`,
+// 0 for a tab's root) and kMaxSplitChildren, so the parsers accept it.
+[[nodiscard]] bool withinLimits(const LayoutNode& node, int depth = 0);
 
 // Panes in depth-first, left-to-right / top-to-bottom order.
 [[nodiscard]] std::vector<PaneId> panesInOrder(const LayoutNode& root);

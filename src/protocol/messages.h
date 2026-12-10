@@ -15,8 +15,9 @@ namespace matute::protocol {
 // Bump for any incompatible protocol change (docs/protocol.md §7).
 // 1: milestone 1 (no screen updates). 2: screen.update, input, read_rows,
 // binary frames (milestone 2 changed what attach means but kept 1, so an old
-// daemon attached and never sent a screen).
-inline constexpr int kProtocolVersion = 3;
+// daemon attached and never sent a screen). 3: tab.create layouts.
+// 4: history_dropped in screen updates (a field in the binary header).
+inline constexpr int kProtocolVersion = 4;
 
 using PaneId = std::uint64_t;
 using TabId = std::uint64_t;

@@ -124,10 +124,13 @@ bool Pane::initTerminal(std::size_t scrollbackLines)
     }
 
     m_terminal = std::move(*terminal);
-    m_terminal->resize(m_size.cols, m_size.rows, m_size.cellWidth, m_size.cellHeight);
+
+    // The notifiers exist before anything can reach the terminal, since any
+    // terminal call may write a reply through sendInput().
     m_readNotifier = new QSocketNotifier(m_process.masterFd(), QSocketNotifier::Read, this);
     m_writeNotifier = new QSocketNotifier(m_process.masterFd(), QSocketNotifier::Write, this);
     m_writeNotifier->setEnabled(false);
+    m_terminal->resize(m_size.cols, m_size.rows, m_size.cellWidth, m_size.cellHeight);
     connect(m_readNotifier, &QSocketNotifier::activated, this, &Pane::onReadable);
     connect(m_writeNotifier, &QSocketNotifier::activated, this, &Pane::onWritable);
     return true;

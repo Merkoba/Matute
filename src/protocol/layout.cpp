@@ -10,15 +10,11 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <utility>
 
 namespace matute::protocol {
 
 namespace {
-
-// Bounds for parsing untrusted layouts.
-constexpr int kMaxDepth = 32;
-constexpr qsizetype kMaxChildren = 64;
-constexpr qsizetype kMaxTabs = 1024;
 
 // Scales ratios so they sum to 1; falls back to equal shares if they are unusable.
 void rescale(std::vector<double>& ratios)
@@ -85,7 +81,7 @@ Node* findSplit(Node& node, NodeId id)
 
 std::expected<LayoutNode, QString> parseNode(const QJsonObject& object, int depth)
 {
-    if (depth > kMaxDepth) {
+    if (depth > kMaxLayoutDepth) {
         return std::unexpected(QStringLiteral("layout nested too deeply"));
     }
 
@@ -126,7 +122,7 @@ std::expected<LayoutNode, QString> parseNode(const QJsonObject& object, int dept
     const QJsonArray children = object.value(QLatin1String("children")).toArray();
     const QJsonArray ratios = object.value(QLatin1String("ratios")).toArray();
 
-    if (children.size() < 2 || children.size() > kMaxChildren || ratios.size() != children.size()) {
+    if (children.size() < 2 || children.size() > kMaxSplitChildren || ratios.size() != children.size()) {
         return std::unexpected(QStringLiteral("invalid split children"));
     }
 
@@ -270,7 +266,7 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
     Layout layout;
     const QJsonArray tabs = object.value(QLatin1String("tabs")).toArray();
 
-    if (tabs.size() > kMaxTabs) {
+    if (tabs.size() > kMaxLayoutTabs) {
         return std::unexpected(QStringLiteral("too many tabs"));
     }
 
@@ -322,6 +318,25 @@ bool containsPane(const LayoutNode& root, PaneId pane)
 
     return std::ranges::any_of(root.children, [pane](const LayoutNode& child) {
         return containsPane(child, pane);
+    });
+}
+
+bool withinLimits(const LayoutNode& node, int depth)
+{
+    if (depth > kMaxLayoutDepth) {
+        return false;
+    }
+
+    if (node.isLeaf()) {
+        return true;
+    }
+
+    if (std::cmp_greater(node.children.size(), kMaxSplitChildren)) {
+        return false;
+    }
+
+    return std::ranges::all_of(node.children, [depth](const LayoutNode& child) {
+        return withinLimits(child, depth + 1);
     });
 }
 

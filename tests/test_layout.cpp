@@ -6,6 +6,8 @@
 #include <QJsonArray>
 #include <QTest>
 
+#include <utility>
+
 using namespace matute::protocol;
 
 class TestLayout : public QObject {
@@ -16,6 +18,7 @@ private Q_SLOTS:
     void splitSameOrientationAddsSibling();
     void splitOtherOrientationNests();
     void splitMissingPaneFails();
+    void withinLimitsMatchesTheParser();
     void removeLastPaneEmptiesTree();
     void removeCollapsesSingleChild();
     void removeMergesSameOrientation();
@@ -153,6 +156,34 @@ void TestLayout::splitMissingPaneFails()
     LayoutNode root = LayoutNode::leaf(1);
     QVERIFY(!splitPane(root, 9, 2, Orientation::Horizontal, 100));
     QCOMPARE(root, LayoutNode::leaf(1));
+}
+
+void TestLayout::withinLimitsMatchesTheParser()
+{
+    // Alternating splits nest one level each; the parser takes depth 32.
+    LayoutNode deep = LayoutNode::leaf(1);
+    PaneId next = 2;
+
+    while (withinLimits(deep)) {
+        const Orientation orientation = next % 2 == 0 ? Orientation::Horizontal : Orientation::Vertical;
+        QVERIFY(splitPane(deep, next - 1, next, orientation, 1000 + next));
+        ++next;
+    }
+
+    QVERIFY(!layoutNodeFromJson(toJson(deep)));
+
+    // One split too wide is rejected too; one at the limit is accepted.
+    LayoutNode wide = LayoutNode::leaf(1);
+
+    for (PaneId pane = 2; std::cmp_less_equal(pane, kMaxSplitChildren); ++pane) {
+        splitPane(wide, pane - 1, pane, Orientation::Horizontal, 100);
+    }
+
+    QVERIFY(withinLimits(wide));
+    QVERIFY(layoutNodeFromJson(toJson(wide)));
+    splitPane(wide, 1, 999, Orientation::Horizontal, 100);
+    QVERIFY(!withinLimits(wide));
+    QVERIFY(!layoutNodeFromJson(toJson(wide)));
 }
 
 void TestLayout::removeLastPaneEmptiesTree()

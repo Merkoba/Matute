@@ -191,6 +191,11 @@ struct ScreenUpdate {
     // Scrollback rows above the viewport (absolute row of the viewport top).
     std::uint32_t historyRows = 0;
 
+    // Rows dropped off the top of the scrollback since the pane started
+    // (only ever grows). When it grows by n, every absolute row number moved
+    // up by n: a full scrollback drops old rows while historyRows stays put.
+    std::uint64_t historyDropped = 0;
+
     Cursor cursor;
     Modes modes;
 
@@ -216,6 +221,10 @@ inline constexpr std::uint8_t kBinaryScreenUpdate = 1;
 struct RowsPage {
     std::uint32_t totalRows = 0;
     std::uint32_t historyRows = 0;
+
+    // As in ScreenUpdate: the row numbering the page was read with.
+    std::uint64_t historyDropped = 0;
+
     std::vector<Style> styles;
     std::vector<Line> rows;
 

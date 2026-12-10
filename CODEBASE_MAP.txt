@@ -94,7 +94,8 @@ src/protocol/ (library matute_protocol)
   messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
   layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/resetRatios (defaultRatios: template shares, cleared when children change; else equal)/
-                        containsPane/panesInOrder (pure, unit-tested); LayoutTemplate (tab.create "layout":
+                        containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
+                        bounds the daemon must stay inside) (pure, unit-tested); LayoutTemplate (tab.create "layout":
                         split tree without ids, pane cwd/command/focus) + toJson/layoutTemplateFromJson (kMaxTemplatePanes,
                         kMaxTemplateDepth, kMaxTemplateText, one focus).
   screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
@@ -112,7 +113,8 @@ src/daemon/   (library matute_daemon + executable matuted)
   vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks + scrollback lines), write, resize, title, rawPwd,
                         encodeKey (kKeyCodeNames: W3C code -> GhosttyKey), encodeMouse, paste (PasteSource), encodeFocus,
                         plainText/selectionText (formatter), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
-                        (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages).
+                        (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages),
+                        historyDropped counter (tracked grid ref on the newest row; rows pruned from a full scrollback).
                         Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
                         VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
@@ -242,7 +244,7 @@ src/client/   (library matute_client + executable matute)
   box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
                         blocks/eighths/quadrants/shades) so lines join across cells and rows.
   screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
-                        (storeHistory, missingHistory, trim), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
+                        (storeHistory, missingHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
                         cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
@@ -343,7 +345,7 @@ tests/
                         hooked turn (interruptedHookedTurnEndsViaOsc7501), newTabFromLayout (new-tab --layout: tree,
                         ratios, name, focus, cwd, commands), shell exit, second daemon,
                         shutdown.
-  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, char/word/line/rectangle
+  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
                         selection) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
   test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings.

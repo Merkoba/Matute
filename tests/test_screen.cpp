@@ -48,6 +48,7 @@ ScreenUpdate TestScreen::sampleUpdate()
     update.cols = 10;
     update.rows = 3;
     update.historyRows = 42;
+    update.historyDropped = 123456;
     update.cursor = Cursor{2, 1, true, true, CursorStyle::Bar, true, false};
     update.modes = Modes{true, MouseMotion::Drag, false, true, true, false};
     update.colors = ScreenColors{Rgb{1, 2, 3}, Rgb{4, 5, 6}, std::nullopt};
@@ -132,6 +133,7 @@ void TestScreen::updateRoundTrip()
     QCOMPARE(decoded->seq, update.seq);
     QCOMPARE(decoded->full, true);
     QCOMPARE(decoded->historyRows, 42U);
+    QCOMPARE(decoded->historyDropped, 123456U);
     QCOMPARE(decoded->cursor, update.cursor);
     QCOMPARE(decoded->modes, update.modes);
     QCOMPARE(decoded->colors, update.colors);
@@ -194,6 +196,7 @@ void TestScreen::rowsPageRoundTrip()
     RowsPage page;
     page.totalRows = 1000;
     page.historyRows = 976;
+    page.historyDropped = 77;
     page.styles = {Style{}};
     Run run;
     run.appendCell(u"x");
@@ -201,6 +204,7 @@ void TestScreen::rowsPageRoundTrip()
     auto decoded = RowsPage::fromJson(reparse(page.toJson()), 80);
     QVERIFY2(decoded.has_value(), decoded ? "" : qPrintable(decoded.error()));
     QCOMPARE(decoded->totalRows, 1000U);
+    QCOMPARE(decoded->historyDropped, 77U);
     QCOMPARE(decoded->rows, page.rows);
 }
 
@@ -314,6 +318,7 @@ void TestScreen::binaryRoundTrip()
     QCOMPARE(decoded->seq, update.seq);
     QCOMPARE(decoded->full, update.full);
     QCOMPARE(decoded->historyRows, update.historyRows);
+    QCOMPARE(decoded->historyDropped, update.historyDropped);
     QCOMPARE(decoded->cursor, update.cursor);
     QCOMPARE(decoded->modes, update.modes);
     QCOMPARE(decoded->colors, update.colors);

@@ -59,7 +59,10 @@ std::expected<SignalPipe*, SysError> SignalPipe::install(QObject* parent)
 
     for (const int signalNumber : kHandledSignals) {
         if (::sigaction(signalNumber, &action, nullptr) != 0) {
-            return std::unexpected(SysError::fromErrno(QStringLiteral("sigaction")));
+            // The pipe closes on return; the handler must not write to its number.
+            const SysError error = SysError::fromErrno(QStringLiteral("sigaction"));
+            gSignalWriteFd.store(-1);
+            return std::unexpected(error);
         }
     }
 
@@ -69,7 +72,9 @@ std::expected<SignalPipe*, SysError> SignalPipe::install(QObject* parent)
     sigemptyset(&ignore.sa_mask);
 
     if (::sigaction(SIGPIPE, &ignore, nullptr) != 0) {
-        return std::unexpected(SysError::fromErrno(QStringLiteral("sigaction(SIGPIPE)")));
+        const SysError error = SysError::fromErrno(QStringLiteral("sigaction(SIGPIPE)"));
+        gSignalWriteFd.store(-1);
+        return std::unexpected(error);
     }
 
     // Qt parent ownership: the instance is deleted with its parent.

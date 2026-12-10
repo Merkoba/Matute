@@ -377,6 +377,12 @@ struct VtTerminal::Impl {
     GhosttyMouseEncoder mouseEncoder = nullptr;
     GhosttyMouseEvent mouseEvent = nullptr;
 
+    // Follows the newest row of the primary screen to count the rows dropped
+    // off the top of the scrollback (see updateHistoryDropped()).
+    GhosttyTrackedGridRef historyAnchor = nullptr;
+    std::uint32_t anchorY = 0;
+    std::uint64_t historyDropped = 0;
+
     Impl() = default;
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
@@ -385,6 +391,7 @@ struct VtTerminal::Impl {
 
     ~Impl()
     {
+        ghostty_tracked_grid_ref_free(historyAnchor);
         ghostty_mouse_event_free(mouseEvent);
         ghostty_mouse_encoder_free(mouseEncoder);
         ghostty_key_event_free(keyEvent);
@@ -768,6 +775,50 @@ struct VtTerminal::Impl {
         }
 
         return value;
+    }
+
+    // Brings historyDropped up to date. The anchor sits on the newest row;
+    // when the scrollback is full, old rows are pruned and the anchor's screen
+    // row number falls by as many (clearing the scrollback counts the same
+    // way). An anchor that was pruned itself (more output than the whole
+    // buffer since the last call) means an unknown number: count at least
+    // every row there was, so clients drop all of their cached history.
+    std::uint64_t updateHistoryDropped()
+    {
+        // The alternate screen has no scrollback; the anchor stays on the primary.
+        const auto screen = get<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY);
+        const auto total = clampToU32(get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0));
+
+        if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY || total == 0) {
+            return historyDropped;
+        }
+
+        if (historyAnchor != nullptr) {
+            GhosttyPointCoordinate now{};
+
+            if (ghostty_tracked_grid_ref_point(historyAnchor, GHOSTTY_POINT_TAG_SCREEN, &now) == GHOSTTY_SUCCESS) {
+                historyDropped += anchorY > now.y ? anchorY - now.y : 0;
+                anchorY = now.y;
+            } else {
+                historyDropped += std::max<std::uint64_t>(std::uint64_t{anchorY} + 1, total);
+                anchorY = 0;
+            }
+        }
+
+        // Re-anchor on the newest row. On failure the old anchor (and anchorY,
+        // its current row) stay valid for the next call.
+        GhosttyPoint newest{};
+        newest.tag = GHOSTTY_POINT_TAG_SCREEN;
+        newest.value.coordinate = GhosttyPointCoordinate{0, total - 1};
+
+        const GhosttyResult anchored = historyAnchor == nullptr ? ghostty_terminal_grid_ref_track(terminal, newest, &historyAnchor)
+                                                                : ghostty_tracked_grid_ref_set(historyAnchor, terminal, newest);
+
+        if (anchored == GHOSTTY_SUCCESS) {
+            anchorY = total - 1;
+        }
+
+        return historyDropped;
     }
 
     [[nodiscard]] bool modeEnabled(GhosttyMode mode) const
@@ -1182,6 +1233,7 @@ void VtTerminal::buildUpdate(const ScreenDamage& damage, protocol::ScreenUpdate&
     update.cols = cols;
     update.rows = rows;
     update.historyRows = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, 0));
+    update.historyDropped = impl.updateHistoryDropped();
     update.cursor = impl.cursor(cols, rows);
     update.modes = impl.modes();
 
@@ -1229,6 +1281,11 @@ protocol::RowsPage VtTerminal::readRows(std::uint32_t from, std::uint16_t count)
     const auto total = impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0);
     page.totalRows = clampToU32(total);
     page.historyRows = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, 0));
+
+    // Updates a counter, not the terminal: the page must carry the numbering
+    // its rows were read with.
+    page.historyDropped = impl.updateHistoryDropped();
+
     const std::uint16_t width = cols();
     Palette palette{};
 

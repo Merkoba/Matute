@@ -17,6 +17,7 @@
 #include <QWheelEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPointer>
 #include <QTimer>
 
 #include <algorithm>
@@ -154,6 +155,12 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
                 m_dirtyRows[y] = true;
             }
         }
+    }
+
+    // Scrolled back, refill rows the update made unknown (cache cleared, or a
+    // page dropped as stale because the scrollback was renumbered meanwhile).
+    if (!m_model.following()) {
+        fetchHistory();
     }
 
     // New output restarts the blink with the cursor visible.
@@ -648,7 +655,15 @@ void TerminalView::fetchHistory()
     m_fetching = true;
     const protocol::PaneId pane = m_pane;
 
-    m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, pane](const DaemonClient::Reply& reply) {
+    // The view can be deleted (its pane closed) before the reply arrives; the
+    // DaemonClient outlives it and would otherwise call into a dead object.
+    const QPointer<TerminalView> self(this);
+
+    m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, self, pane](const DaemonClient::Reply& reply) {
+        if (self.isNull()) {
+            return;
+        }
+
         m_fetching = false;
 
         if (!reply || pane != m_pane) {
