@@ -35,6 +35,29 @@ QFont terminalFont()
     return font;
 }
 
+QFont uiFont(int pixelSize, QFont::Weight weight)
+{
+    QFont font;
+    font.setFamilies({QStringLiteral("Inter"), QStringLiteral("sans-serif")});
+    font.setStyleHint(QFont::SansSerif);
+    font.setPixelSize(pixelSize);
+    font.setWeight(weight);
+    return font;
+}
+
+QString applicationStyleSheet()
+{
+    const auto name = [](QRgb rgba) {
+        return color(rgba).name(QColor::HexRgb);
+    };
+
+    return QStringLiteral(
+               "QToolTip { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 4px 8px; font-size: %4px; }"
+    )
+        .arg(name(kBgCard), name(kText), name(kBorder))
+        .arg(kUiSmallPx + 1);
+}
+
 protocol::TerminalTheme terminalTheme()
 {
     protocol::TerminalTheme out;

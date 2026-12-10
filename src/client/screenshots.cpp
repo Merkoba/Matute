@@ -3,12 +3,16 @@
 
 #include "client/screenshots.h"
 
+#include "client/controls.h"
+#include "client/icons.h"
 #include "client/screen_model.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
 
 #include <QDir>
+#include <QHBoxLayout>
 #include <QImage>
+#include <QPainter>
 #include <QTextStream>
 
 #include <array>
@@ -120,6 +124,63 @@ int saveImage(const QImage& image, const QString& path)
     QTextStream(stdout) << path << '\n';
     return 0;
 }
+
+// Renders a widget (not shown) into an image at a device pixel ratio.
+QImage grabWidget(QWidget& widget, qreal scale)
+{
+    widget.ensurePolished();
+
+    if (QLayout* layout = widget.layout()) {
+        layout->activate();
+    }
+
+    QImage image((QSizeF(widget.size()) * scale).toSize(), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    widget.render(&image);
+    return image;
+}
+
+// A sheet of the painted controls and icons on the sidebar and card backgrounds.
+class ControlsSheet : public QWidget {
+public:
+    ControlsSheet()
+    {
+        resize(560, 200);
+        auto* newTab = new TextButton(QStringLiteral("New Tab"), TextButton::Kind::Flat, this);
+        newTab->setIcon(Icon::Plus);
+        newTab->setTextAlignment(Qt::AlignLeft);
+        newTab->setGeometry(16, 16, 150, theme::kActionRowHeight);
+        (new IconButton(Icon::SplitRight, this))->setGeometry(172, 16, 32, 32);
+        (new IconButton(Icon::SplitDown, this))->setGeometry(208, 16, 32, 32);
+        auto* cancel = new TextButton(QStringLiteral("Cancel"), TextButton::Kind::Normal, this);
+        cancel->setGeometry(QRect(QPoint(296, 136), cancel->sizeHint()));
+        auto* close = new TextButton(QStringLiteral("Close Tab"), TextButton::Kind::Destructive, this);
+        close->setGeometry(QRect(QPoint(392, 136), close->sizeHint()));
+        auto* reconnect = new TextButton(QStringLiteral("Reconnect"), TextButton::Kind::Primary, this);
+        reconnect->setGeometry(QRect(QPoint(296, 96), reconnect->sizeHint()));
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), theme::color(theme::kBgSidebar));
+        painter.fillRect(QRect(0, 64, 256, height() - 64), theme::color(theme::kBgTerminal));
+        paintCard(painter, QRectF(280, 72, 260, 112));
+        int x = 16;
+
+        for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::Check, Icon::SplitRight, Icon::SplitDown}) {
+            paintIcon(painter, QRectF(x, 80, 24, 24), icon, theme::kIconSize, theme::color(theme::kText));
+            x += 36;
+        }
+
+        paintIcon(painter, QRectF(16, 120, 40, 40), Icon::AppMark, 40);
+        painter.setPen(theme::color(theme::kText));
+        painter.setFont(theme::uiFont(theme::kUiTitlePx, QFont::DemiBold));
+        painter.drawText(QRectF(64, 120, 180, 40), Qt::AlignVCenter, QStringLiteral("Matute"));
+    }
+};
 
 } // namespace
 
@@ -259,6 +320,12 @@ int renderScreenshots(const QString& dir)
             model.extendSelection(protocol::ScreenPoint{10, 3});
             failures += saveImage(renderer.renderScreen(model, kScreenshotSize, true), dir + QStringLiteral("/terminal-selection-1x.png"));
         }
+    }
+
+    ControlsSheet sheet;
+
+    for (const qreal scale : {1.0, 2.0}) {
+        failures += saveImage(grabWidget(sheet, scale), QStringLiteral("%1/controls-%2x.png").arg(dir, QString::number(scale)));
     }
 
     return failures == 0 ? 0 : 1;

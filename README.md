@@ -101,8 +101,10 @@ nix develop            # shell with every build dependency
 
 ## Install
 
-`nix build` produces `result/bin/{matute,matuted,matutectl}` plus a systemd
-user unit. The GUI starts the daemon on demand; the unit is optional:
+`nix build` produces `result/bin/{matute,matuted,matutectl}`, the desktop
+entry `share/applications/com.merkoba.Matute.desktop` with the app icon in
+`share/icons/hicolor` (SVG plus PNGs from 16 to 512 px), and a systemd user
+unit. The GUI starts the daemon on demand; the unit is optional:
 
 ```
 systemctl --user enable --now matuted.service

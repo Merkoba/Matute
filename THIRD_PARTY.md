@@ -12,6 +12,9 @@ or LGPL linked dynamically. Keep this list in sync with `CMakeLists.txt`,
 | [Qt](https://www.qt.io/) — QtCore, QtNetwork, QtGui, QtWidgets, QtSvg, QtDBus | 6.8+ (6.12 in the flake) | LGPL-3.0-only | Dynamically linked. Only LGPL-licensed modules; no GPL-only add-ons. QtTest is used by the test suite only. |
 | [libghostty-vt](https://github.com/ghostty-org/ghostty) | 1.0.2 (tag `vt-1.0.2`) | MIT | Statically linked into `matuted` (terminal emulation). Built from the official source tarball. |
 
+Icons and the app mark (`resources/icons/`) are original artwork, part of
+Matute under its own license.
+
 libghostty-vt bundles the following projects into its static library
 (from its `deps/libghostty-vt-third-party.json`, entries with `"use": "linked"`):
 

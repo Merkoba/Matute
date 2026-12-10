@@ -437,7 +437,8 @@ src/client/      main, MainWindow, Sidebar, TabRow, TerminalArea, TerminalView, 
                  DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots
 src/ctl/         main, commands, hooks (merge logic shared with the GUI)
 resources/       SVG icons, app mark, license texts for the About dialog
-dist/            matuted.service (systemd user), com.merkoba.Matute.desktop, icons/hicolor/*
+dist/            matuted.service.in (systemd user), com.merkoba.Matute.desktop
+                 (hicolor PNGs are rendered from the app mark at build time)
 tests/           unit + integration tests, lsan.supp
 tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ```

@@ -17,7 +17,8 @@ FILE INDEX
 ----------
 Root
   CMakeLists.txt        Project (VERSION 0.1.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
-                        matute_target_defaults() (warnings, -Werror, ASan/UBSan), build_info target, systemd unit install.
+                        matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), build_info target,
+                        systemd unit install. src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
   cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_VERSION, MATUTE_BUILD_COMMIT) every build.
   flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs).
                         Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default.
@@ -34,6 +35,12 @@ docs/
 
 dist/
   matuted.service.in    Optional systemd user unit (configured with the install bindir).
+  com.merkoba.Matute.desktop  Desktop entry (app id = QGuiApplication::desktopFileName); installed to share/applications.
+
+resources/
+  icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down, check,
+                        split-right, split-down; app-mark.svg (original, own colors; also the hicolor icon).
+                        Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
 
 third_party/ghostty/
   CMakeLists.txt        Copies MATUTE_GHOSTTY_SRC to the build tree, runs `zig build [--system MATUTE_GHOSTTY_DEPS]`,
@@ -88,7 +95,13 @@ src/daemon/   (library matute_daemon + executable matuted)
                         layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
 
 src/client/   (library matute_client + executable matute)
-  main.cpp              QApplication setup (org/app names, desktop file name), MATUTE_CONFIG_DIR -> QSettings path, MainWindow.
+  main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet), MATUTE_CONFIG_DIR
+                        -> QSettings path, MainWindow.
+  render_icons.cpp      Build tool matute_render_icons (not installed): app-mark.svg -> build/<cfg>/hicolor/NxN/apps PNGs.
+  icons.h/.cpp          Icon enum, iconPixmap (QSvgRenderer, tinted via SourceIn, QPixmapCache), paintIcon (device-pixel
+                        snapped, uses the paint engine's device DPR), appMarkImage.
+  controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
+                        (tooltip "Name  Shortcut"), TextButton (Flat/Normal/Destructive/Primary, focus ring).
   main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
                         while not attached; shows the active tab's focused pane in one TerminalView (applyLayout); window
                         title from pane.meta (updateTitle); OSC 52 pane.clipboard -> QClipboard.
@@ -113,15 +126,16 @@ src/client/   (library matute_client + executable matute)
                         else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
   key_bindings.h/.cpp   Action enum + kBindings table (Copy, Paste); actionForKey.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
-                        -selection-1x.
+                        -selection-1x, controls-{1,2}x (ControlsSheet: buttons, icons, card); grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
                         incompatible states (hello mismatch, attach refused, unreadable layout -> setIncompatible),
                         reconnect() (retry now / reattach), daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an
                         incompatible matuted, checkOldDaemonGone polling, then start).
-  theme.h/.cpp          All UI color tokens (k*), terminal palette (kAnsiPalette, fg/bg/cursor/selection), padding, fonts,
-                        terminalTheme() for session.attach.
+  theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
+                        divider geometry, kUnfocusedDim, type sizes, terminal palette; terminalFont(), uiFont(),
+                        applicationStyleSheet() (tooltips, scroll bars), terminalTheme() for session.attach.
 
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
@@ -271,6 +285,7 @@ WHERE TO CHANGE THINGS
   Pane environment         src/daemon/pane.cpp shellEnvironment()
   Hook mapping             [m4] src/ctl/hooks.cpp
   Theme tokens / palette   src/client/theme.h
+  Icons / app mark         resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
   Keybinding table         src/client/key_bindings.cpp kBindings
   Selection word characters  src/client/screen_model.cpp isWordCharacter
   Scrollback page size     src/client/terminal_view.cpp kHistoryPage

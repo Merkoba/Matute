@@ -4,10 +4,12 @@
 #include "build_info.h"
 #include "client/main_window.h"
 #include "client/screenshots.h"
+#include "client/theme.h"
 #include "common/logging.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QIcon>
 #include <QSettings>
 
 namespace {
@@ -33,6 +35,8 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName(QStringLiteral("Matute"));
     QApplication::setApplicationVersion(QStringLiteral(MATUTE_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("com.merkoba.Matute"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app-mark.svg")));
+    app.setStyleSheet(matute::client::theme::applicationStyleSheet());
     matute::installLogging();
     configureSettings();
 

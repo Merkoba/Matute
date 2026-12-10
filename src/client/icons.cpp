@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/icons.h"
+
+#include <QImage>
+#include <QPaintEngine>
+#include <QPainter>
+#include <QPixmapCache>
+#include <QSvgRenderer>
+
+#include <cmath>
+
+namespace matute::client {
+
+namespace {
+
+QString resourcePath(Icon icon)
+{
+    switch (icon) {
+    case Icon::Plus:
+        return QStringLiteral(":/icons/plus.svg");
+    case Icon::X:
+        return QStringLiteral(":/icons/x.svg");
+    case Icon::ChevronDown:
+        return QStringLiteral(":/icons/chevron-down.svg");
+    case Icon::Check:
+        return QStringLiteral(":/icons/check.svg");
+    case Icon::SplitRight:
+        return QStringLiteral(":/icons/split-right.svg");
+    case Icon::SplitDown:
+        return QStringLiteral(":/icons/split-down.svg");
+    case Icon::AppMark:
+        return QStringLiteral(":/icons/app-mark.svg");
+    }
+
+    return {};
+}
+
+// Renders an SVG into a transparent square image of size device pixels.
+QImage renderSvg(const QString& path, int size)
+{
+    QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QSvgRenderer renderer(path);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    renderer.render(&painter, QRectF(0, 0, size, size));
+    return image;
+}
+
+} // namespace
+
+QPixmap iconPixmap(Icon icon, int logicalSize, qreal devicePixelRatio, QColor color)
+{
+    // QPixmapCache (owned by Qt, cleared with the application) keyed by
+    // icon, device size and tint.
+    const int size = static_cast<int>(std::lround(logicalSize * devicePixelRatio));
+    const QString key = QStringLiteral("matute-icon/%1/%2/%3").arg(static_cast<int>(icon)).arg(size).arg(color.rgba());
+    QPixmap cached;
+
+    if (QPixmapCache::find(key, &cached)) {
+        return cached;
+    }
+
+    QImage image = renderSvg(resourcePath(icon), size);
+
+    // Line icons are drawn in black; keep their alpha and replace the color.
+    if (icon != Icon::AppMark && color.isValid()) {
+        QPainter painter(&image);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(image.rect(), color);
+    }
+
+    QPixmap pixmap = QPixmap::fromImage(image);
+    pixmap.setDevicePixelRatio(devicePixelRatio);
+    QPixmapCache::insert(key, pixmap);
+    return pixmap;
+}
+
+void paintIcon(QPainter& painter, const QRectF& rect, Icon icon, int logicalSize, QColor color)
+{
+    // The engine's device is the real target: while a widget renders into an
+    // image (screenshots, grab), painter.device() is still the widget.
+    const QPaintEngine* engine = painter.paintEngine();
+    const qreal dpr = engine != nullptr && engine->paintDevice() != nullptr ? engine->paintDevice()->devicePixelRatioF() : painter.device()->devicePixelRatioF();
+    const QPixmap pixmap = iconPixmap(icon, logicalSize, dpr, color);
+    const QSizeF size(logicalSize, logicalSize);
+    const QPointF topLeft = rect.center() - QPointF(size.width() / 2, size.height() / 2);
+
+    // Snap to whole device pixels so thin strokes stay crisp.
+    const QPointF snapped(std::round(topLeft.x() * dpr) / dpr, std::round(topLeft.y() * dpr) / dpr);
+    painter.drawPixmap(snapped, pixmap);
+}
+
+QImage appMarkImage(int size)
+{
+    return renderSvg(resourcePath(Icon::AppMark), size);
+}
+
+} // namespace matute::client

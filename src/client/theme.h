@@ -71,8 +71,59 @@ inline constexpr double kFaintOpacity = 0.55;
 // Cursor blink half-period.
 inline constexpr int kCursorBlinkMs = 600;
 
+// Shape and motion.
+inline constexpr int kRadiusButton = 6;
+inline constexpr int kRadiusCard = 10;
+inline constexpr int kHoverMs = 130;
+inline constexpr int kFadeMs = 150;
+
+// Slide distance of a menu opening, in logical pixels.
+inline constexpr int kMenuSlide = 4;
+
+// Card and menu shadow: blur radius and vertical offset (logical pixels).
+inline constexpr int kShadowRadius = 18;
+inline constexpr int kShadowOffset = 6;
+inline constexpr QRgb kShadow = 0x66000000;
+
+// Window: invisible resize margin along the edges of the frameless window.
+inline constexpr int kResizeMargin = 6;
+
+// Sidebar geometry.
+inline constexpr int kSidebarWidth = 232;
+inline constexpr int kSidebarMinWidth = 180;
+inline constexpr int kSidebarMaxWidth = 420;
+inline constexpr int kSidebarHeaderHeight = 52;
+inline constexpr int kSidebarPadding = 10;
+inline constexpr int kActionRowHeight = 32;
+inline constexpr int kTabRowHeight = 40;
+
+// Splits: visible divider width and the wider invisible grab area.
+inline constexpr int kDividerWidth = 1;
+inline constexpr int kDividerGrab = 6;
+
+// Unfocused panes are dimmed by this much (translucent black overlay).
+inline constexpr double kUnfocusedDim = 0.12;
+
+// A bell flashes the tab row for this long.
+inline constexpr int kBellFlashMs = 600;
+
+// Typography (pixel sizes).
+inline constexpr int kUiTextPx = 13;
+inline constexpr int kUiSmallPx = 11;
+inline constexpr int kUiTitlePx = 15;
+
+// Icons: the line icon size inside buttons (logical pixels).
+inline constexpr int kIconSize = 16;
+
 // Terminal font: "JetBrains Mono" if installed, else fontconfig's monospace.
 QFont terminalFont();
+
+// UI font: "Inter" if installed, else the system sans-serif, at a pixel size.
+QFont uiFont(int pixelSize, QFont::Weight weight = QFont::Normal);
+
+// Application style sheet: only what QSS does more simply than painting
+// (tooltips, scroll bars). Everything else is custom painted.
+QString applicationStyleSheet();
 
 // The terminal colors sent to the daemon with session.attach.
 protocol::TerminalTheme terminalTheme();
