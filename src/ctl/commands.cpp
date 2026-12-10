@@ -135,6 +135,20 @@ QByteArray readStdinUntil(int timeoutMs, qsizetype maxBytes)
     return out;
 }
 
+// Cuts text to at most maxLength UTF-16 units without splitting a surrogate pair.
+QString clipped(QString text, qsizetype maxLength)
+{
+    if (text.size() > maxLength) {
+        text.truncate(maxLength);
+
+        if (text.back().isHighSurrogate()) {
+            text.chop(1);
+        }
+    }
+
+    return text;
+}
+
 } // namespace
 
 void printUsage()
@@ -353,12 +367,15 @@ int runNotify(const QStringList& args)
         {QStringLiteral("state"), state},
     };
 
+    // The daemon rejects longer text outright (and shows only the start of a
+    // message anyway), so clip rather than lose the state change: a
+    // StopFailure's last_assistant_message can be a whole answer.
     if (!agent.isEmpty()) {
-        params.insert(QStringLiteral("agent"), agent);
+        params.insert(QStringLiteral("agent"), clipped(agent, protocol::kMaxAgentName));
     }
 
     if (!message.isEmpty()) {
-        params.insert(QStringLiteral("message"), message);
+        params.insert(QStringLiteral("message"), clipped(message, protocol::kMaxAgentMessage));
     }
 
     // Errors are deliberately ignored: notify must never disturb the agent.

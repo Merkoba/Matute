@@ -81,6 +81,10 @@ enum class AgentState {
     Done,
 };
 
+// agent.notify limits (UTF-16 code units); longer params are rejected.
+inline constexpr qsizetype kMaxAgentName = 64;
+inline constexpr qsizetype kMaxAgentMessage = 4096;
+
 QString agentStateName(AgentState state);
 std::optional<AgentState> agentStateFromString(QStringView text);
 

@@ -400,6 +400,11 @@ void TerminalView::pasteText(const QString& text, bool primary)
     if (pasted.size() > protocol::kMaxPasteText) {
         qCWarning(lcUi) << "paste truncated from" << pasted.size() << "to" << protocol::kMaxPasteText << "characters";
         pasted.truncate(protocol::kMaxPasteText);
+
+        // Not half of a surrogate pair (it would arrive as U+FFFD).
+        if (pasted.back().isHighSurrogate()) {
+            pasted.chop(1);
+        }
     }
 
     m_daemon.notify(method::kPaneInputPaste, protocol::TextInput{m_pane, pasted, primary}.toJson(true));

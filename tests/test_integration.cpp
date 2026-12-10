@@ -775,6 +775,17 @@ void TestIntegration::notifyClaudeHook()
     QCOMPARE(result.exitCode, 0);
     QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("working"));
 
+    // A message over the daemon's limit (a long final answer) is clipped,
+    // not rejected: the turn still ends.
+    QByteArray failure = R"({"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":")";
+    failure.append(QByteArray(10000, 'y'));
+    failure.append(R"("})");
+    result = ctl(hook, inPane, failure);
+    QCOMPARE(result.exitCode, 0);
+    agent = onlyPaneAgent();
+    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("done"));
+    QVERIFY(agent.value(QLatin1String("message")).toString().startsWith(QStringLiteral("yyy")));
+
     // stdin that never closes: the budget still ends it quickly (startup
     // under the sanitizers included, hence the generous bound).
     QElapsedTimer clock;

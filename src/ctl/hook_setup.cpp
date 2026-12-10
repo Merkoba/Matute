@@ -162,12 +162,14 @@ std::expected<HookResult, QString> applyClaudeHooks(const HookPlan& plan, const 
 
         QFile file(backup);
 
-        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(plan.original) != plan.original.size() || !file.flush()) {
+        // Created with the original's mode: settings can hold secrets (env),
+        // so the copy must never be readable by others, not even briefly.
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly, permissions) || file.write(plan.original) != plan.original.size()
+            || !file.flush()) {
             return std::unexpected(QStringLiteral("cannot write the backup %1: %2; nothing was changed").arg(backup, file.errorString()));
         }
 
         file.close();
-        file.setPermissions(permissions);
         result.backupPath = backup;
     } else if (!QDir().mkpath(QFileInfo(plan.writePath).absolutePath())) {
         return std::unexpected(QStringLiteral("cannot create the directory of %1").arg(plan.writePath));

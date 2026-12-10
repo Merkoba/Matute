@@ -451,6 +451,10 @@ void TestHooks::backsUpAndKeepsPermissions()
     QVERIFY(::stat(path.toLocal8Bit().constData(), &info) == 0);
     QCOMPARE(info.st_mode & 0777U, 0640U);
 
+    // The backup is created with the original's mode, never wider.
+    QVERIFY(::stat(result->backupPath.toLocal8Bit().constData(), &info) == 0);
+    QCOMPARE(info.st_mode & 0777U, 0640U);
+
     // Uninstall in the same second: a second backup, not an overwrite.
     auto undo = planClaudeHooks(HookAction::Uninstall, path, {});
     QVERIFY(undo);

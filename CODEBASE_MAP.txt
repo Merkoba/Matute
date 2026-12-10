@@ -96,7 +96,7 @@ src/protocol/ (library matute_protocol)
   frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
   rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
-  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
+  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
   layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/resetRatios (defaultRatios: template shares, cleared when children change; else equal)/
                         containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
@@ -299,7 +299,7 @@ src/client/   (library matute_client + executable matute)
 
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
-  commands.h/.cpp       runList/runDump/runNotify (--claude-hook: readStdinUntil, budget constants)/runNewTab (--layout NAME
+  commands.h/.cpp       runList/runDump/runNotify (--claude-hook: readStdinUntil, budget constants; agent/message clipped to the daemon limits)/runNewTab (--layout NAME
                         from config.toml)/
                         runSendText/runShutdown/runInstallHooks (install + uninstall, y/N prompt), runConfig (check/default/
                         path), printUsage.

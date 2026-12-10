@@ -815,8 +815,8 @@ Server::Result Server::handleAgentNotify(const QJsonObject& params)
 {
     auto pane = paneFromParams(params);
     auto stateName = protocol::requireString(params, QLatin1StringView("state"), 32);
-    auto agent = protocol::optionalString(params, QLatin1StringView("agent"), 64);
-    auto message = protocol::optionalString(params, QLatin1StringView("message"), kMaxShortText);
+    auto agent = protocol::optionalString(params, QLatin1StringView("agent"), protocol::kMaxAgentName);
+    auto message = protocol::optionalString(params, QLatin1StringView("message"), protocol::kMaxAgentMessage);
 
     if (!pane) {
         return std::unexpected(pane.error());

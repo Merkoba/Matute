@@ -363,7 +363,7 @@ Pane exit is not a separate notification: the pane disappears from the next
 | `pane.dump`       | `{"pane", "scrollback": false}` → `{"text": "..."}` (formatter, plain text, trimmed) |
 | `pane.send_text`  | `{"pane", "text": "..."}` → `{}` (written to the PTY as raw bytes, as if typed; ≤ 1 Mi UTF-16 units) |
 | `tab.create`      | same as §5.1 (used by `matutectl new-tab`) |
-| `agent.notify`    | `{"pane", "state", "agent"?, "message"?}` → `{}` |
+| `agent.notify`    | `{"pane", "state", "agent"?, "message"?}` → `{}` (`agent` ≤ 64, `message` ≤ 4096 UTF-16 units, else invalid params; matutectl clips to fit) |
 | `daemon.shutdown` | `{"kill_sessions": true}` → `{}` (then the daemon exits; GUI also uses it for "Quit and Kill All Sessions") |
 
 Reserved for later, designed to fit the same shape: `pane.create`,
