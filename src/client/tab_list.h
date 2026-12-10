@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include "protocol/layout.h"
+
+#include <QElapsedTimer>
+#include <QWidget>
+
+#include <map>
+#include <optional>
+
+class QLineEdit;
+class QTimer;
+class QVariantAnimation;
+
+namespace matute::client {
+
+class PopupMenu;
+
+// What the GUI knows about a pane from pane.meta.
+struct PaneInfo {
+    QString title;
+    QString cwd;
+};
+
+// The vertical tab list in the sidebar, painted as one widget (rows of
+// theme::kTabRowHeight). A row shows a fixed state slot (agent badges come
+// in milestone 4), the tab name with a muted pane count when split, the
+// focused pane's directory (home as ~, elided from the left) and an "x"
+// visible on hover and on the active tab. Click activates, middle-click or
+// "x" closes, double-click renames inline (Enter commits, Escape cancels,
+// empty restores the automatic name), drag reorders, right-click opens a
+// context menu. Wheel scrolls, with a thin overlay scroll indicator shown
+// while hovering or scrolling. The list only emits requests; the daemon's
+// next layout is what changes it.
+class TabList : public QWidget {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(TabList)
+
+public:
+    explicit TabList(QWidget* parent = nullptr);
+    ~TabList() override;
+
+    void setSessionLayout(const protocol::Layout& layout);
+    void setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes);
+
+    // Briefly highlights a tab's row (a bell in one of its panes).
+    void flashBell(protocol::TabId tab);
+
+    // Opens the inline editor on a tab's name.
+    void startRename(protocol::TabId tab);
+
+    // Row geometry (widget coordinates, scrolled); null if not in the list.
+    [[nodiscard]] QRect rowRect(protocol::TabId tab) const;
+    [[nodiscard]] QRect closeButtonRect(protocol::TabId tab) const;
+
+    // The context menu (screenshots open it without a click).
+    void openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate = true);
+
+Q_SIGNALS:
+    void activateRequested(protocol::TabId tab);
+    void closeRequested(protocol::TabId tab);
+    void renameRequested(protocol::TabId tab, const QString& name);
+    void moveRequested(protocol::TabId tab, int index);
+    void splitRequested(protocol::TabId tab, bool right);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void wheelEvent(QWheelEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    [[nodiscard]] int indexOf(protocol::TabId tab) const;
+    [[nodiscard]] int indexAt(QPoint position) const;
+    [[nodiscard]] QRect rowRectAt(int index) const;
+    [[nodiscard]] QRect titleRect(const QRect& row) const;
+    [[nodiscard]] int contentHeight() const;
+    [[nodiscard]] int maxScroll() const;
+
+    void paintRow(QPainter& painter, const protocol::TabLayout& tab, const QRect& row, bool dragged);
+    void paintScrollIndicator(QPainter& painter);
+
+    void setHovered(protocol::TabId tab);
+    void scrollBy(int delta);
+    void ensureVisible(int index);
+
+    // Shows the scroll indicator, then fades it out after a moment.
+    void pokeScrollIndicator();
+
+    // The drop index for the dragged row at the current pointer position.
+    [[nodiscard]] int dropIndex() const;
+
+    void finishRename(bool commit);
+
+    protocol::Layout m_layout;
+    std::map<protocol::PaneId, PaneInfo> m_panes;
+
+    int m_scroll = 0;
+    // The row under the pointer (0: none).
+    protocol::TabId m_hovered = 0;
+    bool m_hoveringClose = false;
+    QVariantAnimation* m_hoverAnimation;
+    qreal m_hoverValue = 0;
+
+    // Bell flashes in progress: tab -> time since the bell.
+    std::map<protocol::TabId, QElapsedTimer> m_flashes;
+    QTimer* m_animationTimer;
+
+    // Scroll indicator: opacity, and a timer that starts its fade out.
+    QVariantAnimation* m_indicator;
+    QTimer* m_indicatorHold;
+    bool m_hoveringList = false;
+
+    // A left press that may become a click or a drag.
+    std::optional<protocol::TabId> m_pressedTab;
+    QPoint m_pressPosition;
+    bool m_dragging = false;
+    int m_dragY = 0;
+
+    // Inline rename.
+    QLineEdit* m_editor;
+    protocol::TabId m_renaming = 0;
+
+    PopupMenu* m_menu;
+};
+
+// "~/code/matute" for a directory under home.
+QString shortenHome(const QString& path);
+
+} // namespace matute::client

@@ -110,12 +110,49 @@ stop_daemon() {
             sleep 0.1
         done
     fi
+
+    # A daemon from an older protocol refuses this matutectl's hello: stop it
+    # by pid (only processes named matuted serving this runtime dir).
+    local pids=()
+
+    for dir in /proc/[0-9]*; do
+        [[ "$(cat "$dir/comm" 2>/dev/null)" == "matuted" ]] || continue
+
+        if tr '\0' '\n' < "$dir/environ" 2>/dev/null | grep -qxF "MATUTE_RUNTIME_DIR=$MATUTE_RUNTIME_DIR"; then
+            pids+=("${dir#/proc/}")
+        fi
+    done
+
+    if [[ ${#pids[@]} -gt 0 ]]; then
+        echo "run.sh: stopping an incompatible dev daemon (pid ${pids[*]})"
+        kill -TERM "${pids[@]}" 2>/dev/null || true
+
+        for _ in $(seq 50); do
+            kill -0 "${pids[@]}" 2>/dev/null || break
+            sleep 0.1
+        done
+    fi
 }
 
 # Starts the dev daemon in the background unless one is running already
 # (matuted --detach returns immediately in that case).
 ensure_daemon() {
     "$bin/daemon/matuted" --detach
+}
+
+# Warns when the running dev daemon is from an older build: the linker
+# replaced its binary since it started, so /proc/<pid>/exe says "(deleted)".
+# The GUI then talks to old code (or refuses it after a protocol change).
+warn_stale_daemon() {
+    local daemon
+    daemon="$(realpath "$bin/daemon/matuted" 2>/dev/null)" || return 0
+
+    for exe in /proc/[0-9]*/exe; do
+        if [[ "$(readlink "$exe" 2>/dev/null)" == "$daemon (deleted)" ]]; then
+            echo "run.sh: the dev daemon was started from an older build; use --fresh to restart it (ends the dev sessions)" >&2
+            return 0
+        fi
+    done
 }
 
 gui_binary() {
@@ -168,6 +205,7 @@ case "$action" in
     ctl)
         build "$build_dir" "$config"
         [[ $fresh -eq 1 ]] && stop_daemon
+        warn_stale_daemon
         ensure_daemon
         exec "$bin/ctl/matutectl" "${ctl_args[@]}"
         ;;
@@ -196,6 +234,7 @@ case "$action" in
     gui|gdb)
         build "$build_dir" "$config"
         [[ $fresh -eq 1 ]] && stop_daemon
+        warn_stale_daemon
         gui="$(gui_binary)"
 
         if [[ "$action" == "gdb" ]]; then

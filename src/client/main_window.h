@@ -4,57 +4,165 @@
 #pragma once
 
 #include "client/daemon_client.h"
+#include "client/key_bindings.h"
+#include "client/tab_list.h"
+#include "client/terminal_area.h"
+#include "client/theme.h"
 #include "protocol/layout.h"
 
+#include <QPointer>
 #include <QWidget>
 
+#include <functional>
 #include <map>
 
 namespace matute::client {
 
-class TerminalView;
+class Overlay;
+class PopupMenu;
+class Sidebar;
+class Splitter;
+class TabList;
+class WindowFrame;
 
-// The top-level window. Milestone 2: a normal (decorated) window showing the
-// active tab's focused pane; while not attached it shows the connection
-// state instead. Remembers its size and maximized state (QSettings
-// window/size, window/maximized). Closing it detaches; nothing is killed.
+// The top-level, frameless window: the sidebar (header = drag handle and
+// main menu button) and the terminal area, separated by a draggable 1px
+// divider; invisible resize grips along the edges (WindowFrame). Runs the
+// window-level actions (tabs, splits, focus, sidebar) and remembers window
+// size, maximized state, sidebar width and visibility in QSettings.
+// Closing it detaches; nothing is killed.
 class MainWindow : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(MainWindow)
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+
+    // The open dialog, if any (tests, screenshots).
+    [[nodiscard]] Overlay* overlay() const;
+
+    // A "Cancel | <action>" confirmation (destructive action, Cancel focused).
+    Overlay* createConfirmation(
+        const QString& title,
+        const QString& message,
+        const QString& action,
+        std::function<void()> run,
+        std::function<void()> cancelled = {}
+    );
+
+    // The card for a connection problem (disconnected, taken over,
+    // incompatible daemon) with the client's detail text; nullptr for the
+    // other states. Not shown yet.
+    Overlay* createConnectionCard(DaemonClient::State state, const QString& detail);
+
+    // Shows an overlay over the window (one at a time; resize grips stay on
+    // top) and focuses the terminal again when it closes.
+    void showOverlay(Overlay* overlay, bool animate = true);
     ~MainWindow() override;
 
     // Starts connecting to the daemon.
     void start();
 
+    // Screenshots only: shows a layout as if attached, without a daemon.
+    void preview(const protocol::Layout& layout, const QList<QJsonObject>& panes);
+
+    // Runs an app action (from a key binding, a button or a menu).
+    void runAction(Action action);
+
+    // Opens the main menu below the sidebar header, or at the window's
+    // top-left corner while the sidebar is hidden.
+    void openMainMenu(bool animate = true);
+
+    void showAbout();
+
+    // "Quit and Kill All Sessions…": asks, then daemon.shutdown
+    // {kill_sessions} and closes the window.
+    void confirmQuitAll();
+
+    void setSidebarVisible(bool visible);
+    [[nodiscard]] bool sidebarVisible() const;
+
+    [[nodiscard]] DaemonClient& daemon() const { return *m_daemon; }
+    [[nodiscard]] TerminalArea& terminalArea() const { return *m_area; }
+    [[nodiscard]] Sidebar& sidebar() const { return *m_sidebar; }
+    [[nodiscard]] TabList& tabList() const { return *m_tabs; }
+    [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
+    [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
+
 protected:
-    void paintEvent(QPaintEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    bool event(QEvent* event) override;
 
 private:
     void restoreSettings();
     void saveSettings() const;
 
-    // Text shown instead of a terminal; empty while attached.
+    // Text shown instead of the terminals; empty while attached.
     [[nodiscard]] QString statusText() const;
 
-    // Shows the active tab's focused pane.
     void applyLayout(const protocol::Layout& layout);
+    void onStateChanged();
 
-    // Shows the terminal while attached, the status text otherwise.
-    void updateVisibility();
+    // Shows the connection card for the current state (replacing another
+    // kind), or closes it once attached. It stays up while retrying.
+    void updateConnectionCard();
 
-    // Window title from the shown pane's title (OSC 0/2 or its program).
+    // "Restart Daemon…" on the incompatible card: asks, then restarts.
+    void confirmRestartDaemon();
+
+    // Window title from the focused pane's title (OSC 0/2 or its program).
     void updateTitle();
 
+    // Focuses the nearest pane in a direction (Ctrl+Shift+Arrows).
+    void moveFocus(TerminalArea::Direction direction);
+
+    // Moves to the previous (-1) or next (+1) tab, wrapping around.
+    void cycleTab(int step);
+
+    // Makes a tab active (or, if it is already, focuses its terminal).
+    void activateTab(protocol::TabId tab);
+
+    // Closing a tab always asks first (tab.close_info lists what dies).
+    void closeTab(protocol::TabId tab);
+
+    // Ctrl+Shift+W: the tab's last pane closes the tab (asks); another pane
+    // asks only if a program other than the shell runs in it.
+    void closePane(protocol::PaneId pane);
+
+    void splitPane(protocol::PaneId pane, bool right);
+
+    // The tab holding a pane (0 if none).
+    [[nodiscard]] protocol::TabId tabOf(protocol::PaneId pane) const;
+    [[nodiscard]] const protocol::TabLayout* findTab(protocol::TabId tab) const;
+
+    // pane.meta (or an attach result entry) -> m_panes and the tab list.
+    void storePaneMeta(const QJsonObject& meta);
+
     DaemonClient* m_daemon;
-    TerminalView* m_view;
+    Splitter* m_splitter;
+    Sidebar* m_sidebar;
+    TabList* m_tabs;
+    TerminalArea* m_area;
+    WindowFrame* m_frame;
+    PopupMenu* m_menu;
     protocol::Layout m_layout;
 
-    // Latest title of every pane (pane.meta, attach result).
-    std::map<protocol::PaneId, QString> m_titles;
+    // Latest title and directory of every pane (pane.meta, attach result).
+    std::map<protocol::PaneId, PaneInfo> m_panes;
+
+    // Sidebar width to restore when it is shown again.
+    int m_sidebarWidth = theme::kSidebarWidth;
+
+    // preview() was called: no connection states are shown.
+    bool m_preview = false;
+
+    // The open connection card and the state it describes.
+    QPointer<Overlay> m_connectionCard;
+    DaemonClient::State m_connectionCardState = DaemonClient::State::Attached;
+
+    // Attached at least once (a lost daemon is "disconnected", not "can't start").
+    bool m_wasAttached = false;
 };
 
 } // namespace matute::client

@@ -43,7 +43,10 @@ add_subdirectory(third_party/ghostty)
 
 # Warning, sanitizer and hardening flags for our own targets only. Third-party
 # headers (Qt, libghostty-vt) come in as SYSTEM includes so they never warn.
+# NO_SANITIZE: build tools that run during the build (no ASan/UBSan there).
 function(matute_target_defaults target)
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "NO_SANITIZE" "" "")
+
     target_compile_options(${target} PRIVATE
         -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
         -Wnon-virtual-dtor -Wold-style-cast -Wnull-dereference
@@ -56,7 +59,7 @@ function(matute_target_defaults target)
         QT_NO_KEYWORDS
     )
 
-    if(MATUTE_SANITIZE)
+    if(MATUTE_SANITIZE AND NOT ARG_NO_SANITIZE)
         target_compile_options(${target} PRIVATE
             -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
         )
@@ -77,6 +80,8 @@ add_custom_target(matute_build_info
     COMMENT "Updating build info"
 )
 
+include(GNUInstallDirs)
+
 add_subdirectory(src/common)
 add_subdirectory(src/protocol)
 add_subdirectory(src/daemon)
@@ -95,6 +100,5 @@ if(MATUTE_BUILD_FUZZERS)
     add_subdirectory(tests/fuzz)
 endif()
 
-include(GNUInstallDirs)
 configure_file(dist/matuted.service.in ${CMAKE_BINARY_DIR}/matuted.service @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/matuted.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)

@@ -3,15 +3,32 @@
 
 #include "client/screenshots.h"
 
+#include "client/about.h"
+#include "client/controls.h"
+#include "client/icons.h"
+#include "client/main_window.h"
+#include "client/overlay.h"
+#include "client/popup_menu.h"
+#include "client/tab_list.h"
 #include "client/screen_model.h"
+#include "client/sidebar.h"
+#include "client/terminal_area.h"
+#include "client/terminal_view.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
 
+#include <QCoreApplication>
+#include <QCursor>
 #include <QDir>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QHBoxLayout>
 #include <QImage>
+#include <QPainter>
 #include <QTextStream>
 
 #include <array>
+#include <utility>
 
 namespace matute::client {
 
@@ -119,6 +136,233 @@ int saveImage(const QImage& image, const QString& path)
 
     QTextStream(stdout) << path << '\n';
     return 0;
+}
+
+// Renders a widget (not shown) into an image at a device pixel ratio.
+QImage grabWidget(QWidget& widget, qreal scale)
+{
+    widget.ensurePolished();
+
+    if (QLayout* layout = widget.layout()) {
+        layout->activate();
+    }
+
+    QImage image((QSizeF(widget.size()) * scale).toSize(), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    widget.render(&image);
+    return image;
+}
+
+// A sheet of the painted controls and icons on the sidebar and card backgrounds.
+class ControlsSheet : public QWidget {
+public:
+    ControlsSheet()
+    {
+        resize(560, 200);
+        auto* newTab = new TextButton(QStringLiteral("New Tab"), TextButton::Kind::Flat, this);
+        newTab->setIcon(Icon::Plus);
+        newTab->setTextAlignment(Qt::AlignLeft);
+        newTab->setGeometry(16, 16, 150, theme::kActionRowHeight);
+        (new IconButton(Icon::SplitRight, this))->setGeometry(172, 16, 32, 32);
+        (new IconButton(Icon::SplitDown, this))->setGeometry(208, 16, 32, 32);
+        auto* cancel = new TextButton(QStringLiteral("Cancel"), TextButton::Kind::Normal, this);
+        cancel->setGeometry(QRect(QPoint(296, 136), cancel->sizeHint()));
+        auto* close = new TextButton(QStringLiteral("Close Tab"), TextButton::Kind::Destructive, this);
+        close->setGeometry(QRect(QPoint(392, 136), close->sizeHint()));
+        auto* reconnect = new TextButton(QStringLiteral("Reconnect"), TextButton::Kind::Primary, this);
+        reconnect->setGeometry(QRect(QPoint(296, 96), reconnect->sizeHint()));
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), theme::color(theme::kBgSidebar));
+        painter.fillRect(QRect(0, 64, 256, height() - 64), theme::color(theme::kBgTerminal));
+        paintCard(painter, QRectF(280, 72, 260, 112));
+        int x = 16;
+
+        for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::Check, Icon::SplitRight, Icon::SplitDown}) {
+            paintIcon(painter, QRectF(x, 80, 24, 24), icon, theme::kIconSize, theme::color(theme::kText));
+            x += 36;
+        }
+
+        paintIcon(painter, QRectF(16, 120, 40, 40), Icon::AppMark, 40);
+        painter.setPen(theme::color(theme::kText));
+        painter.setFont(theme::uiFont(theme::kUiTitlePx, QFont::DemiBold));
+        painter.drawText(QRectF(64, 120, 180, 40), Qt::AlignVCenter, QStringLiteral("Matute"));
+    }
+};
+
+// Logical size of the window screenshots.
+constexpr QSize kWindowSize(1100, 640);
+
+// A tab of the sample session.
+protocol::TabLayout sampleTab(protocol::TabId id, const QString& name, protocol::LayoutNode root, protocol::PaneId focused)
+{
+    return protocol::TabLayout{.id = id, .name = name, .customName = false, .focusedPane = focused, .root = std::move(root)};
+}
+
+QJsonObject sampleMeta(protocol::PaneId pane, const QString& title, const QString& cwd)
+{
+    return {
+        {QStringLiteral("pane"), static_cast<qint64>(pane)},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("cwd"), cwd},
+    };
+}
+
+// Fills every visible view with the sample screen at its own grid size.
+void fillViews(MainWindow& window, const protocol::Layout& layout)
+{
+    QCoreApplication::processEvents();
+
+    for (const protocol::TabLayout& tab : layout.tabs) {
+        for (const protocol::PaneId pane : protocol::panesInOrder(tab.root)) {
+            TerminalView* view = window.terminalArea().viewFor(pane);
+
+            if (view == nullptr || !view->isVisible()) {
+                continue;
+            }
+
+            protocol::ScreenUpdate update = sampleScreen(view->metrics().gridSize(view->size()));
+            update.pane = pane;
+            view->applyUpdate(update);
+        }
+    }
+
+    QCoreApplication::processEvents();
+}
+
+// The main window with a canned session (no daemon), at 1x: the terminal
+// views keep their own backing images at the screen's scale.
+int renderWindowScreenshots(const QString& dir)
+{
+    // Default preferences (sidebar width etc.), not the user's.
+    const QTemporaryDir settingsDir;
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
+    int failures = 0;
+
+    // Keep the (virtual) pointer away from the window, so nothing renders hovered.
+    QCursor::setPos(-1000, -1000);
+    MainWindow window;
+    window.resize(kWindowSize);
+    window.show();
+
+    // Tab 1 is split three ways (claude | vim over a shell) with pane 1
+    // focused; tab 2 is split too; tab 4 has a long name and a deep directory.
+    const auto makeSplit = [](protocol::NodeId id, protocol::Orientation orientation, std::vector<protocol::LayoutNode> children, std::vector<double> ratios) {
+        protocol::LayoutNode node;
+        node.id = id;
+        node.orientation = orientation;
+        node.children = std::move(children);
+        node.ratios = std::move(ratios);
+        return node;
+    };
+
+    const protocol::LayoutNode stacked = makeSplit(101, protocol::Orientation::Vertical, {protocol::LayoutNode::leaf(6), protocol::LayoutNode::leaf(7)}, {0.6, 0.4});
+    const protocol::LayoutNode first = makeSplit(100, protocol::Orientation::Horizontal, {protocol::LayoutNode::leaf(1), stacked}, {0.55, 0.45});
+    const protocol::LayoutNode second = makeSplit(102, protocol::Orientation::Horizontal, {protocol::LayoutNode::leaf(2), protocol::LayoutNode::leaf(5)}, {0.5, 0.5});
+
+    const protocol::Layout layout{
+        .tabs = {
+            sampleTab(1, QStringLiteral("claude"), first, 1),
+            sampleTab(2, QStringLiteral("vim README.md"), second, 2),
+            sampleTab(3, QStringLiteral("htop"), protocol::LayoutNode::leaf(3), 3),
+            sampleTab(4, QStringLiteral("cargo build --release --all-features"), protocol::LayoutNode::leaf(4), 4),
+        },
+        .activeTab = 1,
+    };
+
+    const QString home = QDir::homePath();
+
+    const QList<QJsonObject> panes = {
+        sampleMeta(1, QStringLiteral("claude"), home + QStringLiteral("/code/matute")),
+        sampleMeta(2, QStringLiteral("vim README.md"), home + QStringLiteral("/code/matute/docs")),
+        sampleMeta(3, QStringLiteral("htop"), home),
+        sampleMeta(4, QStringLiteral("cargo"), home + QStringLiteral("/projects/some/very/deeply/nested/workspace/crates/engine")),
+        sampleMeta(5, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
+        sampleMeta(6, QStringLiteral("vim"), home + QStringLiteral("/code/matute")),
+        sampleMeta(7, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
+    };
+
+    window.preview(layout, panes);
+    fillViews(window, layout);
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
+
+    // The close-tab confirmation, as MainWindow::closeTab builds it.
+    window.showOverlay(window.createConfirmation(QStringLiteral("Close tab \u201Cclaude\u201D?"), QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("Close Tab"), {}), false);
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-1x.png"));
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-tab-2x.png"));
+    window.overlay()->dismiss();
+    QCoreApplication::processEvents();
+
+    // The main menu, the About card and one license text.
+    window.openMainMenu(false);
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-main-2x.png"));
+    window.mainMenu().close();
+    const auto show = [&window](Overlay* overlay) {
+        window.showOverlay(overlay, false);
+    };
+
+    show(createAboutDialog(&window, show));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-about-1x.png"));
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-about-2x.png"));
+    show(createLicenseViewer(&window, thirdPartyComponents().front(), show));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));
+    window.overlay()->dismiss();
+    QCoreApplication::processEvents();
+
+    // The connection cards (the window keeps its last terminals behind them).
+    const std::array<std::pair<DaemonClient::State, QString>, 3> cards = {
+        std::pair{DaemonClient::State::Disconnected, QStringLiteral("disconnected")},
+        std::pair{DaemonClient::State::TakenOver, QStringLiteral("taken-over")},
+        std::pair{DaemonClient::State::Incompatible, QStringLiteral("incompatible")},
+    };
+
+    const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 1) is not compatible with this "
+                                                "Matute (version 0.1.0, protocol 2).");
+
+    for (const auto& [state, name] : cards) {
+        const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
+        window.showOverlay(window.createConnectionCard(state, detail), false);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/card-%2-1x.png").arg(dir, name));
+    }
+
+    window.overlay()->dismiss();
+    QCoreApplication::processEvents();
+
+    // A bell on tab 3, caught mid-flash, and the inline rename of tab 2.
+    window.tabList().flashBell(3);
+    window.tabList().startRename(2);
+    failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-rename-bell-1x.png"));
+    window.tabList().setFocus();
+    QCoreApplication::processEvents();
+
+    // The tab context menu, fully faded in.
+    auto* menu = window.tabList().findChild<PopupMenu*>();
+    window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
+    failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
+    menu->close();
+
+    // Sidebar hidden: the terminal takes the whole window.
+    window.setSidebarVisible(false);
+    fillViews(window, layout);
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-no-sidebar-1x.png"));
+    window.setSidebarVisible(true);
+
+    // Every tab closed: the empty state.
+    window.preview(protocol::Layout{}, {});
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-empty-1x.png"));
+    return failures;
 }
 
 } // namespace
@@ -259,6 +503,13 @@ int renderScreenshots(const QString& dir)
             model.extendSelection(protocol::ScreenPoint{10, 3});
             failures += saveImage(renderer.renderScreen(model, kScreenshotSize, true), dir + QStringLiteral("/terminal-selection-1x.png"));
         }
+    }
+
+    failures += renderWindowScreenshots(dir);
+    ControlsSheet sheet;
+
+    for (const qreal scale : {1.0, 2.0}) {
+        failures += saveImage(grabWidget(sheet, scale), QStringLiteral("%1/controls-%2x.png").arg(dir, QString::number(scale)));
     }
 
     return failures == 0 ? 0 : 1;

@@ -5,6 +5,7 @@
 
 #include "build_info.h"
 #include "common/logging.h"
+#include "common/peer_credentials.h"
 #include "daemon/screen_flusher.h"
 #include "protocol/messages.h"
 #include "protocol/params.h"
@@ -17,7 +18,6 @@
 #include <QTimer>
 
 #include <csignal>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -43,14 +43,8 @@ RpcError invalidParams(const QString& message)
 // True if the peer of a connected Unix socket runs as our uid.
 bool peerIsSameUser(qintptr descriptor)
 {
-    struct ucred credentials {};
-    socklen_t length = sizeof(credentials);
-
-    if (::getsockopt(static_cast<int>(descriptor), SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0) {
-        return false;
-    }
-
-    return credentials.uid == ::getuid();
+    const auto credentials = peerCredentials(static_cast<int>(descriptor));
+    return credentials && credentials->uid == ::getuid();
 }
 
 } // namespace

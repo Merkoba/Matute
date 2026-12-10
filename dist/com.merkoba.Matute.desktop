@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Matute
+GenericName=Terminal
+Comment=Terminal environment for working with coding agents
+Exec=matute
+Icon=com.merkoba.Matute
+Terminal=false
+Categories=System;TerminalEmulator;Development;
+Keywords=terminal;shell;agent;claude;multiplexer;
+StartupWMClass=com.merkoba.Matute
+StartupNotify=true

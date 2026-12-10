@@ -3,20 +3,33 @@
 
 #include "client/main_window.h"
 
+#include "client/about.h"
+#include "client/overlay.h"
+#include "client/popup_menu.h"
+#include "client/sidebar.h"
+#include "client/splitter.h"
+#include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
+#include "client/window_frame.h"
 #include "common/logging.h"
 
+#include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QGuiApplication>
-#include <QPainter>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QStringList>
+#include <QTimer>
+#include <QKeyEvent>
 #include <QSettings>
-#include <QVBoxLayout>
 
 #include <algorithm>
 
 namespace matute::client {
+
+namespace method = protocol::method;
 
 namespace {
 
@@ -24,43 +37,138 @@ constexpr QSize kDefaultSize(1100, 700);
 
 const QString kSizeKey = QStringLiteral("window/size");
 const QString kMaximizedKey = QStringLiteral("window/maximized");
+const QString kSidebarWidthKey = QStringLiteral("sidebar/width");
+const QString kSidebarVisibleKey = QStringLiteral("sidebar/visible");
+
+protocol::PaneId paneOf(const QJsonObject& meta)
+{
+    return static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger());
+}
+
+QJsonObject paneParams(protocol::PaneId pane)
+{
+    return {{QStringLiteral("pane"), static_cast<qint64>(pane)}};
+}
 
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent)
     : QWidget(parent)
     , m_daemon(new DaemonClient(this))
-    , m_view(new TerminalView(*m_daemon, this))
+    , m_splitter(new Splitter(Qt::Horizontal, this))
+    , m_sidebar(new Sidebar(m_splitter))
+    , m_tabs(new TabList(m_sidebar))
+    , m_area(new TerminalArea(*m_daemon, m_splitter))
+    , m_frame(new WindowFrame(this))
+    , m_menu(new PopupMenu(this))
 {
+    setWindowFlag(Qt::FramelessWindowHint);
     setWindowTitle(QStringLiteral("Matute"));
-    setAutoFillBackground(false);
-    auto* layout = new QVBoxLayout(this);
+    setFocusPolicy(Qt::StrongFocus);
+    auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_view);
-    m_view->hide();
-    restoreSettings();
+    layout->addWidget(m_splitter);
+    m_sidebar->setTabList(m_tabs);
+    m_splitter->addWidget(m_sidebar);
+    m_splitter->addWidget(m_area);
+    m_splitter->setStretchFactor(0, 0);
+    m_splitter->setStretchFactor(1, 1);
 
-    connect(m_daemon, &DaemonClient::stateChanged, this, &MainWindow::updateVisibility);
+    // The grips go over everything else.
+    m_frame->raiseGrips();
+    restoreSettings();
+    m_area->setStatusText(statusText());
+
+    connect(m_splitter, &Splitter::dragFinished, this, [this] {
+        m_sidebarWidth = m_sidebar->width();
+    });
+
+    connect(m_sidebar, &Sidebar::newTabClicked, this, [this] {
+        runAction(Action::NewTab);
+    });
+
+    connect(m_sidebar, &Sidebar::splitRightClicked, this, [this] {
+        runAction(Action::SplitRight);
+    });
+
+    connect(m_sidebar, &Sidebar::splitDownClicked, this, [this] {
+        runAction(Action::SplitDown);
+    });
+
+    connect(m_sidebar->header(), &SidebarHeader::menuRequested, this, [this] {
+        openMainMenu();
+    });
+
+    connect(m_menu, &PopupMenu::closed, this, [this] {
+        m_sidebar->header()->setMenuOpen(false);
+    });
+
+    // The second click of a double-click on the header (the first opened
+    // the menu) maximizes, as a double-click on the header always does.
+    connect(m_menu, &PopupMenu::doubleClickedThrough, this, [this] {
+        setWindowState(windowState() ^ Qt::WindowMaximized);
+    });
+
+    connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
+    connect(m_tabs, &TabList::closeRequested, this, &MainWindow::closeTab);
+
+    connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
+        m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});
+    });
+
+    connect(m_tabs, &TabList::moveRequested, this, [this](protocol::TabId tab, int index) {
+        m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("index"), index}});
+    });
+
+    connect(m_tabs, &TabList::splitRequested, this, [this](protocol::TabId tab, bool right) {
+        if (const protocol::TabLayout* found = findTab(tab)) {
+            splitPane(found->focusedPane, right);
+        }
+    });
+
+    connect(m_area, &TerminalArea::actionRequested, this, &MainWindow::runAction);
+
+    connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
+        m_daemon->request(method::kPaneFocus, paneParams(pane));
+    });
+
+    connect(m_area, &TerminalArea::ratiosChanged, this, [this](protocol::NodeId node, const std::vector<double>& ratios) {
+        QJsonArray values;
+
+        for (const double ratio : ratios) {
+            values.append(ratio);
+        }
+
+        m_daemon->request(method::kSplitSetRatios, {{QStringLiteral("node"), static_cast<qint64>(node)}, {QStringLiteral("ratios"), values}});
+    });
+    connect(m_daemon, &DaemonClient::stateChanged, this, &MainWindow::onStateChanged);
 
     connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout, const QList<QJsonObject>& panes) {
-        m_titles.clear();
+        m_panes.clear();
 
         for (const QJsonObject& meta : panes) {
-            m_titles[static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger())] = meta.value(QLatin1String("title")).toString();
+            storePaneMeta(meta);
         }
 
         applyLayout(attachedLayout);
 
-        // The daemon may have kept another size while we were away.
-        m_view->resendSize();
+        // The daemon may have kept other sizes while we were away.
+        m_area->resendSizes();
     });
 
     connect(m_daemon, &DaemonClient::layoutChanged, this, &MainWindow::applyLayout);
-    connect(m_daemon, &DaemonClient::screenUpdate, m_view, &TerminalView::applyUpdate);
+    connect(m_daemon, &DaemonClient::screenUpdate, m_area, &TerminalArea::applyUpdate);
 
     connect(m_daemon, &DaemonClient::paneMeta, this, [this](const QJsonObject& meta) {
-        m_titles[static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger())] = meta.value(QLatin1String("title")).toString();
+        storePaneMeta(meta);
         updateTitle();
+    });
+
+    // A bell highlights the tab row briefly (no sound, no notification).
+    connect(m_daemon, &DaemonClient::paneBell, this, [this](protocol::PaneId pane) {
+        if (const protocol::TabId tab = tabOf(pane)) {
+            m_tabs->flashBell(tab);
+        }
     });
 
     // OSC 52: a program in a pane set the clipboard (reads are always denied).
@@ -73,13 +181,6 @@ MainWindow::MainWindow(QWidget* parent)
     });
 }
 
-void MainWindow::updateTitle()
-{
-    const auto found = m_titles.find(m_view->pane());
-    const QString title = found == m_titles.end() ? QString() : found->second;
-    setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
-}
-
 MainWindow::~MainWindow() = default;
 
 void MainWindow::start()
@@ -87,11 +188,391 @@ void MainWindow::start()
     m_daemon->start();
 }
 
+void MainWindow::preview(const protocol::Layout& layout, const QList<QJsonObject>& panes)
+{
+    m_preview = true;
+    m_area->setStatusText({});
+
+    for (const QJsonObject& meta : panes) {
+        storePaneMeta(meta);
+    }
+
+    applyLayout(layout);
+}
+
+void MainWindow::storePaneMeta(const QJsonObject& meta)
+{
+    PaneInfo& info = m_panes[paneOf(meta)];
+    info.title = meta.value(QLatin1String("title")).toString();
+    info.cwd = meta.value(QLatin1String("cwd")).toString();
+    m_tabs->setPaneInfo(m_panes);
+}
+
+const protocol::TabLayout* MainWindow::findTab(protocol::TabId tab) const
+{
+    const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
+    return found == m_layout.tabs.end() ? nullptr : &*found;
+}
+
+protocol::TabId MainWindow::tabOf(protocol::PaneId pane) const
+{
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (protocol::containsPane(tab.root, pane)) {
+            return tab.id;
+        }
+    }
+
+    return 0;
+}
+
+void MainWindow::activateTab(protocol::TabId tab)
+{
+    if (tab == m_layout.activeTab) {
+        m_area->focusTerminal();
+        return;
+    }
+
+    m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+}
+
+Overlay* MainWindow::overlay() const
+{
+    // Dismissed overlays linger until their deleteLater runs; skip them.
+    for (Overlay* open : findChildren<Overlay*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (open->isVisible()) {
+            return open;
+        }
+    }
+
+    return nullptr;
+}
+
+Overlay* MainWindow::createConfirmation(
+    const QString& title,
+    const QString& message,
+    const QString& action,
+    std::function<void()> run,
+    std::function<void()> cancelled
+)
+{
+    auto* dialog = new Overlay(this);
+    dialog->setTitle(title);
+    dialog->setMessage(message);
+
+    dialog->setButtons({
+        Overlay::Button{.label = QStringLiteral("Cancel"), .run = std::move(cancelled), .cancel = true},
+        Overlay::Button{.label = action, .kind = TextButton::Kind::Destructive, .run = std::move(run), .accept = true},
+    });
+
+    return dialog;
+}
+
+void MainWindow::showOverlay(Overlay* overlay, bool animate)
+{
+    // One dialog at a time: a new one replaces what was open.
+    for (Overlay* open : findChildren<Overlay*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (open != overlay) {
+            open->dismiss();
+        }
+    }
+
+    connect(overlay, &Overlay::finished, this, [this] {
+        m_area->focusTerminal();
+    });
+
+    overlay->open(animate);
+    m_frame->raiseGrips();
+}
+
+void MainWindow::closeTab(protocol::TabId tab)
+{
+    const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
+
+    m_daemon->request(method::kTabCloseInfo, params, [this, tab, params](const DaemonClient::Reply& reply) {
+        const protocol::TabLayout* found = findTab(tab);
+
+        if (!reply || found == nullptr) {
+            return;
+        }
+
+        // "2 panes · running: claude, vim"
+        const QJsonObject info = reply->toObject();
+        const auto panes = info.value(QLatin1String("panes")).toInteger();
+        QStringList running;
+
+        for (const auto& name : info.value(QLatin1String("running")).toArray()) {
+            running.append(name.toString());
+        }
+
+        QString detail = panes == 1 ? QStringLiteral("1 pane") : QStringLiteral("%1 panes").arg(panes);
+        detail += running.isEmpty() ? QStringLiteral(" · nothing running") : QStringLiteral(" · running: %1").arg(running.join(QStringLiteral(", ")));
+        const QString name = found->name.isEmpty() ? QStringLiteral("Terminal") : found->name;
+
+        const auto close = [this, params] {
+            m_daemon->request(method::kTabClose, params);
+        };
+
+        showOverlay(createConfirmation(QStringLiteral("Close tab \u201C%1\u201D?").arg(name), detail, QStringLiteral("Close Tab"), close));
+    });
+}
+
+void MainWindow::closePane(protocol::PaneId pane)
+{
+    const protocol::TabId tab = tabOf(pane);
+    const protocol::TabLayout* found = findTab(tab);
+
+    if (found == nullptr) {
+        return;
+    }
+
+    if (found->root.isLeaf()) {
+        closeTab(tab);
+        return;
+    }
+
+    m_daemon->request(method::kPaneInfo, paneParams(pane), [this, pane](const DaemonClient::Reply& reply) {
+        if (!reply) {
+            return;
+        }
+
+        const QJsonObject info = reply->toObject();
+        const auto close = [this, pane] {
+            m_daemon->request(method::kPaneClose, paneParams(pane));
+        };
+
+        // Only the shell at its prompt: nothing to lose.
+        if (info.value(QLatin1String("fg_is_shell")).toBool(true)) {
+            close();
+            return;
+        }
+
+        const QString message = QStringLiteral("running: %1").arg(info.value(QLatin1String("fg_comm")).toString());
+        showOverlay(createConfirmation(QStringLiteral("Close pane?"), message, QStringLiteral("Close Pane"), close));
+    });
+}
+
+void MainWindow::splitPane(protocol::PaneId pane, bool right)
+{
+    if (pane == 0) {
+        return;
+    }
+
+    QJsonObject params = paneParams(pane);
+    params.insert(QStringLiteral("direction"), right ? QStringLiteral("right") : QStringLiteral("down"));
+    m_daemon->request(method::kPaneSplit, params);
+}
+
+void MainWindow::runAction(Action action)
+{
+    const protocol::PaneId pane = m_area->focusedPane();
+
+    switch (action) {
+    case Action::NewTab:
+        m_daemon->request(method::kTabCreate, pane != 0 ? QJsonObject{{QStringLiteral("cwd_from_pane"), static_cast<qint64>(pane)}} : QJsonObject{});
+        break;
+    case Action::ClosePane:
+        closePane(pane);
+        break;
+    case Action::SplitRight:
+    case Action::SplitDown:
+        splitPane(pane, action == Action::SplitRight);
+        break;
+    case Action::PreviousTab:
+        cycleTab(-1);
+        break;
+    case Action::NextTab:
+        cycleTab(1);
+        break;
+    case Action::ToggleSidebar:
+        setSidebarVisible(!sidebarVisible());
+        break;
+    case Action::FocusLeft:
+        moveFocus(TerminalArea::Direction::Left);
+        break;
+    case Action::FocusRight:
+        moveFocus(TerminalArea::Direction::Right);
+        break;
+    case Action::FocusUp:
+        moveFocus(TerminalArea::Direction::Up);
+        break;
+    case Action::FocusDown:
+        moveFocus(TerminalArea::Direction::Down);
+        break;
+    case Action::MainMenu:
+        openMainMenu();
+        break;
+    case Action::Copy:
+    case Action::Paste:
+        break;
+    }
+}
+
+void MainWindow::moveFocus(TerminalArea::Direction direction)
+{
+    if (const auto pane = m_area->neighbor(direction)) {
+        m_daemon->request(method::kPaneFocus, paneParams(*pane));
+    }
+}
+
+void MainWindow::cycleTab(int step)
+{
+    const auto& tabs = m_layout.tabs;
+
+    if (tabs.size() < 2) {
+        return;
+    }
+
+    const auto current = std::ranges::find(tabs, m_layout.activeTab, &protocol::TabLayout::id);
+    const auto count = static_cast<std::ptrdiff_t>(tabs.size());
+    const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
+    const std::ptrdiff_t next = (((index + step) % count) + count) % count;
+    m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tabs.at(static_cast<std::size_t>(next)).id)}});
+}
+
+void MainWindow::openMainMenu(bool animate)
+{
+    const auto run = [this](Action action) {
+        return [this, action] {
+            runAction(action);
+        };
+    };
+
+    const auto item = [&run](const QString& label, Action action) {
+        return MenuItem{.label = label, .shortcut = shortcutText(action), .run = run(action)};
+    };
+
+    const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
+    const bool hasPane = m_area->focusedPane() != 0;
+    MenuItem splitRight = item(QStringLiteral("Split Right"), Action::SplitRight);
+    MenuItem splitDown = item(QStringLiteral("Split Down"), Action::SplitDown);
+    splitRight.enabled = hasPane;
+    splitDown.enabled = hasPane;
+    MenuItem newTab = item(QStringLiteral("New Tab"), Action::NewTab);
+    newTab.enabled = attached;
+
+    std::vector<MenuItem> items = {
+        newTab,
+        splitRight,
+        splitDown,
+        MenuItem::line(),
+        item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("About Matute"),
+            .run =
+                [this] {
+                    showAbout();
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Minimize"),
+            .run =
+                [this] {
+                    showMinimized();
+                },
+        },
+        MenuItem{
+            .label = isMaximized() ? QStringLiteral("Restore") : QStringLiteral("Maximize"),
+            .run =
+                [this] {
+                    setWindowState(windowState() ^ Qt::WindowMaximized);
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Close Window"),
+            .run =
+                [this] {
+                    close();
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Quit and Kill All Sessions…"),
+            .run =
+                [this] {
+                    confirmQuitAll();
+                },
+            .enabled = attached,
+            .destructive = true,
+        },
+    };
+
+    m_menu->setItems(std::move(items));
+    SidebarHeader* header = m_sidebar->header();
+
+    if (sidebarVisible()) {
+        const QRect button = header->buttonRect();
+        m_menu->setDoubleClickZone(QRect(header->mapToGlobal(button.topLeft()), button.size()));
+        header->setMenuOpen(true);
+        m_menu->popup(header->mapToGlobal(button.bottomLeft() + QPoint(0, 4)), animate);
+    } else {
+        m_menu->setDoubleClickZone({});
+        m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
+    }
+}
+
+void MainWindow::showAbout()
+{
+    const auto show = [this](Overlay* overlay) {
+        showOverlay(overlay);
+    };
+
+    showOverlay(createAboutDialog(this, show));
+}
+
+void MainWindow::confirmQuitAll()
+{
+    const auto quit = [this] {
+        // Close once the daemon has answered (it then hangs up and exits);
+        // stop() keeps the client from starting a new daemon meanwhile.
+        m_daemon->request(method::kDaemonShutdown, {{QStringLiteral("kill_sessions"), true}}, [this](const DaemonClient::Reply& /*reply*/) {
+            m_daemon->stop();
+            close();
+        });
+    };
+
+    showOverlay(createConfirmation(
+        QStringLiteral("Quit and kill all sessions?"),
+        QStringLiteral("Every program in every tab is ended (SIGHUP, then SIGKILL after a second), the Matute daemon stops and "
+                       "this window closes. To keep the sessions running, use Close Window instead."),
+        QStringLiteral("Kill All Sessions"),
+        quit
+    ));
+}
+
+void MainWindow::setSidebarVisible(bool visible)
+{
+    if (visible == sidebarVisible()) {
+        return;
+    }
+
+    if (!visible) {
+        m_sidebarWidth = m_sidebar->width();
+    }
+
+    m_sidebar->setVisible(visible);
+
+    if (visible) {
+        m_splitter->setSizes({m_sidebarWidth, std::max(0, m_splitter->width() - m_sidebarWidth)});
+    }
+
+    m_area->focusTerminal();
+}
+
+bool MainWindow::sidebarVisible() const
+{
+    return !m_sidebar->isHidden();
+}
+
 void MainWindow::restoreSettings()
 {
     const QSettings settings;
     const QSize size = settings.value(kSizeKey, kDefaultSize).toSize();
     resize(size.isValid() ? size : kDefaultSize);
+    m_sidebarWidth = std::clamp(settings.value(kSidebarWidthKey, theme::kSidebarWidth).toInt(), theme::kSidebarMinWidth, theme::kSidebarMaxWidth);
+    m_splitter->setSizes({m_sidebarWidth, std::max(0, width() - m_sidebarWidth)});
+    m_sidebar->setVisible(settings.value(kSidebarVisibleKey, true).toBool());
 
     if (settings.value(kMaximizedKey, false).toBool()) {
         setWindowState(windowState() | Qt::WindowMaximized);
@@ -105,6 +586,8 @@ void MainWindow::saveSettings() const
 
     // The restored (not maximized) size, so un-maximizing comes back to it.
     settings.setValue(kSizeKey, normalGeometry().size());
+    settings.setValue(kSidebarWidthKey, sidebarVisible() ? m_sidebar->width() : m_sidebarWidth);
+    settings.setValue(kSidebarVisibleKey, sidebarVisible());
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
@@ -113,62 +596,255 @@ void MainWindow::closeEvent(QCloseEvent* event)
     event->accept();
 }
 
+void MainWindow::keyPressEvent(QKeyEvent* event)
+{
+    // Keys reach the window only when no terminal has focus (empty state,
+    // connection screens); app bindings still work there.
+    if (const auto action = actionForKey(*event)) {
+        runAction(*action);
+        return;
+    }
+
+    QWidget::keyPressEvent(event);
+}
+
+bool MainWindow::event(QEvent* event)
+{
+    // Bound keys must not be eaten by any Qt shortcut first.
+    const auto* key = event->type() == QEvent::ShortcutOverride ? dynamic_cast<QKeyEvent*>(event) : nullptr;
+
+    if (key != nullptr && actionForKey(*key)) {
+        event->accept();
+        return true;
+    }
+
+    return QWidget::event(event);
+}
+
 QString MainWindow::statusText() const
 {
+    if (m_preview) {
+        return {};
+    }
+
     switch (m_daemon->state()) {
     case DaemonClient::State::Attached:
         return {};
     case DaemonClient::State::Connecting:
     case DaemonClient::State::Attaching:
-        return QStringLiteral("Connecting…");
     case DaemonClient::State::StartingDaemon:
-        return QStringLiteral("Starting the Matute daemon…");
+        // Reconnecting after a loss keeps the last terminals on screen (a
+        // card covers them); only a first connection shows progress text.
+        if (!m_layout.tabs.empty()) {
+            return {};
+        }
+
+        if (m_daemon->state() != DaemonClient::State::StartingDaemon) {
+            return QStringLiteral("Connecting…");
+        }
+
+        return m_daemon->detail().isEmpty() ? QStringLiteral("Starting the Matute daemon…") : m_daemon->detail();
     case DaemonClient::State::Disconnected:
-        return QStringLiteral("Disconnected from the Matute daemon — reconnecting…");
     case DaemonClient::State::TakenOver:
-        return QStringLiteral("Another Matute window took over this session.");
     case DaemonClient::State::Incompatible:
-        return m_daemon->detail();
+        // A connection card explains it; the last terminals stay visible
+        // (dimmed) behind it, or this text if there never were any.
+        return m_layout.tabs.empty() ? QStringLiteral("Matute daemon unavailable") : QString();
     }
 
     return {};
+}
+
+void MainWindow::onStateChanged()
+{
+    if (m_daemon->state() == DaemonClient::State::Attached) {
+        m_wasAttached = true;
+    }
+
+    m_area->setStatusText(statusText());
+    updateConnectionCard();
+    m_area->focusTerminal();
+}
+
+Overlay* MainWindow::createConnectionCard(DaemonClient::State state, const QString& detail)
+{
+    if (state != DaemonClient::State::Disconnected && state != DaemonClient::State::TakenOver && state != DaemonClient::State::Incompatible) {
+        return nullptr;
+    }
+
+    auto* card = new Overlay(this);
+
+    const auto closeWindow = Overlay::Button{
+        .label = QStringLiteral("Close Window"),
+        .run =
+            [this] {
+                close();
+            },
+    };
+
+    switch (state) {
+    case DaemonClient::State::Disconnected:
+        card->setTitle(m_wasAttached ? QStringLiteral("Daemon disconnected") : QStringLiteral("Can\u2019t reach the Matute daemon"));
+
+        card->setMessage(
+            (m_wasAttached ? QStringLiteral("The connection to the Matute daemon was lost. If it stopped, its sessions are gone; a new daemon "
+                                            "starts on reconnect. Retrying every second…")
+                           : QStringLiteral("Matute could not connect to or start its daemon. Retrying every second…"))
+            + (detail.isEmpty() ? QString() : QStringLiteral("\n\n%1").arg(detail))
+        );
+
+        card->setButtons({
+            Overlay::Button{
+                .label = QStringLiteral("Reconnect"),
+                .kind = TextButton::Kind::Primary,
+                .run =
+                    [this] {
+                        m_daemon->reconnect();
+                    },
+                .accept = true,
+            },
+        });
+
+        break;
+    case DaemonClient::State::TakenOver:
+        card->setTitle(QStringLiteral("Open in another window"));
+        card->setMessage(QStringLiteral("Another Matute window attached to the sessions, so this one stopped showing them. Nothing was closed."));
+
+        card->setButtons({
+            closeWindow,
+            Overlay::Button{
+                .label = QStringLiteral("Reattach Here"),
+                .kind = TextButton::Kind::Primary,
+                .run =
+                    [this] {
+                        m_daemon->reconnect();
+                    },
+                .accept = true,
+            },
+        });
+
+        break;
+    case DaemonClient::State::Incompatible:
+        card->setTitle(QStringLiteral("Incompatible Matute daemon"));
+
+        card->setMessage(
+            detail
+            + QStringLiteral("\n\nIt is probably left over from before an update. Restart it to use this version (its sessions end), or "
+                             "close this window and keep using them with the old version.")
+        );
+
+        card->setButtons({
+            closeWindow,
+            Overlay::Button{
+                .label = QStringLiteral("Restart Daemon…"),
+                .kind = TextButton::Kind::Destructive,
+                .run =
+                    [this] {
+                        confirmRestartDaemon();
+                    },
+                .accept = true,
+            },
+        });
+
+        break;
+    default:
+        break;
+    }
+
+    card->setCardWidth(460);
+    return card;
+}
+
+void MainWindow::updateConnectionCard()
+{
+    if (m_preview) {
+        return;
+    }
+
+    const DaemonClient::State state = m_daemon->state();
+
+    if (state == DaemonClient::State::Attached) {
+        if (m_connectionCard != nullptr) {
+            m_connectionCard->dismiss();
+        }
+
+        return;
+    }
+
+    // Retrying passes through Connecting/StartingDaemon/Attaching: the card
+    // stays as it is until the outcome is known.
+    const bool problem = state == DaemonClient::State::Disconnected || state == DaemonClient::State::TakenOver || state == DaemonClient::State::Incompatible;
+
+    if (!problem || (m_connectionCard != nullptr && m_connectionCard->isVisible() && m_connectionCardState == state)) {
+        return;
+    }
+
+    m_connectionCard = createConnectionCard(state, m_daemon->detail());
+    m_connectionCardState = state;
+    showOverlay(m_connectionCard);
+}
+
+void MainWindow::confirmRestartDaemon()
+{
+    const pid_t pid = m_daemon->daemonPid();
+
+    const auto restart = [this] {
+        if (const auto restarted = m_daemon->restartDaemon(); !restarted) {
+            auto* error = new Overlay(this);
+            error->setTitle(QStringLiteral("Could not restart the daemon"));
+            error->setMessage(restarted.error());
+            error->setButtons({Overlay::Button{.label = QStringLiteral("OK"), .cancel = true, .accept = true}});
+
+            connect(error, &Overlay::finished, this, [this] {
+                QTimer::singleShot(0, this, &MainWindow::updateConnectionCard);
+            });
+
+            showOverlay(error);
+        }
+    };
+
+    // Cancel brings the incompatible card back.
+    const auto cancelled = [this] {
+        QTimer::singleShot(0, this, &MainWindow::updateConnectionCard);
+    };
+
+    showOverlay(createConfirmation(
+        QStringLiteral("Restart the daemon?"),
+        QStringLiteral("The old daemon (pid %1) and every session in it end. Then this version\u2019s daemon starts with a fresh session.").arg(pid),
+        QStringLiteral("Restart Daemon"),
+        restart,
+        cancelled
+    ));
 }
 
 void MainWindow::applyLayout(const protocol::Layout& layout)
 {
     m_layout = layout;
 
-    const auto active = std::ranges::find_if(layout.tabs, [&layout](const protocol::TabLayout& tab) {
-        return tab.id == layout.activeTab;
+    // Forget panes that are gone.
+    std::erase_if(m_panes, [this](const auto& entry) {
+        return tabOf(entry.first) == 0;
     });
 
-    m_view->setPane(active == layout.tabs.end() ? 0 : active->focusedPane);
-    updateVisibility();
+    m_tabs->setSessionLayout(layout);
+    m_tabs->setPaneInfo(m_panes);
+    m_area->applyLayout(layout);
+
+    // Follow the daemon's focus, unless the user is typing somewhere else
+    // (renaming a tab, a dialog).
+    QWidget* focus = QApplication::focusWidget();
+
+    if (focus == nullptr || focus == this || qobject_cast<TerminalView*>(focus) != nullptr) {
+        m_area->focusTerminal();
+    }
     updateTitle();
 }
 
-void MainWindow::updateVisibility()
+void MainWindow::updateTitle()
 {
-    const bool showTerminal = m_daemon->state() == DaemonClient::State::Attached && m_view->pane() != 0;
-    m_view->setVisible(showTerminal);
-
-    if (showTerminal) {
-        m_view->setFocus();
-    }
-
-    update();
-}
-
-void MainWindow::paintEvent(QPaintEvent* /*event*/)
-{
-    QPainter painter(this);
-    painter.fillRect(rect(), theme::color(theme::kBgTerminal));
-    const QString text = statusText();
-
-    if (!text.isEmpty()) {
-        painter.setPen(theme::color(theme::kTextMuted));
-        painter.drawText(rect().adjusted(32, 32, -32, -32), Qt::AlignCenter | Qt::TextWordWrap, text);
-    }
+    const auto found = m_panes.find(m_area->focusedPane());
+    const QString title = found == m_panes.end() ? QString() : found->second.title;
+    setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
 }
 
 } // namespace matute::client

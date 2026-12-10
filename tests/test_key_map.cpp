@@ -5,6 +5,7 @@
 #include "client/key_map.h"
 
 #include <QKeyEvent>
+#include <QSet>
 #include <QTest>
 
 #include <memory>
@@ -128,7 +129,26 @@ void TestKeyMap::bindings()
     QCOMPARE(actionForKey(*paste), std::optional(Action::Paste));
     const auto interrupt = press(Qt::Key_C, Qt::ControlModifier, 46, QStringLiteral("\x03"));
     QVERIFY(!actionForKey(*interrupt).has_value());
-    QCOMPARE(keyBindings().size(), std::size_t{2});
+    const auto newTab = press(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier, 28, QString());
+    QCOMPARE(actionForKey(*newTab), std::optional(Action::NewTab));
+    const auto nextTab = press(Qt::Key_PageDown, Qt::ControlModifier, 117, QString());
+    QCOMPARE(actionForKey(*nextTab), std::optional(Action::NextTab));
+    const auto focusLeft = press(Qt::Key_Left, Qt::ControlModifier | Qt::ShiftModifier, 113, QString());
+    QCOMPARE(actionForKey(*focusLeft), std::optional(Action::FocusLeft));
+
+    // Every action has exactly one binding, and no two bindings share keys.
+    QSet<int> actions;
+    QSet<int> keys;
+
+    for (const KeyBinding& binding : keyBindings()) {
+        QVERIFY(!actions.contains(static_cast<int>(binding.action)));
+        QVERIFY(!keys.contains(binding.keys.toCombined()));
+        actions.insert(static_cast<int>(binding.action));
+        keys.insert(binding.keys.toCombined());
+    }
+
+    QCOMPARE(actions.size(), static_cast<int>(Action::MainMenu) + 1);
+    QCOMPARE(shortcutText(Action::SplitRight), QStringLiteral("Ctrl+Shift+D"));
 }
 
 QTEST_GUILESS_MAIN(TestKeyMap)

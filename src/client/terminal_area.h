@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include "client/key_bindings.h"
+#include "protocol/layout.h"
+#include "protocol/screen.h"
+
+#include <QWidget>
+
+#include <map>
+#include <optional>
+#include <set>
+#include <vector>
+
+class QStackedWidget;
+
+namespace matute::client {
+
+class DaemonClient;
+class Splitter;
+class TerminalView;
+
+// The terminal area right of the sidebar: one page per tab in a
+// QStackedWidget (the active tab's page shown), each page a tree of
+// Splitters (1px dividers, 6px grab) with a TerminalView per pane. The tree
+// is rebuilt from every layout.changed, reusing views by pane id and
+// splitters by node id, so a pane keeps its screen and scroll state when the
+// tree around it changes. Unfocused panes of a split tab are dimmed. Shows
+// the empty state when there are no tabs, or a status text instead of the
+// terminals.
+class TerminalArea : public QWidget {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(TerminalArea)
+
+public:
+    enum class Direction {
+        Left,
+        Right,
+        Up,
+        Down,
+    };
+
+    explicit TerminalArea(DaemonClient& daemon, QWidget* parent = nullptr);
+    ~TerminalArea() override;
+
+    // Rebuilds pages, splits and views from the daemon's layout.
+    void applyLayout(const protocol::Layout& layout);
+
+    // Routes a screen update to the view showing its pane.
+    void applyUpdate(const protocol::ScreenUpdate& update) const;
+
+    // Sends the active tab's pane sizes again (after attaching).
+    void resendSizes();
+
+    // Text shown instead of the terminals (empty: show terminals).
+    void setStatusText(const QString& text);
+
+    // The focused pane of the active tab (0: none).
+    [[nodiscard]] protocol::PaneId focusedPane() const;
+
+    // The view showing a pane, if any.
+    [[nodiscard]] TerminalView* viewFor(protocol::PaneId pane) const;
+
+    // The split widget of a layout node, if any (tests, screenshots).
+    [[nodiscard]] Splitter* splitterFor(protocol::NodeId node) const;
+
+    // The nearest pane of the active tab in a direction from the focused
+    // one, by on-screen geometry; nullopt at the edge.
+    [[nodiscard]] std::optional<protocol::PaneId> neighbor(Direction direction) const;
+
+    // Gives keyboard focus to the focused pane's view.
+    void focusTerminal() const;
+
+Q_SIGNALS:
+    void actionRequested(matute::client::Action action);
+
+    // The user clicked into a pane that isn't the focused one.
+    void focusRequested(matute::protocol::PaneId pane);
+
+    // The user finished dragging a split divider.
+    void ratiosChanged(matute::protocol::NodeId node, const std::vector<double>& ratios);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    // Returns the widget for a node, creating or reusing views and
+    // splitters; records what each splitter should contain.
+    QWidget* buildNode(const protocol::LayoutNode& node);
+
+    TerminalView* ensureView(protocol::PaneId pane);
+
+    // Drops views, splitters and pages that are no longer in the layout.
+    void removeStale(const std::set<protocol::PaneId>& panes, const std::set<protocol::TabId>& tabs);
+
+    void updateVisibility();
+    void updateDimming();
+
+    DaemonClient& m_daemon;
+    QStackedWidget* m_stack;
+    QWidget* m_empty;
+
+    // Holds widgets taken out of a splitter until they are placed again or deleted.
+    QWidget* m_parking;
+
+    std::map<protocol::PaneId, TerminalView*> m_views;
+    std::map<protocol::NodeId, Splitter*> m_splits;
+    std::map<protocol::TabId, QWidget*> m_pages;
+
+    // During applyLayout: the children each live splitter must hold, in order.
+    std::map<protocol::NodeId, std::vector<QWidget*>> m_expected;
+
+    // The same from the previous layout (a changed child list re-applies ratios).
+    std::map<protocol::NodeId, std::vector<QWidget*>> m_previousExpected;
+
+    protocol::Layout m_layout;
+    QString m_status;
+};
+
+} // namespace matute::client

@@ -1,6 +1,6 @@
 # Matute protocol
 
-Protocol version: **1** (`src/protocol/messages.h`, `kProtocolVersion`).
+Protocol version: **2** (`src/protocol/messages.h`, `kProtocolVersion`).
 Typed encoders/decoders for everything in §5.2 and §5.3 live in
 `src/protocol/screen.h` (shared by the daemon and the GUI).
 This file is the single reference for everything that crosses the socket.
@@ -70,8 +70,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 1, "client": "gui" | "ctl", "client_version": "0.1.0"}
-result: {"protocol_version": 1, "daemon_version": "0.1.0", "pid": 12345}
+params: {"protocol_version": 2, "client": "gui" | "ctl", "client_version": "0.1.0"}
+result: {"protocol_version": 2, "daemon_version": "0.1.0", "pid": 12345}
 ```
 
 On mismatch the daemon answers error `-32001` with
@@ -79,9 +79,16 @@ On mismatch the daemon answers error `-32001` with
 the connection after sending. The GUI shows: *"The running Matute daemon
 (version X, protocol N) is not compatible with this Matute (version Y,
 protocol M). Quit and kill all sessions from the old version, or restart
-it."* with a "Restart daemon" button (sends `daemon.shutdown` and starts a
-new one after confirmation). matutectl prints the same and exits 1
-(`notify` exits 0 silently, as always).
+it."* with a "Restart daemon" button: after a confirmation it sends SIGTERM
+to the old daemon (pid from `SO_PEERCRED` on the GUI's own socket, so it
+works with daemons too old to report it; only if `/proc/<pid>/comm` is
+`matuted`), waits up to 5 s for it to exit and starts this build's daemon.
+matutectl prints the same and exits 1 (`notify` exits 0 silently, as
+always).
+
+If `hello` succeeds but `session.attach` fails or returns a layout the GUI
+can't read, the GUI treats the daemon as incompatible too (same message
+card, same restart), instead of retrying forever or showing an empty window.
 
 ### `session.attach` (gui → daemon, request)
 
@@ -418,3 +425,9 @@ matcher group per event above, appended to any existing groups:
   does not require a bump.
 - The daemon and clients from the same build always agree; a mismatch only
   happens when an old daemon survives an upgrade, which `hello` catches.
+- A change that leaves the GUI unable to work with an older daemon is
+  incompatible even if no existing field changed meaning. Milestone 2 added
+  `screen.update` without a bump, so a milestone 1 daemon attached the new
+  GUI and never sent a screen (a blank window); version 2 fixes that.
+- History: 1 = milestone 1 (layout and ctl only); 2 = milestone 2+ (screen
+  updates, input, `read_rows`, binary frames).

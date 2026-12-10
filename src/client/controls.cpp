@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/controls.h"
+
+#include "client/theme.h"
+
+#include <QEnterEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QVariantAnimation>
+
+namespace matute::client {
+
+namespace {
+
+constexpr int kButtonHeight = 32;
+constexpr int kButtonPadding = 14;
+constexpr int kIconTextGap = 8;
+
+// Hover fill strength on top of the button's base color.
+constexpr qreal kHoverLighten = 0.12;
+
+// Pressed buttons darken their fill slightly.
+constexpr qreal kPressedDarken = 0.15;
+
+// Draws the 1px accent focus ring inside a button's rounded rectangle.
+void paintFocusRing(QPainter& painter, const QRectF& rect)
+{
+    painter.setPen(QPen(theme::color(theme::kAccent), 1));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), theme::kRadiusButton, theme::kRadiusButton);
+}
+
+} // namespace
+
+HoverFader::HoverFader(QWidget* widget)
+    : QObject(widget)
+    , m_widget(widget)
+    , m_animation(new QVariantAnimation(this))
+{
+    m_animation->setDuration(theme::kHoverMs);
+    m_animation->setEasingCurve(QEasingCurve::OutCubic);
+
+    connect(m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        m_value = value.toReal();
+        m_widget->update();
+    });
+}
+
+HoverFader::~HoverFader() = default;
+
+void HoverFader::setHovered(bool hovered)
+{
+    m_animation->stop();
+    m_animation->setStartValue(m_value);
+    m_animation->setEndValue(hovered ? 1.0 : 0.0);
+    m_animation->start();
+}
+
+QColor mix(QColor a, QColor b, qreal t)
+{
+    return QColor::fromRgbF(
+        static_cast<float>(a.redF() + ((b.redF() - a.redF()) * t)),
+        static_cast<float>(a.greenF() + ((b.greenF() - a.greenF()) * t)),
+        static_cast<float>(a.blueF() + ((b.blueF() - a.blueF()) * t)),
+        static_cast<float>(a.alphaF() + ((b.alphaF() - a.alphaF()) * t))
+    );
+}
+
+void paintShadow(QPainter& painter, const QRectF& rect, qreal radius)
+{
+    // Approximates a blur with stacked translucent rounded rectangles, the
+    // outermost faintest; cheap and smooth enough for a soft drop shadow.
+    painter.save();
+    painter.setPen(Qt::NoPen);
+    const QColor shadow = theme::color(theme::kShadow);
+    const int steps = theme::kShadowRadius;
+    const QRectF base = rect.translated(0, theme::kShadowOffset);
+
+    for (int i = steps; i > 0; --i) {
+        QColor layer = shadow;
+
+        // Each layer adds a little; the inner ones overlap the most.
+        layer.setAlphaF(static_cast<float>(shadow.alphaF() / steps * 1.2));
+        painter.setBrush(layer);
+        const qreal grow = i * 0.75;
+        painter.drawRoundedRect(base.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow);
+    }
+
+    painter.restore();
+}
+
+void paintCard(QPainter& painter, const QRectF& rect)
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    paintShadow(painter, rect, theme::kRadiusCard);
+    painter.setPen(QPen(theme::color(theme::kBorder), 1));
+    painter.setBrush(theme::color(theme::kBgCard));
+    painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), theme::kRadiusCard, theme::kRadiusCard);
+    painter.restore();
+}
+
+IconButton::IconButton(Icon icon, QWidget* parent)
+    : QAbstractButton(parent)
+    , m_icon(icon)
+    , m_hover(new HoverFader(this))
+{
+    setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::NoFocus);
+    setAttribute(Qt::WA_Hover);
+}
+
+IconButton::~IconButton() = default;
+
+void IconButton::setAction(const QString& name, const QString& shortcut)
+{
+    setAccessibleName(name);
+    setToolTip(shortcut.isEmpty() ? name : QStringLiteral("%1  <span style='color:%2'>%3</span>").arg(name, theme::color(theme::kTextMuted).name(), shortcut));
+}
+
+QSize IconButton::sizeHint() const
+{
+    return {theme::kActionRowHeight, theme::kActionRowHeight};
+}
+
+void IconButton::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF area = rect();
+    QColor fill = theme::color(theme::kBgHover);
+    fill.setAlphaF(static_cast<float>(m_hover->value()));
+
+    if (isDown()) {
+        fill = theme::color(theme::kBgActive);
+    }
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
+    const QColor iconColor = mix(theme::color(theme::kTextMuted), theme::color(theme::kText), m_hover->value());
+    paintIcon(painter, area, m_icon, theme::kIconSize, isEnabled() ? iconColor : theme::color(theme::kBorder));
+}
+
+void IconButton::enterEvent(QEnterEvent* event)
+{
+    m_hover->setHovered(true);
+    QAbstractButton::enterEvent(event);
+}
+
+void IconButton::leaveEvent(QEvent* event)
+{
+    m_hover->setHovered(false);
+    QAbstractButton::leaveEvent(event);
+}
+
+TextButton::TextButton(const QString& text, Kind kind, QWidget* parent)
+    : QAbstractButton(parent)
+    , m_kind(kind)
+    , m_hover(new HoverFader(this))
+{
+    setText(text);
+    setCursor(Qt::PointingHandCursor);
+    setFont(theme::uiFont(theme::kUiTextPx, kind == Kind::Flat ? QFont::Normal : QFont::Medium));
+    setAttribute(Qt::WA_Hover);
+
+    // Dialog buttons take keyboard focus (Tab between them); the flat
+    // sidebar button never steals it from the terminal.
+    setFocusPolicy(kind == Kind::Flat ? Qt::NoFocus : Qt::StrongFocus);
+}
+
+TextButton::~TextButton() = default;
+
+QSize TextButton::sizeHint() const
+{
+    const QFontMetrics metrics(font());
+    int width = metrics.horizontalAdvance(text()) + (2 * kButtonPadding);
+
+    if (m_icon) {
+        width += theme::kIconSize + kIconTextGap;
+    }
+
+    return {width, kButtonHeight};
+}
+
+void TextButton::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QRectF area = rect();
+    const qreal hover = m_hover->value();
+    QColor fill;
+    QColor textColor = theme::color(theme::kText);
+
+    switch (m_kind) {
+    case Kind::Flat:
+        fill = theme::color(theme::kBgHover);
+        fill.setAlphaF(static_cast<float>(hover));
+        break;
+    case Kind::Normal:
+        fill = mix(theme::color(theme::kBgActive), theme::color(theme::kBorder), hover);
+        break;
+    case Kind::Destructive:
+        fill = mix(theme::color(theme::kDanger), Qt::white, hover * kHoverLighten);
+        textColor = theme::color(theme::kBgTerminal);
+        break;
+    case Kind::Primary:
+        fill = mix(theme::color(theme::kAccent), Qt::white, hover * kHoverLighten);
+        textColor = theme::color(theme::kBgTerminal);
+        break;
+    }
+
+    if (isDown()) {
+        fill = mix(fill, Qt::black, kPressedDarken);
+    }
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
+
+    if (hasFocus()) {
+        paintFocusRing(painter, area);
+    }
+
+    // Content: optional icon + label, centered or left aligned.
+    const QFontMetrics metrics(font());
+    const int iconWidth = m_icon ? theme::kIconSize + kIconTextGap : 0;
+    const int contentWidth = iconWidth + metrics.horizontalAdvance(text());
+    qreal x = (m_alignment & Qt::AlignLeft) != 0 ? 10.0 : (area.width() - contentWidth) / 2.0;
+
+    if (m_icon) {
+        const QRectF iconRect(x, 0, theme::kIconSize, area.height());
+        paintIcon(painter, iconRect, *m_icon, theme::kIconSize, m_kind == Kind::Flat ? mix(theme::color(theme::kTextMuted), textColor, hover) : textColor);
+        x += iconWidth;
+    }
+
+    painter.setPen(textColor);
+    painter.setFont(font());
+    painter.drawText(QRectF(x, 0, area.width() - x, area.height()), Qt::AlignVCenter | Qt::AlignLeft, text());
+}
+
+void TextButton::enterEvent(QEnterEvent* event)
+{
+    m_hover->setHovered(true);
+    QAbstractButton::enterEvent(event);
+}
+
+void TextButton::leaveEvent(QEvent* event)
+{
+    m_hover->setHovered(false);
+    QAbstractButton::leaveEvent(event);
+}
+
+} // namespace matute::client

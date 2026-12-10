@@ -7,7 +7,14 @@
 
 #include "client/daemon_client.h"
 #include "client/main_window.h"
+#include "client/overlay.h"
+#include "client/popup_menu.h"
+#include "client/splitter.h"
+#include "client/tab_list.h"
+#include "client/terminal_area.h"
 #include "client/terminal_view.h"
+#include "protocol/frame.h"
+#include "protocol/rpc.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -15,14 +22,94 @@
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QProcess>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
+#include <memory>
+
 #include <sys/stat.h>
+#include <csignal>
+#include <unistd.h>
 
 using matute::client::DaemonClient;
+
+namespace {
+
+// A fake daemon in this process, in its own runtime dir (MATUTE_RUNTIME_DIR
+// points there while it lives): answers hello with a version mismatch, like
+// a daemon from another release, or accepts hello and refuses everything
+// else (session.attach included).
+class FakeDaemon {
+public:
+    explicit FakeDaemon(bool refuseHello)
+        : m_refuseHello(refuseHello)
+        , m_savedRuntime(qgetenv("MATUTE_RUNTIME_DIR"))
+    {
+        qputenv("MATUTE_RUNTIME_DIR", m_runtime.path().toLocal8Bit());
+        m_listening = m_server.listen(m_runtime.filePath(QStringLiteral("matuted.sock")));
+
+        QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
+            QLocalSocket* peer = m_server.nextPendingConnection();
+            auto decoder = std::make_shared<matute::protocol::FrameDecoder>();
+
+            QObject::connect(peer, &QLocalSocket::readyRead, peer, [this, peer, decoder] {
+                decoder->feed(peer->readAll());
+
+                for (auto frame = decoder->next(); frame && *frame; frame = decoder->next()) {
+                    auto message = matute::protocol::parseMessage((*frame)->payload);
+                    const auto* request = message ? std::get_if<matute::protocol::Request>(&*message) : nullptr;
+
+                    if (request != nullptr) {
+                        peer->write(*matute::protocol::encodeFrame(matute::protocol::FrameKind::Json, reply(*request)));
+                    }
+                }
+            });
+        });
+    }
+
+    ~FakeDaemon() { qputenv("MATUTE_RUNTIME_DIR", m_savedRuntime); }
+
+    FakeDaemon(const FakeDaemon&) = delete;
+    FakeDaemon& operator=(const FakeDaemon&) = delete;
+    FakeDaemon(FakeDaemon&&) = delete;
+    FakeDaemon& operator=(FakeDaemon&&) = delete;
+
+    [[nodiscard]] bool isListening() const { return m_listening; }
+
+private:
+    [[nodiscard]] QByteArray reply(const matute::protocol::Request& request) const
+    {
+        using matute::protocol::ErrorCode;
+        using matute::protocol::RpcError;
+
+        if (request.method == QLatin1String("hello") && m_refuseHello) {
+            const QJsonObject data{{QStringLiteral("protocol_version"), 1}, {QStringLiteral("daemon_version"), QStringLiteral("0.0.9")}};
+            return matute::protocol::encodeError(request.id, RpcError::make(ErrorCode::VersionMismatch, QStringLiteral("protocol version mismatch"), data));
+        }
+
+        if (request.method == QLatin1String("hello")) {
+            return matute::protocol::encodeResult(request.id, QJsonObject{});
+        }
+
+        return matute::protocol::encodeError(request.id, RpcError::make(ErrorCode::MethodNotFound, QStringLiteral("unknown method")));
+    }
+
+    bool m_refuseHello;
+    QByteArray m_savedRuntime;
+    QTemporaryDir m_runtime;
+    QLocalServer m_server;
+    bool m_listening = false;
+};
+
+} // namespace
 
 class TestDaemonClient : public QObject {
     Q_OBJECT
@@ -32,12 +119,25 @@ private Q_SLOTS:
     void cleanupTestCase();
     void autostartsAndAttaches();
     void reconnectsAfterShutdown();
+    void incompatibleDaemon_data();
+    void incompatibleDaemon();
     void typingReachesShell();
     void scrollbackSelectionAndClipboard();
+    void tabsFromTheSidebar();
+    void splitsFocusAndRatios();
+    void closingABusyPaneAsks();
+    void mainMenuAboutAndQuitAll();
+    void disconnectedAndTakenOverCards();
+    void incompatibleCard();
+    void reattachRestoresEverything();
+    void restartsARealOldDaemon();
 
 private:
     // The view's visible text, one line per row.
     static QString screenText(const matute::client::TerminalView& view);
+
+    // Waits until the window shows its focused pane; nullptr on timeout.
+    static matute::client::TerminalView* waitForFocusedView(const matute::client::MainWindow& window);
 
     // Shuts the daemon down through the client and waits for the socket to go.
     void shutdownDaemon(DaemonClient& client);
@@ -56,7 +156,9 @@ void TestDaemonClient::initTestCase()
     const QString shell = m_dir.filePath(QStringLiteral("shell.sh"));
     QFile script(shell);
     QVERIFY(script.open(QIODevice::WriteOnly));
-    script.write("#!/bin/sh\necho \"client test ready\"\nwhile IFS= read -r line; do echo \"got:$line\"; done\n");
+    // "sleep" starts a foreground program (close confirmations need one); set -m
+    // gives it its own process group, like job control in an interactive shell.
+    script.write("#!/bin/sh\nset -m\necho \"client test ready\"\nwhile IFS= read -r line; do echo \"got:$line\"; [ \"$line\" = sleep ] && sleep 60; done\n");
     script.close();
     QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
 
@@ -86,11 +188,60 @@ void TestDaemonClient::cleanupTestCase()
     }
 }
 
+matute::client::TerminalView* TestDaemonClient::waitForFocusedView(const matute::client::MainWindow& window)
+{
+    const auto view = [&window] {
+        return window.terminalArea().viewFor(window.terminalArea().focusedPane());
+    };
+
+    const bool shown = QTest::qWaitFor(
+        [&view] {
+            return view() != nullptr && view()->isVisible();
+        },
+        15000
+    );
+
+    return shown ? view() : nullptr;
+}
+
 void TestDaemonClient::shutdownDaemon(DaemonClient& client)
 {
     client.request(QStringLiteral("daemon.shutdown"), {});
 
     QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(m_socket), 10000);
+}
+
+void TestDaemonClient::incompatibleDaemon_data()
+{
+    QTest::addColumn<bool>("refuseHello");
+    QTest::newRow("version mismatch") << true;
+    QTest::newRow("attach refused") << false;
+}
+
+// A fake daemon in this process: answers hello with a version mismatch (like
+// a daemon from another release), or accepts hello but refuses session.attach.
+// The client must stop in Incompatible with a message, not retry or sit there.
+void TestDaemonClient::incompatibleDaemon()
+{
+    QFETCH(bool, refuseHello);
+    FakeDaemon fake(refuseHello);
+    QVERIFY(fake.isListening());
+    DaemonClient client;
+    client.start();
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Incompatible, 5000);
+    QVERIFY(client.detail().contains(refuseHello ? QStringLiteral("protocol 1") : QStringLiteral("refused to attach")));
+
+    // The peer is this test process, so the pid is ours; restarting refuses
+    // to signal anything that isn't matuted.
+    QCOMPARE(client.daemonPid(), ::getpid());
+    const auto restarted = client.restartDaemon();
+    QVERIFY(!restarted);
+    QVERIFY(restarted.error().contains(QStringLiteral("not matuted")));
+
+    // No retries from Incompatible, and reconnect() doesn't leave it either.
+    client.reconnect();
+    QTest::qWait(DaemonClient::kRetryMs + 200);
+    QCOMPARE(client.state(), DaemonClient::State::Incompatible);
 }
 
 void TestDaemonClient::autostartsAndAttaches()
@@ -181,9 +332,9 @@ void TestDaemonClient::typingReachesShell()
     matute::client::MainWindow window;
     window.show();
     window.start();
-    auto* view = window.findChild<matute::client::TerminalView*>();
+    auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && view->model().ready(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->model().ready(), 15000);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
 
     // Synthesized keys have no scan code: this goes through the Qt key fallback.
@@ -212,9 +363,9 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     window.resize(700, 300);
     window.show();
     window.start();
-    auto* view = window.findChild<matute::client::TerminalView*>();
+    auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && screenText(*view).contains(QStringLiteral("client test ready")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 15000);
 
     // Paste 150 lines through the Ctrl+Shift+V binding.
     QString lines;
@@ -264,3 +415,425 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
 
 QTEST_MAIN(TestDaemonClient)
 #include "test_daemon_client.moc"
+
+// Tabs through the sidebar and the bindings against a real daemon: new tab,
+// cycling, rename (signal and inline editor), reorder, click to activate,
+// close via the row's "x".
+void TestDaemonClient::tabsFromTheSidebar()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    const TabId first = layout.tabs.front().id;
+
+    // New tabs go to the end and become active (action and key binding).
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QTest::keyClick(view, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    QCOMPARE(layout.activeTab, layout.tabs.back().id);
+
+    // Next wraps around to the first tab; previous goes back to the last.
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, first, 5000);
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
+
+    // Rename, then clear the name in the inline editor: automatic again.
+    matute::client::TabList& tabs = window.tabList();
+    Q_EMIT tabs.renameRequested(first, QStringLiteral("renamed"));
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().name, QStringLiteral("renamed"), 5000);
+    QVERIFY(layout.tabs.front().customName);
+    tabs.startRename(first);
+    auto* editor = tabs.findChild<QLineEdit*>();
+    QVERIFY(editor != nullptr && editor->isVisible());
+    QCOMPARE(editor->text(), QStringLiteral("renamed"));
+    editor->clear();
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!layout.tabs.front().customName, 5000);
+    QVERIFY(!editor->isVisible());
+
+    // Escape cancels.
+    tabs.startRename(first);
+    editor->setText(QStringLiteral("not this"));
+    QTest::keyClick(editor, Qt::Key_Escape);
+    QVERIFY(!editor->isVisible());
+    QTest::qWait(200);
+    QVERIFY(!layout.tabs.front().customName);
+
+    // Reorder: the first tab moves to the end.
+    Q_EMIT tabs.moveRequested(first, 2);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().id, first, 5000);
+
+    // A click on its row activates it; a click on its "x" closes it.
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(layout.tabs.front().id).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.front().id, 5000);
+    QTest::mouseMove(&tabs, tabs.rowRect(first).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
+
+    // ... after confirming: Cancel has the focus, so Enter keeps the tab;
+    // Ctrl+Enter presses Close Tab.
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Cancel"))->hasFocus(), 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QTest::qWait(200);
+    QCOMPARE(layout.tabs.size(), std::size_t{3});
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QVERIFY(window.overlay()->findChild<QLabel*>() != nullptr);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
+    QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
+    shutdownDaemon(window.daemon());
+}
+
+// Splits against a real daemon: split right and down, the widget tree
+// follows the layout (views reused), focus moves by direction and by click,
+// a dragged ratio reaches the daemon, closing a pane collapses the tree.
+void TestDaemonClient::splitsFocusAndRatios()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    matute::client::TerminalView* firstView = waitForFocusedView(window);
+    QVERIFY(firstView != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+    const PaneId first = area.focusedPane();
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    // Split right: a horizontal split, the new pane focused, the first view reused.
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    QCOMPARE(activeRoot().orientation, matute::protocol::Orientation::Horizontal);
+    const PaneId right = activeRoot().children.at(1).pane;
+    QCOMPARE(area.focusedPane(), right);
+    QCOMPARE(area.viewFor(first), firstView);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(right) != nullptr && area.viewFor(right)->isVisible(), 5000);
+    QVERIFY(firstView->dimmed());
+    QVERIFY(!area.viewFor(right)->dimmed());
+    QVERIFY(area.viewFor(right)->x() > firstView->x());
+
+    // Split the right pane down: nested vertical split under it.
+    window.runAction(Action::SplitDown);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{3}, 10000);
+    const PaneId bottom = area.focusedPane();
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) != nullptr && area.viewFor(bottom)->isVisible(), 5000);
+    QVERIFY(area.viewFor(bottom)->mapTo(&window, QPoint()).y() > area.viewFor(right)->mapTo(&window, QPoint()).y());
+
+    // The root split keeps its 50/50 although its right child became a split.
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(area.viewFor(bottom)->width() - firstView->width()) <= firstView->width() / 20, 5000);
+
+    // Focus moves: up, then left; left again at the edge does nothing.
+    window.runAction(Action::FocusUp);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), right, 5000);
+    window.runAction(Action::FocusLeft);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+    window.runAction(Action::FocusLeft);
+    QTest::qWait(200);
+    QCOMPARE(area.focusedPane(), first);
+
+    // Clicking a pane focuses it.
+    QTest::mouseClick(area.viewFor(bottom), Qt::LeftButton, {}, QPoint(30, 30));
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), bottom, 5000);
+
+    // A finished divider drag sends the new ratios; the layout keeps them.
+    const matute::protocol::NodeId rootId = activeRoot().id;
+    matute::client::Splitter* splitter = area.splitterFor(rootId);
+    QVERIFY(splitter != nullptr);
+    splitter->setRatios({0.3, 0.7});
+    Q_EMIT splitter->dragFinished();
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.3) < 1e-6, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs((firstView->width() / static_cast<double>(splitter->width())) - 0.3) < 0.02, 5000);
+
+    // Closing the bottom pane (only its shell runs: no question) collapses
+    // the nested split; its view goes away.
+    window.runAction(Action::ClosePane);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
+    QCOMPARE(area.viewFor(first), firstView);
+    shutdownDaemon(window.daemon());
+}
+
+// Ctrl+Shift+W on a pane running a program asks first (Escape keeps it),
+// then closes it once confirmed.
+void TestDaemonClient::closingABusyPaneAsks()
+{
+    using matute::client::Action;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+
+    const auto paneCount = [&layout] {
+        const auto active = std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id);
+        return active == layout.tabs.end() ? std::size_t{0} : matute::protocol::panesInOrder(active->root).size();
+    };
+
+    window.runAction(Action::SplitRight);
+    QTRY_COMPARE_WITH_TIMEOUT(paneCount(), std::size_t{2}, 10000);
+    matute::client::TerminalView* busy = waitForFocusedView(window);
+    QVERIFY(busy != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*busy).contains(QStringLiteral("client test ready")), 10000);
+    QTest::keyClicks(busy, QStringLiteral("sleep"));
+    QTest::keyClick(busy, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*busy).contains(QStringLiteral("got:sleep")), 10000);
+
+    // The question names the program; Escape cancels.
+    window.runAction(Action::ClosePane);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("sleep")));
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QTest::qWait(200);
+    QCOMPARE(paneCount(), std::size_t{2});
+
+    // Confirming closes it.
+    window.runAction(Action::ClosePane);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Pane")), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(paneCount(), std::size_t{1}, 10000);
+    QVERIFY(area.viewFor(area.focusedPane()) != nullptr);
+    shutdownDaemon(window.daemon());
+}
+
+// The main menu by keyboard (Down, Enter runs New Tab), the About card
+// (Enter presses its focused Close), then Quit and Kill All Sessions: the
+// daemon goes away, the window closes and no new daemon is started.
+void TestDaemonClient::mainMenuAboutAndQuitAll()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    QCOMPARE(layout.tabs.size(), std::size_t{1});
+
+    window.openMainMenu(false);
+    matute::client::PopupMenu& menu = window.mainMenu();
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!menu.isVisible(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+
+    // The offscreen platform leaves the closed popup as the active window (a
+    // compositor gives activation back to the main window).
+    window.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+
+    window.showAbout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Close"))->hasFocus(), 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Close")), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+
+    window.confirmQuitAll();
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Kill All Sessions")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(m_socket), 10000);
+    QTest::qWait(DaemonClient::kRetryMs * 2);
+    QVERIFY(!QFile::exists(m_socket));
+}
+
+// The daemon goes away: the window keeps its terminals behind a
+// "Daemon disconnected" card and reattaches by itself (a new daemon). A
+// second window takes over: "Open in another window" with Reattach Here.
+void TestDaemonClient::disconnectedAndTakenOverCards()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+
+    window.daemon().request(QStringLiteral("daemon.shutdown"), {});
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Reconnect")) != nullptr, 10000);
+    QVERIFY(window.overlay()->findChild<QLabel*>()->text().contains(QStringLiteral("disconnected")));
+
+    // Retrying starts a new daemon; once attached the card goes away.
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QVERIFY(waitForFocusedView(window) != nullptr);
+
+    DaemonClient other;
+    other.start();
+    QTRY_COMPARE_WITH_TIMEOUT(other.state(), DaemonClient::State::Attached, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Reattach Here")) != nullptr, 10000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Reattach Here")), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(other.state(), DaemonClient::State::TakenOver, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// An incompatible daemon: the card names both versions; Restart Daemon…
+// asks first (Cancel brings the card back); a failed restart (the fake
+// daemon is this test process, not matuted) is reported, then the card is back.
+void TestDaemonClient::incompatibleCard()
+{
+    FakeDaemon fake(true);
+    QVERIFY(fake.isListening());
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+
+    const auto restartButton = [&window] {
+        return window.overlay() != nullptr ? window.overlay()->button(QStringLiteral("Restart Daemon…")) : nullptr;
+    };
+
+    QTRY_VERIFY_WITH_TIMEOUT(restartButton() != nullptr, 10000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("protocol 1")));
+    QTest::mouseClick(restartButton(), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Restart Daemon")) != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(restartButton() != nullptr, 5000);
+
+    QTest::mouseClick(restartButton(), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Restart Daemon")) != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Restart Daemon")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("OK")) != nullptr, 5000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("not matuted")));
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("OK")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(restartButton() != nullptr, 5000);
+    QCOMPARE(window.daemon().state(), DaemonClient::State::Incompatible);
+}
+
+// Opt-in: MATUTE_TEST_OLD_DAEMON=<a matuted from an older protocol> (e.g.
+// built from main before a protocol bump). The client must report it as
+// incompatible, find its pid and replace it with this build's daemon.
+void TestDaemonClient::restartsARealOldDaemon()
+{
+    const QString old = qEnvironmentVariable("MATUTE_TEST_OLD_DAEMON");
+
+    if (old.isEmpty()) {
+        QSKIP("set MATUTE_TEST_OLD_DAEMON to an older matuted to run this");
+    }
+
+    const QByteArray savedRuntime = qgetenv("MATUTE_RUNTIME_DIR");
+    QTemporaryDir runtime;
+    QVERIFY(runtime.isValid());
+    QVERIFY(::chmod(runtime.path().toLocal8Bit().constData(), 0700) == 0);
+    qputenv("MATUTE_RUNTIME_DIR", runtime.path().toLocal8Bit());
+    QCOMPARE(QProcess::execute(old, {QStringLiteral("--detach")}), 0);
+
+    DaemonClient client;
+    client.start();
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Incompatible, 10000);
+    qInfo() << "old daemon:" << client.detail();
+    const pid_t oldPid = client.daemonPid();
+    QVERIFY(oldPid > 0);
+    QVERIFY(client.restartDaemon());
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Attached, 15000);
+    QVERIFY(client.daemonPid() != oldPid);
+    QVERIFY(::kill(oldPid, 0) != 0);
+    client.request(QStringLiteral("daemon.shutdown"), {});
+    QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(runtime.filePath(QStringLiteral("matuted.sock"))), 10000);
+    qputenv("MATUTE_RUNTIME_DIR", savedRuntime);
+}
+
+// Closing the window detaches: the daemon and every shell keep running. A
+// new window rebuilds the same tabs, names, split tree, ratios, active tab
+// and focused pane, and the panes still show what they printed before.
+void TestDaemonClient::reattachRestoresEverything()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::protocol::Layout before;
+    PaneId marked = 0;
+
+    {
+        auto window = std::make_unique<matute::client::MainWindow>();
+        window->resize(1000, 600);
+        window->show();
+        window->start();
+        QVERIFY(waitForFocusedView(*window) != nullptr);
+        const auto& layout = window->currentLayout();
+        const auto& area = window->terminalArea();
+        const auto firstTab = layout.tabs.front().id;
+
+        // Tab 2: three panes (right, then down), custom ratios; a marker in one.
+        window->runAction(Action::NewTab);
+        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+        window->runAction(Action::SplitRight);
+        QTRY_VERIFY_WITH_TIMEOUT(!layout.tabs.back().root.isLeaf(), 10000);
+        window->runAction(Action::SplitDown);
+        QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(layout.tabs.back().root).size(), std::size_t{3}, 10000);
+        matute::client::TerminalView* view = waitForFocusedView(*window);
+        QVERIFY(view != nullptr);
+        marked = view->pane();
+        QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
+        QTest::keyClicks(view, QStringLiteral("before-detach"));
+        QTest::keyClick(view, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:before-detach")), 10000);
+        const auto rootId = layout.tabs.back().root.id;
+        area.splitterFor(rootId)->setRatios({0.35, 0.65});
+        Q_EMIT area.splitterFor(rootId)->dragFinished();
+        QTRY_VERIFY_WITH_TIMEOUT(std::abs(layout.tabs.back().root.ratios.at(0) - 0.35) < 1e-6, 5000);
+
+        // Focus the left pane, name the first tab, and leave tab 2 active.
+        window->runAction(Action::FocusLeft);
+        QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), layout.tabs.back().root.children.at(0).pane, 5000);
+        Q_EMIT window->tabList().renameRequested(firstTab, QStringLiteral("kept name"));
+        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().name, QStringLiteral("kept name"), 5000);
+        before = layout;
+        window->close();
+    }
+
+    // Detached: the daemon still runs and still has every pane.
+    QVERIFY(QFile::exists(m_socket));
+    QTest::qWait(300);
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(window.currentLayout(), before, 5000);
+    const auto& area = window.terminalArea();
+    const auto& active = window.currentLayout().tabs.back();
+
+    // Same widget tree: the split ratios, every pane of the active tab
+    // visible, the focused pane focused and undimmed.
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    QCOMPARE(area.focusedPane(), active.root.children.at(0).pane);
+    QVERIFY(std::abs(area.splitterFor(active.root.id)->ratios().at(0) - 0.35) < 1e-6);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(area.focusedPane())->hasFocus(), 5000);
+    QVERIFY(!area.viewFor(area.focusedPane())->dimmed());
+
+    for (const PaneId pane : matute::protocol::panesInOrder(active.root)) {
+        QVERIFY(area.viewFor(pane) != nullptr);
+        QVERIFY(area.viewFor(pane)->isVisible());
+    }
+
+    const matute::client::TerminalView* left = area.viewFor(active.root.children.at(0).pane);
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs((left->width() / static_cast<double>(area.splitterFor(active.root.id)->width())) - 0.35) < 0.02, 5000);
+
+    // The shell kept running while detached: its output is still there.
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*area.viewFor(marked)).contains(QStringLiteral("got:before-detach")), 10000);
+    shutdownDaemon(window.daemon());
+}

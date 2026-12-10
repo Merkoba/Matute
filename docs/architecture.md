@@ -272,25 +272,44 @@ See `docs/protocol.md`.
 ### 4.1 Structure
 
 ```
-MainWindow (frameless QWidget)
- ├─ Sidebar (custom painted)
- │   ├─ SidebarHeader  (app mark + "Matute" + chevron → MainMenu; drag handle)
- │   ├─ ActionRow      (New Tab | Split Right | Split Down)
- │   └─ TabList        (QScrollArea of TabRow, overlay scrollbar)
- ├─ 1px divider (resize handle for the sidebar)
- └─ TerminalArea
-     └─ per tab: QStackedWidget page = tree of QSplitter (1px handles,
-        6px grab area) with TerminalView leaves
-OverlayHost (modal cards: close confirmation, About, hook results,
-             "daemon disconnected", empty state)
+MainWindow (frameless QWidget)                        main_window.cpp
+ ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
+ │   ├─ Sidebar                                       sidebar.cpp
+ │   │   ├─ SidebarHeader (app mark + "Matute" + chevron → main menu; drag handle)
+ │   │   ├─ action row: New Tab | Split Right | Split Down (TextButton, IconButton)
+ │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
+ │   └─ TerminalArea                                  terminal_area.cpp
+ │       ├─ QStackedWidget: one page per tab = tree of Splitters with
+ │       │   TerminalView leaves (1px handles, 6px grab strips)
+ │       └─ EmptyState (no tabs)
+ ├─ WindowFrame: 8 invisible resize grips (startSystemResize)  window_frame.cpp
+ ├─ PopupMenu (main menu; TabList has its own for the context menu)  popup_menu.cpp
+ └─ Overlay (at most one: confirmations, About, license text,
+     connection cards)                                overlay.cpp, about.cpp
 ```
 
 - `DaemonClient`: QLocalSocket on the main thread, JSON-RPC request/response
   with callbacks, emits Qt signals for notifications. Autostarts `matuted
   --detach` (sibling binary of `matute`) if the connect fails.
-- `LayoutModel`: mirror of the daemon layout; `layout.changed` replaces it,
-  and `TerminalArea` reconciles widgets by id (panes are reused, never
-  recreated, so their screen state survives tree changes).
+- `MainWindow` keeps the daemon's `Layout` (replaced by every
+  `layout.changed`) and a `PaneInfo` (title, cwd) per pane from `pane.meta`,
+  and hands both to the `TabList` and the `TerminalArea`. All of them only
+  send requests; the next `layout.changed` is what changes the view.
+- `TerminalArea` reconciles widgets by id: views are reused by pane id and
+  splitters by split node id, so a pane keeps its screen, history cache and
+  scroll position when the tree around it changes. Widgets that leave a
+  splitter wait in a hidden parking widget until they are placed again or
+  deleted. A splitter keeps the daemon's ratios across resizes (QSplitter
+  alone hands extra space out by stretch factors) and re-applies them when
+  its children change; a finished divider drag sends `split.set_ratios`.
+- Split dividers are 1px `QSplitterHandle`s so the lines of nested splits
+  meet; each handle owns an invisible grab strip, `kDividerGrab` wide and
+  laid over the neighbors' padding, that forwards the mouse to the handle.
+- Focus: the daemon's focused pane is the truth. Clicking a view (a
+  `MouseFocusReason` focus-in) sends `pane.focus`; keyboard focus follows
+  `layout.changed`, so it never echoes back. `Ctrl+Shift+Arrows` pick the
+  neighbor geometrically (the pane on that side overlapping the focused one
+  the most across the movement axis).
 - `KeyBindings` (`key_bindings.cpp`): one table `{Action, QKeyCombination,
   label}`. `TerminalView::event` accepts every `ShortcutOverride` (no Qt
   shortcut takes a key first) and `keyPressEvent` checks the table before
@@ -361,11 +380,54 @@ OverlayHost (modal cards: close confirmation, About, hook results,
 ### 4.3 Window, sidebar, overlays
 
 As specified in the prompt's "UI design". Highlights of the mechanics:
-frameless `QWidget` with `Qt::FramelessWindowHint`; the header calls
-`windowHandle()->startSystemMove()`; an invisible 6 px margin calls
-`startSystemResize(edges)`; `QSettings` stores `window/size`,
-`window/maximized`, `sidebar/width`, `sidebar/visible`.
-`QGuiApplication::setDesktopFileName("com.merkoba.Matute")`.
+
+- Frameless `QWidget` (`Qt::FramelessWindowHint`). The sidebar header
+  starts `windowHandle()->startSystemMove()` once a press moves past the
+  drag distance; a click opens the main menu; a double-click toggles
+  maximize. Because the first click of a double-click already opened the
+  menu, the menu passes a second press on the header (within the
+  double-click interval) back as "maximize" (`PopupMenu::setDoubleClickZone`).
+- `WindowFrame` puts eight invisible grips (edges and corners, 6px) over the
+  window that call `startSystemResize(edges)`; they are hidden while
+  maximized or fullscreen and stay above overlays.
+- `QSettings` stores `window/size`, `window/maximized`, `sidebar/width`,
+  `sidebar/visible`. `QGuiApplication::setDesktopFileName("com.merkoba.Matute")`
+  matches `dist/com.merkoba.Matute.desktop`; the hicolor icon is the app
+  mark (SVG plus PNGs rendered at build time).
+- Overlays (`Overlay`) are child widgets of the window, never native
+  dialogs: a dimmed full-window layer that fades in and a centered card.
+  Keyboard focus stays inside the card; Escape and clicks on the dim press
+  the cancel button, which also has the initial focus, so a destructive
+  button needs Tab or Ctrl+Enter. Only one overlay is open at a time.
+- Close confirmations: closing a tab always asks (`tab.close_info`:
+  "2 panes · running: claude, vim"); closing one pane of a split asks only
+  if `pane.info` reports a foreground program other than the shell.
+- Main menu: New Tab, Split Right/Down, Toggle Sidebar, About, Minimize,
+  Maximize/Restore, Close Window, Quit and Kill All Sessions… (confirmation,
+  `daemon.shutdown`, `DaemonClient::stop()` so no new daemon starts, then
+  the window closes). Claude Code hook items arrive in milestone 4.
+- About lists the third-party components (`about.cpp`, in sync with
+  `THIRD_PARTY.md`) and shows their full license texts, compiled in from
+  `resources/licenses/`.
+
+### 4.3.1 Connection states and reattach
+
+- Closing the window only closes the socket; the daemon frees the attach
+  slot and keeps every pane running at its last size. A new window attaches,
+  receives the full layout (tabs, names, split tree, ratios, active tab,
+  focused panes) and every pane's metadata, rebuilds the widget tree from
+  it, resends its pane sizes and gets full screen snapshots.
+- `DaemonClient` states map to cards: `Disconnected` → "Daemon
+  disconnected" with Reconnect (the 1 s retries, which start a new daemon
+  if needed, continue behind it); `TakenOver` → "Open in another window"
+  with Reattach Here; `Incompatible` → the two versions and Restart
+  Daemon… The last terminals stay visible, dimmed, behind a card, and the
+  card stays up while retrying until the outcome is known.
+- Restarting an incompatible daemon: the GUI knows its pid from
+  `SO_PEERCRED` on its own socket (old daemons may not report it), checks
+  `/proc/<pid>/comm` is `matuted`, sends SIGTERM after a confirmation,
+  waits up to 5 s for the process to go and then autostarts this build's
+  daemon.
 
 ### 4.4 Colors
 
@@ -433,11 +495,12 @@ third_party/ghostty/CMakeLists.txt
 src/common/      UniqueFd, logging categories, runtime paths, version
 src/protocol/    frame codec, message types, protocol version
 src/daemon/      main, Server, Session, Layout, Pane, Pty, VtTerminal, AgentState, SignalPipe
-src/client/      main, MainWindow, Sidebar, TabRow, TerminalArea, TerminalView, ScreenModel,
+src/client/      main, MainWindow, Sidebar, TabList, TerminalArea, Splitter, TerminalView, ScreenModel,
                  DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots
 src/ctl/         main, commands, hooks (merge logic shared with the GUI)
 resources/       SVG icons, app mark, license texts for the About dialog
-dist/            matuted.service (systemd user), com.merkoba.Matute.desktop, icons/hicolor/*
+dist/            matuted.service.in (systemd user), com.merkoba.Matute.desktop
+                 (hicolor PNGs are rendered from the app mark at build time)
 tests/           unit + integration tests, lsan.supp
 tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ```
