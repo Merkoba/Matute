@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 # Copyright (C) 2026 Merkoba
 
-# Tests run under the same sanitizers as the binaries (Debug builds).
+# Tests run under the same sanitizers as the binaries (Debug builds), and
+# without a D-Bus session bus so no test can post a real desktop notification.
 set(MATUTE_LSAN_SUPPRESSIONS ${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp)
 
 function(matute_add_test name)
@@ -12,7 +13,7 @@ function(matute_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 
     set_tests_properties(${name} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/matute-tests-have-no-bus;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
         TIMEOUT 120
     )
 endfunction()

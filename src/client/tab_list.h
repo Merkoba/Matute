@@ -38,9 +38,12 @@ struct PaneInfo {
 // done > working > idle), or 0 if no pane has one.
 protocol::PaneId mostUrgentPane(const protocol::TabLayout& tab, const std::map<protocol::PaneId, PaneInfo>& panes);
 
-// "Claude needs your input · Permission: Bash": the agent (capitalized, or
-// "Agent"), what its state means, and its message if any. Empty for
-// none/idle.
+// "Claude needs your input": the agent (capitalized, or "Agent") and what
+// its state means. Empty for none/idle.
+QString agentHeadline(const PaneInfo& pane);
+
+// The headline plus the agent's message if any ("Claude needs your input ·
+// Permission: Bash").
 QString agentSummary(const PaneInfo& pane);
 
 // The vertical tab list in the sidebar, painted as one widget (rows of

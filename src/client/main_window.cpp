@@ -3,6 +3,8 @@
 
 #include "client/main_window.h"
 
+#include "client/notifier.h"
+
 #include "client/about.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
@@ -161,9 +163,12 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_daemon, &DaemonClient::screenUpdate, m_area, &TerminalArea::applyUpdate);
 
     connect(m_daemon, &DaemonClient::paneMeta, this, [this](const QJsonObject& meta) {
-        storePaneMeta(meta);
+        storePaneMeta(meta, true);
         updateTitle();
     });
+
+    connect(m_daemon, &DaemonClient::paneNotification, this, &MainWindow::notifyFromPane);
+    setNotifier(new DbusNotifier(this));
 
     // A bell highlights the tab row briefly (no sound, no notification).
     connect(m_daemon, &DaemonClient::paneBell, this, [this](protocol::PaneId pane) {
@@ -201,9 +206,11 @@ void MainWindow::preview(const protocol::Layout& layout, const QList<QJsonObject
     applyLayout(layout);
 }
 
-void MainWindow::storePaneMeta(const QJsonObject& meta)
+void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
 {
-    PaneInfo& info = m_panes[paneOf(meta)];
+    const protocol::PaneId pane = paneOf(meta);
+    PaneInfo& info = m_panes[pane];
+    const protocol::AgentState previous = info.agentState;
     info.title = meta.value(QLatin1String("title")).toString();
     info.cwd = meta.value(QLatin1String("cwd")).toString();
     const QJsonObject agent = meta.value(QLatin1String("agent")).toObject();
@@ -212,6 +219,100 @@ void MainWindow::storePaneMeta(const QJsonObject& meta)
     info.agentMessage = agent.value(QLatin1String("message")).toString();
     info.hooked = agent.value(QLatin1String("hooked")).toBool();
     paneInfoChanged();
+
+    if (live && info.agentState != previous) {
+        notifyAgentChange(pane, previous);
+    }
+}
+
+void MainWindow::setNotifier(Notifier* notifier)
+{
+    if (m_notifier != nullptr) {
+        m_notifier->disconnect(this);
+        m_notifier->deleteLater();
+    }
+
+    m_notifier = notifier;
+    m_notifier->setParent(this);
+    connect(m_notifier, &Notifier::activated, this, &MainWindow::onNotificationActivated);
+}
+
+bool MainWindow::paneVisible(protocol::PaneId pane) const
+{
+    return isActiveWindow() && !isMinimized() && tabOf(pane) != 0 && tabOf(pane) == m_layout.activeTab;
+}
+
+QString MainWindow::tabNameOf(protocol::PaneId pane) const
+{
+    const protocol::TabLayout* tab = findTab(tabOf(pane));
+    return tab == nullptr || tab->name.isEmpty() ? QStringLiteral("Terminal") : tab->name;
+}
+
+void MainWindow::notifyAgentChange(protocol::PaneId pane, protocol::AgentState previous)
+{
+    const PaneInfo& info = m_panes.at(pane);
+    const bool alerting = info.agentState == protocol::AgentState::NeedsInput || info.agentState == protocol::AgentState::Done;
+
+    // Left needs_input/done (answered, acknowledged, working again): the
+    // notification is stale.
+    if (!alerting) {
+        if (previous == protocol::AgentState::NeedsInput || previous == protocol::AgentState::Done) {
+            m_notifier->withdraw(pane);
+        }
+
+        return;
+    }
+
+    if (paneVisible(pane)) {
+        m_notifier->withdraw(pane);
+        return;
+    }
+
+    const QString tab = tabNameOf(pane);
+    m_notifier->show(pane, agentHeadline(info), info.agentMessage.isEmpty() ? tab : info.agentMessage + QLatin1Char('\n') + tab);
+}
+
+void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool hooked)
+{
+    // An agent with hooks reports through them; its own OSC notifications
+    // would notify twice for one event.
+    if (hooked || tabOf(pane) == 0 || paneVisible(pane)) {
+        return;
+    }
+
+    m_notifier->show(pane, title.isEmpty() ? tabNameOf(pane) : title, title.isEmpty() ? body : body + QLatin1Char('\n') + tabNameOf(pane));
+}
+
+void MainWindow::withdrawSeenNotifications()
+{
+    for (const protocol::PaneId pane : m_notifier->shownPanes()) {
+        if (tabOf(pane) == 0 || paneVisible(pane)) {
+            m_notifier->withdraw(pane);
+        }
+    }
+}
+
+void MainWindow::onNotificationActivated(protocol::PaneId pane, const QString& token)
+{
+    if (tabOf(pane) == 0) {
+        return;
+    }
+
+    // Qt's Wayland plugin hands XDG_ACTIVATION_TOKEN to xdg-activation on
+    // requestActivate (and clears it). Without a token, or if the compositor
+    // refuses, the window may stay in the background; the pane is still
+    // selected for when the user gets there.
+    if (!token.isEmpty()) {
+        qputenv("XDG_ACTIVATION_TOKEN", token.toUtf8());
+    }
+
+    if (isMinimized()) {
+        showNormal();
+    }
+
+    raise();
+    activateWindow();
+    m_daemon->request(method::kPaneFocus, paneParams(pane));
 }
 
 void MainWindow::paneInfoChanged()
@@ -630,6 +731,11 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
 
 bool MainWindow::event(QEvent* event)
 {
+    // Coming back to the window: what is on screen now has been seen.
+    if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        withdrawSeenNotifications();
+    }
+
     // Bound keys must not be eaten by any Qt shortcut first.
     const auto* key = event->type() == QEvent::ShortcutOverride ? dynamic_cast<QKeyEvent*>(event) : nullptr;
 
@@ -849,6 +955,7 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     m_tabs->setSessionLayout(layout);
     m_area->applyLayout(layout);
     paneInfoChanged();
+    withdrawSeenNotifications();
 
     // Follow the daemon's focus, unless the user is typing somewhere else
     // (renaming a tab, a dialog).

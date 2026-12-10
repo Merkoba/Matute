@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/notifier.h"
+
+#include "common/logging.h"
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QGuiApplication>
+#include <QPointer>
+#include <QVariantMap>
+
+namespace matute::client {
+
+namespace {
+
+const QString kService = QStringLiteral("org.freedesktop.Notifications");
+const QString kPath = QStringLiteral("/org/freedesktop/Notifications");
+const QString kInterface = QStringLiteral("org.freedesktop.Notifications");
+
+// The spec's "default" action is the click on the notification itself.
+const QString kDefaultAction = QStringLiteral("default");
+
+QDBusMessage notificationsCall(const QString& method)
+{
+    return QDBusMessage::createMethodCall(kService, kPath, kInterface, method);
+}
+
+} // namespace
+
+Notifier::Notifier(QObject* parent)
+    : QObject(parent)
+{
+}
+
+Notifier::~Notifier() = default;
+
+void Notifier::show(protocol::PaneId pane, const QString& summary, const QString& body)
+{
+    Entry& entry = m_entries[pane];
+    entry.withdrawn = false;
+
+    // The id may still be unknown; the newer notification then simply comes
+    // as a separate one and the older one is closed when its id arrives.
+    const std::uint32_t replaces = entry.id;
+    QPointer<Notifier> self(this);
+
+    send(replaces, summary, body, [self, pane](std::uint32_t id) {
+        if (self == nullptr) {
+            return;
+        }
+
+        const auto found = self->m_entries.find(pane);
+
+        if (id == 0 || found == self->m_entries.end()) {
+            return;
+        }
+
+        if (found->second.id != 0 && found->second.id != id) {
+            self->close(found->second.id);
+        }
+
+        found->second.id = id;
+
+        if (found->second.withdrawn) {
+            self->close(id);
+            self->m_entries.erase(found);
+        }
+    });
+}
+
+void Notifier::withdraw(protocol::PaneId pane)
+{
+    const auto found = m_entries.find(pane);
+
+    if (found == m_entries.end()) {
+        return;
+    }
+
+    if (found->second.id == 0) {
+        found->second.withdrawn = true;
+        return;
+    }
+
+    close(found->second.id);
+    m_tokens.erase(found->second.id);
+    m_entries.erase(found);
+}
+
+std::set<protocol::PaneId> Notifier::shownPanes() const
+{
+    std::set<protocol::PaneId> out;
+
+    for (const auto& [pane, entry] : m_entries) {
+        if (!entry.withdrawn) {
+            out.insert(pane);
+        }
+    }
+
+    return out;
+}
+
+void Notifier::handleActivationToken(std::uint32_t id, const QString& token)
+{
+    m_tokens[id] = token;
+}
+
+void Notifier::handleActionInvoked(std::uint32_t id, const QString& action)
+{
+    const QString token = m_tokens.contains(id) ? m_tokens.at(id) : QString();
+    m_tokens.erase(id);
+
+    if (action != kDefaultAction) {
+        return;
+    }
+
+    for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
+        if (it->second.id == id) {
+            const protocol::PaneId pane = it->first;
+            m_entries.erase(it);
+            Q_EMIT activated(pane, token);
+            return;
+        }
+    }
+}
+
+void Notifier::handleClosed(std::uint32_t id)
+{
+    m_tokens.erase(id);
+
+    std::erase_if(m_entries, [id](const auto& entry) {
+        return entry.second.id == id;
+    });
+}
+
+DbusNotifier::DbusNotifier(QObject* parent)
+    : Notifier(parent)
+{
+    QDBusConnection bus = QDBusConnection::sessionBus();
+
+    if (!bus.isConnected()) {
+        qCWarning(lcUi) << "no D-Bus session bus: desktop notifications are off";
+        return;
+    }
+
+    // Old-style string signatures: QtDBus matches the D-Bus signal by name.
+    bus.connect(kService, kPath, kInterface, QStringLiteral("ActionInvoked"), this, SLOT(onActionInvoked(uint, QString)));
+    bus.connect(kService, kPath, kInterface, QStringLiteral("ActivationToken"), this, SLOT(onActivationToken(uint, QString)));
+    bus.connect(kService, kPath, kInterface, QStringLiteral("NotificationClosed"), this, SLOT(onNotificationClosed(uint, uint)));
+
+    // Escape only where markup is rendered; elsewhere "&amp;" would show as is.
+    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(notificationsCall(QStringLiteral("GetCapabilities"))), this);
+
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* call) {
+        const QDBusPendingReply<QStringList> reply = *call;
+
+        if (!reply.isError()) {
+            m_bodyMarkup = reply.value().contains(QStringLiteral("body-markup"));
+        }
+
+        call->deleteLater();
+    });
+}
+
+DbusNotifier::~DbusNotifier() = default;
+
+void DbusNotifier::send(std::uint32_t replacesId, const QString& summary, const QString& body, SentCallback sent)
+{
+    QDBusMessage call = notificationsCall(QStringLiteral("Notify"));
+
+    const QVariantMap hints{
+        {QStringLiteral("desktop-entry"), QGuiApplication::desktopFileName()},
+        {QStringLiteral("urgency"), QVariant::fromValue(static_cast<uchar>(1))},
+    };
+
+    call << QGuiApplication::applicationDisplayName() << replacesId << QGuiApplication::desktopFileName() << summary
+         << (m_bodyMarkup ? body.toHtmlEscaped() : body) << QStringList{QStringLiteral("default"), QStringLiteral("Show")} << hints
+         << -1;
+
+    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
+
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [sent = std::move(sent)](QDBusPendingCallWatcher* reply) {
+        const QDBusPendingReply<uint> result = *reply;
+
+        if (result.isError()) {
+            qCWarning(lcUi) << "desktop notification failed:" << result.error().message();
+        }
+
+        sent(result.isError() ? 0 : result.value());
+        reply->deleteLater();
+    });
+}
+
+void DbusNotifier::close(std::uint32_t id)
+{
+    QDBusMessage call = notificationsCall(QStringLiteral("CloseNotification"));
+    call << id;
+    QDBusConnection::sessionBus().asyncCall(call);
+}
+
+void DbusNotifier::onActionInvoked(uint id, const QString& action)
+{
+    handleActionInvoked(id, action);
+}
+
+void DbusNotifier::onActivationToken(uint id, const QString& token)
+{
+    handleActivationToken(id, token);
+}
+
+void DbusNotifier::onNotificationClosed(uint id, uint /*reason*/)
+{
+    handleClosed(id);
+}
+
+} // namespace matute::client

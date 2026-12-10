@@ -113,6 +113,9 @@ Q_SIGNALS:
     void paneBell(matute::protocol::PaneId pane);
     void paneClipboard(matute::protocol::PaneId pane, bool primary, const QString& text);
 
+    // OSC 9/777 from a pane; hooked: the pane has agent hooks (don't show it).
+    void paneNotification(matute::protocol::PaneId pane, const QString& title, const QString& body, bool hooked);
+
 private:
     void connectNow();
     void setState(State state, const QString& detail = {});

@@ -442,16 +442,34 @@ indices to RGB. Screen updates therefore carry resolved RGB colors (or "default"
 
 ### 4.5 Notifications (`notifier.h`)
 
-`org.freedesktop.Notifications.Notify` via QtDBus, with `actions =
-["default", "Show"]` and hint `desktop-entry = "com.merkoba.Matute"`.
-Sent when a pane enters `needs_input` or `done` (or an OSC 9/777 arrives for a
-non-hooked pane) and the pane is not visible to the user: its tab is not
-active, or the window is not active. Clicking: the `ActivationToken` signal
-(spec 1.2) arrives before `ActionInvoked`; the client stores the token, then
-on `ActionInvoked` sets `XDG_ACTIVATION_TOKEN` and calls
-`requestActivate()` (Qt's Wayland plugin consumes the variable for
-xdg-activation), and selects the tab/pane. If the compositor refuses focus,
-the tab is still selected.
+`org.freedesktop.Notifications.Notify` via QtDBus (`DbusNotifier`), with
+`actions = ["default", "Show"]`, hints `desktop-entry = "com.merkoba.Matute"`
+and normal urgency, at most one notification per pane (`replaces_id`). Body
+text comes from programs, so it is HTML-escaped when the server advertises
+`body-markup`. All calls are asynchronous; the GUI never waits on D-Bus.
+
+Policy (`MainWindow::notifyAgentChange`, `notifyFromPane`):
+
+- A pane **entering** `needs_input` or `done` (a live `pane.meta` change, never
+  the state found at attach) notifies if the user can't see it: its tab is
+  not the active one, or the window is not active. Summary "Claude needs your
+  input" / "Claude is done", body: the agent's message and the tab name.
+- OSC 9/777 (`pane.notification`) notifies under the same visibility rule,
+  except for panes with hooks (`hooked`), whose agent reports through them.
+- A pane **leaving** `needs_input`/`done` withdraws its notification
+  (`CloseNotification`), and so does becoming visible (tab switch or the
+  window getting active) or closing.
+
+Clicking: the `ActivationToken` signal (spec 1.2) arrives before
+`ActionInvoked`; the client stores the token, then on `ActionInvoked("default")`
+sets `XDG_ACTIVATION_TOKEN` and calls `activateWindow()` (Qt's xdg-shell
+plugin hands the variable to xdg-activation on `requestActivate`), and sends
+`pane.focus`, which selects the tab and pane (and acknowledges `done`). If
+the compositor refuses focus, the tab is still selected.
+
+Tests replace the notifier with a fake (`MainWindow::setNotifier`), and the
+test environment points `DBUS_SESSION_BUS_ADDRESS` at nothing so no test
+can post a real notification.
 
 ## 5. matutectl (`src/ctl/`)
 

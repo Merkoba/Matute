@@ -74,28 +74,31 @@ protocol::PaneId mostUrgentPane(const protocol::TabLayout& tab, const std::map<p
     return best;
 }
 
-QString agentSummary(const PaneInfo& pane)
+QString agentHeadline(const PaneInfo& pane)
 {
     QString agent = pane.agentName.isEmpty() ? QStringLiteral("Agent") : pane.agentName;
     agent[0] = agent.at(0).toUpper();
-    QString summary;
 
     switch (pane.agentState) {
     case protocol::AgentState::Working:
-        summary = agent + QStringLiteral(" is working");
-        break;
+        return agent + QStringLiteral(" is working");
     case protocol::AgentState::NeedsInput:
-        summary = agent + QStringLiteral(" needs your input");
-        break;
+        return agent + QStringLiteral(" needs your input");
     case protocol::AgentState::Done:
-        summary = agent + QStringLiteral(" is done");
-        break;
+        return agent + QStringLiteral(" is done");
     case protocol::AgentState::None:
     case protocol::AgentState::Idle:
-        return {};
+        break;
     }
 
-    if (!pane.agentMessage.isEmpty()) {
+    return {};
+}
+
+QString agentSummary(const PaneInfo& pane)
+{
+    QString summary = agentHeadline(pane);
+
+    if (!summary.isEmpty() && !pane.agentMessage.isEmpty()) {
         summary += QStringLiteral(" \u00B7 ") + pane.agentMessage;
     }
 

@@ -18,6 +18,8 @@
 
 namespace matute::client {
 
+class Notifier;
+
 class Overlay;
 class PopupMenu;
 class Sidebar;
@@ -90,6 +92,14 @@ public:
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
     [[nodiscard]] const std::map<protocol::PaneId, PaneInfo>& paneInfo() const { return m_panes; }
 
+    // Replaces the desktop notifier (tests use a fake); takes ownership.
+    void setNotifier(Notifier* notifier);
+    [[nodiscard]] Notifier& notifier() const { return *m_notifier; }
+
+    // Whether the user can see a pane now: the window is active and the
+    // pane's tab is the active one.
+    [[nodiscard]] bool paneVisible(protocol::PaneId pane) const;
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
@@ -138,7 +148,26 @@ private:
     [[nodiscard]] const protocol::TabLayout* findTab(protocol::TabId tab) const;
 
     // pane.meta (or an attach result entry) -> m_panes and the tab list.
-    void storePaneMeta(const QJsonObject& meta);
+    // live: a change that just happened (notifies), not attach-time state.
+    void storePaneMeta(const QJsonObject& meta, bool live = false);
+
+    // Desktop notification policy (docs/architecture.md §4.5): a pane that
+    // enters needs_input or done while the user can't see it notifies; one
+    // that leaves those states withdraws its notification.
+    void notifyAgentChange(protocol::PaneId pane, protocol::AgentState previous);
+
+    // OSC 9/777 from a pane without hooks, under the same visibility rule.
+    void notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool hooked);
+
+    // Withdraws notifications of panes that are visible now or gone.
+    void withdrawSeenNotifications();
+
+    // A notification was clicked: raise the window (xdg-activation token)
+    // and select the pane and its tab.
+    void onNotificationActivated(protocol::PaneId pane, const QString& token);
+
+    // The tab name shown for a pane's tab ("Terminal" if unnamed).
+    [[nodiscard]] QString tabNameOf(protocol::PaneId pane) const;
 
     // Pushes m_panes to the tab list and the attention lines.
     void paneInfoChanged();
@@ -150,6 +179,7 @@ private:
     TerminalArea* m_area;
     WindowFrame* m_frame;
     PopupMenu* m_menu;
+    Notifier* m_notifier = nullptr;
     protocol::Layout m_layout;
 
     // Latest title and directory of every pane (pane.meta, attach result).

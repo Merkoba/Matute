@@ -122,7 +122,10 @@ src/client/   (library matute_client + executable matute)
                         (bindings when no terminal has focus); QSettings window/size, window/maximized, sidebar/width,
                         sidebar/visible; statusText per DaemonClient state; title from pane.meta (updateTitle); OSC 52
                         pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon);
-                        storePaneMeta (agent fields) -> paneInfoChanged (TabList + TerminalArea attention); paneInfo().
+                        storePaneMeta (agent fields; live changes -> notifyAgentChange) -> paneInfoChanged (TabList +
+                        TerminalArea attention); paneInfo(); notifications: setNotifier/notifier, paneVisible,
+                        notifyAgentChange, notifyFromPane (OSC 9/777, not hooked), withdrawSeenNotifications (layout,
+                        ActivationChange), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus).
   sidebar.h/.cpp        SidebarHeader (app mark + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
                         double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
@@ -182,12 +185,17 @@ src/client/   (library matute_client + executable matute)
                         menu-main-2x, dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
-                        notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
+                        notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,
+                        paneNotification), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
                         incompatible states (hello mismatch, attach refused, unreadable layout -> setIncompatible),
                         stop() (no more retries, after Quit and Kill All), reconnect() (retry now / reattach),
                         daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an incompatible matuted, checkOldDaemonGone
                         polling, then start).
+  notifier.h/.cpp       Notifier (one desktop notification per pane: show/withdraw/shownPanes, activated(pane, token);
+                        send/close virtual, handleActivationToken/ActionInvoked/Closed), DbusNotifier
+                        (org.freedesktop.Notifications via QtDBus, async Notify/CloseNotification, GetCapabilities
+                        body-markup -> escape, desktop-entry hint).
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, kUnfocusedDim, type sizes, terminal palette; terminalFont(), uiFont(),
                         applicationStyleSheet() (tooltips, scroll bars), terminalTheme() for session.attach.
@@ -210,7 +218,8 @@ src/ctl/      (library matute_ctl + executable matutectl)
   rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
 
 tests/
-  CMakeLists.txt        matute_add_test(); tests run with ASan/UBSan/LSan env.
+  CMakeLists.txt        matute_add_test(); tests run with ASan/UBSan/LSan env and DBUS_SESSION_BUS_ADDRESS pointing
+                        nowhere (no real desktop notifications from tests).
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
@@ -244,7 +253,11 @@ tests/
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
                         round trip, close pane collapses); agentBadgesAndAttention (agent.notify -> animation, attention
-                        line only when split, done still, focus acknowledges done, hidden window stops animation); closingABusyPaneAsks (fg program -> confirmation, Escape,
+                        line only when split, done still, focus acknowledges done, hidden window stops animation);
+                        desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
+                        leaving withdraws, click selects tab + pane, inactive window, activation withdraws);
+                        oscNotificationsAndAttach (OSC 777 from a background pane, dropped once hooked, attach-time
+                        states don't notify); closingABusyPaneAsks (fg program -> confirmation, Escape,
                         confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
@@ -294,7 +307,8 @@ Input notifications C->D (attached client only), Server::registerInputHandlers -
   pane.input.mouse    Pane::handleMouse -> VtTerminal::encodeMouse
   pane.input.focus    Pane::handleFocus -> VtTerminal::encodeFocus
 Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
-  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached;
+  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached
+  (C: DaemonClient::handleNotification -> signals -> MainWindow);
   screen.update (ScreenFlusher::send, see KEY FLOWS): JSON notification, or a kind 0x02 frame for binary clients
 
 CLI COMMANDS
@@ -361,7 +375,12 @@ Agent hook: Claude hook -> matutectl notify --claude-hook -> hooks.cpp parseClau
   -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta
   -> DaemonClient::paneMeta -> MainWindow::storePaneMeta -> paneInfoChanged -> TabList::setPaneInfo (mostUrgentPane ->
-  paintAgentState, updateAnimation) + TerminalArea::setAttentionPanes -> TerminalView::setAttention.
+  paintAgentState, updateAnimation) + TerminalArea::setAttentionPanes -> TerminalView::setAttention;
+  -> MainWindow::notifyAgentChange (entered needs_input/done and !paneVisible) -> Notifier::show -> DbusNotifier::send
+  (Notify); click: ActivationToken + ActionInvoked -> Notifier::activated -> MainWindow::onNotificationActivated
+  (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus).
+OSC 9/777: VtTerminal desktopNotification -> Pane -> Session::paneNotification -> Server pane.notification {hooked}
+  -> DaemonClient::paneNotification -> MainWindow::notifyFromPane (dropped if hooked or visible) -> Notifier::show.
 Install hooks: matutectl install-hooks claude -> runInstallHooks -> invokedExecutablePath -> planClaudeHooks (read,
   json::parse, installClaudeHooks, serialize) -> summary + y/N -> applyClaudeHooks (re-read, backup, QSaveFile).
 OSC 7501: VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus (no hooks: drives the
