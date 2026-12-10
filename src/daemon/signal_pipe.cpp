@@ -100,6 +100,9 @@ SignalPipe::~SignalPipe()
     }
 
     gSignalWriteFd.store(-1);
+
+    // Before m_pipe closes the read end it watches (children are deleted last).
+    delete m_notifier;
 }
 
 void SignalPipe::drain()

@@ -115,6 +115,12 @@ Pane::~Pane()
     if (!m_exited) {
         signalProcessGroup(SIGHUP);
     }
+
+    // The notifiers watch the master fd, which m_process closes before
+    // ~QObject would delete them (children go last): remove them first so
+    // the event dispatcher never holds a closed, possibly reused, fd.
+    delete m_readNotifier;
+    delete m_writeNotifier;
 }
 
 bool Pane::initTerminal(std::size_t scrollbackLines)
@@ -141,8 +147,10 @@ bool Pane::initTerminal(std::size_t scrollbackLines)
 
 VtCallbacks Pane::makeCallbacks()
 {
-    // All callbacks run inside VtTerminal::write(); they only record state or
-    // queue signals, never re-enter the terminal.
+    // All callbacks run inside VtTerminal::write(). Nothing they reach may
+    // write to the terminal again (libghostty-vt isn't reentrant): replies go
+    // to our PTY buffer. The signals' direct handlers do read it (meta():
+    // title, pwd), which libghostty-vt allows during callbacks.
     VtCallbacks callbacks;
 
     callbacks.writeToPty = [this](QByteArrayView bytes) {

@@ -42,6 +42,8 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <set>
+#include <vector>
 
 #include <sys/stat.h>
 #include <csignal>
@@ -85,6 +87,37 @@ protected:
     }
 
     void close(std::uint32_t id) override { closed.push_back(id); }
+
+private:
+    std::uint32_t m_nextId = 1;
+};
+
+// Notifiers for the bookkeeping edge cases: every Notify fails, or each one
+// gets a new id and close() reports the closure back at once (as a server
+// answering synchronously would).
+class FailingNotifier : public matute::client::Notifier {
+public:
+    using Notifier::Notifier;
+
+protected:
+    void send(std::uint32_t, const QString&, const QString&, SentCallback sent) override { sent(0); }
+    void close(std::uint32_t) override {}
+};
+
+class EchoingNotifier : public matute::client::Notifier {
+public:
+    using Notifier::Notifier;
+
+    std::vector<std::uint32_t> closed;
+
+protected:
+    void send(std::uint32_t, const QString&, const QString&, SentCallback sent) override { sent(m_nextId++); }
+
+    void close(std::uint32_t id) override
+    {
+        closed.push_back(id);
+        handleClosed(id);
+    }
 
 private:
     std::uint32_t m_nextId = 1;
@@ -183,6 +216,7 @@ private Q_SLOTS:
     void newTabPicker();
     void agentBadgesAndAttention();
     void desktopNotifications();
+    void notifierBookkeeping();
     void oscNotificationsAndAttach();
     void hooksFromTheMenu();
     void closingABusyPaneAsks();
@@ -1007,6 +1041,26 @@ bool agentStateIs(const matute::client::MainWindow& window, matute::protocol::Pa
 }
 
 } // namespace
+
+// No daemon needed: the Notifier base class's entry bookkeeping.
+void TestDaemonClient::notifierBookkeeping()
+{
+    // A failed Notify leaves nothing behind that looks shown.
+    FailingNotifier failing;
+    failing.show(7, QStringLiteral("s"), QStringLiteral("b"));
+    QVERIFY(failing.shownPanes().empty());
+
+    // Replacing and withdrawing while close() reports back synchronously
+    // (ASan would catch a use of the erased entry).
+    EchoingNotifier echoing;
+    echoing.show(1, QStringLiteral("first"), {});
+    echoing.show(1, QStringLiteral("second"), {});
+    QCOMPARE(echoing.closed, (std::vector<std::uint32_t>{1}));
+    QCOMPARE(echoing.shownPanes(), (std::set<matute::protocol::PaneId>{1}));
+    echoing.withdraw(1);
+    QCOMPARE(echoing.closed, (std::vector<std::uint32_t>{1, 2}));
+    QVERIFY(echoing.shownPanes().empty());
+}
 
 void TestDaemonClient::desktopNotifications()
 {

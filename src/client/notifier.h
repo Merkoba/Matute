@@ -62,6 +62,9 @@ private:
 
         // Withdrawn before the server answered: close it when it does.
         bool withdrawn = false;
+
+        // Notify calls still waiting for the server's answer.
+        int pending = 0;
     };
 
     std::map<protocol::PaneId, Entry> m_entries;

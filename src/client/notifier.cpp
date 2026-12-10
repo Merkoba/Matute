@@ -94,6 +94,7 @@ void Notifier::show(protocol::PaneId pane, const QString& summary, const QString
 {
     Entry& entry = m_entries[pane];
     entry.withdrawn = false;
+    ++entry.pending;
 
     // The id may still be unknown; the newer notification then simply comes
     // as a separate one and the older one is closed when its id arrives.
@@ -107,19 +108,37 @@ void Notifier::show(protocol::PaneId pane, const QString& summary, const QString
 
         const auto found = self->m_entries.find(pane);
 
-        if (id == 0 || found == self->m_entries.end()) {
+        if (found == self->m_entries.end()) {
             return;
         }
 
-        if (found->second.id != 0 && found->second.id != id) {
-            self->close(found->second.id);
+        Entry& current = found->second;
+        --current.pending;
+
+        // Nothing was shown: forget the pane unless something is (or may be).
+        if (id == 0) {
+            if (current.id == 0 && current.pending <= 0) {
+                self->m_entries.erase(found);
+            }
+
+            return;
         }
 
-        found->second.id = id;
+        const std::uint32_t replaced = current.id != id ? current.id : 0;
+        const bool withdrawn = current.withdrawn;
+        current.id = id;
 
-        if (found->second.withdrawn) {
-            self->close(id);
+        if (withdrawn) {
             self->m_entries.erase(found);
+        }
+
+        // Last, with the map no longer in use: close() may report back.
+        if (replaced != 0) {
+            self->close(replaced);
+        }
+
+        if (withdrawn) {
+            self->close(id);
         }
     });
 }
@@ -137,9 +156,10 @@ void Notifier::withdraw(protocol::PaneId pane)
         return;
     }
 
-    close(found->second.id);
-    m_tokens.erase(found->second.id);
+    const std::uint32_t id = found->second.id;
+    m_tokens.erase(id);
     m_entries.erase(found);
+    close(id);
 }
 
 std::set<protocol::PaneId> Notifier::shownPanes() const

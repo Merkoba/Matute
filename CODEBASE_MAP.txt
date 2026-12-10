@@ -372,7 +372,8 @@ tests/
                         preselected); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
                         desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
-                        leaving withdraws, click selects tab + pane, inactive window, activation withdraws);
+                        leaving withdraws, click selects tab + pane, inactive window, activation withdraws); notifierBookkeeping
+                        (failed Notify leaves nothing shown; close() reporting back synchronously);
                         oscNotificationsAndAttach (OSC 777 from a background pane, dropped once hooked, attach-time
                         states don't notify); hooksFromTheMenu (CLAUDE_CONFIG_DIR + PATH in the temp dir: cancel,
                         install, already installed, remove via Ctrl+Enter, invalid JSON left alone); closingABusyPaneAsks (fg program -> confirmation, Escape,
