@@ -2,9 +2,32 @@
 
 # Matute
 
-A local terminal environment built for working with coding agents (Claude
-Code first): a terminal emulator and multiplexer where agent sessions are
-first-class. Linux/Wayland only.
+**An agentic terminal for Linux.** Matute is a fast, native terminal emulator
+and multiplexer built around the way you actually work with coding agents
+today: five Claude Code sessions in five tabs, and no idea which one is
+waiting on you. Pair it with Claude Code and every tab comes alive: a spinner
+while the agent works, a pulsing amber dot the moment it needs your input, a
+green check when it's done, and a live title that tells you what it's up to.
+Look away and a desktop notification taps you on the shoulder; click it and
+you land right on the pane that needs you. One command (or one menu click)
+wires up the hooks, and even without them Matute picks up Claude Code's status
+on its own. You stop babysitting terminals and start running agents in
+parallel.
+
+Under the hood it's a power-user terminal in its own right, free and open
+source (GPLv3), made for Linux and Wayland. Every shell lives in a background
+daemon, so closing the window loses nothing: reopen it and your tabs, splits
+and focus are exactly where you left them. Vertical tabs in a sidebar you can
+filter, rename and reorder; split panes in any direction; **layouts** that
+open a tab already split with your editor, logs and tests running
+(`"editor:60 / (shell | logs | tests)"`); a single TOML config with a built-in
+editor that checks as you type, suggests fixes for typos and applies changes
+live. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostty),
+sharp on HiDPI and fractional scaling, with the Kitty keyboard protocol, IME
+and true color. And `matutectl` lets scripts and your own tools drive it all
+from the command line.
+
+## How it's built
 
 - **`matuted`** — headless daemon. Owns every PTY, shell and terminal state
   (via [libghostty-vt](https://github.com/ghostty-org/ghostty)). Sessions

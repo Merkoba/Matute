@@ -461,7 +461,10 @@ indices to RGB. Screen updates therefore carry resolved RGB colors (or "default"
 
 `org.freedesktop.Notifications.Notify` via QtDBus (`DbusNotifier`), with
 `actions = ["default", "Show"]`, hints `desktop-entry = "com.merkoba.Matute"`
-and normal urgency, at most one notification per pane (`replaces_id`). Body
+and normal urgency, at most one notification per pane (`replaces_id`).
+`app_icon` is the theme icon name when the app icon is installed (hicolor),
+otherwise the path of a copy of the built-in icon in the cache directory
+(runs from the build tree). Body
 text comes from programs, so it is HTML-escaped when the server advertises
 `body-markup`. All calls are asynchronous; the GUI never waits on D-Bus.
 
