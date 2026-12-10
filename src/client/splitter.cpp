@@ -5,42 +5,81 @@
 
 #include "client/theme.h"
 
+#include <QCoreApplication>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 
 #include <cmath>
+#include <utility>
 
 namespace matute::client {
 
 namespace {
+
+// The invisible, wider grab area of one handle; mouse events are forwarded
+// to the handle (mapped into its coordinates), which does the dragging.
+class GrabStrip : public QWidget {
+public:
+    GrabStrip(QSplitterHandle* handle, QWidget* parent)
+        : QWidget(parent)
+        , m_handle(handle)
+    {
+        setAttribute(Qt::WA_NoSystemBackground);
+        setCursor(handle->orientation() == Qt::Horizontal ? Qt::SplitHCursor : Qt::SplitVCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override { forward(*event); }
+    void mouseMoveEvent(QMouseEvent* event) override { forward(*event); }
+    void mouseReleaseEvent(QMouseEvent* event) override { forward(*event); }
+
+private:
+    void forward(const QMouseEvent& event)
+    {
+        const QPointF local = m_handle->mapFromGlobal(event.globalPosition());
+
+        QMouseEvent mapped(
+            event.type(),
+            local,
+            event.scenePosition(),
+            event.globalPosition(),
+            event.button(),
+            event.buttons(),
+            event.modifiers(),
+            event.pointingDevice()
+        );
+
+        QCoreApplication::sendEvent(m_handle, &mapped);
+    }
+
+    QSplitterHandle* m_handle;
+};
 
 class DividerHandle : public QSplitterHandle {
 public:
     DividerHandle(Qt::Orientation orientation, Splitter* splitter)
         : QSplitterHandle(orientation, splitter)
         , m_splitter(splitter)
+        , m_strip(new GrabStrip(this, splitter))
     {
+        m_strip->hide();
     }
+
+    // The strip is a Qt child of the splitter (it must reach past the 1px
+    // handle); it goes with its handle, unless the splitter deleted it first.
+    ~DividerHandle() override { delete m_strip.data(); } // NOLINT(cppcoreguidelines-owning-memory): a parented Qt object
+
+    DividerHandle(const DividerHandle&) = delete;
+    DividerHandle& operator=(const DividerHandle&) = delete;
+    DividerHandle(DividerHandle&&) = delete;
+    DividerHandle& operator=(DividerHandle&&) = delete;
 
 protected:
     void paintEvent(QPaintEvent* /*event*/) override
     {
         QPainter painter(this);
-        painter.fillRect(rect(), theme::color(theme::kBgTerminal));
-
-        // One device-pixel-aligned line, at least one device pixel thick.
-        const qreal dpr = devicePixelRatioF();
-        const qreal thickness = std::max(1.0, std::round(theme::kDividerWidth * dpr)) / dpr;
-        const bool horizontal = orientation() == Qt::Horizontal;
-        const qreal extent = horizontal ? width() : height();
-        qreal offset = 0;
-
-        if (m_splitter->linePlacement() == Splitter::LinePlacement::Center) {
-            offset = std::floor(((extent - thickness) / 2) * dpr) / dpr;
-        }
-
-        const QRectF line = horizontal ? QRectF(offset, 0, thickness, height()) : QRectF(0, offset, width(), thickness);
-        painter.fillRect(line, theme::color(theme::kBorder));
+        painter.fillRect(rect(), theme::color(theme::kBorder));
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override
@@ -52,19 +91,116 @@ protected:
         }
     }
 
+    void moveEvent(QMoveEvent* event) override
+    {
+        QSplitterHandle::moveEvent(event);
+        placeStrip();
+    }
+
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QSplitterHandle::resizeEvent(event);
+        placeStrip();
+    }
+
+    void showEvent(QShowEvent* event) override
+    {
+        QSplitterHandle::showEvent(event);
+        placeStrip();
+    }
+
+    void hideEvent(QHideEvent* event) override
+    {
+        QSplitterHandle::hideEvent(event);
+        m_strip->hide();
+    }
+
 private:
+    // Centers the strip on the line and keeps it above the panes.
+    void placeStrip()
+    {
+        const int grow = (theme::kDividerGrab - width()) / 2;
+        const int growVertical = (theme::kDividerGrab - height()) / 2;
+        const QRect area = orientation() == Qt::Horizontal ? geometry().adjusted(-grow, 0, grow, 0) : geometry().adjusted(0, -growVertical, 0, growVertical);
+        m_strip->setGeometry(area);
+        m_strip->setVisible(isVisible());
+        m_strip->raise();
+    }
+
     Splitter* m_splitter;
+    QPointer<GrabStrip> m_strip;
 };
 
 } // namespace
 
-Splitter::Splitter(Qt::Orientation orientation, LinePlacement placement, QWidget* parent)
+Splitter::Splitter(Qt::Orientation orientation, QWidget* parent)
     : QSplitter(orientation, parent)
-    , m_placement(placement)
 {
-    setHandleWidth(theme::kDividerGrab);
+    setHandleWidth(theme::kDividerWidth);
     setChildrenCollapsible(false);
     setOpaqueResize(true);
+
+    // A dragged handle redistributes the space: remember the new shares.
+    connect(this, &QSplitter::splitterMoved, this, [this] {
+        if (m_ratios.empty()) {
+            return;
+        }
+
+        const QList<int> current = sizes();
+        double total = 0;
+
+        for (const int size : current) {
+            total += size;
+        }
+
+        if (total <= 0 || std::cmp_not_equal(current.size(), m_ratios.size())) {
+            return;
+        }
+
+        for (std::size_t i = 0; i < m_ratios.size(); ++i) {
+            m_ratios.at(i) = current.at(static_cast<qsizetype>(i)) / total;
+        }
+    });
+}
+
+void Splitter::setRatios(std::vector<double> ratios)
+{
+    m_ratios = std::move(ratios);
+    applyRatios();
+}
+
+void Splitter::resizeEvent(QResizeEvent* event)
+{
+    QSplitter::resizeEvent(event);
+    applyRatios();
+}
+
+void Splitter::applyRatios()
+{
+    if (m_ratios.empty() || std::cmp_not_equal(count(), m_ratios.size())) {
+        return;
+    }
+
+    // The space left for the children once the handles are taken out.
+    const int extent = orientation() == Qt::Horizontal ? width() : height();
+    const int available = extent - (handleWidth() * (count() - 1));
+
+    if (available <= 0) {
+        return;
+    }
+
+    // Integer sizes; the last child takes the rounding remainder.
+    QList<int> sizes;
+    int used = 0;
+
+    for (std::size_t i = 0; i + 1 < m_ratios.size(); ++i) {
+        const int size = static_cast<int>(std::lround(m_ratios.at(i) * available));
+        sizes.append(size);
+        used += size;
+    }
+
+    sizes.append(std::max(0, available - used));
+    setSizes(sizes);
 }
 
 Splitter::~Splitter() = default;

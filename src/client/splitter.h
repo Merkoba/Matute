@@ -5,28 +5,27 @@
 
 #include <QSplitter>
 
+#include <vector>
+
 namespace matute::client {
 
-// A QSplitter whose handles are theme::kDividerGrab wide (easy to grab) but
-// look like a 1px border line: the rest of the handle is painted in the
-// terminal background, so it reads as part of the terminal's padding.
+// A QSplitter with 1px handles painted as a border line, so lines of
+// nested splits meet exactly. Each handle gets an invisible grab strip
+// (theme::kDividerGrab wide, centered on the line, laid over the
+// neighbors' padding) that forwards the drag to it.
 class Splitter : public QSplitter {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(Splitter)
 
 public:
-    // Where the visible line sits inside the grab area.
-    enum class LinePlacement {
-        // At the start edge (sidebar | terminal: the grab area extends into the terminal).
-        Start,
-        // Centered (between two panes).
-        Center,
-    };
-
-    Splitter(Qt::Orientation orientation, LinePlacement placement, QWidget* parent = nullptr);
+    explicit Splitter(Qt::Orientation orientation, QWidget* parent = nullptr);
     ~Splitter() override;
 
-    [[nodiscard]] LinePlacement linePlacement() const { return m_placement; }
+    // Pane splits: the children's shares of the space (sum 1). Once set they
+    // are kept on every resize (QSplitter alone would hand extra space out by
+    // stretch factors); dragging a handle updates them.
+    void setRatios(std::vector<double> ratios);
+    [[nodiscard]] const std::vector<double>& ratios() const { return m_ratios; }
 
 Q_SIGNALS:
     // The user released a handle after dragging it (sizes are final).
@@ -34,9 +33,12 @@ Q_SIGNALS:
 
 protected:
     QSplitterHandle* createHandle() override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
-    LinePlacement m_placement;
+    void applyRatios();
+
+    std::vector<double> m_ratios;
 };
 
 } // namespace matute::client

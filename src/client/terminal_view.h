@@ -49,6 +49,10 @@ public:
     // Sends the current grid size even if unchanged (after (re)attaching).
     void resendSize();
 
+    // Unfocused panes of a split tab are dimmed (theme::kUnfocusedDim).
+    void setDimmed(bool dimmed);
+    [[nodiscard]] bool dimmed() const { return m_dimmed; }
+
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
     [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
 
@@ -56,6 +60,9 @@ Q_SIGNALS:
     // A bound key for a window-level action (new tab, splits, ...); the
     // view handles only Copy and Paste itself.
     void actionRequested(matute::client::Action action);
+
+    // The user clicked into this view (keyboard focus by mouse).
+    void clickedToFocus(matute::protocol::PaneId pane);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -136,6 +143,8 @@ private:
     QTimer* m_resizeTimer;
     QTimer* m_blinkTimer;
     bool m_blinkOn = true;
+
+    bool m_dimmed = false;
 
     // IME composition in progress, drawn at the cursor and never sent.
     QString m_preedit;

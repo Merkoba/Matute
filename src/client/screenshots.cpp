@@ -247,16 +247,25 @@ int renderWindowScreenshots(const QString& dir)
     window.resize(kWindowSize);
     window.show();
 
-    // Tab 2 is split (pane count), tab 4 has a long name and a deep directory.
-    protocol::LayoutNode split;
-    split.id = 100;
-    split.children = {protocol::LayoutNode::leaf(2), protocol::LayoutNode::leaf(5)};
-    split.ratios = {0.5, 0.5};
+    // Tab 1 is split three ways (claude | vim over a shell) with pane 1
+    // focused; tab 2 is split too; tab 4 has a long name and a deep directory.
+    const auto makeSplit = [](protocol::NodeId id, protocol::Orientation orientation, std::vector<protocol::LayoutNode> children, std::vector<double> ratios) {
+        protocol::LayoutNode node;
+        node.id = id;
+        node.orientation = orientation;
+        node.children = std::move(children);
+        node.ratios = std::move(ratios);
+        return node;
+    };
+
+    const protocol::LayoutNode stacked = makeSplit(101, protocol::Orientation::Vertical, {protocol::LayoutNode::leaf(6), protocol::LayoutNode::leaf(7)}, {0.6, 0.4});
+    const protocol::LayoutNode first = makeSplit(100, protocol::Orientation::Horizontal, {protocol::LayoutNode::leaf(1), stacked}, {0.55, 0.45});
+    const protocol::LayoutNode second = makeSplit(102, protocol::Orientation::Horizontal, {protocol::LayoutNode::leaf(2), protocol::LayoutNode::leaf(5)}, {0.5, 0.5});
 
     const protocol::Layout layout{
         .tabs = {
-            sampleTab(1, QStringLiteral("claude"), protocol::LayoutNode::leaf(1), 1),
-            sampleTab(2, QStringLiteral("vim README.md"), split, 2),
+            sampleTab(1, QStringLiteral("claude"), first, 1),
+            sampleTab(2, QStringLiteral("vim README.md"), second, 2),
             sampleTab(3, QStringLiteral("htop"), protocol::LayoutNode::leaf(3), 3),
             sampleTab(4, QStringLiteral("cargo build --release --all-features"), protocol::LayoutNode::leaf(4), 4),
         },
@@ -271,6 +280,8 @@ int renderWindowScreenshots(const QString& dir)
         sampleMeta(3, QStringLiteral("htop"), home),
         sampleMeta(4, QStringLiteral("cargo"), home + QStringLiteral("/projects/some/very/deeply/nested/workspace/crates/engine")),
         sampleMeta(5, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
+        sampleMeta(6, QStringLiteral("vim"), home + QStringLiteral("/code/matute")),
+        sampleMeta(7, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
     };
 
     window.preview(layout, panes);

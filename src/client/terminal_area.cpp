@@ -4,14 +4,18 @@
 #include "client/terminal_area.h"
 
 #include "client/controls.h"
+#include "client/splitter.h"
 #include "client/icons.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
 
 #include <QPainter>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace matute::client {
 
@@ -58,20 +62,28 @@ private:
     TextButton* m_button;
 };
 
+protocol::PaneId focusedPaneOf(const protocol::Layout& layout)
+{
+    const auto active = std::ranges::find(layout.tabs, layout.activeTab, &protocol::TabLayout::id);
+    return active == layout.tabs.end() ? 0 : active->focusedPane;
+}
+
 } // namespace
 
 TerminalArea::TerminalArea(DaemonClient& daemon, QWidget* parent)
     : QWidget(parent)
-    , m_view(new TerminalView(daemon, this))
+    , m_daemon(daemon)
+    , m_stack(new QStackedWidget(this))
     , m_empty(new EmptyState(this))
+    , m_parking(new QWidget(this))
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_view);
+    layout->addWidget(m_stack);
     layout->addWidget(m_empty);
-    m_view->hide();
+    m_stack->hide();
     m_empty->hide();
-    connect(m_view, &TerminalView::actionRequested, this, &TerminalArea::actionRequested);
+    m_parking->hide();
 
     connect(m_empty->findChild<TextButton*>(), &QAbstractButton::clicked, this, [this] {
         Q_EMIT actionRequested(Action::NewTab);
@@ -80,22 +92,203 @@ TerminalArea::TerminalArea(DaemonClient& daemon, QWidget* parent)
 
 TerminalArea::~TerminalArea() = default;
 
+TerminalView* TerminalArea::ensureView(protocol::PaneId pane)
+{
+    TerminalView*& view = m_views[pane];
+
+    if (view == nullptr) {
+        view = new TerminalView(m_daemon, m_parking);
+        view->setPane(pane);
+        connect(view, &TerminalView::actionRequested, this, &TerminalArea::actionRequested);
+
+        connect(view, &TerminalView::clickedToFocus, this, [this](protocol::PaneId clicked) {
+            if (clicked != focusedPaneOf(m_layout)) {
+                Q_EMIT focusRequested(clicked);
+            }
+        });
+    }
+
+    return view;
+}
+
+QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
+{
+    if (node.isLeaf()) {
+        return ensureView(node.pane);
+    }
+
+    Splitter*& splitter = m_splits[node.id];
+    const Qt::Orientation orientation = node.orientation == protocol::Orientation::Horizontal ? Qt::Horizontal : Qt::Vertical;
+
+    if (splitter == nullptr) {
+        splitter = new Splitter(orientation, m_parking);
+        const protocol::NodeId id = node.id;
+        Splitter* created = splitter;
+
+        connect(splitter, &Splitter::dragFinished, this, [this, id, created] {
+            Q_EMIT ratiosChanged(id, created->ratios());
+        });
+    }
+
+    splitter->setOrientation(orientation);
+    std::vector<QWidget*> children;
+    children.reserve(node.children.size());
+
+    for (const protocol::LayoutNode& child : node.children) {
+        children.push_back(buildNode(child));
+    }
+
+    // Children in layout order; QSplitter::insertWidget moves a widget that
+    // is already in the splitter.
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        QWidget* child = children.at(i);
+        const auto index = static_cast<int>(i);
+
+        if (splitter->indexOf(child) != index) {
+            splitter->insertWidget(index, child);
+        }
+
+        child->show();
+    }
+
+    m_expected[node.id] = children;
+
+    // Only take over the daemon's ratios when they differ from ours (a drag
+    // we just reported comes back unchanged).
+    const std::vector<double>& current = splitter->ratios();
+
+    const bool same = current.size() == node.ratios.size() && std::ranges::equal(current, node.ratios, [](double a, double b) {
+                          return std::abs(a - b) < 1e-6;
+                      });
+
+    if (!same) {
+        splitter->setRatios(node.ratios);
+    }
+
+    return splitter;
+}
+
 void TerminalArea::applyLayout(const protocol::Layout& layout)
 {
-    m_hasTabs = !layout.tabs.empty();
-    const auto active = std::ranges::find(layout.tabs, layout.activeTab, &protocol::TabLayout::id);
-    m_view->setPane(active == layout.tabs.end() ? 0 : active->focusedPane);
+    m_layout = layout;
+    m_expected.clear();
+    std::set<protocol::PaneId> panes;
+    std::set<protocol::TabId> tabs;
+
+    for (const protocol::TabLayout& tab : layout.tabs) {
+        tabs.insert(tab.id);
+
+        for (const protocol::PaneId pane : protocol::panesInOrder(tab.root)) {
+            panes.insert(pane);
+        }
+
+        QWidget*& page = m_pages[tab.id];
+
+        if (page == nullptr) {
+            page = new QWidget(m_stack);
+            auto* pageLayout = new QVBoxLayout(page);
+            pageLayout->setContentsMargins(0, 0, 0, 0);
+            m_stack->addWidget(page);
+        }
+
+        QWidget* root = buildNode(tab.root);
+        auto* pageLayout = page->layout();
+
+        if (pageLayout->count() != 1 || pageLayout->itemAt(0)->widget() != root) {
+            pageLayout->addWidget(root);
+        }
+
+        root->show();
+    }
+
+    // A splitter keeps only the children it should hold now; others wait in
+    // the parking widget (they were placed elsewhere or are about to be deleted).
+    for (const auto& [id, children] : m_expected) {
+        Splitter* splitter = m_splits.at(id);
+
+        for (int i = splitter->count() - 1; i >= 0; --i) {
+            QWidget* child = splitter->widget(i);
+
+            if (std::ranges::find(children, child) == children.end()) {
+                child->hide();
+                child->setParent(m_parking);
+            }
+        }
+    }
+
+    removeStale(panes, tabs);
+
+    if (const auto active = m_pages.find(layout.activeTab); active != m_pages.end()) {
+        m_stack->setCurrentWidget(active->second);
+    }
+
+    updateDimming();
     updateVisibility();
 }
 
-void TerminalArea::applyUpdate(const protocol::ScreenUpdate& update)
+void TerminalArea::removeStale(const std::set<protocol::PaneId>& panes, const std::set<protocol::TabId>& tabs)
 {
-    m_view->applyUpdate(update);
+    // Views first (parked out of any dead splitter), then splitters, then pages.
+    std::erase_if(m_views, [this, &panes](const auto& entry) {
+        if (panes.contains(entry.first)) {
+            return false;
+        }
+
+        entry.second->hide();
+        entry.second->setParent(m_parking);
+        entry.second->deleteLater();
+        return true;
+    });
+
+    std::erase_if(m_splits, [this](const auto& entry) {
+        if (m_expected.contains(entry.first)) {
+            return false;
+        }
+
+        entry.second->hide();
+        entry.second->setParent(m_parking);
+        entry.second->deleteLater();
+        return true;
+    });
+
+    std::erase_if(m_pages, [this, &tabs](const auto& entry) {
+        if (tabs.contains(entry.first)) {
+            return false;
+        }
+
+        m_stack->removeWidget(entry.second);
+        entry.second->deleteLater();
+        return true;
+    });
+}
+
+void TerminalArea::updateDimming()
+{
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab.root);
+
+        for (const protocol::PaneId pane : panes) {
+            if (TerminalView* view = viewFor(pane)) {
+                view->setDimmed(panes.size() > 1 && pane != tab.focusedPane);
+            }
+        }
+    }
+}
+
+void TerminalArea::applyUpdate(const protocol::ScreenUpdate& update) const
+{
+    if (TerminalView* view = viewFor(update.pane)) {
+        view->applyUpdate(update);
+    }
 }
 
 void TerminalArea::resendSizes()
 {
-    m_view->resendSize();
+    for (const auto& [pane, view] : m_views) {
+        if (view->isVisible()) {
+            view->resendSize();
+        }
+    }
 }
 
 void TerminalArea::setStatusText(const QString& text)
@@ -106,26 +299,101 @@ void TerminalArea::setStatusText(const QString& text)
 
 protocol::PaneId TerminalArea::focusedPane() const
 {
-    return m_view->pane();
+    return focusedPaneOf(m_layout);
 }
 
 TerminalView* TerminalArea::viewFor(protocol::PaneId pane) const
 {
-    return pane != 0 && m_view->pane() == pane ? m_view : nullptr;
+    const auto found = m_views.find(pane);
+    return found == m_views.end() ? nullptr : found->second;
 }
 
-void TerminalArea::focusTerminal()
+Splitter* TerminalArea::splitterFor(protocol::NodeId node) const
 {
-    if (m_view->isVisible()) {
-        m_view->setFocus();
+    const auto found = m_splits.find(node);
+    return found == m_splits.end() ? nullptr : found->second;
+}
+
+std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) const
+{
+    const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+    const TerminalView* from = viewFor(focusedPane());
+
+    if (active == m_layout.tabs.end() || from == nullptr) {
+        return std::nullopt;
+    }
+
+    // Candidates lie entirely on the requested side (dividers make the gap
+    // a few pixels wide). Prefer the one overlapping the focused pane the
+    // most across the movement axis, then the nearest.
+    const QRect origin(from->mapTo(this, QPoint(0, 0)), from->size());
+    const int slack = 2 * (theme::kDividerGrab + 1);
+    std::optional<protocol::PaneId> best;
+    int bestOverlap = -1;
+    int bestDistance = std::numeric_limits<int>::max();
+
+    for (const protocol::PaneId pane : protocol::panesInOrder(active->root)) {
+        const TerminalView* view = viewFor(pane);
+
+        if (pane == from->pane() || view == nullptr || !view->isVisible()) {
+            continue;
+        }
+
+        const QRect rect(view->mapTo(this, QPoint(0, 0)), view->size());
+        const bool horizontal = direction == Direction::Left || direction == Direction::Right;
+        int distance = 0;
+
+        switch (direction) {
+        case Direction::Left:
+            distance = origin.left() - rect.right();
+            break;
+        case Direction::Right:
+            distance = rect.left() - origin.right();
+            break;
+        case Direction::Up:
+            distance = origin.top() - rect.bottom();
+            break;
+        case Direction::Down:
+            distance = rect.top() - origin.bottom();
+            break;
+        }
+
+        if (distance <= 0 || distance > slack + (horizontal ? width() : height())) {
+            continue;
+        }
+
+        const int overlap = horizontal ? std::min(origin.bottom(), rect.bottom()) - std::max(origin.top(), rect.top())
+                                       : std::min(origin.right(), rect.right()) - std::max(origin.left(), rect.left());
+
+        if (overlap > bestOverlap || (overlap == bestOverlap && distance < bestDistance)) {
+            best = pane;
+            bestOverlap = overlap;
+            bestDistance = distance;
+        }
+    }
+
+    // Panes that don't touch the focused one across the movement axis aren't neighbors.
+    if (bestOverlap <= 0) {
+        return std::nullopt;
+    }
+
+    return best;
+}
+
+void TerminalArea::focusTerminal() const
+{
+    TerminalView* view = viewFor(focusedPane());
+
+    if (view != nullptr && view->isVisible()) {
+        view->setFocus(Qt::OtherFocusReason);
     }
 }
 
 void TerminalArea::updateVisibility()
 {
-    const bool showTerminal = m_status.isEmpty() && m_view->pane() != 0;
-    m_view->setVisible(showTerminal);
-    m_empty->setVisible(m_status.isEmpty() && !m_hasTabs);
+    const bool showTerminals = m_status.isEmpty() && !m_layout.tabs.empty();
+    m_stack->setVisible(showTerminals);
+    m_empty->setVisible(m_status.isEmpty() && m_layout.tabs.empty());
     update();
 }
 

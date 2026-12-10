@@ -119,14 +119,18 @@ src/client/   (library matute_client + executable matute)
   popup_menu.h/.cpp     PopupMenu (Qt::Popup, translucent): MenuItem {label, shortcut, run, enabled, destructive,
                         separator}; card + shadow, fade + 4px slide, hover/arrow keys/Enter/Escape, runs the action
                         after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open).
-  splitter.h/.cpp       Splitter (QSplitter, kDividerGrab-wide handles painted as a 1px kBorder line on terminal bg, line at
-                        Start or Center), dragFinished signal on handle release.
+  splitter.h/.cpp       Splitter (QSplitter): 1px DividerHandles (kBorder) + an invisible GrabStrip per handle (kDividerGrab
+                        wide, forwards mouse events to the handle) so nested lines meet; setRatios/ratios kept on resize
+                        (applyRatios), updated on splitterMoved; dragFinished on handle release.
   window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
                         maximized/fullscreen; raiseGrips().
-  terminal_area.h/.cpp  TerminalArea: the terminals right of the sidebar; applyLayout, applyUpdate (routes by pane), resendSizes,
-                        status text, viewFor, focusTerminal; EmptyState (no tabs: mark, "Matute", New Tab button);
-                        forwards TerminalView::actionRequested.
-  terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
+  terminal_area.h/.cpp  TerminalArea: QStackedWidget page per tab, each a tree of Splitters with TerminalView leaves; applyLayout
+                        reconciles by id (buildNode, ensureView, m_expected children, parking widget, removeStale), applies
+                        ratios that differ, setCurrentWidget(active), updateDimming (unfocused panes of split tabs);
+                        applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); EmptyState;
+                        signals actionRequested, focusRequested (click), ratiosChanged (divider drag).
+  terminal_view.h/.cpp  TerminalView (QWidget): setDimmed (kUnfocusedDim overlay), clickedToFocus (MouseFocusReason only),
+                        actionRequested (window-level bindings); ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
                         repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
                         commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input;
@@ -187,7 +191,9 @@ tests/
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
-                        (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes).
+                        (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
+                        splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
+                        round trip, close pane collapses).
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
@@ -261,12 +267,14 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   Ctrl+Shift+T     NewTab        MainWindow::runAction -> tab.create {cwd_from_pane}; also Sidebar New Tab button
   Ctrl+Shift+W     ClosePane     MainWindow::runAction -> pane.close
   Ctrl+Shift+D/E   SplitRight/SplitDown   MainWindow::runAction -> pane.split; also Sidebar split buttons
-  Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::runAction
+  Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::moveFocus -> TerminalArea::neighbor -> pane.focus
   Ctrl+PgUp/PgDn   PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
   Ctrl+Shift+B     ToggleSidebar MainWindow::setSidebarVisible
   Ctrl+Shift+M     MainMenu      MainWindow::runAction
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
                    Shift overrides program mouse tracking; wheel scrolls history.
+  (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
+                   drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios.
   (mouse)          tab row: click activate, double-click rename, middle-click / x close, drag reorder, right-click menu.
   (mouse)          sidebar header: click = main menu, drag = move window, double-click = maximize; window edges resize;
                    sidebar edge drag = sidebar width (180-420).
@@ -308,6 +316,9 @@ Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> s
 Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
   row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
   rename -> renameRequested -> tab.rename; drag -> moveRequested -> tab.move; x/middle/menu -> closeRequested -> closeTab.
+Split: Ctrl+Shift+D/E / sidebar buttons / tab menu -> MainWindow::splitPane -> pane.split -> Session::splitPane (new pane
+  focused) -> layout.changed -> MainWindow::applyLayout -> TerminalArea::applyLayout (buildNode: views reused by pane id,
+  splitters by node id) -> new view sends pane.resize -> full screen.update.
 New tab (GUI): Ctrl+Shift+T / New Tab button / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.
 [m3] split/close tab with confirmation; notifications.
 

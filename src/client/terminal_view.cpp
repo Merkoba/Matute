@@ -234,6 +234,20 @@ void TerminalView::focusInEvent(QFocusEvent* event)
     sendFocus(true);
     update();
     QWidget::focusInEvent(event);
+
+    // Only clicks move the daemon's focus from here; keyboard focus follows
+    // the daemon's layout and must not echo back.
+    if (event->reason() == Qt::MouseFocusReason && m_pane != 0) {
+        Q_EMIT clickedToFocus(m_pane);
+    }
+}
+
+void TerminalView::setDimmed(bool dimmed)
+{
+    if (dimmed != m_dimmed) {
+        m_dimmed = dimmed;
+        update();
+    }
 }
 
 void TerminalView::focusOutEvent(QFocusEvent* event)
@@ -725,6 +739,11 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
     if (!m_model.ready()) {
         QPainter painter(this);
         painter.fillRect(rect(), theme::color(theme::kBgTerminal));
+
+        if (m_dimmed) {
+            painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::kUnfocusedDim)));
+        }
+
         return;
     }
 
@@ -751,6 +770,11 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
                 m_renderer.paintSelection(painter, y, columns->first, columns->second);
             }
         }
+    }
+
+    // Over everything (one translucent fill, rows stay untouched).
+    if (m_dimmed) {
+        painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::kUnfocusedDim)));
     }
 }
 

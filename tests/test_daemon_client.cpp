@@ -7,7 +7,9 @@
 
 #include "client/daemon_client.h"
 #include "client/main_window.h"
+#include "client/splitter.h"
 #include "client/tab_list.h"
+#include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
@@ -25,6 +27,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <cmath>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -44,10 +48,14 @@ private Q_SLOTS:
     void typingReachesShell();
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
+    void splitsFocusAndRatios();
 
 private:
     // The view's visible text, one line per row.
     static QString screenText(const matute::client::TerminalView& view);
+
+    // Waits until the window shows its focused pane; nullptr on timeout.
+    static matute::client::TerminalView* waitForFocusedView(const matute::client::MainWindow& window);
 
     // Shuts the daemon down through the client and waits for the socket to go.
     void shutdownDaemon(DaemonClient& client);
@@ -94,6 +102,22 @@ void TestDaemonClient::cleanupTestCase()
             shutdownDaemon(client);
         }
     }
+}
+
+matute::client::TerminalView* TestDaemonClient::waitForFocusedView(const matute::client::MainWindow& window)
+{
+    const auto view = [&window] {
+        return window.terminalArea().viewFor(window.terminalArea().focusedPane());
+    };
+
+    const bool shown = QTest::qWaitFor(
+        [&view] {
+            return view() != nullptr && view()->isVisible();
+        },
+        15000
+    );
+
+    return shown ? view() : nullptr;
 }
 
 void TestDaemonClient::shutdownDaemon(DaemonClient& client)
@@ -267,9 +291,9 @@ void TestDaemonClient::typingReachesShell()
     matute::client::MainWindow window;
     window.show();
     window.start();
-    auto* view = window.findChild<matute::client::TerminalView*>();
+    auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && view->model().ready(), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->model().ready(), 15000);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
 
     // Synthesized keys have no scan code: this goes through the Qt key fallback.
@@ -298,9 +322,9 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     window.resize(700, 300);
     window.show();
     window.start();
-    auto* view = window.findChild<matute::client::TerminalView*>();
+    auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
-    QTRY_VERIFY_WITH_TIMEOUT(view->isVisible() && screenText(*view).contains(QStringLiteral("client test ready")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 15000);
 
     // Paste 150 lines through the Ctrl+Shift+V binding.
     QString lines;
@@ -370,7 +394,8 @@ void TestDaemonClient::tabsFromTheSidebar()
     // New tabs go to the end and become active (action and key binding).
     window.runAction(Action::NewTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
-    auto* view = window.findChild<matute::client::TerminalView*>();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
     QTest::keyClick(view, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
     QCOMPARE(layout.activeTab, layout.tabs.back().id);
@@ -414,5 +439,76 @@ void TestDaemonClient::tabsFromTheSidebar()
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
     QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
+    shutdownDaemon(window.daemon());
+}
+
+// Splits against a real daemon: split right and down, the widget tree
+// follows the layout (views reused), focus moves by direction and by click,
+// a dragged ratio reaches the daemon, closing a pane collapses the tree.
+void TestDaemonClient::splitsFocusAndRatios()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    matute::client::TerminalView* firstView = waitForFocusedView(window);
+    QVERIFY(firstView != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+    const PaneId first = area.focusedPane();
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    // Split right: a horizontal split, the new pane focused, the first view reused.
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    QCOMPARE(activeRoot().orientation, matute::protocol::Orientation::Horizontal);
+    const PaneId right = activeRoot().children.at(1).pane;
+    QCOMPARE(area.focusedPane(), right);
+    QCOMPARE(area.viewFor(first), firstView);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(right) != nullptr && area.viewFor(right)->isVisible(), 5000);
+    QVERIFY(firstView->dimmed());
+    QVERIFY(!area.viewFor(right)->dimmed());
+    QVERIFY(area.viewFor(right)->x() > firstView->x());
+
+    // Split the right pane down: nested vertical split under it.
+    window.runAction(Action::SplitDown);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{3}, 10000);
+    const PaneId bottom = area.focusedPane();
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) != nullptr && area.viewFor(bottom)->isVisible(), 5000);
+    QVERIFY(area.viewFor(bottom)->mapTo(&window, QPoint()).y() > area.viewFor(right)->mapTo(&window, QPoint()).y());
+
+    // Focus moves: up, then left; left again at the edge does nothing.
+    window.runAction(Action::FocusUp);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), right, 5000);
+    window.runAction(Action::FocusLeft);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+    window.runAction(Action::FocusLeft);
+    QTest::qWait(200);
+    QCOMPARE(area.focusedPane(), first);
+
+    // Clicking a pane focuses it.
+    QTest::mouseClick(area.viewFor(bottom), Qt::LeftButton, {}, QPoint(30, 30));
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), bottom, 5000);
+
+    // A finished divider drag sends the new ratios; the layout keeps them.
+    const matute::protocol::NodeId rootId = activeRoot().id;
+    matute::client::Splitter* splitter = area.splitterFor(rootId);
+    QVERIFY(splitter != nullptr);
+    splitter->setRatios({0.3, 0.7});
+    Q_EMIT splitter->dragFinished();
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.3) < 1e-6, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs((firstView->width() / static_cast<double>(splitter->width())) - 0.3) < 0.02, 5000);
+
+    // Closing the bottom pane collapses the nested split; its view goes away.
+    window.runAction(Action::ClosePane);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
+    QCOMPARE(area.viewFor(first), firstView);
     shutdownDaemon(window.daemon());
 }

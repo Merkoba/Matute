@@ -6,14 +6,17 @@
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/terminal_area.h"
+#include "client/terminal_view.h"
 #include "client/theme.h"
 #include "client/window_frame.h"
 #include "common/logging.h"
 
+#include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QSettings>
 
@@ -47,7 +50,7 @@ QJsonObject paneParams(protocol::PaneId pane)
 MainWindow::MainWindow(QWidget* parent)
     : QWidget(parent)
     , m_daemon(new DaemonClient(this))
-    , m_splitter(new Splitter(Qt::Horizontal, Splitter::LinePlacement::Start, this))
+    , m_splitter(new Splitter(Qt::Horizontal, this))
     , m_sidebar(new Sidebar(m_splitter))
     , m_tabs(new TabList(m_sidebar))
     , m_area(new TerminalArea(*m_daemon, m_splitter))
@@ -104,6 +107,20 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_area, &TerminalArea::actionRequested, this, &MainWindow::runAction);
+
+    connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
+        m_daemon->request(method::kPaneFocus, paneParams(pane));
+    });
+
+    connect(m_area, &TerminalArea::ratiosChanged, this, [this](protocol::NodeId node, const std::vector<double>& ratios) {
+        QJsonArray values;
+
+        for (const double ratio : ratios) {
+            values.append(ratio);
+        }
+
+        m_daemon->request(method::kSplitSetRatios, {{QStringLiteral("node"), static_cast<qint64>(node)}, {QStringLiteral("ratios"), values}});
+    });
     connect(m_daemon, &DaemonClient::stateChanged, this, &MainWindow::onStateChanged);
 
     connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout, const QList<QJsonObject>& panes) {
@@ -242,13 +259,28 @@ void MainWindow::runAction(Action action)
         setSidebarVisible(!sidebarVisible());
         break;
     case Action::FocusLeft:
+        moveFocus(TerminalArea::Direction::Left);
+        break;
     case Action::FocusRight:
+        moveFocus(TerminalArea::Direction::Right);
+        break;
     case Action::FocusUp:
+        moveFocus(TerminalArea::Direction::Up);
+        break;
     case Action::FocusDown:
+        moveFocus(TerminalArea::Direction::Down);
+        break;
     case Action::MainMenu:
     case Action::Copy:
     case Action::Paste:
         break;
+    }
+}
+
+void MainWindow::moveFocus(TerminalArea::Direction direction)
+{
+    if (const auto pane = m_area->neighbor(direction)) {
+        m_daemon->request(method::kPaneFocus, paneParams(*pane));
     }
 }
 
@@ -390,7 +422,14 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     m_tabs->setSessionLayout(layout);
     m_tabs->setPaneInfo(m_panes);
     m_area->applyLayout(layout);
-    m_area->focusTerminal();
+
+    // Follow the daemon's focus, unless the user is typing somewhere else
+    // (renaming a tab, a dialog).
+    QWidget* focus = QApplication::focusWidget();
+
+    if (focus == nullptr || focus == this || qobject_cast<TerminalView*>(focus) != nullptr) {
+        m_area->focusTerminal();
+    }
     updateTitle();
 }
 

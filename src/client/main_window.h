@@ -6,6 +6,7 @@
 #include "client/daemon_client.h"
 #include "client/key_bindings.h"
 #include "client/tab_list.h"
+#include "client/terminal_area.h"
 #include "client/theme.h"
 #include "protocol/layout.h"
 
@@ -18,7 +19,6 @@ namespace matute::client {
 class Sidebar;
 class Splitter;
 class TabList;
-class TerminalArea;
 class WindowFrame;
 
 // The top-level, frameless window: the sidebar (header = drag handle and
@@ -70,6 +70,9 @@ private:
 
     // Window title from the focused pane's title (OSC 0/2 or its program).
     void updateTitle();
+
+    // Focuses the nearest pane in a direction (Ctrl+Shift+Arrows).
+    void moveFocus(TerminalArea::Direction direction);
 
     // Moves to the previous (-1) or next (+1) tab, wrapping around.
     void cycleTab(int step);
