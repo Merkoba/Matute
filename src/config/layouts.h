@@ -24,8 +24,14 @@ namespace matute::config {
 // unnamed shell. Mixing "|" and "/" in one group needs parentheses, so there
 // is no precedence to remember.
 
+// Within the daemon's tab.create template bounds (protocol::kMaxTemplatePanes,
+// kMaxTemplateDepth; checked in ctl/layout_template.cpp): N nested parentheses
+// put panes N + 1 levels deep.
 inline constexpr int kMaxLayoutPanes = 16;
-inline constexpr int kMaxShapeDepth = 8;
+inline constexpr int kMaxShapeDepth = 7;
+
+// Longest name, cwd or command string in a layout (also kMaxTemplateText).
+inline constexpr qsizetype kMaxLayoutText = 4096;
 inline constexpr qsizetype kMaxShapeLength = 1024;
 
 struct ShapeNode {

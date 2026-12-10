@@ -11,6 +11,12 @@ namespace matute::ctl {
 
 namespace {
 
+// Every shape the settings accept must convert to a template the daemon
+// accepts: panes sit one level below the innermost parentheses.
+static_assert(config::kMaxLayoutPanes <= protocol::kMaxTemplatePanes);
+static_assert(config::kMaxShapeDepth + 1 <= protocol::kMaxTemplateDepth);
+static_assert(config::kMaxLayoutText <= protocol::kMaxTemplateText);
+
 // The pane's directory: absolute paths win, relative ones go under the
 // layout's directory (or stay relative to the tab's when it has none).
 QString joinDirectory(const QString& layoutCwd, const QString& paneCwd)

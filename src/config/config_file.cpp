@@ -203,12 +203,22 @@ private:
     // A string value of a layout, or nullopt (with an error) for another type.
     std::optional<QString> layoutString(const QString& what, const toml::node& node)
     {
-        if (const auto* text = node.as_string()) {
-            return fromToml(text->get());
+        const auto* text = node.as_string();
+
+        if (text == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("%1 must be a string").arg(what));
+            return std::nullopt;
         }
 
-        add(Severity::Error, node.source(), QStringLiteral("%1 must be a string").arg(what));
-        return std::nullopt;
+        QString value = fromToml(text->get());
+
+        // The daemon refuses a whole layout with a longer string in it.
+        if (value.size() > kMaxLayoutText) {
+            add(Severity::Error, node.source(), QStringLiteral("%1 is too long (over %2 characters)").arg(what).arg(kMaxLayoutText));
+            return std::nullopt;
+        }
+
+        return value;
     }
 
     void checkLayout(const QString& id, const toml::source_region& where, const toml::table& table)

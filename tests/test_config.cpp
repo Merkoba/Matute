@@ -5,6 +5,8 @@
 #include "config/layouts.h"
 #include "config/schema.h"
 #include "config/settings.h"
+#include "ctl/layout_template.h"
+#include "protocol/layout.h"
 
 #include <QDir>
 #include <QFile>
@@ -189,6 +191,22 @@ void TestConfig::shapeErrorsPointAtTheProblem()
     QVERIFY(parseShape(many.join(QLatin1Char('|'))).error().message.contains(QStringLiteral("too many panes")));
     const QString deep = QString(kMaxShapeDepth + 1, QLatin1Char('(')) + QStringLiteral("a") + QString(kMaxShapeDepth + 1, QLatin1Char(')'));
     QVERIFY(parseShape(deep).error().message.contains(QStringLiteral("nested")));
+
+    // The deepest shape accepted, alternating "|" and "/", still makes a
+    // tab.create template the daemon accepts (panes sit one level deeper).
+    // Innermost: a split of its own, so the panes end up kMaxShapeDepth + 1 deep.
+    QString nested = QStringLiteral("x | y");
+
+    for (int level = kMaxShapeDepth - 1; level >= 0; --level) {
+        const QString op = level % 2 == 0 ? QStringLiteral(" | ") : QStringLiteral(" / ");
+        nested = QStringLiteral("p%1").arg(level) + op + QLatin1Char('(') + nested + QLatin1Char(')');
+    }
+
+    LayoutDefinition layout;
+    auto shape = parseShape(nested);
+    QVERIFY2(shape, qPrintable(nested));
+    layout.shape = std::move(*shape);
+    QVERIFY(matute::protocol::layoutTemplateFromJson(matute::protocol::toJson(matute::ctl::layoutTemplate(layout))));
 }
 
 void TestConfig::shapeRatiosShareTheRest()
@@ -287,6 +305,13 @@ void TestConfig::layoutDiagnostics()
     QCOMPARE(result.settings.layouts.size(), std::size_t{1});
     QCOMPARE(result.settings.layouts.front().id, QStringLiteral("typos"));
     QVERIFY(result.settings.layouts.front().focus.isEmpty());
+
+    // A string the daemon would refuse is an error here already.
+    const QString longCommand = QString(kMaxLayoutText + 1, QLatin1Char('x'));
+    const ParseResult tooLong = parseSettings(QStringLiteral("[layouts.dev]\nshape = \"a\"\npanes.a.command = \"%1\"\n").arg(longCommand));
+    const Diagnostic* error = findDiagnostic(tooLong, Severity::Error, 3);
+    QVERIFY(error != nullptr);
+    QVERIFY(error->message.contains(QStringLiteral("too long")));
 }
 
 void TestConfig::emptyFileIsDefaults()

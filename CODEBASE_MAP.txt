@@ -74,7 +74,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         LayoutDefinition, file order; not in kSpecs).
   layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
-                        kMaxShapeLength, ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
+                        kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
                         {command, cwd}, LayoutDefinition {id, shapeText, shape, name, cwd, focus, panes}, expandHome.
   schema.h/.cpp         SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, Apply Live/NewPanes/
                         Restart (describeApply),
@@ -312,7 +312,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
                         followed, parse, edit), applyClaudeHooks (changed-meanwhile check, backup, QSaveFile, mode),
                         describeHookChanges.
   layout_template.h/.cpp  Shared by matutectl and the GUI: layoutTemplate (config::LayoutDefinition -> protocol::LayoutTemplate;
-                        joinDirectory, ~ expanded), tabCreateParams (layout + name), findLayout.
+                        joinDirectory, ~ expanded; static_asserts: config limits fit the template bounds), tabCreateParams (layout + name), findLayout.
   json_document.h/.cpp  json:: ordered JSON for settings.json (QJsonObject sorts keys): Value (variant null/bool/Number
                         text/QString/Array/Object = vector<Member>), find/findOrAppend/remove, parse (RFC 8259, kMaxDepth,
                         ParseError with line), serialize (2-space indent like JSON.stringify, final newline).
@@ -335,7 +335,8 @@ tests/
   test_config.cpp       Settings: colors, suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
                         table headers (toml++ >= 3.5.1 regression), reference
                         (valid, = defaults, wrapped, entries, user values), insertSetting cases, path + read/write; shapes
-                        (parse, errors with offsets, limits, ratios), layouts (file order, fields, diagnostics + fixes).
+                        (parse, errors with offsets, limits, ratios; the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
+                        fields, diagnostics + fixes, too-long strings).
   test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
