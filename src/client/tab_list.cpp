@@ -1,0 +1,701 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/tab_list.h"
+
+#include "client/controls.h"
+#include "client/icons.h"
+#include "client/key_bindings.h"
+#include "client/popup_menu.h"
+#include "client/theme.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPainter>
+#include <QTimer>
+#include <QVariantAnimation>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+
+namespace matute::client {
+
+namespace {
+
+// Space between rows and around the list.
+constexpr int kRowGap = 2;
+constexpr int kListInset = 8;
+
+// Fixed slot for the agent state indicator (milestone 4 fills it).
+constexpr int kStateSlot = 22;
+
+constexpr int kCloseSize = 22;
+constexpr int kAccentBarWidth = 2;
+
+// Scroll indicator: width, shown time after scrolling, fade.
+constexpr int kIndicatorWidth = 4;
+constexpr int kIndicatorHoldMs = 800;
+
+// One wheel notch scrolls this many pixels.
+constexpr int kWheelStep = 40;
+
+// Bell flash strength (alpha of the accent fill at its peak).
+constexpr qreal kBellAlpha = 0.28;
+
+constexpr int kFrameMs = 16;
+
+} // namespace
+
+QString shortenHome(const QString& path)
+{
+    const QString home = QDir::homePath();
+
+    if (path == home) {
+        return QStringLiteral("~");
+    }
+
+    if (!home.isEmpty() && home != QLatin1String("/") && path.startsWith(home + QLatin1Char('/'))) {
+        return QLatin1Char('~') + path.sliced(home.size());
+    }
+
+    return path;
+}
+
+TabList::TabList(QWidget* parent)
+    : QWidget(parent)
+    , m_hoverAnimation(new QVariantAnimation(this))
+    , m_animationTimer(new QTimer(this))
+    , m_indicator(new QVariantAnimation(this))
+    , m_indicatorHold(new QTimer(this))
+    , m_editor(new QLineEdit(this))
+    , m_menu(new PopupMenu(this))
+{
+    setMouseTracking(true);
+    setFocusPolicy(Qt::NoFocus);
+    setAttribute(Qt::WA_Hover);
+    m_hoverAnimation->setDuration(theme::kHoverMs);
+    m_hoverAnimation->setEasingCurve(QEasingCurve::OutCubic);
+    m_animationTimer->setInterval(kFrameMs);
+    m_indicator->setDuration(theme::kFadeMs * 2);
+    m_indicator->setStartValue(0.0);
+    m_indicator->setEndValue(0.0);
+    m_indicatorHold->setSingleShot(true);
+    m_indicatorHold->setInterval(kIndicatorHoldMs);
+
+    connect(m_hoverAnimation, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
+        m_hoverValue = value.toReal();
+        update();
+    });
+
+    // Bell flashes: repaint every frame while one is fading.
+    connect(m_animationTimer, &QTimer::timeout, this, [this] {
+        std::erase_if(m_flashes, [](const auto& entry) {
+            return entry.second.elapsed() >= theme::kBellFlashMs;
+        });
+
+        if (m_flashes.empty()) {
+            m_animationTimer->stop();
+        }
+
+        update();
+    });
+
+    connect(m_indicator, &QVariantAnimation::valueChanged, this, [this] {
+        update();
+    });
+
+    connect(m_indicatorHold, &QTimer::timeout, this, [this] {
+        if (!m_hoveringList) {
+            m_indicator->stop();
+            m_indicator->setStartValue(m_indicator->currentValue());
+            m_indicator->setEndValue(0.0);
+            m_indicator->start();
+        }
+    });
+
+    // The inline editor: a flat field over the title.
+    m_editor->hide();
+    m_editor->setFrame(false);
+    m_editor->setFont(theme::uiFont(theme::kUiTextPx));
+    m_editor->installEventFilter(this);
+
+    m_editor->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 4px; padding: 0 4px; "
+                                           "selection-background-color: %4; }")
+                                .arg(
+                                    theme::color(theme::kBgCard).name(),
+                                    theme::color(theme::kText).name(),
+                                    theme::color(theme::kAccent).name(),
+                                    theme::color(theme::kSelection).name(QColor::HexArgb)
+                                ));
+
+    connect(m_editor, &QLineEdit::returnPressed, this, [this] {
+        finishRename(true);
+    });
+}
+
+TabList::~TabList() = default;
+
+void TabList::setSessionLayout(const protocol::Layout& layout)
+{
+    const protocol::TabId previousActive = m_layout.activeTab;
+    m_layout = layout;
+
+    // The tab being renamed went away.
+    if (m_renaming != 0 && indexOf(m_renaming) < 0) {
+        finishRename(false);
+    }
+
+    if (m_pressedTab && indexOf(*m_pressedTab) < 0) {
+        m_pressedTab.reset();
+        m_dragging = false;
+    }
+
+    m_scroll = std::clamp(m_scroll, 0, maxScroll());
+
+    if (layout.activeTab != previousActive) {
+        ensureVisible(indexOf(layout.activeTab));
+    }
+
+    if (m_renaming != 0) {
+        m_editor->setGeometry(titleRect(rowRect(m_renaming)));
+    }
+
+    update();
+}
+
+void TabList::setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes)
+{
+    m_panes = panes;
+    update();
+}
+
+void TabList::flashBell(protocol::TabId tab)
+{
+    m_flashes[tab].start();
+    m_animationTimer->start();
+    update();
+}
+
+int TabList::indexOf(protocol::TabId tab) const
+{
+    const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
+    return found == m_layout.tabs.end() ? -1 : static_cast<int>(std::distance(m_layout.tabs.begin(), found));
+}
+
+QRect TabList::rowRectAt(int index) const
+{
+    const int y = kRowGap + (index * (theme::kTabRowHeight + kRowGap)) - m_scroll;
+    return {kListInset, y, width() - (2 * kListInset), theme::kTabRowHeight};
+}
+
+QRect TabList::rowRect(protocol::TabId tab) const
+{
+    const int index = indexOf(tab);
+    return index < 0 ? QRect() : rowRectAt(index);
+}
+
+QRect TabList::closeButtonRect(protocol::TabId tab) const
+{
+    const QRect row = rowRect(tab);
+
+    if (row.isNull()) {
+        return {};
+    }
+
+    return {row.right() - kCloseSize - 6, row.center().y() - (kCloseSize / 2) + 1, kCloseSize, kCloseSize};
+}
+
+QRect TabList::titleRect(const QRect& row) const
+{
+    // The editor covers the title line, leaving the close button free.
+    return {row.left() + kStateSlot + 4, row.top() + 3, row.width() - kStateSlot - kCloseSize - 16, 20};
+}
+
+int TabList::indexAt(QPoint position) const
+{
+    for (int i = 0; i < std::ssize(m_layout.tabs); ++i) {
+        if (rowRectAt(i).contains(position)) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+int TabList::contentHeight() const
+{
+    const auto count = static_cast<int>(m_layout.tabs.size());
+    return kRowGap + (count * (theme::kTabRowHeight + kRowGap));
+}
+
+int TabList::maxScroll() const
+{
+    return std::max(0, contentHeight() - height());
+}
+
+void TabList::scrollBy(int delta)
+{
+    const int scroll = std::clamp(m_scroll + delta, 0, maxScroll());
+
+    if (scroll != m_scroll) {
+        m_scroll = scroll;
+
+        if (m_renaming != 0) {
+            m_editor->setGeometry(titleRect(rowRect(m_renaming)));
+        }
+
+        pokeScrollIndicator();
+        update();
+    }
+}
+
+void TabList::ensureVisible(int index)
+{
+    if (index < 0) {
+        return;
+    }
+
+    const QRect row = rowRectAt(index);
+
+    if (row.top() < 0) {
+        scrollBy(row.top() - kRowGap);
+    } else if (row.bottom() >= height()) {
+        scrollBy(row.bottom() - height() + 1 + kRowGap);
+    }
+}
+
+void TabList::pokeScrollIndicator()
+{
+    if (maxScroll() == 0) {
+        return;
+    }
+
+    m_indicator->stop();
+    m_indicator->setStartValue(m_indicator->currentValue().isValid() ? m_indicator->currentValue() : QVariant(0.0));
+    m_indicator->setEndValue(1.0);
+    m_indicator->setDuration(theme::kFadeMs);
+    m_indicator->start();
+    m_indicatorHold->start();
+}
+
+void TabList::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const int drop = m_dragging ? dropIndex() : -1;
+    const int draggedIndex = m_dragging && m_pressedTab ? indexOf(*m_pressedTab) : -1;
+
+    // While dragging, the other rows close the dragged row's gap and open
+    // one at the drop position.
+    int slot = 0;
+
+    for (int i = 0; i < std::ssize(m_layout.tabs); ++i) {
+        if (i == draggedIndex) {
+            continue;
+        }
+
+        if (slot == drop) {
+            ++slot;
+        }
+
+        const int index = m_dragging ? slot : i;
+        paintRow(painter, m_layout.tabs.at(static_cast<std::size_t>(i)), rowRectAt(index), false);
+        ++slot;
+    }
+
+    if (draggedIndex >= 0) {
+        QRect row = rowRectAt(0);
+        row.moveTop(m_dragY - (theme::kTabRowHeight / 2));
+        paintRow(painter, m_layout.tabs.at(static_cast<std::size_t>(draggedIndex)), row, true);
+    }
+
+    paintScrollIndicator(painter);
+}
+
+void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const QRect& row, bool dragged)
+{
+    if (row.bottom() < 0 || row.top() > height()) {
+        return;
+    }
+
+    const bool active = tab.id == m_layout.activeTab;
+    const bool hovered = !m_dragging && m_hovered == tab.id;
+    const QRectF area = row;
+
+    // Background: active fill, else the hover fill fading in.
+    QColor fill = theme::color(theme::kBgActive);
+
+    if (!active) {
+        fill = theme::color(theme::kBgHover);
+        fill.setAlphaF(static_cast<float>(hovered ? m_hoverValue : 0.0));
+    }
+
+    if (dragged) {
+        fill = theme::color(theme::kBgActive);
+        paintShadow(painter, area, theme::kRadiusButton);
+    }
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
+
+    // Bell: an accent wash fading out.
+    if (const auto flash = m_flashes.find(tab.id); flash != m_flashes.end()) {
+        const qreal t = std::clamp(static_cast<qreal>(flash->second.elapsed()) / theme::kBellFlashMs, 0.0, 1.0);
+        QColor wash = theme::color(theme::kAccent);
+        wash.setAlphaF(static_cast<float>(kBellAlpha * (1 - t)));
+        painter.setBrush(wash);
+        painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
+    }
+
+    if (active) {
+        const qreal barHeight = area.height() - 16;
+        painter.setBrush(theme::color(theme::kAccent));
+        painter.drawRoundedRect(QRectF(area.left(), area.top() + 8, kAccentBarWidth, barHeight), 1, 1);
+    }
+
+    // Title line: name, then a muted pane count when the tab is split.
+    const bool showClose = active || hovered || dragged;
+    const qreal textLeft = area.left() + kStateSlot + 6;
+    const qreal textRight = area.right() - (showClose ? kCloseSize + 10 : 10);
+    const QFont titleFont = theme::uiFont(theme::kUiTextPx, active ? QFont::Medium : QFont::Normal);
+    const QFont smallFont = theme::uiFont(theme::kUiSmallPx);
+    const QFontMetricsF titleMetrics(titleFont);
+    const QFontMetricsF smallMetrics(smallFont);
+    const auto paneCount = protocol::panesInOrder(tab.root).size();
+    const QString count = paneCount > 1 ? QString::number(paneCount) : QString();
+    const qreal countWidth = count.isEmpty() ? 0 : smallMetrics.horizontalAdvance(count) + 10;
+    const QString name = tab.name.isEmpty() ? QStringLiteral("Terminal") : tab.name;
+
+    if (tab.id != m_renaming) {
+        const QString title = titleMetrics.elidedText(name, Qt::ElideRight, textRight - textLeft - countWidth);
+        const QRectF titleArea(textLeft, area.top() + 4, textRight - textLeft, 18);
+        painter.setFont(titleFont);
+        painter.setPen(theme::color(theme::kText));
+        painter.drawText(titleArea, Qt::AlignLeft | Qt::AlignVCenter, title);
+
+        if (!count.isEmpty()) {
+            const qreal countLeft = textLeft + titleMetrics.horizontalAdvance(title) + 6;
+            const QRectF pill(countLeft, titleArea.center().y() - 7, countWidth - 4, 14);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(theme::color(active ? theme::kBorder : theme::kBgActive));
+            painter.drawRoundedRect(pill, 4, 4);
+            painter.setFont(smallFont);
+            painter.setPen(theme::color(theme::kTextMuted));
+            painter.drawText(pill, Qt::AlignCenter, count);
+        }
+    }
+
+    // Directory line: the focused pane's cwd, elided from the left so the
+    // last segment stays visible.
+    const auto pane = m_panes.find(tab.focusedPane);
+    const QString cwd = pane == m_panes.end() ? QString() : shortenHome(pane->second.cwd);
+
+    if (!cwd.isEmpty()) {
+        painter.setFont(smallFont);
+        painter.setPen(theme::color(theme::kTextMuted));
+        const QRectF cwdArea(textLeft, area.top() + 21, textRight - textLeft, 15);
+        painter.drawText(cwdArea, Qt::AlignLeft | Qt::AlignVCenter, smallMetrics.elidedText(cwd, Qt::ElideLeft, cwdArea.width()));
+    }
+
+    if (showClose) {
+        QRectF close(area.right() - kCloseSize - 6, area.center().y() - (kCloseSize / 2.0) + 1, kCloseSize, kCloseSize);
+        const bool closeHovered = hovered && m_hoveringClose;
+
+        if (closeHovered) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(theme::color(theme::kBorder));
+            painter.drawRoundedRect(close, 4, 4);
+        }
+
+        paintIcon(painter, close, Icon::X, 14, theme::color(closeHovered ? theme::kText : theme::kTextMuted));
+    }
+}
+
+void TabList::paintScrollIndicator(QPainter& painter)
+{
+    const qreal opacity = m_indicator->currentValue().toReal();
+
+    if (maxScroll() == 0 || opacity <= 0) {
+        return;
+    }
+
+    const qreal visible = static_cast<qreal>(height()) / contentHeight();
+    const qreal thumbHeight = std::max(24.0, height() * visible);
+    const qreal top = (height() - thumbHeight) * (static_cast<qreal>(m_scroll) / maxScroll());
+    QColor thumb = theme::color(theme::kTextMuted);
+    thumb.setAlphaF(static_cast<float>(0.45 * opacity));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(thumb);
+    painter.drawRoundedRect(QRectF(width() - kIndicatorWidth - 2, top, kIndicatorWidth, thumbHeight), 2, 2);
+}
+
+void TabList::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    m_scroll = std::clamp(m_scroll, 0, maxScroll());
+
+    if (m_renaming != 0) {
+        m_editor->setGeometry(titleRect(rowRect(m_renaming)));
+    }
+}
+
+void TabList::setHovered(protocol::TabId tab)
+{
+    if (tab == m_hovered) {
+        return;
+    }
+
+    m_hovered = tab;
+    m_hoverAnimation->stop();
+    m_hoverValue = 0;
+
+    if (tab != 0) {
+        m_hoverAnimation->setStartValue(0.0);
+        m_hoverAnimation->setEndValue(1.0);
+        m_hoverAnimation->start();
+    }
+
+    update();
+}
+
+void TabList::enterEvent(QEnterEvent* event)
+{
+    m_hoveringList = true;
+    pokeScrollIndicator();
+    QWidget::enterEvent(event);
+}
+
+void TabList::leaveEvent(QEvent* event)
+{
+    m_hoveringList = false;
+    m_hoveringClose = false;
+    setHovered(0);
+    m_indicatorHold->start();
+    QWidget::leaveEvent(event);
+}
+
+void TabList::mousePressEvent(QMouseEvent* event)
+{
+    const QPoint position = event->position().toPoint();
+    const int index = indexAt(position);
+
+    if (index < 0) {
+        return;
+    }
+
+    const protocol::TabId tab = m_layout.tabs.at(static_cast<std::size_t>(index)).id;
+
+    if (event->button() == Qt::LeftButton) {
+        m_pressedTab = tab;
+        m_pressPosition = position;
+    } else if (event->button() == Qt::MiddleButton) {
+        Q_EMIT closeRequested(tab);
+    } else if (event->button() == Qt::RightButton) {
+        openContextMenu(tab, event->globalPosition().toPoint());
+    }
+}
+
+void TabList::mouseMoveEvent(QMouseEvent* event)
+{
+    const QPoint position = event->position().toPoint();
+
+    if (m_pressedTab && !m_dragging && std::abs(position.y() - m_pressPosition.y()) >= QApplication::startDragDistance()) {
+        m_dragging = true;
+        setHovered(0);
+    }
+
+    if (m_dragging) {
+        m_dragY = std::clamp(position.y(), 0, height());
+        update();
+        return;
+    }
+
+    const int index = indexAt(position);
+    const protocol::TabId tab = index >= 0 ? m_layout.tabs.at(static_cast<std::size_t>(index)).id : 0;
+    setHovered(tab);
+    const bool overClose = tab != 0 && closeButtonRect(tab).contains(position);
+
+    if (overClose != m_hoveringClose) {
+        m_hoveringClose = overClose;
+        update();
+    }
+}
+
+int TabList::dropIndex() const
+{
+    const int count = static_cast<int>(m_layout.tabs.size());
+    const int index = (m_dragY + m_scroll - kRowGap) / (theme::kTabRowHeight + kRowGap);
+    return std::clamp(index, 0, std::max(0, count - 1));
+}
+
+void TabList::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton || !m_pressedTab) {
+        return;
+    }
+
+    const protocol::TabId tab = *m_pressedTab;
+    m_pressedTab.reset();
+
+    if (m_dragging) {
+        m_dragging = false;
+        const int target = dropIndex();
+
+        if (target != indexOf(tab)) {
+            // Reorder locally right away; the daemon's layout confirms it.
+            auto& tabs = m_layout.tabs;
+            const auto from = tabs.begin() + indexOf(tab);
+            protocol::TabLayout moved = std::move(*from);
+            tabs.erase(from);
+            tabs.insert(tabs.begin() + target, std::move(moved));
+            Q_EMIT moveRequested(tab, target);
+        }
+
+        update();
+        return;
+    }
+
+    if (closeButtonRect(tab).contains(event->position().toPoint())) {
+        Q_EMIT closeRequested(tab);
+        return;
+    }
+
+    Q_EMIT activateRequested(tab);
+}
+
+void TabList::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    const QPoint position = event->position().toPoint();
+    const int index = indexAt(position);
+
+    if (event->button() != Qt::LeftButton || index < 0) {
+        return;
+    }
+
+    const protocol::TabId tab = m_layout.tabs.at(static_cast<std::size_t>(index)).id;
+
+    if (!closeButtonRect(tab).contains(position)) {
+        startRename(tab);
+    }
+}
+
+void TabList::wheelEvent(QWheelEvent* event)
+{
+    // Pixel deltas from touchpads, else whole notches (120 units each).
+    const int delta = event->pixelDelta().isNull() ? event->angleDelta().y() * kWheelStep / 120 : event->pixelDelta().y();
+    scrollBy(-delta);
+    event->accept();
+}
+
+void TabList::startRename(protocol::TabId tab)
+{
+    const int index = indexOf(tab);
+
+    if (index < 0) {
+        return;
+    }
+
+    ensureVisible(index);
+    const protocol::TabLayout& layout = m_layout.tabs.at(static_cast<std::size_t>(index));
+    m_renaming = tab;
+    m_editor->setText(layout.name);
+    m_editor->selectAll();
+    m_editor->setGeometry(titleRect(rowRect(tab)));
+    m_editor->show();
+    m_editor->setFocus();
+    update();
+}
+
+void TabList::finishRename(bool commit)
+{
+    if (m_renaming == 0) {
+        return;
+    }
+
+    const protocol::TabId tab = m_renaming;
+    const QString name = m_editor->text().trimmed();
+    m_renaming = 0;
+    m_editor->hide();
+    update();
+
+    // Unchanged names are not sent; an empty one restores the automatic name.
+    const int index = indexOf(tab);
+
+    if (commit && index >= 0) {
+        const protocol::TabLayout& layout = m_layout.tabs.at(static_cast<std::size_t>(index));
+
+        if (name != layout.name || (name.isEmpty() && layout.customName)) {
+            Q_EMIT renameRequested(tab, name);
+        }
+    }
+
+    // Typing goes back to the terminal.
+    Q_EMIT activateRequested(m_layout.activeTab);
+}
+
+bool TabList::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_editor) {
+        const auto* key = event->type() == QEvent::KeyPress ? dynamic_cast<QKeyEvent*>(event) : nullptr;
+
+        if (key != nullptr && key->key() == Qt::Key_Escape) {
+            finishRename(false);
+            return true;
+        }
+
+        // Clicking elsewhere commits, like Enter.
+        if (event->type() == QEvent::FocusOut && m_renaming != 0) {
+            finishRename(true);
+        }
+    }
+
+    return QWidget::eventFilter(watched, event);
+}
+
+void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate)
+{
+    std::vector<MenuItem> items = {
+        MenuItem{
+            .label = QStringLiteral("Rename"),
+            .run =
+                [this, tab] {
+                    startRename(tab);
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Split Right"),
+            .shortcut = shortcutText(Action::SplitRight),
+            .run =
+                [this, tab] {
+                    Q_EMIT splitRequested(tab, true);
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Split Down"),
+            .shortcut = shortcutText(Action::SplitDown),
+            .run =
+                [this, tab] {
+                    Q_EMIT splitRequested(tab, false);
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Close Tab"),
+            .run =
+                [this, tab] {
+                    Q_EMIT closeRequested(tab);
+                },
+            .destructive = true,
+        },
+    };
+
+    m_menu->setItems(std::move(items));
+    m_menu->popup(globalPosition, animate);
+}
+
+} // namespace matute::client

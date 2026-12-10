@@ -5,6 +5,7 @@
 
 #include "client/daemon_client.h"
 #include "client/key_bindings.h"
+#include "client/tab_list.h"
 #include "client/theme.h"
 #include "protocol/layout.h"
 
@@ -16,6 +17,7 @@ namespace matute::client {
 
 class Sidebar;
 class Splitter;
+class TabList;
 class TerminalArea;
 class WindowFrame;
 
@@ -48,6 +50,7 @@ public:
     [[nodiscard]] DaemonClient& daemon() const { return *m_daemon; }
     [[nodiscard]] TerminalArea& terminalArea() const { return *m_area; }
     [[nodiscard]] Sidebar& sidebar() const { return *m_sidebar; }
+    [[nodiscard]] TabList& tabList() const { return *m_tabs; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
 
 protected:
@@ -71,15 +74,29 @@ private:
     // Moves to the previous (-1) or next (+1) tab, wrapping around.
     void cycleTab(int step);
 
+    // Makes a tab active (or, if it is already, focuses its terminal).
+    void activateTab(protocol::TabId tab);
+
+    void closeTab(protocol::TabId tab);
+    void splitPane(protocol::PaneId pane, bool right);
+
+    // The tab holding a pane (0 if none).
+    [[nodiscard]] protocol::TabId tabOf(protocol::PaneId pane) const;
+    [[nodiscard]] const protocol::TabLayout* findTab(protocol::TabId tab) const;
+
+    // pane.meta (or an attach result entry) -> m_panes and the tab list.
+    void storePaneMeta(const QJsonObject& meta);
+
     DaemonClient* m_daemon;
     Splitter* m_splitter;
     Sidebar* m_sidebar;
+    TabList* m_tabs;
     TerminalArea* m_area;
     WindowFrame* m_frame;
     protocol::Layout m_layout;
 
-    // Latest title of every pane (pane.meta, attach result).
-    std::map<protocol::PaneId, QString> m_titles;
+    // Latest title and directory of every pane (pane.meta, attach result).
+    std::map<protocol::PaneId, PaneInfo> m_panes;
 
     // Sidebar width to restore when it is shown again.
     int m_sidebarWidth = theme::kSidebarWidth;

@@ -82,7 +82,7 @@ void paintShadow(QPainter& painter, const QRectF& rect, qreal radius)
         QColor layer = shadow;
 
         // Each layer adds a little; the inner ones overlap the most.
-        layer.setAlphaF(static_cast<float>(shadow.alphaF() / steps * 1.6));
+        layer.setAlphaF(static_cast<float>(shadow.alphaF() / steps * 1.2));
         painter.setBrush(layer);
         const qreal grow = i * 0.75;
         painter.drawRoundedRect(base.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow);

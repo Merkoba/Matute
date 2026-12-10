@@ -17,6 +17,8 @@ add_library(matute_client STATIC
     key_map.h
     main_window.cpp
     main_window.h
+    popup_menu.cpp
+    popup_menu.h
     screen_model.cpp
     screen_model.h
     screenshots.cpp
@@ -25,6 +27,8 @@ add_library(matute_client STATIC
     sidebar.h
     splitter.cpp
     splitter.h
+    tab_list.cpp
+    tab_list.h
     terminal_area.cpp
     terminal_area.h
     terminal_renderer.cpp

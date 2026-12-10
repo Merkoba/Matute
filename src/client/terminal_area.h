@@ -56,6 +56,10 @@ private:
 
     TerminalView* m_view;
     QString m_status;
+
+    // Shown when the session has no tabs.
+    QWidget* m_empty;
+    bool m_hasTabs = false;
 };
 
 } // namespace matute::client

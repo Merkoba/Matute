@@ -7,6 +7,7 @@
 
 #include "client/daemon_client.h"
 #include "client/main_window.h"
+#include "client/tab_list.h"
 #include "client/terminal_view.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
@@ -17,6 +18,7 @@
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
+#include <QLineEdit>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSettings>
@@ -41,6 +43,7 @@ private Q_SLOTS:
     void incompatibleDaemon();
     void typingReachesShell();
     void scrollbackSelectionAndClipboard();
+    void tabsFromTheSidebar();
 
 private:
     // The view's visible text, one line per row.
@@ -347,3 +350,69 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
 
 QTEST_MAIN(TestDaemonClient)
 #include "test_daemon_client.moc"
+
+// Tabs through the sidebar and the bindings against a real daemon: new tab,
+// cycling, rename (signal and inline editor), reorder, click to activate,
+// close via the row's "x".
+void TestDaemonClient::tabsFromTheSidebar()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    const TabId first = layout.tabs.front().id;
+
+    // New tabs go to the end and become active (action and key binding).
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    auto* view = window.findChild<matute::client::TerminalView*>();
+    QTest::keyClick(view, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    QCOMPARE(layout.activeTab, layout.tabs.back().id);
+
+    // Next wraps around to the first tab; previous goes back to the last.
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, first, 5000);
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
+
+    // Rename, then clear the name in the inline editor: automatic again.
+    matute::client::TabList& tabs = window.tabList();
+    Q_EMIT tabs.renameRequested(first, QStringLiteral("renamed"));
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().name, QStringLiteral("renamed"), 5000);
+    QVERIFY(layout.tabs.front().customName);
+    tabs.startRename(first);
+    auto* editor = tabs.findChild<QLineEdit*>();
+    QVERIFY(editor != nullptr && editor->isVisible());
+    QCOMPARE(editor->text(), QStringLiteral("renamed"));
+    editor->clear();
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!layout.tabs.front().customName, 5000);
+    QVERIFY(!editor->isVisible());
+
+    // Escape cancels.
+    tabs.startRename(first);
+    editor->setText(QStringLiteral("not this"));
+    QTest::keyClick(editor, Qt::Key_Escape);
+    QVERIFY(!editor->isVisible());
+    QTest::qWait(200);
+    QVERIFY(!layout.tabs.front().customName);
+
+    // Reorder: the first tab moves to the end.
+    Q_EMIT tabs.moveRequested(first, 2);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().id, first, 5000);
+
+    // A click on its row activates it; a click on its "x" closes it.
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(layout.tabs.front().id).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.front().id, 5000);
+    QTest::mouseMove(&tabs, tabs.rowRect(first).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
+    QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
+    shutdownDaemon(window.daemon());
+}

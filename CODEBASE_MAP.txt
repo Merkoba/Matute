@@ -103,18 +103,29 @@ src/client/   (library matute_client + executable matute)
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
                         (tooltip "Name  Shortcut"), TextButton (Flat/Normal/Destructive/Primary, focus ring).
   main_window.h/.cpp    MainWindow: frameless; Splitter(sidebar | TerminalArea) + WindowFrame grips; runAction (window-level
-                        actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); keyPressEvent/event
+                        actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); TabList requests ->
+                        activateTab/closeTab/tab.rename/tab.move/splitPane; m_panes (PaneInfo per pane, from pane.meta);
+                        pane.bell -> TabList::flashBell(tabOf(pane)); keyPressEvent/event
                         (bindings when no terminal has focus); QSettings window/size, window/maximized, sidebar/width,
                         sidebar/visible; statusText per DaemonClient state; title from pane.meta (updateTitle); OSC 52
                         pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon).
   sidebar.h/.cpp        SidebarHeader (app mark + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
                         double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
+  tab_list.h/.cpp       TabList: painted rows (state slot, name + pane-count pill, cwd via shortenHome elided left, x on
+                        hover/active, active fill + accent bar, hover fade, bell flash), click -> activateRequested,
+                        x/middle -> closeRequested, double-click -> inline QLineEdit rename (Enter/Escape/focus-out),
+                        drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab),
+                        wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd}.
+  popup_menu.h/.cpp     PopupMenu (Qt::Popup, translucent): MenuItem {label, shortcut, run, enabled, destructive,
+                        separator}; card + shadow, fade + 4px slide, hover/arrow keys/Enter/Escape, runs the action
+                        after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open).
   splitter.h/.cpp       Splitter (QSplitter, kDividerGrab-wide handles painted as a 1px kBorder line on terminal bg, line at
                         Start or Center), dragFinished signal on handle release.
   window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
                         maximized/fullscreen; raiseGrips().
   terminal_area.h/.cpp  TerminalArea: the terminals right of the sidebar; applyLayout, applyUpdate (routes by pane), resendSizes,
-                        status text, viewFor, focusTerminal; forwards TerminalView::actionRequested.
+                        status text, viewFor, focusTerminal; EmptyState (no tabs: mark, "Matute", New Tab button);
+                        forwards TerminalView::actionRequested.
   terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
                         repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
@@ -137,7 +148,8 @@ src/client/   (library matute_client + executable matute)
   key_bindings.h/.cpp   Action enum + kBindings table (every app shortcut); actionForKey, bindingFor, shortcutText.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
                         -selection-1x, controls-{1,2}x (ControlsSheet: buttons, icons, card); window-1x, window-no-sidebar-1x,
-                        sidebar-2x (MainWindow::preview with a canned layout, fillViews); grabWidget(widget, scale).
+                        sidebar-2x, sidebar-rename-bell-1x, menu-tab-2x, window-empty-1x (MainWindow::preview with a canned
+                        layout, fillViews); grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
@@ -174,7 +186,8 @@ tests/
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
-                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom.
+                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
+                        (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes).
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
@@ -254,6 +267,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   Ctrl+Shift+M     MainMenu      MainWindow::runAction
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
                    Shift overrides program mouse tracking; wheel scrolls history.
+  (mouse)          tab row: click activate, double-click rename, middle-click / x close, drag reorder, right-click menu.
   (mouse)          sidebar header: click = main menu, drag = move window, double-click = maximize; window edges resize;
                    sidebar edge drag = sidebar width (180-420).
 
@@ -291,7 +305,11 @@ GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
 Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
-[m3] split/new tab/close tab with confirmation; notifications.
+Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
+  row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
+  rename -> renameRequested -> tab.rename; drag -> moveRequested -> tab.move; x/middle/menu -> closeRequested -> closeTab.
+New tab (GUI): Ctrl+Shift+T / New Tab button / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.
+[m3] split/close tab with confirmation; notifications.
 
 WHERE TO CHANGE THINGS
 ----------------------

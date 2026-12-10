@@ -49,6 +49,7 @@ MainWindow::MainWindow(QWidget* parent)
     , m_daemon(new DaemonClient(this))
     , m_splitter(new Splitter(Qt::Horizontal, Splitter::LinePlacement::Start, this))
     , m_sidebar(new Sidebar(m_splitter))
+    , m_tabs(new TabList(m_sidebar))
     , m_area(new TerminalArea(*m_daemon, m_splitter))
     , m_frame(new WindowFrame(this))
 {
@@ -58,6 +59,7 @@ MainWindow::MainWindow(QWidget* parent)
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(m_splitter);
+    m_sidebar->setTabList(m_tabs);
     m_splitter->addWidget(m_sidebar);
     m_splitter->addWidget(m_area);
     m_splitter->setStretchFactor(0, 0);
@@ -84,14 +86,31 @@ MainWindow::MainWindow(QWidget* parent)
         runAction(Action::SplitDown);
     });
 
+    connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
+    connect(m_tabs, &TabList::closeRequested, this, &MainWindow::closeTab);
+
+    connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
+        m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});
+    });
+
+    connect(m_tabs, &TabList::moveRequested, this, [this](protocol::TabId tab, int index) {
+        m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("index"), index}});
+    });
+
+    connect(m_tabs, &TabList::splitRequested, this, [this](protocol::TabId tab, bool right) {
+        if (const protocol::TabLayout* found = findTab(tab)) {
+            splitPane(found->focusedPane, right);
+        }
+    });
+
     connect(m_area, &TerminalArea::actionRequested, this, &MainWindow::runAction);
     connect(m_daemon, &DaemonClient::stateChanged, this, &MainWindow::onStateChanged);
 
     connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout, const QList<QJsonObject>& panes) {
-        m_titles.clear();
+        m_panes.clear();
 
         for (const QJsonObject& meta : panes) {
-            m_titles[paneOf(meta)] = meta.value(QLatin1String("title")).toString();
+            storePaneMeta(meta);
         }
 
         applyLayout(attachedLayout);
@@ -104,8 +123,15 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_daemon, &DaemonClient::screenUpdate, m_area, &TerminalArea::applyUpdate);
 
     connect(m_daemon, &DaemonClient::paneMeta, this, [this](const QJsonObject& meta) {
-        m_titles[paneOf(meta)] = meta.value(QLatin1String("title")).toString();
+        storePaneMeta(meta);
         updateTitle();
+    });
+
+    // A bell highlights the tab row briefly (no sound, no notification).
+    connect(m_daemon, &DaemonClient::paneBell, this, [this](protocol::PaneId pane) {
+        if (const protocol::TabId tab = tabOf(pane)) {
+            m_tabs->flashBell(tab);
+        }
     });
 
     // OSC 52: a program in a pane set the clipboard (reads are always denied).
@@ -131,10 +157,61 @@ void MainWindow::preview(const protocol::Layout& layout, const QList<QJsonObject
     m_area->setStatusText({});
 
     for (const QJsonObject& meta : panes) {
-        m_titles[paneOf(meta)] = meta.value(QLatin1String("title")).toString();
+        storePaneMeta(meta);
     }
 
     applyLayout(layout);
+}
+
+void MainWindow::storePaneMeta(const QJsonObject& meta)
+{
+    PaneInfo& info = m_panes[paneOf(meta)];
+    info.title = meta.value(QLatin1String("title")).toString();
+    info.cwd = meta.value(QLatin1String("cwd")).toString();
+    m_tabs->setPaneInfo(m_panes);
+}
+
+const protocol::TabLayout* MainWindow::findTab(protocol::TabId tab) const
+{
+    const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
+    return found == m_layout.tabs.end() ? nullptr : &*found;
+}
+
+protocol::TabId MainWindow::tabOf(protocol::PaneId pane) const
+{
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (protocol::containsPane(tab.root, pane)) {
+            return tab.id;
+        }
+    }
+
+    return 0;
+}
+
+void MainWindow::activateTab(protocol::TabId tab)
+{
+    if (tab == m_layout.activeTab) {
+        m_area->focusTerminal();
+        return;
+    }
+
+    m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+}
+
+void MainWindow::closeTab(protocol::TabId tab)
+{
+    m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+}
+
+void MainWindow::splitPane(protocol::PaneId pane, bool right)
+{
+    if (pane == 0) {
+        return;
+    }
+
+    QJsonObject params = paneParams(pane);
+    params.insert(QStringLiteral("direction"), right ? QStringLiteral("right") : QStringLiteral("down"));
+    m_daemon->request(method::kPaneSplit, params);
 }
 
 void MainWindow::runAction(Action action)
@@ -153,12 +230,7 @@ void MainWindow::runAction(Action action)
         break;
     case Action::SplitRight:
     case Action::SplitDown:
-        if (pane != 0) {
-            QJsonObject params = paneParams(pane);
-            params.insert(QStringLiteral("direction"), action == Action::SplitRight ? QStringLiteral("right") : QStringLiteral("down"));
-            m_daemon->request(method::kPaneSplit, params);
-        }
-
+        splitPane(pane, action == Action::SplitRight);
         break;
     case Action::PreviousTab:
         cycleTab(-1);
@@ -309,6 +381,14 @@ void MainWindow::onStateChanged()
 void MainWindow::applyLayout(const protocol::Layout& layout)
 {
     m_layout = layout;
+
+    // Forget panes that are gone.
+    std::erase_if(m_panes, [this](const auto& entry) {
+        return tabOf(entry.first) == 0;
+    });
+
+    m_tabs->setSessionLayout(layout);
+    m_tabs->setPaneInfo(m_panes);
     m_area->applyLayout(layout);
     m_area->focusTerminal();
     updateTitle();
@@ -316,8 +396,8 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
 
 void MainWindow::updateTitle()
 {
-    const auto found = m_titles.find(m_area->focusedPane());
-    const QString title = found == m_titles.end() ? QString() : found->second;
+    const auto found = m_panes.find(m_area->focusedPane());
+    const QString title = found == m_panes.end() ? QString() : found->second.title;
     setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
 }
 

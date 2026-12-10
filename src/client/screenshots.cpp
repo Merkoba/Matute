@@ -6,6 +6,8 @@
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/main_window.h"
+#include "client/popup_menu.h"
+#include "client/tab_list.h"
 #include "client/screen_model.h"
 #include "client/sidebar.h"
 #include "client/terminal_area.h"
@@ -14,6 +16,7 @@
 #include "client/theme.h"
 
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDir>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -237,23 +240,37 @@ int renderWindowScreenshots(const QString& dir)
     const QTemporaryDir settingsDir;
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
     int failures = 0;
+
+    // Keep the (virtual) pointer away from the window, so nothing renders hovered.
+    QCursor::setPos(-1000, -1000);
     MainWindow window;
     window.resize(kWindowSize);
     window.show();
 
+    // Tab 2 is split (pane count), tab 4 has a long name and a deep directory.
+    protocol::LayoutNode split;
+    split.id = 100;
+    split.children = {protocol::LayoutNode::leaf(2), protocol::LayoutNode::leaf(5)};
+    split.ratios = {0.5, 0.5};
+
     const protocol::Layout layout{
         .tabs = {
             sampleTab(1, QStringLiteral("claude"), protocol::LayoutNode::leaf(1), 1),
-            sampleTab(2, QStringLiteral("vim README.md"), protocol::LayoutNode::leaf(2), 2),
+            sampleTab(2, QStringLiteral("vim README.md"), split, 2),
             sampleTab(3, QStringLiteral("htop"), protocol::LayoutNode::leaf(3), 3),
+            sampleTab(4, QStringLiteral("cargo build --release --all-features"), protocol::LayoutNode::leaf(4), 4),
         },
         .activeTab = 1,
     };
 
+    const QString home = QDir::homePath();
+
     const QList<QJsonObject> panes = {
-        sampleMeta(1, QStringLiteral("claude"), QStringLiteral("/home/user/code/matute")),
-        sampleMeta(2, QStringLiteral("vim README.md"), QStringLiteral("/home/user/code/matute/docs")),
-        sampleMeta(3, QStringLiteral("htop"), QStringLiteral("/home/user")),
+        sampleMeta(1, QStringLiteral("claude"), home + QStringLiteral("/code/matute")),
+        sampleMeta(2, QStringLiteral("vim README.md"), home + QStringLiteral("/code/matute/docs")),
+        sampleMeta(3, QStringLiteral("htop"), home),
+        sampleMeta(4, QStringLiteral("cargo"), home + QStringLiteral("/projects/some/very/deeply/nested/workspace/crates/engine")),
+        sampleMeta(5, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
     };
 
     window.preview(layout, panes);
@@ -261,11 +278,29 @@ int renderWindowScreenshots(const QString& dir)
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
 
+    // A bell on tab 3, caught mid-flash, and the inline rename of tab 2.
+    window.tabList().flashBell(3);
+    window.tabList().startRename(2);
+    failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-rename-bell-1x.png"));
+    window.tabList().setFocus();
+    QCoreApplication::processEvents();
+
+    // The tab context menu, fully faded in.
+    auto* menu = window.tabList().findChild<PopupMenu*>();
+    window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
+    failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
+    menu->close();
+
     // Sidebar hidden: the terminal takes the whole window.
     window.setSidebarVisible(false);
     fillViews(window, layout);
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-no-sidebar-1x.png"));
     window.setSidebarVisible(true);
+
+    // Every tab closed: the empty state.
+    window.preview(protocol::Layout{}, {});
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-empty-1x.png"));
     return failures;
 }
 
