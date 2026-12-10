@@ -23,6 +23,7 @@ Root
   flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs).
                         Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default.
   run.sh                Dev entry point (enters nix develop itself); see CLI section.
+  check.sh              Full check the user runs occasionally: run.sh --test + --lint-all (+ --fuzz [SECS]).
   .clang-tidy           Lint config (+ tests/.clang-tidy overrides); disabled checks listed with reasons.
   AGENTS.md             Rules for agents: conventions, naming, spacing, comments.
   README.md             What/build/run/install/env/license.
@@ -339,7 +340,7 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   install-hooks claude [--settings P] [--yes]     runInstallHooks(install) -> hook_setup planClaudeHooks/applyClaudeHooks
   uninstall-hooks claude [--settings P] [--yes]   runInstallHooks(uninstall)
 matuted (src/daemon/main.cpp): --detach, --version, --help
-run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint (changed since main) --lint-all --fuzz [SECS]
+run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --build --test [NAME] --screenshots --lint (changed since main) --lint-all --fuzz [SECS]
   --bench
   build(), stop_daemon() (matutectl shutdown, then SIGTERM to a matuted serving the dev runtime dir, e.g. an older
   protocol), ensure_daemon(), warn_stale_daemon() (dev daemon binary rebuilt since it started),

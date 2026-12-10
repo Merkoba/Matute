@@ -62,7 +62,9 @@ against a separate **dev daemon** so it never touches an installed Matute.
 ./run.sh --daemon      run only the daemon in the foreground, logging to the terminal
 ./run.sh --ctl ARGS    build and run matutectl with ARGS against the dev daemon
                        (starts the dev daemon in the background if needed)
-./run.sh --test        build and run the test suite
+./run.sh --build       build only (Debug, or Release with --release)
+./run.sh --test [NAME] build and run the test suite; with NAME, only the
+                       tests whose name matches it (e.g. vt_terminal)
 ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
 ./run.sh --lint        run clang-tidy on sources changed since main
                        (plus files including a changed header)
@@ -70,6 +72,10 @@ against a separate **dev daemon** so it never touches an installed Matute.
 ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
 ./run.sh --bench       build Release and run the screen update benchmark
 ```
+
+`./check.sh` runs the full check in one go: the test suite and clang-tidy over
+all sources (`--lint-all`), then prints which of them failed. Pass
+`--fuzz [SECS]` to also run the fuzzers.
 
 The first build takes a few minutes because it compiles libghostty-vt with
 Zig; later builds are incremental.

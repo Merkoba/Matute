@@ -14,7 +14,9 @@
 #   ./run.sh --gdb-daemon  stop the dev daemon and run a new one under gdb (foreground)
 #   ./run.sh --daemon      run only the daemon in the foreground, logging to the terminal
 #   ./run.sh --ctl ARGS    build and run matutectl with ARGS against the dev daemon
-#   ./run.sh --test        build and run the test suite (ASan/UBSan)
+#   ./run.sh --build       build only (Debug, or Release with --release), run nothing
+#   ./run.sh --test [NAME] build and run the test suite (ASan/UBSan); with NAME,
+#                          only the tests whose name matches it (a ctest regex)
 #   ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
 #   ./run.sh --lint        run clang-tidy on sources changed since main (and their includers)
 #   ./run.sh --lint-all    run clang-tidy over all our sources
@@ -36,6 +38,7 @@ config="Debug"
 action="gui"
 fresh=0
 fuzz_seconds=60
+test_filter=""
 ctl_args=()
 
 while [[ $# -gt 0 ]]; do
@@ -45,7 +48,15 @@ while [[ $# -gt 0 ]]; do
         --gdb) action="gdb" ;;
         --gdb-daemon) action="gdb-daemon" ;;
         --daemon) action="daemon" ;;
-        --test) action="test" ;;
+        --build) action="build" ;;
+        --test)
+            action="test"
+
+            if [[ $# -gt 1 && "$2" != -* ]]; then
+                test_filter="$2"
+                shift
+            fi
+            ;;
         --screenshots) action="screenshots" ;;
         --lint) action="lint" ;;
         --lint-all) action="lint-all" ;;
@@ -65,7 +76,7 @@ while [[ $# -gt 0 ]]; do
             break
             ;;
         -h|--help)
-            sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '5,24p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -232,9 +243,19 @@ gui_binary() {
 }
 
 case "$action" in
+    build)
+        build "$build_dir" "$config"
+        ;;
+
     test)
         build build/debug Debug
-        ctest --test-dir build/debug --output-on-failure
+
+        # A filter that matches nothing is an error, so a typo doesn't pass silently.
+        if [[ -n "$test_filter" ]]; then
+            ctest --test-dir build/debug --output-on-failure --no-tests=error -R "$test_filter"
+        else
+            ctest --test-dir build/debug --output-on-failure
+        fi
         ;;
 
     bench)
