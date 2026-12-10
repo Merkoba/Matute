@@ -80,6 +80,7 @@ Zig; later builds are incremental.
 | Ctrl+Shift+Arrows | Move focus to the pane in that direction |
 | Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
 | Ctrl+Shift+B | Toggle the sidebar |
+| F11 | Toggle fullscreen |
 | Ctrl+Shift+M | Main menu |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 
@@ -87,7 +88,9 @@ Mouse: drag the sidebar header to move the window (double-click maximizes,
 click opens the menu), the window edges to resize it, the sidebar's edge or
 a split divider to resize those. In the tab list: click switches,
 double-click renames (empty = automatic name), drag reorders, middle-click
-or the ✕ closes, right-click opens a menu. Clicking a pane focuses it.
+or the ✕ closes, right-click opens a menu. Clicking a pane focuses it. In a
+split tab every pane has a slim header with its title and a ✕ that closes
+that pane.
 
 Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use

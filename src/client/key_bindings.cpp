@@ -88,6 +88,11 @@ const std::array kBindings = {
         .label = QStringLiteral("Toggle Sidebar"),
     },
     KeyBinding{
+        .action = Action::ToggleFullScreen,
+        .keys = QKeyCombination(Qt::NoModifier, Qt::Key_F11),
+        .label = QStringLiteral("Toggle Fullscreen"),
+    },
+    KeyBinding{
         .action = Action::MainMenu,
         .keys = QKeyCombination(kCtrlShift, Qt::Key_M),
         .label = QStringLiteral("Main Menu"),

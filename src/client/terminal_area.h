@@ -12,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 class QStackedWidget;
@@ -19,6 +20,7 @@ class QStackedWidget;
 namespace matute::client {
 
 class DaemonClient;
+class PaneFrame;
 class Splitter;
 class TerminalView;
 
@@ -27,7 +29,9 @@ class TerminalView;
 // Splitters (1px dividers, 6px grab) with a TerminalView per pane. The tree
 // is rebuilt from every layout.changed, reusing views by pane id and
 // splitters by node id, so a pane keeps its screen and scroll state when the
-// tree around it changes. Unfocused panes of a split tab are dimmed. Shows
+// tree around it changes. Each pane sits in a PaneFrame whose header (title,
+// close button) shows while its tab is split; unfocused panes of a split tab
+// are dimmed. Shows
 // the empty state when there are no tabs, or a status text instead of the
 // terminals.
 class TerminalArea : public QWidget {
@@ -57,6 +61,9 @@ public:
     // Panes in needs_input: those in split tabs get the attention line.
     void setAttentionPanes(std::set<protocol::PaneId> panes);
 
+    // Header labels per pane: the title and the shortened directory.
+    void setPaneLabels(std::map<protocol::PaneId, std::pair<QString, QString>> labels);
+
     // Text shown instead of the terminals (empty: show terminals).
     void setStatusText(const QString& text);
 
@@ -65,6 +72,9 @@ public:
 
     // The view showing a pane, if any.
     [[nodiscard]] TerminalView* viewFor(protocol::PaneId pane) const;
+
+    // The frame (header + view) of a pane, if any.
+    [[nodiscard]] PaneFrame* frameFor(protocol::PaneId pane) const;
 
     // The split widget of a layout node, if any (tests, screenshots).
     [[nodiscard]] Splitter* splitterFor(protocol::NodeId node) const;
@@ -82,6 +92,9 @@ Q_SIGNALS:
     // The user clicked into a pane that isn't the focused one.
     void focusRequested(matute::protocol::PaneId pane);
 
+    // The user clicked a pane header's close button.
+    void closeRequested(matute::protocol::PaneId pane);
+
     // The user finished dragging a split divider.
     void ratiosChanged(matute::protocol::NodeId node, const std::vector<double>& ratios);
 
@@ -93,14 +106,14 @@ private:
     // splitters; records what each splitter should contain.
     QWidget* buildNode(const protocol::LayoutNode& node);
 
-    TerminalView* ensureView(protocol::PaneId pane);
+    PaneFrame* ensureFrame(protocol::PaneId pane);
 
     // Drops views, splitters and pages that are no longer in the layout.
     void removeStale(const std::set<protocol::PaneId>& panes, const std::set<protocol::TabId>& tabs);
 
     void updateVisibility();
 
-    // Dims unfocused panes of split tabs and marks attention panes.
+    // Shows headers, dims unfocused panes and marks attention panes in split tabs.
     void updatePaneDecorations();
 
     DaemonClient& m_daemon;
@@ -110,8 +123,9 @@ private:
     // Holds widgets taken out of a splitter until they are placed again or deleted.
     QWidget* m_parking;
 
-    std::map<protocol::PaneId, TerminalView*> m_views;
+    std::map<protocol::PaneId, PaneFrame*> m_frames;
     std::set<protocol::PaneId> m_attention;
+    std::map<protocol::PaneId, std::pair<QString, QString>> m_labels;
     std::map<protocol::NodeId, Splitter*> m_splits;
     std::map<protocol::TabId, QWidget*> m_pages;
 

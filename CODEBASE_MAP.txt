@@ -150,13 +150,18 @@ src/client/   (library matute_client + executable matute)
                         after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open).
   splitter.h/.cpp       Splitter (QSplitter): 1px DividerHandles (kBorder) + an invisible GrabStrip per handle (kDividerGrab
                         wide, forwards mouse events to the handle) so nested lines meet; setRatios/ratios kept on resize
-                        (applyRatios), updated on splitterMoved; dragFinished on handle release.
+                        (applyRatios), updated on splitterMoved; dragFinished on handle release; handleAbove(widget)
+                        (divider on top of a pane); forwardMouseEvent(handle, event) (also used by PaneHeader).
   window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
                         maximized/fullscreen; raiseGrips().
-  terminal_area.h/.cpp  TerminalArea: QStackedWidget page per tab, each a tree of Splitters with TerminalView leaves; applyLayout
-                        reconciles by id (buildNode, ensureView, m_expected children, parking widget, removeStale), applies
-                        ratios that differ, setCurrentWidget(active), updatePaneDecorations (dim unfocused panes of split
-                        tabs, setAttentionPanes -> attention line on needs_input panes of split tabs);
+  pane_frame.h/.cpp     PaneFrame (splitter leaf: PaneHeader over a TerminalView, closeRequested(pane)); PaneHeader (painted
+                        kPaneHeaderHeight bar: title + shortened cwd, setFocused brightens, press -> view focus with
+                        MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, IconButton X -> closeClicked).
+  terminal_area.h/.cpp  TerminalArea: QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
+                        reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
+                        ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs: headers shown with
+                        setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
+                        frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane;
                         applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); EmptyState;
                         signals actionRequested, focusRequested (click), ratiosChanged (divider drag).
   terminal_view.h/.cpp  TerminalView (QWidget): setDimmed (kUnfocusedDim overlay), setAttention (paintAttention: 2px
@@ -256,7 +261,7 @@ tests/
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); agentBadgesAndAttention (agent.notify -> animation, attention
+                        round trip, close pane collapses); paneHeaders (only while split, label, press focuses, x closes); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
                         desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
                         leaving withdraws, click selects tab + pane, inactive window, activation withdraws);
@@ -350,9 +355,12 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::moveFocus -> TerminalArea::neighbor -> pane.focus
   Ctrl+PgUp/PgDn   PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
   Ctrl+Shift+B     ToggleSidebar MainWindow::setSidebarVisible
+  F11              ToggleFullScreen   MainWindow::runAction -> windowState ^ WindowFullScreen (also in the main menu)
   Ctrl+Shift+M     MainMenu      MainWindow::openMainMenu (also the sidebar header click)
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
                    Shift overrides program mouse tracking; wheel scrolls history.
+  (mouse)          pane header (split tabs): press focuses the pane, x -> MainWindow::closePane; vertical drag past the
+                   drag distance moves the divider above (Splitter::handleAbove + forwardMouseEvent) -> dragFinished.
   (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
                    drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios.
   (mouse)          tab row: click activate, double-click rename, middle-click / x close, drag reorder, right-click menu.
@@ -425,7 +433,7 @@ Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> Ma
   -> Session::closeTab (SIGHUP) -> layout.changed.
 Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
   showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).
-Close pane: Ctrl+Shift+W -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
+Close pane: Ctrl+Shift+W / pane header x (PaneHeader::closeClicked -> TerminalArea::closeRequested) -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
   A shell exiting on its own never asks (Session::removePane on SIGCHLD).
 
 WHERE TO CHANGE THINGS

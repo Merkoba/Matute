@@ -32,6 +32,7 @@ enum class Action {
     PreviousTab,
     NextTab,
     ToggleSidebar,
+    ToggleFullScreen,
     MainMenu,
 };
 

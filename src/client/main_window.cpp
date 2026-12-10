@@ -134,6 +134,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_area, &TerminalArea::actionRequested, this, &MainWindow::runAction);
+    connect(m_area, &TerminalArea::closeRequested, this, &MainWindow::closePane);
 
     connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
         m_daemon->request(method::kPaneFocus, paneParams(pane));
@@ -323,14 +324,18 @@ void MainWindow::paneInfoChanged()
 {
     m_tabs->setPaneInfo(m_panes);
     std::set<protocol::PaneId> attention;
+    std::map<protocol::PaneId, std::pair<QString, QString>> labels;
 
     for (const auto& [pane, info] : m_panes) {
+        labels.emplace(pane, std::pair{info.title, shortenHome(info.cwd)});
+
         if (info.agentState == protocol::AgentState::NeedsInput) {
             attention.insert(pane);
         }
     }
 
     m_area->setAttentionPanes(std::move(attention));
+    m_area->setPaneLabels(std::move(labels));
 }
 
 const protocol::TabLayout* MainWindow::findTab(protocol::TabId tab) const
@@ -511,6 +516,12 @@ void MainWindow::runAction(Action action)
     case Action::ToggleSidebar:
         setSidebarVisible(!sidebarVisible());
         break;
+    case Action::ToggleFullScreen:
+        // Only the fullscreen bit flips, so leaving fullscreen comes back
+        // to a maximized window if it was one.
+        setWindowState(windowState() ^ Qt::WindowFullScreen);
+
+        break;
     case Action::FocusLeft:
         moveFocus(TerminalArea::Direction::Left);
         break;
@@ -581,6 +592,7 @@ void MainWindow::openMainMenu(bool animate)
         splitDown,
         MenuItem::line(),
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
+        item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
         MenuItem::line(),
         MenuItem{
             .label = QStringLiteral("Install Claude Code Hooks…"),
