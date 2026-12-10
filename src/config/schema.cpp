@@ -19,6 +19,17 @@ constexpr qsizetype kWrapColumn = 78;
 
 // Every setting, in reference order (grouped by table).
 const std::array kSpecs = {
+    // [interface]
+    SettingSpec{
+        .table = "interface"_L1,
+        .key = "scale"_L1,
+        .field = &Settings::interfaceScale,
+        .minimum = 0.5,
+        .maximum = 3,
+        .apply = Apply::Restart,
+        .doc = "Zoom for the whole window: sidebar, tabs, menus, dialogs and the settings window. "
+               "1.25 makes everything a quarter bigger. Terminal text keeps its font.size."_L1,
+    },
     // [font]
     SettingSpec{
         .table = "font"_L1,
@@ -200,6 +211,20 @@ QString SettingSpec::name() const
     return table + QLatin1Char('.') + key;
 }
 
+QString describeApply(Apply apply)
+{
+    switch (apply) {
+    case Apply::Live:
+        break;
+    case Apply::NewPanes:
+        return QStringLiteral("applies to new panes");
+    case Apply::Restart:
+        return QStringLiteral("applies after restarting Matute");
+    }
+
+    return QStringLiteral("applies at once");
+}
+
 std::span<const SettingSpec> settingSpecs()
 {
     return kSpecs;
@@ -232,7 +257,7 @@ QString describeType(const SettingSpec& spec)
     const auto bounds = [&spec] {
         // Plain digits: "1000000", not "1e+06".
         const auto number = [](double value) {
-            return QString::number(value, 'f', value == std::floor(value) ? 0 : 2);
+            return QString::number(value, 'g', 10);
         };
 
         return QStringLiteral("from %1 to %2").arg(number(spec.minimum), number(spec.maximum));
@@ -408,8 +433,10 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         appendComment(lines, spec.doc.toString());
         QString accepts = QStringLiteral("Accepts %1.").arg(describeType(spec));
 
-        if (spec.apply == Apply::NewPanes) {
-            accepts += QStringLiteral(" Applies to new panes.");
+        if (spec.apply != Apply::Live) {
+            QString applies = describeApply(spec.apply);
+            applies[0] = applies[0].toUpper();
+            accepts += QLatin1Char(' ') + applies + QLatin1Char('.');
         }
 
         appendComment(lines, accepts);

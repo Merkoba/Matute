@@ -27,7 +27,13 @@ enum class Apply {
 
     // For panes opened after the change; running shells keep theirs.
     NewPanes,
+
+    // When the GUI starts again (closing the window keeps the sessions).
+    Restart,
 };
+
+// "applies at once", "applies to new panes", "applies after restarting Matute"
+QString describeApply(Apply apply);
 
 using Palette = std::array<Rgba, 16>;
 

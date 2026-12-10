@@ -651,6 +651,8 @@ bool SettingsWindow::save()
         return false;
     }
 
+    const config::Settings before = m_store.settings();
+
     if (auto saved = m_store.save(text); !saved) {
         m_message = QStringLiteral("Not saved: %1").arg(saved.error());
         m_messageColor = theme::kDanger;
@@ -664,6 +666,19 @@ bool SettingsWindow::save()
     m_reload->hide();
     m_message = warnings > 0 ? QStringLiteral("Saved and applied; the lines with warnings are ignored.") : QStringLiteral("Saved and applied.");
     m_messageColor = theme::kStateDone;
+
+    // Settings that only a restart applies (interface.scale).
+    QStringList pending;
+
+    for (const config::SettingSpec& spec : config::settingSpecs()) {
+        if (spec.apply == config::Apply::Restart && config::formatValue(spec, before) != config::formatValue(spec, m_store.settings())) {
+            pending.append(spec.name());
+        }
+    }
+
+    if (!pending.isEmpty()) {
+        m_message += QStringLiteral(" %1 takes effect when you reopen the window (sessions keep running).").arg(pending.join(QStringLiteral(", ")));
+    }
     updateStatus();
     return true;
 }
@@ -706,8 +721,7 @@ void SettingsWindow::updateCopyButton()
         return;
     }
 
-    const QString applies = spec->apply == config::Apply::Live ? QStringLiteral("applies at once") : QStringLiteral("applies to new panes");
-    m_referenceStatus->setText(QStringLiteral("%1 · %2").arg(spec->name(), applies));
+    m_referenceStatus->setText(QStringLiteral("%1 · %2").arg(spec->name(), config::describeApply(spec->apply)));
 }
 
 bool SettingsWindow::copyCurrentSetting()

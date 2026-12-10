@@ -129,6 +129,16 @@ opens a window with two tabs:
   on a setting and press **Copy to My Settings** (Ctrl+Enter) to add it to
   your file under the right table.
 
+To make the whole interface bigger (sidebar, menus, dialogs), set a zoom:
+
+```toml
+[interface]
+scale = 1.25
+```
+
+It takes effect the next time the window opens (closing the window keeps
+your sessions running); terminal text keeps its `font.size`.
+
 You can also edit the file with any editor: Matute notices the change and
 applies it. A file with errors is not applied (Matute keeps the previous
 settings, or the defaults at startup) and a banner says why. Most settings
@@ -160,6 +170,7 @@ MATUTE_PANE_ID=1 ./run.sh --ctl notify --state needs_input --agent claude   # ba
 - The dev GUI keeps its settings (window size, sidebar width and visibility,
   and `config.toml`) in `build/config/` (`MATUTE_CONFIG_DIR`), never in your
   real `~/.config/Merkoba/Matute.conf` or `~/.config/matute/config.toml`.
+  To try your real settings in a dev run: `MATUTE_CONFIG_DIR=~/.config ./run.sh`.
   `./run.sh --daemon` logs to the terminal instead.
 - Debug builds log verbosely. Filter with `MATUTE_LOG`, a comma-separated
   list of categories: `matute.daemon`, `matute.ipc`, `matute.ui`,

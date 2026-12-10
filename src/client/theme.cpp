@@ -13,6 +13,12 @@ config::Settings& current()
     return settings;
 }
 
+double& startupScale()
+{
+    static double scale = 1.0;
+    return scale;
+}
+
 protocol::Rgb toRgb(QRgb color)
 {
     return protocol::Rgb{
@@ -34,6 +40,16 @@ void setSettings(const config::Settings& settings)
     current() = settings;
 }
 
+double interfaceScale()
+{
+    return startupScale();
+}
+
+void setInterfaceScale(double scale)
+{
+    startupScale() = scale > 0 ? scale : 1.0;
+}
+
 QFont terminalFont()
 {
     QFont font;
@@ -46,7 +62,7 @@ QFont terminalFont()
     font.setFamilies(families);
     font.setStyleHint(QFont::Monospace, QFont::PreferDefault);
     font.setFixedPitch(true);
-    font.setPointSizeF(current().fontSize);
+    font.setPointSizeF(current().fontSize / startupScale());
 
     // Cell metrics come from whole-pixel advances; kerning would only shift
     // glyphs inside their cells.

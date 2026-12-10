@@ -534,6 +534,12 @@ state, not settings, and never ends up in the file people edit.
   inserts the setting under the cursor (one undo step, value selected).
   Outside changes reload an unmodified editor and never overwrite unsaved
   edits.
+- **interface.scale** is Qt's `QT_SCALE_FACTOR`: `main.cpp` reads it from
+  the file before the `QApplication` exists (times an inherited value),
+  then restores the environment so the autostarted daemon and its shells
+  don't inherit it. It needs a restart (`Apply::Restart`; Save names such
+  settings). The terminal font is divided by it (`theme::interfaceScale`),
+  so `font.size` stays the on-screen size. Screenshots always use 1.
 
 ## 5. matutectl (`src/ctl/`)
 

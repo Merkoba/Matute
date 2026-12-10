@@ -19,6 +19,9 @@ using Rgba = std::uint32_t;
 // and the daemon read the values. Adding a setting: a member here, a row in
 // schema.cpp kSpecs, then the code that uses it.
 struct Settings {
+    // [interface]
+    double interfaceScale = 1.0;
+
     // [font]
     QString fontFamily = QStringLiteral("JetBrains Mono");
     double fontSize = 11.0;

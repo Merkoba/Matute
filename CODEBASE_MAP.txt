@@ -66,7 +66,8 @@ src/common/   (library matute_common)
 src/config/   (library matute_config; QtCore + toml++ headers; linked by matute_ctl, so GUI + matutectl)
   settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
                         Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor.
-  schema.h/.cpp         SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, Apply Live/NewPanes,
+  schema.h/.cpp         SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, Apply Live/NewPanes/
+                        Restart (describeApply),
                         doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
                         formatValue/formatAssignment (TOML literals), editDistance (OSA) + closestMatch (typo suggestions),
                         buildReference(user, overridden) -> Reference {text, entries (line ranges -> spec), entryAt}.
@@ -127,7 +128,8 @@ src/daemon/   (library matute_daemon + executable matuted)
 
 src/client/   (library matute_client + executable matute)
   main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet), MATUTE_CONFIG_DIR
-                        -> QSettings path, MainWindow (start() loads config.toml before attaching).
+                        -> QSettings path, configuredScale (interface.scale -> QT_SCALE_FACTOR around the QApplication
+                        constructor, then restored; theme::setInterfaceScale), MainWindow (start() loads config.toml).
   render_icons.cpp      Build tool matute_render_icons (not installed): app-icon.png -> build/<cfg>/hicolor/NxN/apps PNGs.
   icons.h/.cpp          Icon enum, iconPixmap (QSvgRenderer or scaled PNG for AppIcon, tinted via SourceIn,
                         QPixmapCache), paintIcon (device-pixel
@@ -238,7 +240,8 @@ src/client/   (library matute_client + executable matute)
                         body-markup -> escape, desktop-entry hint).
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
-                        font, colors, padding, dim, ...); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
+                        font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
+                        font divided by it); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
                         bars), terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
@@ -539,7 +542,8 @@ ENV VARS AND PATHS
   MATUTE_SHELL         shell override (tests)                                           daemon/pty.cpp loginShell
   MATUTE_DAEMON        matuted binary the GUI autostarts                                client/daemon_client.cpp daemonPath
   MATUTE_TEST_OLD_DAEMON  test_daemon_client: an older matuted for restartsARealOldDaemon (skipped if unset)
-  MATUTE_CONFIG_DIR    GUI QSettings directory and <dir>/matute/config.toml (run.sh: build/config; tests: build dir)
+  MATUTE_CONFIG_DIR    GUI QSettings directory and <dir>/matute/config.toml (run.sh: build/config unless already set;
+                       tests: build dir)
                        client/main.cpp configureSettings, config/config_file.cpp configDirectory
   CLAUDE_CONFIG_DIR    Claude Code's config dir: install-hooks / GUI menu default $CLAUDE_CONFIG_DIR/settings.json
                        ctl/hook_setup.cpp (unset -> ~/.claude/settings.json; tests/CMakeLists.txt sets it to

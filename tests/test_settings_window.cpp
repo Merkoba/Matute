@@ -35,6 +35,7 @@ private Q_SLOTS:
     void fixReplacesTypo();
     void copyFromReference();
     void missingFileStartsFromTemplate();
+    void restartSettingsAreNamedOnSave();
     void outsideChangeReloadsOrAsks();
     void mainWindowAppliesAndShowsBanner();
 
@@ -224,6 +225,21 @@ void TestSettingsWindow::missingFileStartsFromTemplate()
     QCOMPARE(read(), config::newFileTemplate());
 }
 
+void TestSettingsWindow::restartSettingsAreNamedOnSave()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.fileEditor().setPlainText(QStringLiteral("[interface]\nscale = 1.5\n"));
+    QVERIFY(window.save());
+    QVERIFY(window.statusText().contains(QStringLiteral("interface.scale takes effect when you reopen the window")));
+
+    // Saving again without changing it doesn't repeat that.
+    window.fileEditor().setPlainText(QStringLiteral("[interface]\nscale = 1.5\n[font]\nsize = 12\n"));
+    QVERIFY(window.save());
+    QVERIFY(!window.statusText().contains(QStringLiteral("interface.scale")));
+}
+
 void TestSettingsWindow::outsideChangeReloadsOrAsks()
 {
     write(QStringLiteral("[font]\nsize = 14\n"));
@@ -257,6 +273,11 @@ void TestSettingsWindow::mainWindowAppliesAndShowsBanner()
         QCOMPARE(theme::settings().fontSize, 17.0);
         QVERIFY(!theme::settings().desktopNotifications);
         QCOMPARE(theme::terminalFont().pointSizeF(), 17.0);
+
+        // Under a zoom, the terminal font shrinks back to its on-screen size.
+        theme::setInterfaceScale(2.0);
+        QCOMPARE(theme::terminalFont().pointSizeF(), 8.5);
+        theme::setInterfaceScale(1.0);
         QVERIFY(!window.settingsBanner().isVisibleTo(&window));
 
         // A broken file: the banner, and the settings stay.

@@ -408,7 +408,8 @@ int renderWindowScreenshots(const QString& dir)
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-file-1x.png"));
         settings.showReference();
-        settings.referenceView().goTo(20, 1);
+        settings.referenceView().setTextCursor(settings.referenceView().document()->find(QStringLiteral("size = ")));
+        settings.referenceView().centerCursor();
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-reference-1x.png"));
         settings.close();

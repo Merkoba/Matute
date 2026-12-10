@@ -100,6 +100,12 @@ inline constexpr int kIconSize = 16;
 const config::Settings& settings();
 void setSettings(const config::Settings& settings);
 
+// The interface.scale this process started with (main.cpp, as
+// QT_SCALE_FACTOR). Terminal fonts are divided by it so font.size stays the
+// on-screen size whatever the zoom.
+double interfaceScale();
+void setInterfaceScale(double scale);
+
 // Terminal font: the font.family setting if installed, else fontconfig's
 // monospace, at font.size points.
 QFont terminalFont();

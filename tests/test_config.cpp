@@ -133,6 +133,9 @@ void TestConfig::validValuesApply()
         "\n"
         "[notifications]\n"
         "desktop = false\n"
+        "\n"
+        "[interface]\n"
+        "scale = 1.25\n"
     ));
 
     QVERIFY2(result.diagnostics.empty(), qPrintable(result.diagnostics.empty() ? QString() : result.diagnostics.front().message));
@@ -145,7 +148,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.cursorBlink, false);
     QCOMPARE(result.settings.unfocusedDim, 0.3);
     QCOMPARE(result.settings.desktopNotifications, false);
-    QCOMPARE(result.present.size(), std::size_t{10});
+    QCOMPARE(result.settings.interfaceScale, 1.25);
+    QCOMPARE(result.present.size(), std::size_t{11});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));
@@ -260,6 +264,11 @@ void TestConfig::wrongTypesAndRanges()
 
     // Bounds are inclusive.
     QVERIFY(!parseSettings(QStringLiteral("[terminal]\npadding = 64\n[font]\nsize = 4.0\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[interface]\nscale = 3.5\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[interface]\nscale = 0.25\n")).hasErrors());
+
+    // Settings that need a restart say so in the reference.
+    QVERIFY(buildReference().text.contains(QStringLiteral("Applies after restarting Matute.")));
 }
 
 void TestConfig::paletteChecks()

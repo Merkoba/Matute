@@ -6,11 +6,15 @@
 #include "client/screenshots.h"
 #include "client/theme.h"
 #include "common/logging.h"
+#include "config/config_file.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QIcon>
 #include <QSettings>
+
+#include <span>
+#include <string_view>
 
 namespace {
 
@@ -26,11 +30,52 @@ void configureSettings()
     }
 }
 
+// interface.scale from config.toml (1 if unset, the file has errors, or
+// for --screenshots, which always render at 1).
+double configuredScale(std::span<char*> args)
+{
+    for (const char* arg : args) {
+        if (std::string_view(arg).starts_with("--screenshots")) {
+            return 1.0;
+        }
+    }
+
+    const auto text = matute::config::readConfigText(matute::config::configFilePath());
+
+    if (!text) {
+        return 1.0;
+    }
+
+    const matute::config::ParseResult result = matute::config::parseSettings(*text);
+    return result.hasErrors() ? 1.0 : result.settings.interfaceScale;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
 {
+    // interface.scale is Qt's own scale factor, read while QApplication is
+    // constructed (times any QT_SCALE_FACTOR already set). It is put back
+    // right after, so the daemon this GUI starts, and the shells in it,
+    // don't inherit our zoom.
+    const double scale = configuredScale(std::span(argv, static_cast<std::size_t>(argc)));
+    const QByteArray inheritedScale = qgetenv("QT_SCALE_FACTOR");
+
+    if (scale != 1.0) {
+        bool ok = false;
+        const double base = QString::fromLatin1(inheritedScale).toDouble(&ok);
+        qputenv("QT_SCALE_FACTOR", QByteArray::number(ok && base > 0 ? base * scale : scale));
+    }
+
     QApplication app(argc, argv);
+
+    if (inheritedScale.isNull()) {
+        qunsetenv("QT_SCALE_FACTOR");
+    } else {
+        qputenv("QT_SCALE_FACTOR", inheritedScale);
+    }
+
+    matute::client::theme::setInterfaceScale(scale);
     QApplication::setOrganizationName(QStringLiteral("Merkoba"));
     QApplication::setApplicationName(QStringLiteral("Matute"));
     QApplication::setApplicationVersion(QStringLiteral(MATUTE_VERSION));
