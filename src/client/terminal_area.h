@@ -112,6 +112,9 @@ private:
     // During applyLayout: the children each live splitter must hold, in order.
     std::map<protocol::NodeId, std::vector<QWidget*>> m_expected;
 
+    // The same from the previous layout (a changed child list re-applies ratios).
+    std::map<protocol::NodeId, std::vector<QWidget*>> m_previousExpected;
+
     protocol::Layout m_layout;
     QString m_status;
 };

@@ -8,9 +8,9 @@ first-class. Linux/Wayland only.
   (via [libghostty-vt](https://github.com/ghostty-org/ghostty)). Sessions
   survive the GUI closing.
 - **`matute`** — Qt 6 GUI that attaches to the daemon (starting it if
-  needed), renders panes and sends input. For now it shows the active tab's
-  focused pane in a normal window; the sidebar, tabs and splits UI come in
-  milestone 3.
+  needed), renders panes and sends input: a frameless window with vertical
+  tabs in a sidebar and split panes. Closing it detaches; reopening it
+  restores the tabs, splits and focus exactly.
 - **`matutectl`** — CLI for humans, scripts and agent hooks.
 
 They talk over one Unix socket (`$XDG_RUNTIME_DIR/matute/matuted.sock`) with
@@ -27,7 +27,10 @@ Version 0.1.0, under construction:
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
    scales, seamless box drawing), keyboard incl. Kitty protocol, IME, mouse
    reporting, selection across scrollback, clipboard and primary selection
-3. ⏳ Tabs, splits, reattach
+3. ✅ Tabs, splits, reattach: frameless window with the sidebar (tab list,
+   rename, reorder, context menu), split panes, close confirmations, main
+   menu, About with license texts, connection cards (lost daemon, takeover,
+   incompatible daemon with restart)
 4. ⏳ Agent status: hooks, badges, desktop notifications
 
 ## Requirements
@@ -65,6 +68,32 @@ against a separate **dev daemon** so it never touches an installed Matute.
 The first build takes a few minutes because it compiles libghostty-vt with
 Zig; later builds are incremental.
 
+### Using the GUI
+
+| Keys | Action |
+|------|--------|
+| Ctrl+Shift+T | New tab (in the focused pane's directory) |
+| Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
+| Ctrl+Shift+D / Ctrl+Shift+E | Split right / split down |
+| Ctrl+Shift+Arrows | Move focus to the pane in that direction |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
+| Ctrl+Shift+B | Toggle the sidebar |
+| Ctrl+Shift+M | Main menu |
+| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
+
+Mouse: drag the sidebar header to move the window (double-click maximizes,
+click opens the menu), the window edges to resize it, the sidebar's edge or
+a split divider to resize those. In the tab list: click switches,
+double-click renames (empty = automatic name), drag reorders, middle-click
+or the ✕ closes, right-click opens a menu. Clicking a pane focuses it.
+
+Closing the window detaches: every shell keeps running in the daemon and the
+next `matute` shows the same tabs and splits. To end everything, use
+**Quit and Kill All Sessions…** in the main menu.
+
+If an older daemon is still running after an update (a different protocol
+version), the window says so and offers to restart it (its sessions end).
+
 Try the daemon without the GUI:
 
 ```
@@ -80,7 +109,7 @@ Try the daemon without the GUI:
 - `run.sh` sets `MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev`, so the dev
   socket and lock live apart from an installed Matute.
 - The detached dev daemon logs to `build/matuted.log` (`MATUTE_LOG_FILE`).
-- The dev GUI keeps its settings (window size) in `build/config/`
+- The dev GUI keeps its settings (window size, sidebar width and visibility) in `build/config/`
   (`MATUTE_CONFIG_DIR`), never in your real `~/.config/Merkoba/Matute.conf`.
   `./run.sh --daemon` logs to the terminal instead.
 - Debug builds log verbosely. Filter with `MATUTE_LOG`, a comma-separated
@@ -89,6 +118,10 @@ Try the daemon without the GUI:
   `MATUTE_LOG=matute.ipc ./run.sh --daemon`.
 - Sanitizers are on in Debug builds; turn them off (e.g. for profiling) with
   `cmake -B build/debug -DMATUTE_SANITIZE=OFF`.
+- After a rebuild, `./run.sh` warns if the dev daemon still runs the old
+  binary; `./run.sh --fresh` restarts it (ending the dev sessions).
+- `MATUTE_TEST_OLD_DAEMON=<path to an older matuted> ./run.sh --test` also
+  runs the test that restarts a real incompatible daemon.
 
 ### Nix
 

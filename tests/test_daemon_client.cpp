@@ -129,6 +129,7 @@ private Q_SLOTS:
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
     void incompatibleCard();
+    void reattachRestoresEverything();
     void restartsARealOldDaemon();
 
 private:
@@ -536,6 +537,9 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) != nullptr && area.viewFor(bottom)->isVisible(), 5000);
     QVERIFY(area.viewFor(bottom)->mapTo(&window, QPoint()).y() > area.viewFor(right)->mapTo(&window, QPoint()).y());
 
+    // The root split keeps its 50/50 although its right child became a split.
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(area.viewFor(bottom)->width() - firstView->width()) <= firstView->width() / 20, 5000);
+
     // Focus moves: up, then left; left again at the edge does nothing.
     window.runAction(Action::FocusUp);
     QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), right, 5000);
@@ -749,4 +753,87 @@ void TestDaemonClient::restartsARealOldDaemon()
     client.request(QStringLiteral("daemon.shutdown"), {});
     QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(runtime.filePath(QStringLiteral("matuted.sock"))), 10000);
     qputenv("MATUTE_RUNTIME_DIR", savedRuntime);
+}
+
+// Closing the window detaches: the daemon and every shell keep running. A
+// new window rebuilds the same tabs, names, split tree, ratios, active tab
+// and focused pane, and the panes still show what they printed before.
+void TestDaemonClient::reattachRestoresEverything()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::protocol::Layout before;
+    PaneId marked = 0;
+
+    {
+        auto window = std::make_unique<matute::client::MainWindow>();
+        window->resize(1000, 600);
+        window->show();
+        window->start();
+        QVERIFY(waitForFocusedView(*window) != nullptr);
+        const auto& layout = window->currentLayout();
+        const auto& area = window->terminalArea();
+        const auto firstTab = layout.tabs.front().id;
+
+        // Tab 2: three panes (right, then down), custom ratios; a marker in one.
+        window->runAction(Action::NewTab);
+        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+        window->runAction(Action::SplitRight);
+        QTRY_VERIFY_WITH_TIMEOUT(!layout.tabs.back().root.isLeaf(), 10000);
+        window->runAction(Action::SplitDown);
+        QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(layout.tabs.back().root).size(), std::size_t{3}, 10000);
+        matute::client::TerminalView* view = waitForFocusedView(*window);
+        QVERIFY(view != nullptr);
+        marked = view->pane();
+        QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
+        QTest::keyClicks(view, QStringLiteral("before-detach"));
+        QTest::keyClick(view, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:before-detach")), 10000);
+        const auto rootId = layout.tabs.back().root.id;
+        area.splitterFor(rootId)->setRatios({0.35, 0.65});
+        Q_EMIT area.splitterFor(rootId)->dragFinished();
+        QTRY_VERIFY_WITH_TIMEOUT(std::abs(layout.tabs.back().root.ratios.at(0) - 0.35) < 1e-6, 5000);
+
+        // Focus the left pane, name the first tab, and leave tab 2 active.
+        window->runAction(Action::FocusLeft);
+        QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), layout.tabs.back().root.children.at(0).pane, 5000);
+        Q_EMIT window->tabList().renameRequested(firstTab, QStringLiteral("kept name"));
+        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().name, QStringLiteral("kept name"), 5000);
+        before = layout;
+        window->close();
+    }
+
+    // Detached: the daemon still runs and still has every pane.
+    QVERIFY(QFile::exists(m_socket));
+    QTest::qWait(300);
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(window.currentLayout(), before, 5000);
+    const auto& area = window.terminalArea();
+    const auto& active = window.currentLayout().tabs.back();
+
+    // Same widget tree: the split ratios, every pane of the active tab
+    // visible, the focused pane focused and undimmed.
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    QCOMPARE(area.focusedPane(), active.root.children.at(0).pane);
+    QVERIFY(std::abs(area.splitterFor(active.root.id)->ratios().at(0) - 0.35) < 1e-6);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(area.focusedPane())->hasFocus(), 5000);
+    QVERIFY(!area.viewFor(area.focusedPane())->dimmed());
+
+    for (const PaneId pane : matute::protocol::panesInOrder(active.root)) {
+        QVERIFY(area.viewFor(pane) != nullptr);
+        QVERIFY(area.viewFor(pane)->isVisible());
+    }
+
+    const matute::client::TerminalView* left = area.viewFor(active.root.children.at(0).pane);
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs((left->width() / static_cast<double>(area.splitterFor(active.root.id)->width())) - 0.35) < 0.02, 5000);
+
+    // The shell kept running while detached: its output is still there.
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*area.viewFor(marked)).contains(QStringLiteral("got:before-detach")), 10000);
+    shutdownDaemon(window.daemon());
 }

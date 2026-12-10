@@ -151,17 +151,20 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
         child->show();
     }
 
+    // Take the daemon's ratios when they differ from ours, or when the
+    // children changed (QSplitter sizes a new child from its size hint).
+    // A drag we just reported comes back unchanged and is left alone.
+    const std::vector<double>& current = splitter->ratios();
+    const auto previous = m_previousExpected.find(node.id);
+    const bool sameChildren = previous != m_previousExpected.end() && previous->second == children;
+
+    const bool sameRatios = current.size() == node.ratios.size() && std::ranges::equal(current, node.ratios, [](double a, double b) {
+                                return std::abs(a - b) < 1e-6;
+                            });
+
     m_expected[node.id] = children;
 
-    // Only take over the daemon's ratios when they differ from ours (a drag
-    // we just reported comes back unchanged).
-    const std::vector<double>& current = splitter->ratios();
-
-    const bool same = current.size() == node.ratios.size() && std::ranges::equal(current, node.ratios, [](double a, double b) {
-                          return std::abs(a - b) < 1e-6;
-                      });
-
-    if (!same) {
+    if (!sameRatios || !sameChildren) {
         splitter->setRatios(node.ratios);
     }
 
@@ -171,6 +174,7 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
 void TerminalArea::applyLayout(const protocol::Layout& layout)
 {
     m_layout = layout;
+    m_previousExpected = std::move(m_expected);
     m_expected.clear();
     std::set<protocol::PaneId> panes;
     std::set<protocol::TabId> tabs;

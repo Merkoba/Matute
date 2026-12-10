@@ -168,15 +168,17 @@ src/client/   (library matute_client + executable matute)
                         else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
   key_bindings.h/.cpp   Action enum + kBindings table (every app shortcut); actionForKey, bindingFor, shortcutText.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
-                        -selection-1x, controls-{1,2}x (ControlsSheet: buttons, icons, card); window-1x, window-no-sidebar-1x,
-                        sidebar-2x, card-{disconnected,taken-over,incompatible}-1x, menu-main-2x, dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x, sidebar-rename-bell-1x, menu-tab-2x, window-empty-1x (MainWindow::preview with a canned
-                        layout, fillViews); grabWidget(widget, scale).
+                        -selection-1x, controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
+                        canned layout, fillViews): window-1x, sidebar-2x, card-{disconnected,taken-over,incompatible}-1x,
+                        menu-main-2x, dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
+                        sidebar-rename-bell-1x, menu-tab-2x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
                         incompatible states (hello mismatch, attach refused, unreadable layout -> setIncompatible),
-                        stop() (no more retries, after Quit and Kill All), reconnect() (retry now / reattach), daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an
-                        incompatible matuted, checkOldDaemonGone polling, then start).
+                        stop() (no more retries, after Quit and Kill All), reconnect() (retry now / reattach),
+                        daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an incompatible matuted, checkOldDaemonGone
+                        polling, then start).
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, kUnfocusedDim, type sizes, terminal palette; terminalFont(), uiFont(),
                         applicationStyleSheet() (tooltips, scroll bars), terminalTheme() for session.attach.
@@ -214,7 +216,8 @@ tests/
                         confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
-                        restartsARealOldDaemon (opt-in, MATUTE_TEST_OLD_DAEMON=<older matuted>); FakeDaemon helper;
+                        reattachRestoresEverything (close the window, daemon + shells survive, new window: same layout,
+                        ratios, focus, screen); restartsARealOldDaemon (opt-in, MATUTE_TEST_OLD_DAEMON=<older matuted>); FakeDaemon helper;
                         test shell: `sleep` line runs sleep 60 under set -m.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
@@ -233,19 +236,19 @@ Direction: C=gui client, T=matutectl, D=daemon.
   session.attach      C->D    Server::handleAttach (theme, screen_encoding) -> Session::setTheme, ScreenFlusher::setClient
                               (C: DaemonClient::onConnected, asks for binary)
   session.list        T->D    Server::handleList                  (T: commands.cpp runList)
-  daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown)
-  tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab)
-  tab.close           C->D    lambda -> Session::closeTab
-  tab.close_info      C->D    Server::handleTabCloseInfo
-  tab.rename          C->D    lambda -> Session::renameTab
-  tab.move            C->D    lambda -> Session::moveTab
-  tab.activate        C->D    lambda -> Session::activateTab
-  pane.split          C->D    Server::handlePaneSplit -> Session::splitPane
-  pane.close          C->D    lambda -> Session::closePane
-  pane.focus          C->D    lambda -> Session::focusPane
-  pane.info           C->D    Server::handlePaneInfo
-  pane.resize         C->D    Server::handlePaneResize -> Pane::resize
-  split.set_ratios    C->D    Server::handleSetRatios -> Session::setRatios
+  daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown / C: MainWindow::confirmQuitAll)
+  tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab / C: MainWindow::runAction NewTab)
+  tab.close           C->D    lambda -> Session::closeTab               (C: MainWindow::closeTab, after confirmation)
+  tab.close_info      C->D    Server::handleTabCloseInfo                (C: MainWindow::closeTab, confirmation text)
+  tab.rename          C->D    lambda -> Session::renameTab              (C: TabList::renameRequested -> MainWindow)
+  tab.move            C->D    lambda -> Session::moveTab                (C: TabList::moveRequested -> MainWindow)
+  tab.activate        C->D    lambda -> Session::activateTab            (C: MainWindow::activateTab, cycleTab)
+  pane.split          C->D    Server::handlePaneSplit -> Session::splitPane   (C: MainWindow::splitPane)
+  pane.close          C->D    lambda -> Session::closePane              (C: MainWindow::closePane)
+  pane.focus          C->D    lambda -> Session::focusPane              (C: TerminalArea::focusRequested, MainWindow::moveFocus)
+  pane.info           C->D    Server::handlePaneInfo                    (C: MainWindow::closePane, fg_is_shell/fg_comm)
+  pane.resize         C->D    Server::handlePaneResize -> Pane::resize  (C: TerminalView::sendResize)
+  split.set_ratios    C->D    Server::handleSetRatios -> Session::setRatios   (C: TerminalArea::ratiosChanged -> MainWindow)
   pane.dump           T->D    Server::handleDump -> VtTerminal::plainText   (T: runDump)
   pane.send_text      T->D    Server::handleSendText -> Pane::sendInput     (T: runSendText)
   agent.notify        T->D    Server::handleAgentNotify -> Pane::reportAgentState (T: runNotify)
@@ -329,6 +332,10 @@ Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchH
   -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
 Copy: selection (ScreenModel, absolute coords) -> copySelection -> pane.selection_text -> VtTerminal::selectionText -> QClipboard.
 Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
+Attach / reattach: window closed -> socket closed -> daemon frees the attach slot, panes keep running at their size.
+  New window: DaemonClient::onConnected -> hello -> session.attach -> attached(layout, panes) -> MainWindow (m_panes,
+  applyLayout -> TabList + TerminalArea::applyLayout rebuild pages/splits/views, ratios, focus) -> resendSizes ->
+  pane.resize -> full screen.update per visible pane.
 GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
   -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
   hello -32001 / attach error / bad layout -> DaemonClient::setIncompatible (no retry) -> MainWindow incompatible card
