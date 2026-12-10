@@ -656,7 +656,7 @@ void MainWindow::closePane(protocol::PaneId pane)
     }
 
     if (found->root.isLeaf()) {
-        closeTab(tab);
+        closeTab(tab, theme::settings().confirmTabClose);
         return;
     }
 

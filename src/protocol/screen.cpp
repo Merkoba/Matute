@@ -716,6 +716,14 @@ public:
 
         for (unsigned shift = 0; shift < 64; shift += 7) {
             const std::uint8_t byte = u8();
+
+            // The tenth byte holds only bit 63; more would be shifted out
+            // silently and wrap into a small, valid-looking value.
+            if (shift == 63 && byte > 1) {
+                m_failed = true;
+                return 0;
+            }
+
             value |= std::uint64_t{byte & 0x7FU} << shift;
 
             if ((byte & 0x80U) == 0) {

@@ -660,13 +660,15 @@ void TerminalView::fetchHistory()
     const QPointer<TerminalView> self(this);
 
     m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, self, pane](const DaemonClient::Reply& reply) {
-        if (self.isNull()) {
+        // A reply for a previous pane: setPane() already reset the fetch
+        // state, and a fetch for the new pane may be in flight.
+        if (self.isNull() || pane != m_pane) {
             return;
         }
 
         m_fetching = false;
 
-        if (!reply || pane != m_pane) {
+        if (!reply) {
             return;
         }
 

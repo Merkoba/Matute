@@ -384,6 +384,13 @@ void TestScreen::binaryBoundsAllocations()
         const qsizetype textBytes = cell == QLatin1String("a") ? 1 : 2;
         const qsizetype lengthAt = bytes.size() - textBytes - 1;
         QCOMPARE(static_cast<std::uint8_t>(bytes.at(lengthAt)), std::uint8_t{1});
+
+        // A ten-byte varint whose last byte overflows bit 63 would otherwise
+        // wrap back to the valid length 1.
+        QByteArray overflowing = bytes;
+        overflowing.replace(lengthAt, 1, QByteArray("\x81\x80\x80\x80\x80\x80\x80\x80\x80\x02", 10));
+        QVERIFY(!ScreenUpdate::fromBinary(overflowing).has_value());
+
         bytes.replace(lengthAt, 1, QByteArray("\xff\xff\xff\xff\x0f", 5));
         QVERIFY(!ScreenUpdate::fromBinary(bytes).has_value());
     }

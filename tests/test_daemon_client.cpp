@@ -1235,6 +1235,15 @@ void TestDaemonClient::closingABusyPaneAsks()
     QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Pane")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(paneCount(), std::size_t{1}, 10000);
     QVERIFY(area.viewFor(area.focusedPane()) != nullptr);
+
+    // The tab's last pane, only its shell running: the tab closes without a
+    // question (tabs.confirm-close is off by default), like its x button.
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    window.runAction(Action::ClosePane);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
+    QVERIFY(window.overlay() == nullptr);
     shutdownDaemon(window.daemon());
 }
 

@@ -745,8 +745,9 @@ Server::Result Server::handlePaneInfo(const QJsonObject& params)
 Server::Result Server::handlePaneResize(const QJsonObject& params)
 {
     auto pane = paneFromParams(params);
-    auto cols = protocol::requireInt(params, QLatin1StringView("cols"), 1, 4096);
-    auto rows = protocol::requireInt(params, QLatin1StringView("rows"), 1, 4096);
+    // Within the grid the screen.update decoders accept.
+    auto cols = protocol::requireInt(params, QLatin1StringView("cols"), 1, protocol::kMaxGridCols);
+    auto rows = protocol::requireInt(params, QLatin1StringView("rows"), 1, protocol::kMaxGridRows);
     auto cellWidth = protocol::optionalInt(params, QLatin1StringView("cell_width"), 0, 1024);
     auto cellHeight = protocol::optionalInt(params, QLatin1StringView("cell_height"), 0, 1024);
 

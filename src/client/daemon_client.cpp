@@ -371,7 +371,9 @@ void DaemonClient::onReadyRead()
 {
     m_decoder.feed(m_socket->readAll());
 
-    for (;;) {
+    // A handler may drop the connection (takeover, incompatible attach);
+    // frames still buffered from it must not reach the window.
+    while (m_socket->state() == QLocalSocket::ConnectedState) {
         auto frame = m_decoder.next();
 
         if (!frame) {

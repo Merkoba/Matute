@@ -156,7 +156,7 @@ src/client/   (library matute_client + executable matute)
                         pane.bell -> TabList::flashBell(tabOf(pane)); closeTab (tab.close_info -> confirmation; askWhenIdle
                         false for middle-click: no running -> closes at once), closeTabs (one tab.close_info per tab ->
                         one "Close N tabs?" confirmation -> tab.close each), closePane
-                        (last pane -> closeTab; pane.info fg_is_shell false -> confirmation); createConfirmation,
+                        (last pane -> closeTab with tabs.confirm-close; pane.info fg_is_shell false -> confirmation); createConfirmation,
                         showOverlay (one at a time, grips on top), overlay(); openNewTab (layout picker or NewTab)/newTabWithLayout
                         (ctl::tabCreateParams, layouts/recent); openMainMenu (PopupMenu below the header, or
                         top-left with the sidebar hidden; header double-click passes through), showAbout, confirmQuitAll

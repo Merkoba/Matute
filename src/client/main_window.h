@@ -172,16 +172,18 @@ private:
     void activateTab(protocol::TabId tab);
 
     // Closing a tab asks first (tab.close_info lists what dies), except with
-    // `askWhenIdle` false (middle-click) when nothing but shells run in it.
-    void closeTab(protocol::TabId tab, bool askWhenIdle = true);
+    // `askWhenIdle` false (middle-click, or tabs.confirm-close off) when
+    // nothing but shells run in it.
+    void closeTab(protocol::TabId tab, bool askWhenIdle);
 
     // Closes several tabs after one confirmation that counts them and lists
     // what runs in all of them (the sidebar's multi-selection); with
     // `askWhenIdle` false, at once when nothing but shells run in them.
-    void closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhenIdle = true);
+    void closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhenIdle);
 
-    // Ctrl+Shift+W: the tab's last pane closes the tab (asks); another pane
-    // asks only if a program other than the shell runs in it.
+    // Ctrl+Shift+W: the tab's last pane closes the tab (like its x button:
+    // asks if something runs, or always with tabs.confirm-close); another
+    // pane asks only if a program other than the shell runs in it.
     void closePane(protocol::PaneId pane);
 
     void splitPane(protocol::PaneId pane, bool right);
