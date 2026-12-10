@@ -335,7 +335,7 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   install-hooks claude [--settings P] [--yes]     runInstallHooks(install) -> hook_setup planClaudeHooks/applyClaudeHooks
   uninstall-hooks claude [--settings P] [--yes]   runInstallHooks(uninstall)
 matuted (src/daemon/main.cpp): --detach, --version, --help
-run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint --fuzz [SECS]
+run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint (changed since main) --lint-all --fuzz [SECS]
   --bench
   build(), stop_daemon() (matutectl shutdown, then SIGTERM to a matuted serving the dev runtime dir, e.g. an older
   protocol), ensure_daemon(), warn_stale_daemon() (dev daemon binary rebuilt since it started),

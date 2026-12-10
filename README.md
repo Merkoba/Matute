@@ -62,7 +62,9 @@ against a separate **dev daemon** so it never touches an installed Matute.
                        (starts the dev daemon in the background if needed)
 ./run.sh --test        build and run the test suite
 ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
-./run.sh --lint        run clang-tidy over our sources
+./run.sh --lint        run clang-tidy on sources changed since main
+                       (plus files including a changed header)
+./run.sh --lint-all    run clang-tidy over all our sources (a few minutes)
 ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
 ./run.sh --bench       build Release and run the screen update benchmark
 ```

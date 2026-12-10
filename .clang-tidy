@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 # Copyright (C) 2026 Merkoba
 #
-# Run with ./run.sh --lint. Must be clean before a milestone is done.
+# Run with ./run.sh --lint (changed files) or --lint-all. Must be clean before a
+# milestone is done.
 #
 # Disabled checks and why:
 #   cppcoreguidelines-owning-memory: Qt's parent ownership (`new QWidget(parent)`)
@@ -36,6 +37,18 @@
 #   readability-inconsistent-declaration-parameter-name: fires on every Qt
 #     signal, whose definition moc generates with placeholder parameter names.
 #   misc-include-cleaner: unreliable with Qt's umbrella headers (not enabled).
+#
+# Aliases switched off because their target check is already enabled, so they
+# would run the same matcher twice (clang-tidy reports both names on one line).
+# Each pair was confirmed that way with clang-tidy 21; the bugprone/modernize/
+# performance side is the same or stricter by default:
+#   cert-ctr56-cpp, cert-dcl37-c, cert-dcl51-cpp, cert-exp42-c, cert-flp37-c,
+#   cert-int09-c, cert-msc24-c, cert-msc33-c, cert-oop11-cpp, cert-oop54-cpp,
+#   cert-pos44-c, cert-str34-c,
+#   cppcoreguidelines-avoid-c-arrays, cppcoreguidelines-explicit-virtual-functions,
+#   cppcoreguidelines-macro-to-enum, cppcoreguidelines-narrowing-conversions,
+#   cppcoreguidelines-noexcept-move-operations,
+#   cppcoreguidelines-use-default-member-init.
 
 Checks: >
   -*,
@@ -71,7 +84,25 @@ Checks: >
   -readability-uppercase-literal-suffix,
   -readability-isolate-declaration,
   -readability-math-missing-parentheses,
-  -readability-inconsistent-declaration-parameter-name
+  -readability-inconsistent-declaration-parameter-name,
+  -cert-ctr56-cpp,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-exp42-c,
+  -cert-flp37-c,
+  -cert-int09-c,
+  -cert-msc24-c,
+  -cert-msc33-c,
+  -cert-oop11-cpp,
+  -cert-oop54-cpp,
+  -cert-pos44-c,
+  -cert-str34-c,
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-explicit-virtual-functions,
+  -cppcoreguidelines-macro-to-enum,
+  -cppcoreguidelines-narrowing-conversions,
+  -cppcoreguidelines-noexcept-move-operations,
+  -cppcoreguidelines-use-default-member-init
 
 WarningsAsErrors: '*'
 

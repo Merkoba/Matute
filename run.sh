@@ -16,7 +16,8 @@
 #   ./run.sh --ctl ARGS    build and run matutectl with ARGS against the dev daemon
 #   ./run.sh --test        build and run the test suite (ASan/UBSan)
 #   ./run.sh --screenshots render the offscreen UI screenshots into build/screenshots/
-#   ./run.sh --lint        run clang-tidy over our sources
+#   ./run.sh --lint        run clang-tidy on sources changed since main (and their includers)
+#   ./run.sh --lint-all    run clang-tidy over all our sources
 #   ./run.sh --fuzz [SECS] build and run the fuzzers (default 60s each)
 #   ./run.sh --bench       build Release and run the screen update benchmark
 
@@ -47,6 +48,7 @@ while [[ $# -gt 0 ]]; do
         --test) action="test" ;;
         --screenshots) action="screenshots" ;;
         --lint) action="lint" ;;
+        --lint-all) action="lint-all" ;;
         --bench) action="bench" ;;
         --fuzz)
             action="fuzz"
@@ -63,7 +65,7 @@ while [[ $# -gt 0 ]]; do
             break
             ;;
         -h|--help)
-            sed -n '5,21p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
@@ -155,6 +157,69 @@ warn_stale_daemon() {
     done
 }
 
+# Prints the .cpp files under src/ and tests/ that changed since the branch
+# point with main (committed, staged, unstaged and untracked), plus every .cpp
+# that includes a changed header, directly or through other headers. Prints
+# "ALL" when the lint config itself changed or there is no main to compare to.
+lint_changed_files() {
+    local base
+
+    if ! base="$(git merge-base HEAD main 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null)"; then
+        echo ALL
+        return
+    fi
+
+    local changed
+    changed="$({ git diff --name-only --diff-filter=d "$base"; git ls-files --others --exclude-standard; } | sort -u)"
+
+    if grep -qE '(^|/)\.clang-tidy$' <<< "$changed"; then
+        echo ALL
+        return
+    fi
+
+    local -A seen=()
+    local -a pending=()
+    local -a files=()
+    local path
+
+    while IFS= read -r path; do
+        case "$path" in
+            src/*.cpp|tests/*.cpp) files+=("$path") ;;
+            src/*.h|tests/*.h) pending+=("$path") ;;
+        esac
+    done <<< "$changed"
+
+    # Walk the include graph upwards from each changed header. Headers under
+    # src/ are included by their path below src/, test headers by file name.
+    while [[ ${#pending[@]} -gt 0 ]]; do
+        local header="${pending[0]}"
+        pending=("${pending[@]:1}")
+        [[ -n "${seen[$header]:-}" ]] && continue
+        seen[$header]=1
+
+        local include="${header#src/}"
+        [[ "$header" == tests/* ]] && include="${header#tests/}"
+
+        while IFS= read -r path; do
+            case "$path" in
+                *.cpp) files+=("$path") ;;
+                *.h) pending+=("$path") ;;
+            esac
+        done < <(grep -rlF --include='*.cpp' --include='*.h' "#include \"$include\"" src tests || true)
+    done
+
+    if [[ ${#files[@]} -gt 0 ]]; then
+        printf '%s\n' "${files[@]}" | sort -u
+    fi
+}
+
+# Runs clang-tidy over the sources whose paths match an anchored regex.
+# Only our sources: generated moc files are in the compile database too.
+run_lint() {
+    build build/debug Debug
+    run-clang-tidy -quiet -p build/debug "$1"
+}
+
 gui_binary() {
     local path="$bin/client/matute"
 
@@ -178,9 +243,23 @@ case "$action" in
         ;;
 
     lint)
-        build build/debug Debug
-        # Only our sources: generated moc files are in the database too.
-        run-clang-tidy -quiet -p build/debug "^$repo/(src|tests)/.*\\.cpp\$"
+        files="$(lint_changed_files)"
+
+        if [[ "$files" == ALL ]]; then
+            echo "run.sh: lint config changed or no main branch found; linting everything"
+            run_lint "^$repo/(src|tests)/.*\\.cpp\$"
+        elif [[ -z "$files" ]]; then
+            echo "run.sh: no sources changed since main; nothing to lint (--lint-all checks everything)"
+        else
+            echo "run.sh: linting $(wc -l <<< "$files") changed file(s) (--lint-all checks everything)"
+            # Escape regex metacharacters (dots, mostly) in the paths.
+            pattern="$(sed 's/[][\\.^$*+?(){}|]/\\&/g' <<< "$files" | paste -sd '|')"
+            run_lint "^$repo/($pattern)\$"
+        fi
+        ;;
+
+    lint-all)
+        run_lint "^$repo/(src|tests)/.*\\.cpp\$"
         ;;
 
     fuzz)

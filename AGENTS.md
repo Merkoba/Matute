@@ -6,7 +6,7 @@
 
 - Matute is C++23 + Qt 6 Widgets (6.8+) + libghostty-vt, Linux/Wayland only, built with CMake inside the Nix flake. Three binaries: `matuted` (daemon), `matute` (GUI), `matutectl` (CLI). See `docs/architecture.md` and `docs/protocol.md`.
 - Build, run, test and debug through `./run.sh` (see README for options). It enters `nix develop` itself and uses a separate dev daemon (`MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev`), so it never touches an installed Matute.
-- A change is not done until `./run.sh --test` (under ASan/UBSan) and `./run.sh --lint` are clean. If you touched the protocol, the frame decoder or VtTerminal, also run `./run.sh --fuzz`. For UI changes, render `./run.sh --screenshots` and look at the result.
+- A change is not done until `./run.sh --test` (under ASan/UBSan) and `./run.sh --lint` are clean. `--lint` checks only the sources changed since `main` (and files that include a changed header); run `./run.sh --lint-all` before a milestone is merged, or after a toolchain or `.clang-tidy` change (`--lint` falls back to everything when `.clang-tidy` changed). If you touched the protocol, the frame decoder or VtTerminal, also run `./run.sh --fuzz`. For UI changes, render `./run.sh --screenshots` and look at the result.
 - Never modify the user's real `~/.claude/settings.json`. Hook install/uninstall logic is tested only against temp files via `--settings <path>`.
 - Every new source file starts with:
   ```cpp
