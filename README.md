@@ -1,3 +1,5 @@
+<p align="center"><img src="resources/icons/app-icon.png" alt="Matute icon" width="160"></p>
+
 # Matute
 
 A local terminal environment built for working with coding agents (Claude
@@ -144,7 +146,7 @@ nix develop            # shell with every build dependency
 
 `nix build` produces `result/bin/{matute,matuted,matutectl}`, the desktop
 entry `share/applications/com.merkoba.Matute.desktop` with the app icon in
-`share/icons/hicolor` (SVG plus PNGs from 16 to 512 px), and a systemd user
+`share/icons/hicolor` (PNGs from 16 to 512 px), and a systemd user
 unit. The GUI starts the daemon on demand; the unit is optional:
 
 ```

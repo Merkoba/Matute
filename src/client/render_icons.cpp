@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
-// Build tool (not installed): renders the app mark SVG into the hicolor PNG
-// sizes, so compositors and launchers that don't read SVG get a sharp icon.
-//   matute_render_icons <app-mark.svg> <output dir> <size>...
+// Build tool (not installed): scales the app icon PNG down to the hicolor
+// sizes, so launchers and compositors get a sharp icon at every size.
+//   matute_render_icons <app-icon.png> <output dir> <size>...
 // writes <output dir>/<size>x<size>/apps/com.merkoba.Matute.png.
 
 #include <QDir>
 #include <QGuiApplication>
 #include <QImage>
-#include <QPainter>
-#include <QSvgRenderer>
 #include <QTextStream>
 
 int main(int argc, char* argv[])
@@ -22,13 +20,13 @@ int main(int argc, char* argv[])
     QTextStream err(stderr);
 
     if (args.size() < 4) {
-        err << "usage: matute_render_icons <svg> <outdir> <size>...\n";
+        err << "usage: matute_render_icons <png> <outdir> <size>...\n";
         return 2;
     }
 
-    QSvgRenderer renderer(args.at(1));
+    const QImage source(args.at(1));
 
-    if (!renderer.isValid()) {
+    if (source.isNull()) {
         err << "cannot read " << args.at(1) << '\n';
         return 1;
     }
@@ -43,14 +41,9 @@ int main(int argc, char* argv[])
         }
 
         const QString dir = QStringLiteral("%1/%2x%2/apps").arg(args.at(2)).arg(size);
-        QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::transparent);
 
-        {
-            QPainter painter(&image);
-            painter.setRenderHint(QPainter::Antialiasing);
-            renderer.render(&painter, QRectF(0, 0, size, size));
-        }
+        // Smooth scaling area-averages on downscale, so small sizes stay clean.
+        const QImage image = source.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 
         if (!QDir().mkpath(dir) || !image.save(dir + QStringLiteral("/com.merkoba.Matute.png"))) {
             err << "cannot write into " << dir << '\n';

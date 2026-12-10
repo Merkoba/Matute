@@ -59,9 +59,9 @@ void SidebarHeader::paintEvent(QPaintEvent* /*event*/)
     painter.setBrush(fill);
     painter.drawRoundedRect(button, theme::kRadiusButton, theme::kRadiusButton);
 
-    // App mark, wordmark, chevron.
+    // App icon, wordmark, chevron.
     const qreal left = button.left() + 8;
-    paintIcon(painter, QRectF(left, button.top(), kMarkSize, button.height()), Icon::AppMark, kMarkSize);
+    paintIcon(painter, QRectF(left, button.top(), kMarkSize, button.height()), Icon::AppIcon, kMarkSize);
     painter.setPen(theme::color(theme::kText));
     const QFont font = theme::uiFont(theme::kUiTitlePx, QFont::DemiBold);
     painter.setFont(font);

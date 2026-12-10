@@ -403,8 +403,10 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   maximized or fullscreen and stay above overlays.
 - `QSettings` stores `window/size`, `window/maximized`, `sidebar/width`,
   `sidebar/visible`. `QGuiApplication::setDesktopFileName("com.merkoba.Matute")`
-  matches `dist/com.merkoba.Matute.desktop`; the hicolor icon is the app
-  mark (SVG plus PNGs rendered at build time).
+  matches `dist/com.merkoba.Matute.desktop`; the hicolor icon is
+  `resources/icons/app-icon.png` (PNGs scaled at build time; the 256 px one
+  is also compiled in as the window icon). The SVG app mark is only drawn
+  inside the UI.
 - Overlays (`Overlay`) are child widgets of the window, never native
   dialogs: a dimmed full-window layer that fades in and a centered card.
   Keyboard focus stays inside the card; Escape and clicks on the dim press
@@ -533,9 +535,9 @@ src/daemon/      main, Server, Session, Layout, Pane, Pty, VtTerminal, AgentStat
 src/client/      main, MainWindow, Sidebar, TabList, TerminalArea, Splitter, TerminalView, ScreenModel,
                  DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots
 src/ctl/         main, commands, hooks (merge logic shared with the GUI)
-resources/       SVG icons, app mark, license texts for the About dialog
+resources/       SVG icons, app mark, app icon PNG, license texts for the About dialog
 dist/            matuted.service.in (systemd user), com.merkoba.Matute.desktop
-                 (hicolor PNGs are rendered from the app mark at build time)
+                 (hicolor PNGs are scaled from the app icon at build time)
 tests/           unit + integration tests, lsan.supp
 tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ```

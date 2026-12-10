@@ -32,6 +32,8 @@ QString resourcePath(Icon icon)
         return QStringLiteral(":/icons/split-down.svg");
     case Icon::AppMark:
         return QStringLiteral(":/icons/app-mark.svg");
+    case Icon::AppIcon:
+        return QStringLiteral(":/app/app-icon.png");
     }
 
     return {};
@@ -63,10 +65,13 @@ QPixmap iconPixmap(Icon icon, int logicalSize, qreal devicePixelRatio, QColor co
         return cached;
     }
 
-    QImage image = renderSvg(resourcePath(icon), size);
+    // The app icon is a raster; smooth scaling area-averages on downscale.
+    QImage image = icon == Icon::AppIcon
+        ? QImage(resourcePath(icon)).scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+        : renderSvg(resourcePath(icon), size);
 
     // Line icons are drawn in black; keep their alpha and replace the color.
-    if (icon != Icon::AppMark && color.isValid()) {
+    if (icon != Icon::AppMark && icon != Icon::AppIcon && color.isValid()) {
         QPainter painter(&image);
         painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
         painter.fillRect(image.rect(), color);

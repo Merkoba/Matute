@@ -35,7 +35,7 @@ int main(int argc, char* argv[])
     QApplication::setApplicationName(QStringLiteral("Matute"));
     QApplication::setApplicationVersion(QStringLiteral(MATUTE_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("com.merkoba.Matute"));
-    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/app-mark.svg")));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/app/app-icon.png")));
     app.setStyleSheet(matute::client::theme::applicationStyleSheet());
     matute::installLogging();
     configureSettings();

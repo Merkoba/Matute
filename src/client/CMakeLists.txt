@@ -99,12 +99,13 @@ matute_target_defaults(matute)
 install(TARGETS matute RUNTIME DESTINATION bin)
 
 # Desktop integration: the .desktop file (named after the app id that
-# main.cpp sets with setDesktopFileName) and the app icon in hicolor, as SVG
-# plus PNGs rendered at build time.
+# main.cpp sets with setDesktopFileName) and the app icon in hicolor, as PNGs
+# scaled at build time from the 1024 px resources/icons/app-icon.png.
 add_executable(matute_render_icons render_icons.cpp)
-target_link_libraries(matute_render_icons PRIVATE Qt6::Gui Qt6::Svg)
+target_link_libraries(matute_render_icons PRIVATE Qt6::Gui)
 matute_target_defaults(matute_render_icons NO_SANITIZE)
 
+set(MATUTE_APP_ICON ${CMAKE_SOURCE_DIR}/resources/icons/app-icon.png)
 set(MATUTE_ICON_SIZES 16 24 32 48 64 128 256 512)
 set(MATUTE_HICOLOR_DIR ${CMAKE_BINARY_DIR}/hicolor)
 set(MATUTE_ICON_PNGS ${MATUTE_ICON_SIZES})
@@ -112,19 +113,24 @@ list(TRANSFORM MATUTE_ICON_PNGS REPLACE "(.+)" "${MATUTE_HICOLOR_DIR}/\\1x\\1/ap
 
 add_custom_command(
     OUTPUT ${MATUTE_ICON_PNGS}
-    COMMAND matute_render_icons ${CMAKE_SOURCE_DIR}/resources/icons/app-mark.svg ${MATUTE_HICOLOR_DIR} ${MATUTE_ICON_SIZES}
-    DEPENDS matute_render_icons ${CMAKE_SOURCE_DIR}/resources/icons/app-mark.svg
+    COMMAND matute_render_icons ${MATUTE_APP_ICON} ${MATUTE_HICOLOR_DIR} ${MATUTE_ICON_SIZES}
+    DEPENDS matute_render_icons ${MATUTE_APP_ICON}
     COMMENT "Rendering hicolor app icons"
 )
 
 add_custom_target(matute_hicolor_icons ALL DEPENDS ${MATUTE_ICON_PNGS})
 
-install(FILES ${CMAKE_SOURCE_DIR}/dist/com.merkoba.Matute.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+# The window icon (:/app/app-icon.png) is the rendered 256 px PNG, so the
+# binary doesn't carry the full 1024 px source.
+set(MATUTE_WINDOW_ICON ${MATUTE_HICOLOR_DIR}/256x256/apps/com.merkoba.Matute.png)
+set_source_files_properties(${MATUTE_WINDOW_ICON} PROPERTIES GENERATED TRUE QT_RESOURCE_ALIAS app-icon.png)
 
-install(
-    FILES ${CMAKE_SOURCE_DIR}/resources/icons/app-mark.svg
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
-    RENAME com.merkoba.Matute.svg
+qt_add_resources(matute_client "matute_app_icon"
+    PREFIX "/app"
+    FILES ${MATUTE_WINDOW_ICON}
 )
 
+add_dependencies(matute_client matute_hicolor_icons)
+
+install(FILES ${CMAKE_SOURCE_DIR}/dist/com.merkoba.Matute.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(DIRECTORY ${MATUTE_HICOLOR_DIR}/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor)
