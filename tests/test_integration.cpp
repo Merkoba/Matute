@@ -35,6 +35,7 @@ private Q_SLOTS:
     void screenUpdates();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
+    void notifyClaudeHook();
     void shellExitClosesTab();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
@@ -46,7 +47,12 @@ private:
         QString err;
     };
 
-    Result ctl(const QStringList& args, const QProcessEnvironment& extra = {});
+    // Runs matutectl. `input` is written to its stdin, which is then closed
+    // unless keepStdinOpen.
+    Result ctl(const QStringList& args, const QProcessEnvironment& extra = {}, const QByteArray& input = {}, bool keepStdinOpen = false);
+
+    // The agent object of the only pane in `list --json`.
+    QJsonObject onlyPaneAgent();
     QJsonObject listJson();
 
     // Polls `dump` until it contains needle or the timeout expires.
@@ -112,7 +118,7 @@ void TestIntegration::cleanupTestCase()
     }
 }
 
-TestIntegration::Result TestIntegration::ctl(const QStringList& args, const QProcessEnvironment& extra)
+TestIntegration::Result TestIntegration::ctl(const QStringList& args, const QProcessEnvironment& extra, const QByteArray& input, bool keepStdinOpen)
 {
     QProcess process;
     QProcessEnvironment env = m_env;
@@ -123,6 +129,13 @@ TestIntegration::Result TestIntegration::ctl(const QStringList& args, const QPro
 
     process.setProcessEnvironment(env);
     process.start(QStringLiteral(MATUTECTL_PATH), args);
+    process.waitForStarted();
+    process.write(input);
+
+    if (!keepStdinOpen) {
+        process.closeWriteChannel();
+    }
+
     process.waitForFinished(15000);
     return Result{process.exitCode(), QString::fromUtf8(process.readAllStandardOutput()), QString::fromUtf8(process.readAllStandardError())};
 }
@@ -433,6 +446,66 @@ void TestIntegration::notifyOutsideMatuteIsSilent()
     result = ctl({QStringLiteral("notify"), QStringLiteral("--state"), QStringLiteral("bogus")}, inPane);
     QCOMPARE(result.exitCode, 0);
     QVERIFY(result.err.isEmpty());
+}
+
+QJsonObject TestIntegration::onlyPaneAgent()
+{
+    const QJsonArray panes = listJson().value(QLatin1String("panes")).toArray();
+
+    if (panes.size() != 1) {
+        return {};
+    }
+
+    return panes.at(0).toObject().value(QLatin1String("agent")).toObject();
+}
+
+void TestIntegration::notifyClaudeHook()
+{
+    QProcessEnvironment inPane;
+    inPane.insert(QStringLiteral("MATUTE_PANE_ID"), QStringLiteral("1"));
+    const QStringList hook = {QStringLiteral("notify"), QStringLiteral("--agent"), QStringLiteral("claude"), QStringLiteral("--claude-hook")};
+
+    // Payload -> state, silently.
+    Result result = ctl(hook, inPane, R"({"hook_event_name":"PermissionRequest","tool_name":"Bash"})");
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.isEmpty() && result.err.isEmpty());
+    QJsonObject agent = onlyPaneAgent();
+    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("needs_input"));
+    QCOMPARE(agent.value(QLatin1String("message")).toString(), QStringLiteral("Permission: Bash"));
+    QCOMPARE(agent.value(QLatin1String("name")).toString(), QStringLiteral("claude"));
+
+    // An idle_prompt notification changes nothing.
+    ctl(hook, inPane, R"({"hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting"})");
+    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("needs_input"));
+
+    // A payload far over the read limit still maps (PostToolUse -> working).
+    QByteArray huge = R"({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":{"content":")";
+    huge.append(QByteArray(qsizetype{4} * 1024 * 1024, 'x'));
+    huge.append(R"("}})");
+    result = ctl(hook, inPane, huge);
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("working"));
+
+    // stdin that never closes: the budget still ends it quickly (startup
+    // under the sanitizers included, hence the generous bound).
+    QElapsedTimer clock;
+    clock.start();
+    result = ctl(hook, inPane, R"({"hook_event_name":"Stop")", true);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY2(clock.elapsed() < 3000, qPrintable(QString::number(clock.elapsed())));
+
+    // Outside a pane it neither reads stdin nor waits.
+    clock.restart();
+    result = ctl(hook, {}, "{}", true);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY2(clock.elapsed() < 3000, qPrintable(QString::number(clock.elapsed())));
+    QVERIFY(result.out.isEmpty() && result.err.isEmpty());
+
+    // SessionEnd unregisters the pane.
+    ctl(hook, inPane, R"({"hook_event_name":"SessionEnd","reason":"other"})");
+    agent = onlyPaneAgent();
+    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("none"));
+    QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), false);
 }
 
 void TestIntegration::shellExitClosesTab()

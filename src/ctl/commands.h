@@ -16,7 +16,10 @@ int runList(const QStringList& args);
 int runDump(const QStringList& args);
 
 // `matutectl notify --state S [--agent A] [--message M]`: agent status for the
-// pane in $MATUTE_PANE_ID. Never fails visibly: always exits 0, prints nothing.
+// pane in $MATUTE_PANE_ID. With `--claude-hook` the state and message come
+// from a Claude Code hook payload on stdin (hooks.h). Never fails visibly:
+// always exits 0, prints nothing, ~200 ms budget including stdin. Outside a
+// pane it returns at once without reading stdin.
 int runNotify(const QStringList& args);
 
 // `matutectl new-tab`: open a tab with a new shell; prints the tab and pane ids.

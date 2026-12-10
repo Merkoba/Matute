@@ -363,26 +363,41 @@ budget ~200 ms; stdin is read with the same deadline.
 
 ### Claude Code hook mapping (`src/ctl/hooks.cpp`, one table)
 
-Verified against code.claude.com/docs/en/hooks (December 2026).
+Verified against code.claude.com/docs/en/hooks (December 2026, re-checked for
+milestone 4).
 
 | Hook event           | Condition on stdin payload                                                        | State        |
 |----------------------|------------------------------------------------------------------------------------|--------------|
-| `SessionStart`       | —                                                                                  | `idle` (registers the pane) |
+| `SessionStart`       | `source == "compact"` (fires after auto-compaction, possibly mid-turn)             | no change    |
+| `SessionStart`       | otherwise (`startup`, `resume`, `clear`, `fork`)                                   | `idle` (registers the pane) |
 | `UserPromptSubmit`   | —                                                                                  | `working`    |
-| `PreToolUse`         | `tool_name == "AskUserQuestion"`                                                   | `needs_input` |
+| `PreToolUse`         | `tool_name == "AskUserQuestion"`                                                   | `needs_input` ("Question") |
 | `PreToolUse`         | otherwise                                                                          | `working`    |
-| `PermissionRequest`  | —                                                                                  | `needs_input` |
+| `PermissionRequest`  | —                                                                                  | `needs_input` ("Permission: <tool_name>") |
 | `PostToolUse`        | —                                                                                  | `working`    |
 | `PostToolUseFailure` | —                                                                                  | `working`    |
-| `Notification`       | `notification_type ∈ {permission_prompt, elicitation_dialog, elicitation_url_dialog, agent_needs_input}` | `needs_input` |
-| `Notification`       | anything else (`idle_prompt`, `auth_success`, …)                                    | no change    |
+| `Elicitation`        | — (an MCP server asks the user for input)                                          | `needs_input` (its `message`) |
+| `ElicitationResult`  | —                                                                                  | `working`    |
+| `Notification`       | `notification_type ∈ {permission_prompt, elicitation_dialog, elicitation_url_dialog, agent_needs_input}` | `needs_input` (its `message`) |
+| `Notification`       | anything else (`idle_prompt`, `auth_success`, `agent_completed`, …)                 | no change    |
 | `Stop`               | —                                                                                  | `done`       |
-| `StopFailure`        | —                                                                                  | `done` (message: the error) |
+| `StopFailure`        | —                                                                                  | `done` (message: `last_assistant_message`, else `error`) |
 | `SessionEnd`         | —                                                                                  | `none`       |
 
-`message` comes from the payload's `message` field when present (Notification).
-`idle_prompt` is ignored entirely: after `Stop` the pane is already `done`,
-and a "still waiting" nag must not raise a new alert.
+Every other event (`SubagentStop`, `PreCompact`, `CwdChanged`, …) changes
+nothing and is not installed. `idle_prompt` is ignored entirely: it arrives
+~60 s after `Stop`, when the pane is already `done`, and a "still waiting"
+nag must not raise a new alert.
+
+Payloads can be megabytes (tool input and output). `--claude-hook` reads
+stdin for at most 150 ms and 256 KiB; if the JSON is cut short it still
+takes `hook_event_name` and `tool_name`, which Claude writes before the large
+fields. Outside a pane (`MATUTE_PANE_ID` unset) it exits at once without
+reading stdin, so hooks cost nothing in other terminals.
+
+`Stop` does not fire when the user interrupts a turn (Esc) or denies a
+permission prompt; see "OSC 7501 fallback" for how such a pane leaves
+`working`/`needs_input`.
 
 ### `install-hooks claude`
 

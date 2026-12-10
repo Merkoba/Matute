@@ -185,7 +185,10 @@ src/client/   (library matute_client + executable matute)
 
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
-  commands.h/.cpp       runList/runDump/runNotify/runNewTab/runSendText/runShutdown, printUsage.
+  commands.h/.cpp       runList/runDump/runNotify (--claude-hook: readStdinUntil, budget constants)/runNewTab/
+                        runSendText/runShutdown, printUsage.
+  hooks.h/.cpp          Claude Code hooks: ClaudeHookPayload + parseClaudeHookPayload (full or truncated JSON),
+                        kClaudeHookRules mapping table -> claudeHookReport (HookReport {state, message} or no change).
   rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
 
 tests/
@@ -197,11 +200,13 @@ tests/
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
+  test_hooks.cpp        Claude hook mapping (every row of the table), payload parsing, truncated payloads.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
                         snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
-                        render hold, tab visibility), dump, notify, shell exit, second daemon, shutdown.
+                        render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
+                        stdin never closed, outside a pane), shell exit, second daemon, shutdown.
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, char/word/line/rectangle
                         selection) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
@@ -270,6 +275,7 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   list [--json]               runList
   dump <pane> [--scrollback]  runDump
   notify --state S [--agent A] [--message M]   runNotify (silent, exit 0 always, 200 ms budget)
+  notify --agent claude --claude-hook          runNotify: state from the hook JSON on stdin (hooks.cpp claudeHookReport)
   new-tab                     runNewTab
   send-text <pane> <text>     runSendText (escapes \n \r \t \e \\)
   shutdown                    runShutdown
@@ -322,7 +328,8 @@ New tab: commands.cpp runNewTab -> tab.create -> Server::handleTabCreate -> Sess
 Shell exit: SIGCHLD -> signal_pipe.cpp onSignal (pipe write) -> SignalPipe::drain -> childStateChanged
   -> main.cpp reapChildren (waitpid loop) -> Session::handleChildExit -> Pane::handleChildExit -> Pane::exited
   -> Session::removePane (layout collapse, tab removal) -> retire() -> layout.changed.
-Agent hook: matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState
+Agent hook: Claude hook -> matutectl notify --claude-hook -> hooks.cpp parseClaudeHookPayload/claudeHookReport
+  -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
 OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
@@ -374,7 +381,7 @@ WHERE TO CHANGE THINGS
   Shutdown grace period    src/daemon/server.cpp kKillGraceMs
   Flush interval / render-hold timeout   src/daemon/screen_flusher.h kFlushIntervalMs / kRenderHoldTimeoutMs
   Pane environment         src/daemon/pane.cpp shellEnvironment()
-  Hook mapping             [m4] src/ctl/hooks.cpp
+  Hook mapping             src/ctl/hooks.cpp kClaudeHookRules
   Theme tokens / palette   src/client/theme.h
   Icons / app mark         resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
   Keybinding table         src/client/key_bindings.cpp kBindings

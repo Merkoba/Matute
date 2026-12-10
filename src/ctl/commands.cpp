@@ -5,18 +5,27 @@
 
 #include "build_info.h"
 #include "common/runtime_paths.h"
+#include "ctl/hooks.h"
 #include "ctl/rpc_client.h"
 #include "protocol/layout.h"
 #include "protocol/messages.h"
 
+#include <QDeadlineTimer>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
+#include <array>
+#include <cerrno>
 #include <cstdio>
 #include <map>
 #include <print>
+
+#include <poll.h>
+#include <unistd.h>
 
 namespace matute::ctl {
 
@@ -25,6 +34,13 @@ namespace {
 // Timeouts: interactive commands wait a while, notify must never slow an agent.
 constexpr int kCommandTimeoutMs = 3000;
 constexpr int kNotifyTimeoutMs = 200;
+
+// notify --claude-hook: how long stdin may take out of that budget, the least
+// left for connecting, and how much of a payload is kept (tool payloads can
+// be megabytes; the fields we need come first).
+constexpr int kNotifyStdinBudgetMs = 150;
+constexpr int kNotifyMinConnectMs = 30;
+constexpr qsizetype kMaxHookPayload = qsizetype{256} * 1024;
 
 void printError(const QString& message)
 {
@@ -76,6 +92,42 @@ QString shortPath(const QString& path)
     return path;
 }
 
+// Reads stdin until EOF, maxBytes or timeoutMs, whichever comes first.
+QByteArray readStdinUntil(int timeoutMs, qsizetype maxBytes)
+{
+    QByteArray out;
+    QDeadlineTimer deadline(timeoutMs);
+    std::array<char, 16384> buffer{};
+
+    while (out.size() < maxBytes) {
+        pollfd fd{.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
+        const int ready = ::poll(&fd, 1, static_cast<int>(deadline.remainingTime()));
+
+        if (ready < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (ready <= 0) {
+            break;
+        }
+
+        const auto wanted = std::min(buffer.size(), static_cast<std::size_t>(maxBytes - out.size()));
+        const ssize_t got = ::read(STDIN_FILENO, buffer.data(), wanted);
+
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (got <= 0) {
+            break;
+        }
+
+        out.append(QByteArrayView(buffer.data(), got));
+    }
+
+    return out;
+}
+
 } // namespace
 
 void printUsage()
@@ -88,6 +140,8 @@ void printUsage()
     std::println("  notify --state <state> [--agent NAME] [--message TEXT]");
     std::println("                                    set the agent state of the current pane");
     std::println("                                    (states: none idle working needs_input done)");
+    std::println("  notify --agent claude --claude-hook");
+    std::println("                                    same, state from a Claude Code hook payload on stdin");
     std::println("  new-tab                           open a tab with a new shell");
     std::println(R"(  send-text <pane> <text>           type text into a pane (escapes: \n \r \t \e \\))");
     std::println("  shutdown                          kill all sessions and stop the daemon");
@@ -221,9 +275,12 @@ int runDump(const QStringList& args)
 
 int runNotify(const QStringList& args)
 {
+    QElapsedTimer clock;
+    clock.start();
     QString state;
     QString agent;
     QString message;
+    bool claudeHook = false;
 
     for (qsizetype i = 0; i < args.size(); ++i) {
         const QString& arg = args.at(i);
@@ -235,18 +292,40 @@ int runNotify(const QStringList& args)
             agent = args.at(++i);
         } else if (arg == QLatin1String("--message") && hasValue) {
             message = args.at(++i);
+        } else if (arg == QLatin1String("--claude-hook")) {
+            claudeHook = true;
         }
     }
 
-    // Outside matute, or garbage input: do nothing, successfully.
+    // Outside matute: do nothing, successfully (and don't even read stdin).
     bool ok = false;
     const qint64 pane = qEnvironmentVariable("MATUTE_PANE_ID").toLongLong(&ok);
 
-    if (!ok || pane <= 0 || !protocol::agentStateFromString(state)) {
+    if (!ok || pane <= 0) {
         return 0;
     }
 
-    auto client = RpcClient::connect(clientSocketPath(), kNotifyTimeoutMs);
+    // The state comes from the hook payload; events that change nothing end here.
+    if (claudeHook) {
+        const QByteArray input = readStdinUntil(kNotifyStdinBudgetMs, kMaxHookPayload);
+        const std::optional<HookReport> hook = claudeHookReport(parseClaudeHookPayload(input));
+
+        if (!hook) {
+            return 0;
+        }
+
+        state = protocol::agentStateName(hook->state);
+        message = hook->message;
+    }
+
+    if (!protocol::agentStateFromString(state)) {
+        return 0;
+    }
+
+    // Whatever stdin took comes out of the same budget (at least a little is
+    // left for a local connect, which takes well under a millisecond).
+    const int remaining = std::max(kNotifyTimeoutMs - static_cast<int>(clock.elapsed()), kNotifyMinConnectMs);
+    auto client = RpcClient::connect(clientSocketPath(), remaining);
 
     if (!client) {
         return 0;

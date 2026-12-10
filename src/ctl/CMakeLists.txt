@@ -5,6 +5,8 @@
 add_library(matute_ctl STATIC
     commands.cpp
     commands.h
+    hooks.cpp
+    hooks.h
     rpc_client.cpp
     rpc_client.h
 )
