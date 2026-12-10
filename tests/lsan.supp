@@ -9,3 +9,11 @@
 leak:QtWaylandClient::QWaylandInputContext::ensureInitialized
 leak:QtWaylandClient::QWaylandInputDevice::Keyboard::keyboard_keymap
 leak:QtWaylandClient::QWaylandDisplay::setupConnection
+
+# KDE's KWindowSystem Wayland plugin (KF6WindowSystemKWaylandPlugin.so) binds
+# process-wide singletons (wl_shm, org_kde_kwin_shadow_manager,
+# org_kde_kwin_slide_manager, ext_background_effect_manager_v1) and never
+# destroys their wl_proxy objects. The Breeze style's ShadowHelper loads it on
+# the first top-level window it decorates (e.g. a tooltip). All frames are in
+# KF6/Breeze/libwayland-client; only seen when the desktop style is Breeze.
+leak:KF6WindowSystemKWaylandPlugin.so
