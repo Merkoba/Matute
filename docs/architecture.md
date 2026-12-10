@@ -214,8 +214,10 @@ registered this pane). A small pure state machine, unit-tested:
 |------------------------------------------------------------------|---------------------------------|
 | `agent.notify(state)` from matutectl                             | set state (sets `hooked=true`)  |
 | `agent.notify(none)` (SessionEnd)                                | state=none, `hooked=false`      |
-| OSC 7501 report, only while `hooked == false`                    | mapped state (§8 decision)      |
-| OSC 133 prompt start, only while `hooked == false`               | `working`/`needs_input` → `idle` |
+| OSC 7501 report while `hooked == false`                          | mapped state (§8 decision)      |
+| OSC 7501 `idle`/`done`/`error` while `hooked` and `working`/`needs_input` | that state (turn ended without a hook, e.g. Esc) |
+| OSC 133 prompt start while `hooked == false`                     | `working`/`needs_input` → `idle` |
+| OSC 133 prompt start while `hooked` and `working`/`needs_input`  | `none`, `hooked=false` (agent gone without SessionEnd) |
 | user input to pane (key/text/paste) while `done`                 | → `idle`                        |
 | `pane.focus` that moves focus *to* this pane from another while `done` | → `idle`                  |
 | `needs_input` then `working` or `done`                           | normal set                      |
@@ -570,8 +572,10 @@ tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
 ### Decision: OSC 7501 (chosen option "b")
 
 Hooks are the primary agent-status source. OSC 7501 program status reports
-(`OPT_PROGRAM_STATUS`) drive the same `AgentState` only for panes that have
-**not** registered hooks (`hooked == false`). Mapping: `idle → idle`,
+(`OPT_PROGRAM_STATUS`) drive the same `AgentState` for panes that have
+**not** registered hooks (`hooked == false`). For hooked panes they may only
+end a turn (`idle`/`done`/`error` while `working`/`needs_input`), because
+Claude Code fires no hook when a turn is interrupted (milestone 4 decision). Mapping: `idle → idle`,
 `working → working`, `blocked → needs_input`, `done → done`,
 `error → done` (message "error"), `clear` (root id) → `none`. Only the root
 record (empty id) is used; child records are ignored in v1. Per the spec,

@@ -37,6 +37,7 @@ private Q_SLOTS:
     void notifyOutsideMatuteIsSilent();
     void notifyClaudeHook();
     void installAndUninstallHooks();
+    void interruptedHookedTurnEndsViaOsc7501();
     void shellExitClosesTab();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
@@ -570,6 +571,30 @@ void TestIntegration::installAndUninstallHooks()
     result = ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--yes")});
     QCOMPARE(result.exitCode, 0);
     QVERIFY(result.out.contains(QStringLiteral("Removed.")));
+}
+
+void TestIntegration::interruptedHookedTurnEndsViaOsc7501()
+{
+    QProcessEnvironment inPane;
+    inPane.insert(QStringLiteral("MATUTE_PANE_ID"), QStringLiteral("1"));
+    ctl({QStringLiteral("notify"), QStringLiteral("--agent"), QStringLiteral("claude"), QStringLiteral("--claude-hook")}, inPane, R"({"hook_event_name":"UserPromptSubmit"})");
+    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("working"));
+
+    // The test shell echoes the line, so the sequence reaches the terminal:
+    // Claude reporting idle after an Esc (no Stop hook fires for that).
+    ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral(R"(\e]7501;state=idle:app=claude-code\e\\\n)")});
+
+    QDeadlineTimer deadline(5000);
+
+    while (onlyPaneAgent().value(QLatin1String("state")).toString() != QLatin1String("idle") && !deadline.hasExpired()) {
+        QThread::msleep(20);
+    }
+
+    const QJsonObject agent = onlyPaneAgent();
+    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("idle"));
+    QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), true);
+
+    ctl({QStringLiteral("notify"), QStringLiteral("--state"), QStringLiteral("none")}, inPane);
 }
 
 void TestIntegration::shellExitClosesTab()

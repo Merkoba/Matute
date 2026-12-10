@@ -83,7 +83,9 @@ src/daemon/   (library matute_daemon + executable matuted)
   pane.h/.cpp           Pane (QObject): PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
                         notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), meta()/title()/
                         currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
-  agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus/PromptStart, sanitizeAgentText.
+  agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus (hooked panes:
+                        applyHookedProgramStatus, only ends working/needs_input)/PromptStart (hooked mid-turn -> none),
+                        sanitizeAgentText.
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
                         focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes); owns panes (retired
                         panes destroyed next loop turn).
@@ -208,7 +210,7 @@ tests/
   test_layout.cpp       Split tree ops, normalization, ratios, JSON validation.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
-  test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
+  test_agent_state.cpp  Agent state transitions, OSC 7501 fallback (+ hooked interrupt recovery), prompt start, sanitizing.
   test_hooks.cpp        Claude hook mapping (every row of the table), payload parsing, truncated payloads; merge
                         (empty file, others kept + order, idempotent, moved binary, duplicates/obsolete events,
                         uninstall, bad structure); files in a QTemporaryDir (CLAUDE_CONFIG_DIR, invoked path via a
@@ -221,7 +223,8 @@ tests/
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
                         render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
                         stdin never closed, outside a pane), install/uninstall-hooks (CLAUDE_CONFIG_DIR = temp dir:
-                        decline, accept, idempotent, --settings + backup, usage errors), shell exit, second daemon,
+                        decline, accept, idempotent, --settings + backup, usage errors), OSC 7501 idle ending a
+                        hooked turn (interruptedHookedTurnEndsViaOsc7501), shell exit, second daemon,
                         shutdown.
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, char/word/line/rectangle
                         selection) and TerminalRenderer
@@ -351,7 +354,8 @@ Agent hook: Claude hook -> matutectl notify --claude-hook -> hooks.cpp parseClau
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
 Install hooks: matutectl install-hooks claude -> runInstallHooks -> invokedExecutablePath -> planClaudeHooks (read,
   json::parse, installClaudeHooks, serialize) -> summary + y/N -> applyClaudeHooks (re-read, backup, QSaveFile).
-OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
+OSC 7501: VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus (no hooks: drives the
+  state; hooked: only idle/done/error ending a turn) -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
 Screen to pixels: binary frame -> DaemonClient::onReadyRead (ScreenUpdate::fromBinary) [or JSON: handleNotification] -> screenUpdate
   -> TerminalView::applyUpdate -> ScreenModel::apply (ModelDamage) -> dirty rows -> paintEvent -> renderDirtyRows

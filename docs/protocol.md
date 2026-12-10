@@ -347,8 +347,19 @@ state of its panes: `needs_input > done > working > idle > none`.
 Panes whose agent has not registered hooks (`hooked == false`) take their
 state from OSC 7501 program status reports instead: `idle → idle`,
 `working → working`, `blocked → needs_input`, `done → done`,
-`error → done`, root `clear → none`. As soon as a hook reports for the pane,
-OSC 7501 is ignored for it until `SessionEnd` (`none`) clears `hooked`.
+`error → done`, root `clear → none`. Child records (non-empty id) are ignored.
+
+Once a hook has reported for the pane, OSC 7501 can only **end** a turn:
+while the pane is `working` or `needs_input`, a root `idle`, `done` or `error`
+report applies (Claude Code's `Stop` hook does not fire when the user
+interrupts a turn or denies a permission prompt, so without this the pane
+would stay `working`). Everything else from OSC 7501 is ignored until
+`SessionEnd` (`none`) clears `hooked`.
+
+A shell prompt (OSC 133 `PROMPT_START`) ends `working`/`needs_input` too: to
+`idle` for OSC 7501 panes (per the program status spec), and to `none`
+(unregistered) for a hooked pane, whose agent evidently exited without
+`SessionEnd`. `done` stays until acknowledged.
 
 ### `matutectl notify`
 
