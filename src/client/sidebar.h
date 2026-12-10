@@ -6,9 +6,12 @@
 #include <QPoint>
 #include <QWidget>
 
+class QLineEdit;
+
 namespace matute::client {
 
 class HoverFader;
+class TabList;
 
 // The sidebar header: app icon, "Matute" and a chevron, painted as one
 // button. Clicking opens the main menu; dragging moves the window
@@ -50,7 +53,9 @@ private:
 };
 
 // The left sidebar: header, the action row (New Tab, Split Right, Split
-// Down) and the tab list, on bg.sidebar.
+// Down), the tab filter field and the tab list, on bg.sidebar. Typing in the
+// field filters the list; Enter goes to the first match, Escape clears the
+// field (or, when already empty, gives the terminal the focus back).
 class Sidebar : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(Sidebar)
@@ -61,8 +66,11 @@ public:
 
     [[nodiscard]] SidebarHeader* header() const { return m_header; }
 
-    // Puts the tab list under the action row (it fills the rest).
-    void setTabList(QWidget* list);
+    // Puts the tab list under the filter field (it fills the rest) and
+    // connects the two.
+    void setTabList(TabList* list);
+
+    [[nodiscard]] QLineEdit* filterField() const { return m_filter; }
 
 Q_SIGNALS:
     void newTabClicked();
@@ -71,9 +79,12 @@ Q_SIGNALS:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     SidebarHeader* m_header;
+    QLineEdit* m_filter;
+    TabList* m_list = nullptr;
 };
 
 } // namespace matute::client

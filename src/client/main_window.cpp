@@ -34,6 +34,7 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 
 namespace matute::client {
@@ -113,7 +114,17 @@ MainWindow::MainWindow(QWidget* parent)
         m_sidebarWidth = m_sidebar->width();
     });
 
+    // Double-clicking the sidebar divider restores the default width.
+    connect(m_splitter, &Splitter::handleDoubleClicked, this, [this] {
+        m_sidebarWidth = theme::kSidebarWidth;
+        m_splitter->setSizes({m_sidebarWidth, std::max(0, m_splitter->width() - m_sidebarWidth)});
+    });
+
     connect(m_sidebar, &Sidebar::newTabClicked, this, [this] {
+        runAction(Action::NewTab);
+    });
+
+    connect(m_tabs, &TabList::newTabRequested, this, [this] {
         runAction(Action::NewTab);
     });
 
@@ -140,7 +151,15 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
-    connect(m_tabs, &TabList::closeRequested, this, &MainWindow::closeTab);
+    connect(m_tabs, &TabList::closeRequested, this, [this](protocol::TabId tab) {
+        closeTab(tab);
+    });
+
+    connect(m_tabs, &TabList::quickCloseRequested, this, [this](protocol::TabId tab) {
+        closeTab(tab, false);
+    });
+
+    connect(m_tabs, &TabList::closeSelectedRequested, this, &MainWindow::closeTabs);
 
     connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
         m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});
@@ -500,11 +519,11 @@ void MainWindow::showOverlay(Overlay* overlay, bool animate)
     m_frame->raiseGrips();
 }
 
-void MainWindow::closeTab(protocol::TabId tab)
+void MainWindow::closeTab(protocol::TabId tab, bool askWhenIdle)
 {
     const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
 
-    m_daemon->request(method::kTabCloseInfo, params, [this, tab, params](const DaemonClient::Reply& reply) {
+    m_daemon->request(method::kTabCloseInfo, params, [this, tab, params, askWhenIdle](const DaemonClient::Reply& reply) {
         const protocol::TabLayout* found = findTab(tab);
 
         if (!reply || found == nullptr) {
@@ -528,8 +547,75 @@ void MainWindow::closeTab(protocol::TabId tab)
             m_daemon->request(method::kTabClose, params);
         };
 
+        if (!askWhenIdle && running.isEmpty()) {
+            close();
+            return;
+        }
+
         showOverlay(createConfirmation(QStringLiteral("Close tab \u201C%1\u201D?").arg(name), detail, QStringLiteral("Close Tab"), close));
     });
+}
+
+void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs)
+{
+    if (tabs.size() <= 1) {
+        if (!tabs.empty()) {
+            closeTab(tabs.front());
+        }
+
+        return;
+    }
+
+    // Ask every tab what would die; the last reply puts up one confirmation.
+    struct Pending {
+        std::size_t waiting = 0;
+        std::vector<protocol::TabId> tabs;
+        qint64 panes = 0;
+        QStringList running;
+    };
+
+    auto pending = std::make_shared<Pending>();
+    pending->waiting = tabs.size();
+
+    for (const protocol::TabId tab : tabs) {
+        const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
+
+        m_daemon->request(method::kTabCloseInfo, params, [this, tab, pending](const DaemonClient::Reply& reply) {
+            --pending->waiting;
+
+            // Tabs that went away in the meantime are left out.
+            if (reply && findTab(tab) != nullptr) {
+                const QJsonObject info = reply->toObject();
+                pending->tabs.push_back(tab);
+                pending->panes += info.value(QLatin1String("panes")).toInteger();
+
+                for (const auto& name : info.value(QLatin1String("running")).toArray()) {
+                    if (!pending->running.contains(name.toString())) {
+                        pending->running.append(name.toString());
+                    }
+                }
+            }
+
+            if (pending->waiting > 0 || pending->tabs.empty()) {
+                return;
+            }
+
+            const auto count = static_cast<qint64>(pending->tabs.size());
+            const QString noun = count == 1 ? QStringLiteral("tab") : QStringLiteral("tabs");
+            QString detail = pending->panes == 1 ? QStringLiteral("1 pane") : QStringLiteral("%1 panes").arg(pending->panes);
+            detail += pending->running.isEmpty() ? QStringLiteral(" · nothing running") : QStringLiteral(" · running: %1").arg(pending->running.join(QStringLiteral(", ")));
+
+            const auto close = [this, closing = pending->tabs] {
+                for (const protocol::TabId id : closing) {
+                    m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(id)}});
+                }
+            };
+
+            const QString title = QStringLiteral("Close %1 %2?").arg(count).arg(noun);
+            const QString button = count == 1 ? QStringLiteral("Close Tab") : QStringLiteral("Close %1 Tabs").arg(count);
+            showOverlay(createConfirmation(title, detail, button, close));
+        });
+    }
 }
 
 void MainWindow::closePane(protocol::PaneId pane)

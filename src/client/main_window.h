@@ -162,8 +162,13 @@ private:
     // Makes a tab active (or, if it is already, focuses its terminal).
     void activateTab(protocol::TabId tab);
 
-    // Closing a tab always asks first (tab.close_info lists what dies).
-    void closeTab(protocol::TabId tab);
+    // Closing a tab asks first (tab.close_info lists what dies), except with
+    // `askWhenIdle` false (middle-click) when nothing but shells run in it.
+    void closeTab(protocol::TabId tab, bool askWhenIdle = true);
+
+    // Closes several tabs after one confirmation that counts them and lists
+    // what runs in all of them (the sidebar's multi-selection).
+    void closeTabs(const std::vector<protocol::TabId>& tabs);
 
     // Ctrl+Shift+W: the tab's last pane closes the tab (asks); another pane
     // asks only if a program other than the shell runs in it.

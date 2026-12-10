@@ -23,7 +23,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 0.1.0, under construction:
+Version 1.0.0:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
@@ -97,11 +97,17 @@ Zig; later builds are incremental.
 
 Mouse: drag the sidebar header to move the window (double-click maximizes,
 click opens the menu), the window edges to resize it, the sidebar's edge or
-a split divider to resize those. In the tab list: click switches,
-double-click renames (empty = automatic name), drag reorders, middle-click
-or the ✕ closes, right-click opens a menu. Clicking a pane focuses it. In a
-split tab every pane has a slim header with its title and a ✕ that closes
-that pane.
+a split divider to resize those (double-clicking the sidebar's edge restores
+its default width). In the tab list: click switches, double-click renames
+(empty = automatic name), drag reorders, the ✕ closes (after asking),
+middle-click closes (asking only if something is running), right-click opens
+a menu, and double-clicking the empty space below the tabs opens a new one.
+Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
+on a selected tab closes the whole selection after one confirmation. The
+field above the list filters the tabs by name, title or directory: Enter
+jumps to the first match, Escape clears it, and clicking a tab resets it. Clicking a pane focuses it. In a split tab every pane has a
+slim header with its title and a ✕ that closes that pane; dragging a header
+up or down moves the divider above it.
 
 Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use

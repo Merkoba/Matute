@@ -28,6 +28,9 @@
 #include <QTemporaryDir>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QLineEdit>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTextStream>
 
@@ -429,7 +432,7 @@ int renderWindowScreenshots(const QString& dir)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 1) is not compatible with this "
-                                                "Matute (version 0.1.0, protocol 2).");
+                                                "Matute (version 1.0.0, protocol 2).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
@@ -453,6 +456,28 @@ int renderWindowScreenshots(const QString& dir)
     window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
     failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
     menu->close();
+
+    // Cancel the rename from above (Escape), then a Shift+click range from
+    // the active tab down to tab 3.
+    TabList& tabs = window.tabList();
+
+    if (auto* editor = tabs.findChild<QLineEdit*>(); editor != nullptr && editor->isVisible()) {
+        QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+        QCoreApplication::sendEvent(editor, &escape);
+    }
+
+    const QPointF rangeEnd = tabs.rowRect(3).center();
+    QMouseEvent shiftPress(QEvent::MouseButtonPress, rangeEnd, tabs.mapToGlobal(rangeEnd), Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(&tabs, &shiftPress);
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-selection-2x.png"));
+    tabs.clearSelection();
+
+    // Filtering, then a filter nothing matches.
+    window.sidebar().filterField()->setText(QStringLiteral("vim"));
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-filter-2x.png"));
+    window.sidebar().filterField()->setText(QStringLiteral("nothing like this"));
+    failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-filter-empty-1x.png"));
+    window.sidebar().filterField()->clear();
 
     // Sidebar hidden: the terminal takes the whole window.
     window.setSidebarVisible(false);

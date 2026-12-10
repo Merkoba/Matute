@@ -127,7 +127,6 @@ void PaneHeader::mouseMoveEvent(QMouseEvent* event)
         }
 
         m_dragHandle = handle;
-        setCursor(Qt::SplitVCursor);
         forwardMouseEvent(*handle, *m_press);
     }
 
@@ -141,7 +140,6 @@ void PaneHeader::mouseReleaseEvent(QMouseEvent* event)
         // daemon unchanged ratios (DividerHandle reports every release).
         if (m_dragHandle != nullptr) {
             forwardMouseEvent(*m_dragHandle, *event);
-            unsetCursor();
         }
 
         m_press.reset();
@@ -149,6 +147,20 @@ void PaneHeader::mouseReleaseEvent(QMouseEvent* event)
     }
 
     QWidget::mouseReleaseEvent(event);
+}
+
+void PaneHeader::enterEvent(QEnterEvent* event)
+{
+    // The bar drags the divider above it, so it shows the resize cursor,
+    // unless nothing lies above (the pane sits at the top of its tab). The
+    // split tree can change any time, so this is checked on every entry.
+    if (Splitter::handleAbove(parentWidget()) != nullptr) {
+        setCursor(Qt::SplitVCursor);
+    } else {
+        unsetCursor();
+    }
+
+    QWidget::enterEvent(event);
 }
 
 void PaneHeader::resizeEvent(QResizeEvent* /*event*/)

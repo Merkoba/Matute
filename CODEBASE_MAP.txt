@@ -17,7 +17,7 @@ Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp 
 FILE INDEX
 ----------
 Root
-  CMakeLists.txt        Project (VERSION 0.1.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
+  CMakeLists.txt        Project (VERSION 1.0.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
                         matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), build_info target,
                         systemd unit install. src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
   cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_VERSION, MATUTE_BUILD_COMMIT) every build.
@@ -139,7 +139,9 @@ src/client/   (library matute_client + executable matute)
   main_window.h/.cpp    MainWindow: frameless; Splitter(sidebar | TerminalArea) + WindowFrame grips; runAction (window-level
                         actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); TabList requests ->
                         activateTab/closeTab/tab.rename/tab.move/splitPane; m_panes (PaneInfo per pane, from pane.meta);
-                        pane.bell -> TabList::flashBell(tabOf(pane)); closeTab (tab.close_info -> confirmation), closePane
+                        pane.bell -> TabList::flashBell(tabOf(pane)); closeTab (tab.close_info -> confirmation; askWhenIdle
+                        false for middle-click: no running -> closes at once), closeTabs (one tab.close_info per tab ->
+                        one "Close N tabs?" confirmation -> tab.close each), closePane
                         (last pane -> closeTab; pane.info fg_is_shell false -> confirmation); createConfirmation,
                         showOverlay (one at a time, grips on top), overlay(); openMainMenu (PopupMenu below the header, or
                         top-left with the sidebar hidden; header double-click passes through), showAbout, confirmQuitAll
@@ -162,13 +164,21 @@ src/client/   (library matute_client + executable matute)
                         desktopNotifications setting gates notifyAgentChange/notifyFromPane; free matutectlPath() (sibling as invoked, build tree,
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        SidebarHeader (app icon + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
-                        double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
+                        double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, filter field
+                        (filterField: textChanged -> TabList::setFilter, Enter -> finishFilter(true), Escape clears or
+                        finishFilter(false), filterResetRequested -> clear), tab list).
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         tooltip agentSummary; m_stateTimer runs via updateAnimation only while working/needs_input
                         and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill, cwd via shortenHome elided left, x on
                         hover/active, active fill + accent bar, hover fade, bell flash), click -> activateRequested,
-                        x/middle -> closeRequested, double-click -> inline QLineEdit rename (Enter/Escape/focus-out),
-                        drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab),
+                        x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
+                        quickCloseRequested, double-click -> inline QLineEdit rename (Enter/Escape/focus-out),
+                        filter (setFilter/applyFilter -> m_visible slots; matchesFilter: every word in name, pane titles,
+                        cwds; "No matching tabs"; drag off while filtered), selection (Shift+click selectRange from
+                        m_anchor/active, Ctrl+click toggleSelected, accent wash + outline, selectedTabs/clearSelection;
+                        plain click or new filter clears it), visibleTabs,
+                        double-click below the last row -> newTabRequested (MainWindow -> NewTab),
+                        drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab or Close N Tabs),
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, agentState,
                         agentName, agentMessage, hooked}.
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
@@ -182,13 +192,15 @@ src/client/   (library matute_client + executable matute)
                         after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open).
   splitter.h/.cpp       Splitter (QSplitter): 1px DividerHandles (kBorder) + an invisible GrabStrip per handle (kDividerGrab
                         wide, forwards mouse events to the handle) so nested lines meet; setRatios/ratios kept on resize
-                        (applyRatios), updated on splitterMoved; dragFinished on handle release; handleAbove(widget)
+                        (applyRatios), updated on splitterMoved; dragFinished on handle release; handleDoubleClicked(index)
+                        (MainWindow: sidebar divider -> default width); handleAbove(widget)
                         (divider on top of a pane); forwardMouseEvent(handle, event) (also used by PaneHeader).
   window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
                         maximized/fullscreen; raiseGrips().
   pane_frame.h/.cpp     PaneFrame (splitter leaf: PaneHeader over a TerminalView, closeRequested(pane)); PaneHeader (painted
                         kPaneHeaderHeight bar: title + shortened cwd, setFocused brightens, press -> view focus with
-                        MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, IconButton X -> closeClicked).
+                        MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, SplitVCursor on enter when
+                        there is one, IconButton X -> closeClicked).
   terminal_area.h/.cpp  TerminalArea: applySettings (every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
                         reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
                         ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs: headers shown with
@@ -225,7 +237,7 @@ src/client/   (library matute_client + executable matute)
                         state, frozen animations), card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
+                        sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,
                         paneNotification), autostart
@@ -315,7 +327,10 @@ tests/
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); paneHeaders (only while split, label, press focuses, x closes); agentBadgesAndAttention (agent.notify -> animation, attention
+                        round trip, close pane collapses); paneHeaders (only while split, label, press focuses, x closes, resize cursor);
+                        sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
+                        tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
+                        middle-click idle close); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
                         desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
                         leaving withdraws, click selects tab + pane, inactive window, activation withdraws);
@@ -424,13 +439,17 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
                    Shift overrides program mouse tracking; wheel scrolls history.
   (mouse)          pane header (split tabs): press focuses the pane, x -> MainWindow::closePane; vertical drag past the
-                   drag distance moves the divider above (Splitter::handleAbove + forwardMouseEvent) -> dragFinished.
+                   drag distance moves the divider above (Splitter::handleAbove + forwardMouseEvent) -> dragFinished;
+                   the header shows the vertical resize cursor whenever a divider lies above it.
   (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
                    drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios.
-  (mouse)          tab row: click activate, double-click rename, middle-click / x close, drag reorder, right-click menu.
+  (mouse)          tab row: click activate (clears filter + selection), double-click rename, x close (asks; the whole
+                   selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
+                   right-click menu, Shift+click range select, Ctrl+click toggle select;
+                   double-click the empty space below the rows = new tab (TabList::newTabRequested).
   (menu)           Install/Remove Claude Code Hooks… -> MainWindow::manageClaudeHooks -> ctl/hook_setup (no shortcut)
   (mouse)          sidebar header: click = main menu, drag = move window, double-click = maximize; window edges resize;
-                   sidebar edge drag = sidebar width (180-420).
+                   sidebar edge drag = sidebar width (180-420), double-click = default width (232).
 
 KEY FLOWS
 ---------
@@ -487,13 +506,16 @@ Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> s
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
 Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
   row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
-  rename -> renameRequested -> tab.rename; drag -> moveRequested -> tab.move; x/middle/menu -> closeRequested -> closeTab.
+  rename -> renameRequested -> tab.rename; drag -> moveRequested -> tab.move; x/menu -> closeRequested -> closeTab;
+  middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
+Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Enter -> finishFilter(true) -> first match
+  activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
 Split: Ctrl+Shift+D/E / sidebar buttons / tab menu -> MainWindow::splitPane -> pane.split -> Session::splitPane (new pane
   focused) -> layout.changed -> MainWindow::applyLayout -> TerminalArea::applyLayout (buildNode: views reused by pane id,
   splitters by node id) -> new view sends pane.resize -> full screen.update.
 New tab (GUI): Ctrl+Shift+T / New Tab button / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.
 Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
-  -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
+  -> (middle-click with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
 Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
   showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).

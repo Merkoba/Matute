@@ -38,6 +38,10 @@ Q_SIGNALS:
     // The user released a handle after dragging it (sizes are final).
     void dragFinished();
 
+    // A handle was double-clicked; `index` is the handle's index (that of
+    // the widget right after it).
+    void handleDoubleClicked(int index);
+
 protected:
     QSplitterHandle* createHandle() override;
     void resizeEvent(QResizeEvent* event) override;

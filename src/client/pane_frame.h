@@ -20,7 +20,8 @@ class TerminalView;
 // The slim bar on top of a pane in a split tab: the pane's title and
 // directory on the left, a close button on the right. Pressing the bar
 // focuses the pane; dragging it up or down moves the split divider right
-// above it (Splitter::handleAbove); the close button asks for the pane to
+// above it (Splitter::handleAbove), and the bar shows the resize cursor
+// whenever there is such a divider; the close button asks for the pane to
 // be closed.
 class PaneHeader : public QWidget {
     Q_OBJECT
@@ -50,6 +51,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:

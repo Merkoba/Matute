@@ -11,10 +11,12 @@
 #include "client/overlay.h"
 #include "client/pane_frame.h"
 #include "client/popup_menu.h"
+#include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
+#include "client/theme.h"
 #include "ctl/hook_setup.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
@@ -36,6 +38,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <array>
 #include <cmath>
 #include <memory>
 
@@ -165,6 +168,8 @@ private Q_SLOTS:
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
     void paneHeaders();
+    void sidebarDoubleClicks();
+    void tabFilterAndSelection();
     void agentBadgesAndAttention();
     void desktopNotifications();
     void oscNotificationsAndAttach();
@@ -671,6 +676,17 @@ void TestDaemonClient::paneHeaders()
     QCOMPARE(matute::client::Splitter::handleAbove(area.frameFor(bottom)), splitter->handle(1));
     QCOMPARE(matute::client::Splitter::handleAbove(area.frameFor(right)), nullptr);
 
+    // Only the header with a divider above it shows the resize cursor.
+    const auto enter = [](QWidget* widget) {
+        QEnterEvent event(QPointF(30, 10), widget->mapToGlobal(QPointF(30, 10)), widget->mapToGlobal(QPointF(30, 10)));
+        QCoreApplication::sendEvent(widget, &event);
+    };
+
+    enter(area.frameFor(bottom)->header());
+    QCOMPARE(area.frameFor(bottom)->header()->cursor().shape(), Qt::SplitVCursor);
+    enter(area.frameFor(right)->header());
+    QVERIFY(!area.frameFor(right)->header()->testAttribute(Qt::WA_SetCursor));
+
     // Dragging the bottom header up moves that divider; the daemon keeps it.
     matute::client::PaneHeader* header = area.frameFor(bottom)->header();
     const QPointF start = header->mapToGlobal(QPointF(30, 10));
@@ -686,6 +702,115 @@ void TestDaemonClient::paneHeaders()
     send(QEvent::MouseButtonRelease, start - QPointF(0, 120), Qt::LeftButton, Qt::NoButton);
     QTRY_VERIFY_WITH_TIMEOUT(activeRoot().ratios.at(0) < 0.4, 5000);
     QVERIFY(std::abs(splitter->ratios().at(0) - activeRoot().ratios.at(0)) < 1e-6);
+    shutdownDaemon(window.daemon());
+}
+
+// Double-clicking the empty space below the tab rows opens a tab;
+// double-clicking the sidebar divider restores the default width.
+void TestDaemonClient::sidebarDoubleClicks()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+
+    // Below the last row (a double-click on a row renames instead).
+    const QRect row = tabs.rowRect(layout.tabs.front().id);
+    QTest::mouseDClick(&tabs, Qt::LeftButton, {}, QPoint(row.center().x(), row.bottom() + 40));
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QCOMPARE(layout.activeTab, layout.tabs.back().id);
+
+    auto* splitter = qobject_cast<matute::client::Splitter*>(window.sidebar().parentWidget());
+    QVERIFY(splitter != nullptr);
+    splitter->setSizes({matute::client::theme::kSidebarMaxWidth, splitter->width() - matute::client::theme::kSidebarMaxWidth});
+    QCOMPARE(window.sidebar().width(), matute::client::theme::kSidebarMaxWidth);
+    QTest::mouseDClick(splitter->handle(1), Qt::LeftButton, {}, QPoint(0, 100));
+    QTRY_COMPARE_WITH_TIMEOUT(window.sidebar().width(), matute::client::theme::kSidebarWidth, 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// The sidebar filter narrows the list (Enter picks the first match, a click
+// clears it); Shift+click selects a range that "x" closes after one
+// confirmation; middle-click closes an idle tab without asking.
+void TestDaemonClient::tabFilterAndSelection()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    QLineEdit* filter = window.sidebar().filterField();
+
+    for (int i = 0; i < 4; ++i) {
+        window.runAction(Action::NewTab);
+        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t(i + 2), 10000);
+    }
+
+    const std::array names = {QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("gamma"), QStringLiteral("delta"), QStringLiteral("epsilon")};
+
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        Q_EMIT tabs.renameRequested(layout.tabs.at(i).id, names.at(i));
+    }
+
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().name, names.back(), 5000);
+    const TabId alpha = layout.tabs.at(0).id;
+    const TabId beta = layout.tabs.at(1).id;
+    const TabId gamma = layout.tabs.at(2).id;
+
+    // Typing filters (case-insensitive); Enter activates the first match
+    // and clears the field.
+    filter->setText(QStringLiteral("BET"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, beta, 5000);
+    QVERIFY(filter->text().isEmpty());
+    QCOMPARE(tabs.visibleTabs().size(), std::size_t{5});
+
+    // Clicking a filtered row activates it and clears the filter.
+    filter->setText(QStringLiteral("a"));
+    QVERIFY(tabs.visibleTabs().size() > 1);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(alpha).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
+    QVERIFY(filter->text().isEmpty());
+
+    // Shift+click selects from the clicked tab to this one.
+    QTest::mouseClick(&tabs, Qt::LeftButton, Qt::ShiftModifier, tabs.rowRect(gamma).center());
+    QCOMPARE(tabs.selectedTabs(), (std::vector<TabId>{alpha, beta, gamma}));
+
+    // Its "x" asks once for all three; Escape keeps them.
+    QTest::mouseMove(&tabs, tabs.rowRect(beta).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(beta).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QCOMPARE(window.overlay()->title(), QStringLiteral("Close 3 tabs?"));
+    QVERIFY(window.overlay()->button(QStringLiteral("Close 3 Tabs")) != nullptr);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QCOMPARE(layout.tabs.size(), std::size_t{5});
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(beta).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QVERIFY(tabs.selectedTabs().empty());
+
+    // A new filter drops the selection.
+    QTest::mouseClick(&tabs, Qt::LeftButton, Qt::ShiftModifier, tabs.rowRect(layout.tabs.back().id).center());
+    QVERIFY(!tabs.selectedTabs().empty());
+    filter->setText(QStringLiteral("e"));
+    QVERIFY(tabs.selectedTabs().empty());
+    filter->clear();
+
+    // Middle-click on an idle tab: gone, no confirmation.
+    QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(layout.tabs.back().id).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
+    QVERIFY(window.overlay() == nullptr);
     shutdownDaemon(window.daemon());
 }
 

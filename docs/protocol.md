@@ -70,8 +70,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 2, "client": "gui" | "ctl", "client_version": "0.1.0"}
-result: {"protocol_version": 2, "daemon_version": "0.1.0", "pid": 12345}
+params: {"protocol_version": 2, "client": "gui" | "ctl", "client_version": "1.0.0"}
+result: {"protocol_version": 2, "daemon_version": "1.0.0", "pid": 12345}
 ```
 
 On mismatch the daemon answers error `-32001` with
@@ -439,7 +439,7 @@ matcher group per event above, appended to any existing groups:
         "hooks": [
           {
             "type": "command",
-            "command": "'/nix/store/...-matute-0.1.0/bin/matutectl' notify --agent claude --claude-hook",
+            "command": "'/nix/store/...-matute-1.0.0/bin/matutectl' notify --agent claude --claude-hook",
             "timeout": 5
           }
         ]

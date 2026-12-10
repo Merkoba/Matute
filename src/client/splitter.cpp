@@ -33,6 +33,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
     void mouseMoveEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
     void mouseReleaseEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
+    void mouseDoubleClickEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
 
 private:
     QSplitterHandle* m_handle;
@@ -70,6 +71,14 @@ protected:
 
         if (event->button() == Qt::LeftButton) {
             Q_EMIT m_splitter->dragFinished();
+        }
+    }
+
+    // QWidget's default would treat the second click as another press.
+    void mouseDoubleClickEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            Q_EMIT m_splitter->handleDoubleClicked(m_splitter->indexOf(this));
         }
     }
 

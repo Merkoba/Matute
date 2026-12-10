@@ -13,6 +13,8 @@
 
 #include <map>
 #include <optional>
+#include <set>
+#include <vector>
 
 class QLineEdit;
 class QTimer;
@@ -53,10 +55,16 @@ QString agentSummary(const PaneInfo& pane);
 // animations run only while the window is visible), the tab name with a
 // muted pane count when split, the
 // focused pane's directory (home as ~, elided from the left) and an "x"
-// visible on hover and on the active tab. Click activates, middle-click or
-// "x" closes, double-click renames inline (Enter commits, Escape cancels,
+// visible on hover, on the active tab and on selected tabs. Click activates
+// (and clears the filter and the selection), Shift+click selects the range
+// from the anchor (the last clicked tab, else the active one), Ctrl+click
+// toggles a tab in the selection; "x" on a selected tab closes the whole
+// selection. Middle-click closes at once when nothing runs, "x" asks
+// first; double-click renames inline (Enter commits, Escape cancels,
 // empty restores the automatic name), drag reorders, right-click opens a
-// context menu. Wheel scrolls, with a thin overlay scroll indicator shown
+// context menu, double-click on the empty space below the rows asks for a
+// new tab. A filter (setFilter, typed in the sidebar's field) hides the
+// tabs that don't match; reordering is off while it is set. Wheel scrolls, with a thin overlay scroll indicator shown
 // while hovering or scrolling. The list only emits requests; the daemon's
 // next layout is what changes it.
 class TabList : public QWidget {
@@ -69,6 +77,24 @@ public:
 
     void setSessionLayout(const protocol::Layout& layout);
     void setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes);
+
+    // Shows only the tabs whose name, pane titles or directories contain
+    // every word of `text` (case-insensitive); empty shows them all. A new
+    // filter clears the selection, so hidden tabs are never closed with it.
+    void setFilter(const QString& text);
+    [[nodiscard]] const QString& filter() const { return m_filter; }
+
+    // Ends filtering from the filter field: activates the first matching tab
+    // (`pickFirst`, Enter) or the active one (Escape), which gives the
+    // terminal the focus back, and asks for the filter to be cleared.
+    void finishFilter(bool pickFirst);
+
+    // The tabs shown, in order (all of them without a filter).
+    [[nodiscard]] std::vector<protocol::TabId> visibleTabs() const;
+
+    // The multi-selection, in list order (empty: none).
+    [[nodiscard]] std::vector<protocol::TabId> selectedTabs() const;
+    void clearSelection();
 
     // Briefly highlights a tab's row (a bell in one of its panes).
     void flashBell(protocol::TabId tab);
@@ -93,9 +119,22 @@ public:
 Q_SIGNALS:
     void activateRequested(protocol::TabId tab);
     void closeRequested(protocol::TabId tab);
+
+    // Middle-click: close without asking when nothing is running in it.
+    void quickCloseRequested(protocol::TabId tab);
+
+    // "x" or the menu on a tab of a selection of two or more.
+    void closeSelectedRequested(const std::vector<protocol::TabId>& tabs);
+
+    // A tab was clicked while filtering: the filter field should clear
+    // (which comes back through setFilter).
+    void filterResetRequested();
     void renameRequested(protocol::TabId tab, const QString& name);
     void moveRequested(protocol::TabId tab, int index);
     void splitRequested(protocol::TabId tab, bool right);
+
+    // Double-click on the empty space below the last row.
+    void newTabRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -113,8 +152,12 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    // Rows are addressed by their position among the visible tabs (a
+    // "slot"); tabAt maps one back to the tab.
     [[nodiscard]] int indexOf(protocol::TabId tab) const;
     [[nodiscard]] int indexAt(QPoint position) const;
+    [[nodiscard]] const protocol::TabLayout& tabAt(int index) const;
+    [[nodiscard]] int visibleCount() const;
     [[nodiscard]] QRect rowRectAt(int index) const;
     [[nodiscard]] QRect titleRect(const QRect& row) const;
     [[nodiscard]] int contentHeight() const;
@@ -144,8 +187,31 @@ private:
 
     void finishRename(bool commit);
 
+    // Recomputes m_visible from the filter.
+    void applyFilter();
+    [[nodiscard]] bool matchesFilter(const protocol::TabLayout& tab, const QStringList& words) const;
+
+    // Shift+click: the visible tabs from the anchor to `tab`. Ctrl+click:
+    // adds or removes `tab` (a fresh selection starts with the active tab).
+    void selectRange(protocol::TabId tab);
+    void toggleSelected(protocol::TabId tab);
+
+    // "x" or the menu's close: the whole selection when `tab` is in one of
+    // two or more tabs, else just `tab`.
+    void requestClose(protocol::TabId tab);
+    [[nodiscard]] bool inMultiSelection(protocol::TabId tab) const;
+
     protocol::Layout m_layout;
     std::map<protocol::PaneId, PaneInfo> m_panes;
+
+    // The filter and the indexes (into m_layout.tabs) of the tabs it shows.
+    QString m_filter;
+    std::vector<std::size_t> m_visible;
+
+    // Selected tabs, and the tab Shift+click ranges start from (0: the
+    // active tab).
+    std::set<protocol::TabId> m_selected;
+    protocol::TabId m_anchor = 0;
 
     int m_scroll = 0;
     // The row under the pointer (0: none).

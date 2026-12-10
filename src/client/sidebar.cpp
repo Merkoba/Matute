@@ -5,11 +5,14 @@
 
 #include "client/controls.h"
 #include "client/key_bindings.h"
+#include "client/tab_list.h"
 #include "client/theme.h"
 
 #include <QApplication>
 #include <QBoxLayout>
 #include <QEnterEvent>
+#include <QKeyEvent>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWindow>
@@ -131,6 +134,7 @@ void SidebarHeader::mouseDoubleClickEvent(QMouseEvent* event)
 Sidebar::Sidebar(QWidget* parent)
     : QWidget(parent)
     , m_header(new SidebarHeader(this))
+    , m_filter(new QLineEdit(this))
 {
     setMinimumWidth(theme::kSidebarMinWidth);
     setMaximumWidth(theme::kSidebarMaxWidth);
@@ -157,6 +161,27 @@ Sidebar::Sidebar(QWidget* parent)
     actions->addWidget(splitRight);
     actions->addWidget(splitDown);
     layout->addLayout(actions);
+
+    // The tab filter, a quiet field until focused.
+    m_filter->setPlaceholderText(QStringLiteral("Filter tabs"));
+    m_filter->setClearButtonEnabled(true);
+    m_filter->setFont(theme::uiFont(theme::kUiTextPx));
+    m_filter->installEventFilter(this);
+
+    m_filter->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 3px 8px; "
+                                           "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
+                                .arg(
+                                    theme::color(theme::kBgCard).name(),
+                                    theme::color(theme::kText).name(),
+                                    theme::color(theme::kBorder).name(),
+                                    theme::color(theme::kSelection).name(QColor::HexArgb),
+                                    theme::color(theme::kAccent).name()
+                                ));
+
+    auto* filterRow = new QHBoxLayout();
+    filterRow->setContentsMargins(theme::kSidebarPadding - 2, 0, theme::kSidebarPadding - 2, 4);
+    filterRow->addWidget(m_filter);
+    layout->addLayout(filterRow);
     layout->addStretch(1);
 
     connect(newTab, &QAbstractButton::clicked, this, &Sidebar::newTabClicked);
@@ -166,7 +191,7 @@ Sidebar::Sidebar(QWidget* parent)
 
 Sidebar::~Sidebar() = default;
 
-void Sidebar::setTabList(QWidget* list)
+void Sidebar::setTabList(TabList* list)
 {
     auto* box = qobject_cast<QVBoxLayout*>(layout());
 
@@ -174,6 +199,33 @@ void Sidebar::setTabList(QWidget* list)
     // item belongs to the caller).
     const std::unique_ptr<QLayoutItem> stretch(box->takeAt(box->count() - 1));
     box->addWidget(list, 1);
+    m_list = list;
+    connect(m_filter, &QLineEdit::textChanged, list, &TabList::setFilter);
+    connect(list, &TabList::filterResetRequested, m_filter, &QLineEdit::clear);
+
+    connect(m_filter, &QLineEdit::returnPressed, list, [list] {
+        list->finishFilter(true);
+    });
+}
+
+bool Sidebar::eventFilter(QObject* watched, QEvent* event)
+{
+    // Escape in the filter: clear it, or leave it when already empty.
+    if (watched == m_filter && event->type() == QEvent::KeyPress && m_list != nullptr) {
+        const auto* key = dynamic_cast<QKeyEvent*>(event);
+
+        if (key != nullptr && key->key() == Qt::Key_Escape) {
+            if (m_filter->text().isEmpty()) {
+                m_list->finishFilter(false);
+            } else {
+                m_filter->clear();
+            }
+
+            return true;
+        }
+    }
+
+    return QWidget::eventFilter(watched, event);
 }
 
 void Sidebar::paintEvent(QPaintEvent* /*event*/)
