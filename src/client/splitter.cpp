@@ -30,29 +30,11 @@ public:
     }
 
 protected:
-    void mousePressEvent(QMouseEvent* event) override { forward(*event); }
-    void mouseMoveEvent(QMouseEvent* event) override { forward(*event); }
-    void mouseReleaseEvent(QMouseEvent* event) override { forward(*event); }
+    void mousePressEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
+    void mouseMoveEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
+    void mouseReleaseEvent(QMouseEvent* event) override { forwardMouseEvent(*m_handle, *event); }
 
 private:
-    void forward(const QMouseEvent& event)
-    {
-        const QPointF local = m_handle->mapFromGlobal(event.globalPosition());
-
-        QMouseEvent mapped(
-            event.type(),
-            local,
-            event.scenePosition(),
-            event.globalPosition(),
-            event.button(),
-            event.buttons(),
-            event.modifiers(),
-            event.pointingDevice()
-        );
-
-        QCoreApplication::sendEvent(m_handle, &mapped);
-    }
-
     QSplitterHandle* m_handle;
 };
 
@@ -161,6 +143,49 @@ Splitter::Splitter(Qt::Orientation orientation, QWidget* parent)
             m_ratios.at(i) = current.at(static_cast<qsizetype>(i)) / total;
         }
     });
+}
+
+QSplitterHandle* Splitter::handleAbove(QWidget* widget)
+{
+    // Walk up while the branch's top edge is still the container's top edge:
+    // in a horizontal splitter, or as the first child of a vertical one.
+    QWidget* child = widget;
+
+    while (child != nullptr) {
+        auto* splitter = qobject_cast<Splitter*>(child->parentWidget());
+
+        if (splitter == nullptr) {
+            return nullptr;
+        }
+
+        const int index = splitter->indexOf(child);
+
+        if (splitter->orientation() == Qt::Vertical && index > 0) {
+            return splitter->handle(index);
+        }
+
+        child = splitter;
+    }
+
+    return nullptr;
+}
+
+void forwardMouseEvent(QSplitterHandle& handle, const QMouseEvent& event)
+{
+    const QPointF local = handle.mapFromGlobal(event.globalPosition());
+
+    QMouseEvent mapped(
+        event.type(),
+        local,
+        event.scenePosition(),
+        event.globalPosition(),
+        event.button(),
+        event.buttons(),
+        event.modifiers(),
+        event.pointingDevice()
+    );
+
+    QCoreApplication::sendEvent(&handle, &mapped);
 }
 
 void Splitter::setRatios(std::vector<double> ratios)

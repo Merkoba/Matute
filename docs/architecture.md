@@ -282,7 +282,8 @@ MainWindow (frameless QWidget)                        main_window.cpp
  │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
  │       ├─ QStackedWidget: one page per tab = tree of Splitters with
- │       │   TerminalView leaves (1px handles, 6px grab strips)
+ │       │   PaneFrame leaves (1px handles, 6px grab strips)    pane_frame.cpp
+ │       │   └─ PaneFrame = PaneHeader (split tabs only) over a TerminalView
  │       └─ EmptyState (no tabs)
  ├─ WindowFrame: 8 invisible resize grips (startSystemResize)  window_frame.cpp
  ├─ PopupMenu (main menu; TabList has its own for the context menu)  popup_menu.cpp
@@ -297,7 +298,7 @@ MainWindow (frameless QWidget)                        main_window.cpp
   `layout.changed`) and a `PaneInfo` (title, cwd) per pane from `pane.meta`,
   and hands both to the `TabList` and the `TerminalArea`. All of them only
   send requests; the next `layout.changed` is what changes the view.
-- `TerminalArea` reconciles widgets by id: views are reused by pane id and
+- `TerminalArea` reconciles widgets by id: frames (header + view) are reused by pane id and
   splitters by split node id, so a pane keeps its screen, history cache and
   scroll position when the tree around it changes. Widgets that leave a
   splitter wait in a hidden parking widget until they are placed again or
@@ -307,6 +308,14 @@ MainWindow (frameless QWidget)                        main_window.cpp
 - Split dividers are 1px `QSplitterHandle`s so the lines of nested splits
   meet; each handle owns an invisible grab strip, `kDividerGrab` wide and
   laid over the neighbors' padding, that forwards the mouse to the handle.
+- Pane headers: in a split tab each pane gets a `kPaneHeaderHeight` bar with
+  its title (from `pane.meta`, "Terminal" if none), its shortened cwd and a
+  ✕ button that goes through `MainWindow::closePane` (same confirmation as
+  `Ctrl+Shift+W`). A press on the bar focuses the pane like a click into it;
+  dragging it up or down (past the drag distance) moves the divider right
+  above the pane (`Splitter::handleAbove`), by replaying the press and the
+  moves to that handle, so a plain click never sends `split.set_ratios`.
+  A tab with one pane has no header, so it loses no height.
 - Focus: the daemon's focused pane is the truth. Clicking a view (a
   `MouseFocusReason` focus-in) sends `pane.focus`; keyboard focus follows
   `layout.changed`, so it never echoes back. `Ctrl+Shift+Arrows` pick the

@@ -4,6 +4,7 @@
 #include "client/terminal_area.h"
 
 #include "client/controls.h"
+#include "client/pane_frame.h"
 #include "client/splitter.h"
 #include "client/icons.h"
 #include "client/terminal_view.h"
@@ -92,14 +93,15 @@ TerminalArea::TerminalArea(DaemonClient& daemon, QWidget* parent)
 
 TerminalArea::~TerminalArea() = default;
 
-TerminalView* TerminalArea::ensureView(protocol::PaneId pane)
+PaneFrame* TerminalArea::ensureFrame(protocol::PaneId pane)
 {
-    TerminalView*& view = m_views[pane];
+    PaneFrame*& frame = m_frames[pane];
 
-    if (view == nullptr) {
-        view = new TerminalView(m_daemon, m_parking);
-        view->setPane(pane);
+    if (frame == nullptr) {
+        frame = new PaneFrame(m_daemon, pane, m_parking);
+        TerminalView* view = frame->view();
         connect(view, &TerminalView::actionRequested, this, &TerminalArea::actionRequested);
+        connect(frame, &PaneFrame::closeRequested, this, &TerminalArea::closeRequested);
 
         connect(view, &TerminalView::clickedToFocus, this, [this](protocol::PaneId clicked) {
             if (clicked != focusedPaneOf(m_layout)) {
@@ -108,13 +110,13 @@ TerminalView* TerminalArea::ensureView(protocol::PaneId pane)
         });
     }
 
-    return view;
+    return frame;
 }
 
 QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
 {
     if (node.isLeaf()) {
-        return ensureView(node.pane);
+        return ensureFrame(node.pane);
     }
 
     Splitter*& splitter = m_splits[node.id];
@@ -232,8 +234,8 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
 
 void TerminalArea::removeStale(const std::set<protocol::PaneId>& panes, const std::set<protocol::TabId>& tabs)
 {
-    // Views first (parked out of any dead splitter), then splitters, then pages.
-    std::erase_if(m_views, [this, &panes](const auto& entry) {
+    // Frames first (parked out of any dead splitter), then splitters, then pages.
+    std::erase_if(m_frames, [this, &panes](const auto& entry) {
         if (panes.contains(entry.first)) {
             return false;
         }
@@ -274,16 +276,34 @@ void TerminalArea::setAttentionPanes(std::set<protocol::PaneId> panes)
     }
 }
 
+void TerminalArea::setPaneLabels(std::map<protocol::PaneId, std::pair<QString, QString>> labels)
+{
+    if (labels != m_labels) {
+        m_labels = std::move(labels);
+        updatePaneDecorations();
+    }
+}
+
 void TerminalArea::updatePaneDecorations()
 {
     for (const protocol::TabLayout& tab : m_layout.tabs) {
         const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab.root);
+        const bool split = panes.size() > 1;
 
         for (const protocol::PaneId pane : panes) {
-            if (TerminalView* view = viewFor(pane)) {
-                view->setDimmed(panes.size() > 1 && pane != tab.focusedPane);
-                view->setAttention(panes.size() > 1 && m_attention.contains(pane));
+            PaneFrame* frame = frameFor(pane);
+
+            if (frame == nullptr) {
+                continue;
             }
+
+            const auto label = m_labels.find(pane);
+            const bool hasTitle = label != m_labels.end() && !label->second.first.isEmpty();
+            frame->header()->setLabels(hasTitle ? label->second.first : QStringLiteral("Terminal"), label != m_labels.end() ? label->second.second : QString());
+            frame->header()->setFocused(pane == tab.focusedPane);
+            frame->header()->setVisible(split);
+            frame->view()->setDimmed(split && pane != tab.focusedPane);
+            frame->view()->setAttention(split && m_attention.contains(pane));
         }
     }
 }
@@ -297,9 +317,9 @@ void TerminalArea::applyUpdate(const protocol::ScreenUpdate& update) const
 
 void TerminalArea::resendSizes()
 {
-    for (const auto& [pane, view] : m_views) {
-        if (view->isVisible()) {
-            view->resendSize();
+    for (const auto& [pane, frame] : m_frames) {
+        if (frame->view()->isVisible()) {
+            frame->view()->resendSize();
         }
     }
 }
@@ -317,8 +337,14 @@ protocol::PaneId TerminalArea::focusedPane() const
 
 TerminalView* TerminalArea::viewFor(protocol::PaneId pane) const
 {
-    const auto found = m_views.find(pane);
-    return found == m_views.end() ? nullptr : found->second;
+    const PaneFrame* frame = frameFor(pane);
+    return frame == nullptr ? nullptr : frame->view();
+}
+
+PaneFrame* TerminalArea::frameFor(protocol::PaneId pane) const
+{
+    const auto found = m_frames.find(pane);
+    return found == m_frames.end() ? nullptr : found->second;
 }
 
 Splitter* TerminalArea::splitterFor(protocol::NodeId node) const
@@ -330,7 +356,7 @@ Splitter* TerminalArea::splitterFor(protocol::NodeId node) const
 std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) const
 {
     const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
-    const TerminalView* from = viewFor(focusedPane());
+    const PaneFrame* from = frameFor(focusedPane());
 
     if (active == m_layout.tabs.end() || from == nullptr) {
         return std::nullopt;
@@ -338,7 +364,8 @@ std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) cons
 
     // Candidates lie entirely on the requested side (dividers make the gap
     // a few pixels wide). Prefer the one overlapping the focused pane the
-    // most across the movement axis, then the nearest.
+    // most across the movement axis, then the nearest. Frames, not views:
+    // a header between two stacked views would widen the gap.
     const QRect origin(from->mapTo(this, QPoint(0, 0)), from->size());
     const int slack = 2 * (theme::kDividerGrab + 1);
     std::optional<protocol::PaneId> best;
@@ -346,13 +373,13 @@ std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) cons
     int bestDistance = std::numeric_limits<int>::max();
 
     for (const protocol::PaneId pane : protocol::panesInOrder(active->root)) {
-        const TerminalView* view = viewFor(pane);
+        const PaneFrame* frame = frameFor(pane);
 
-        if (pane == from->pane() || view == nullptr || !view->isVisible()) {
+        if (frame == from || frame == nullptr || !frame->isVisible()) {
             continue;
         }
 
-        const QRect rect(view->mapTo(this, QPoint(0, 0)), view->size());
+        const QRect rect(frame->mapTo(this, QPoint(0, 0)), frame->size());
         const bool horizontal = direction == Direction::Left || direction == Direction::Right;
         int distance = 0;
 

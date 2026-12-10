@@ -23,6 +23,8 @@ add_library(matute_client STATIC
     notifier.h
     overlay.cpp
     overlay.h
+    pane_frame.cpp
+    pane_frame.h
     popup_menu.cpp
     popup_menu.h
     screen_model.cpp

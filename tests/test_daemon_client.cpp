@@ -9,6 +9,7 @@
 #include "client/main_window.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
+#include "client/pane_frame.h"
 #include "client/popup_menu.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
@@ -163,6 +164,7 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
+    void paneHeaders();
     void agentBadgesAndAttention();
     void desktopNotifications();
     void oscNotificationsAndAttach();
@@ -575,7 +577,7 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(right) != nullptr && area.viewFor(right)->isVisible(), 5000);
     QVERIFY(firstView->dimmed());
     QVERIFY(!area.viewFor(right)->dimmed());
-    QVERIFY(area.viewFor(right)->x() > firstView->x());
+    QVERIFY(area.viewFor(right)->mapTo(&window, QPoint()).x() > firstView->mapTo(&window, QPoint()).x());
 
     // Split the right pane down: nested vertical split under it.
     window.runAction(Action::SplitDown);
@@ -615,6 +617,75 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
     QCOMPARE(area.viewFor(first), firstView);
+    shutdownDaemon(window.daemon());
+}
+
+// Pane headers: shown only while the tab is split, labeled from pane.meta;
+// a press focuses the pane, the x closes it (a shell: no question); a
+// vertical drag on a header moves the divider above it.
+void TestDaemonClient::paneHeaders()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& area = window.terminalArea();
+    const auto& layout = window.currentLayout();
+    const PaneId first = area.focusedPane();
+    QVERIFY(!area.frameFor(first)->header()->isVisible());
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId right = activeRoot().children.at(1).pane;
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(right) != nullptr && area.frameFor(right)->header()->isVisible(), 5000);
+    QVERIFY(area.frameFor(first)->header()->isVisible());
+    QVERIFY(!area.frameFor(first)->header()->title().isEmpty());
+
+    // A press on the first pane's header focuses it.
+    QTest::mousePress(area.frameFor(first)->header(), Qt::LeftButton, {}, QPoint(30, 10));
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+
+    // Its x closes it; one pane left, so the remaining header goes away.
+    QTest::mouseClick(area.frameFor(first)->header()->closeButton(), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(activeRoot().isLeaf(), 10000);
+    QCOMPARE(activeRoot().pane, right);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(first) == nullptr, 5000);
+    QVERIFY(!area.frameFor(right)->header()->isVisible());
+
+    // Split down: the bottom header sits right under the new divider, the
+    // top one has nothing above it.
+    window.runAction(Action::SplitDown);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId bottom = activeRoot().children.at(1).pane;
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(bottom) != nullptr && area.frameFor(bottom)->header()->isVisible(), 5000);
+    matute::client::Splitter* splitter = area.splitterFor(activeRoot().id);
+    QVERIFY(splitter != nullptr);
+    QCOMPARE(matute::client::Splitter::handleAbove(area.frameFor(bottom)), splitter->handle(1));
+    QCOMPARE(matute::client::Splitter::handleAbove(area.frameFor(right)), nullptr);
+
+    // Dragging the bottom header up moves that divider; the daemon keeps it.
+    matute::client::PaneHeader* header = area.frameFor(bottom)->header();
+    const QPointF start = header->mapToGlobal(QPointF(30, 10));
+
+    const auto send = [header](QEvent::Type type, QPointF global, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, header->mapFromGlobal(global), global, button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(header, &event);
+    };
+
+    send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, start - QPointF(0, 40), Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseMove, start - QPointF(0, 120), Qt::NoButton, Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, start - QPointF(0, 120), Qt::LeftButton, Qt::NoButton);
+    QTRY_VERIFY_WITH_TIMEOUT(activeRoot().ratios.at(0) < 0.4, 5000);
+    QVERIFY(std::abs(splitter->ratios().at(0) - activeRoot().ratios.at(0)) < 1e-6);
     shutdownDaemon(window.daemon());
 }
 

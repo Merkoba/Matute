@@ -101,6 +101,9 @@ inline constexpr int kTabRowHeight = 40;
 inline constexpr int kDividerWidth = 1;
 inline constexpr int kDividerGrab = 6;
 
+// The bar over each pane of a split tab (title + close button).
+inline constexpr int kPaneHeaderHeight = 24;
+
 // Unfocused panes are dimmed by this much (translucent black overlay).
 inline constexpr double kUnfocusedDim = 0.12;
 
