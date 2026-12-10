@@ -6,6 +6,7 @@
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/main_window.h"
+#include "client/overlay.h"
 #include "client/popup_menu.h"
 #include "client/tab_list.h"
 #include "client/screen_model.h"
@@ -288,6 +289,14 @@ int renderWindowScreenshots(const QString& dir)
     fillViews(window, layout);
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
+
+    // The close-tab confirmation, as MainWindow::closeTab builds it.
+    window.showOverlay(window.createConfirmation(QStringLiteral("Close tab \u201Cclaude\u201D?"), QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("Close Tab"), {}), false);
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-1x.png"));
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-tab-2x.png"));
+    window.overlay()->dismiss();
+    QCoreApplication::processEvents();
 
     // A bell on tab 3, caught mid-flash, and the inline rename of tab 2.
     window.tabList().flashBell(3);

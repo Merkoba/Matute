@@ -7,6 +7,7 @@
 
 #include "client/daemon_client.h"
 #include "client/main_window.h"
+#include "client/overlay.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
@@ -20,6 +21,7 @@
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -49,6 +51,7 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
+    void closingABusyPaneAsks();
 
 private:
     // The view's visible text, one line per row.
@@ -74,7 +77,9 @@ void TestDaemonClient::initTestCase()
     const QString shell = m_dir.filePath(QStringLiteral("shell.sh"));
     QFile script(shell);
     QVERIFY(script.open(QIODevice::WriteOnly));
-    script.write("#!/bin/sh\necho \"client test ready\"\nwhile IFS= read -r line; do echo \"got:$line\"; done\n");
+    // "sleep" starts a foreground program (close confirmations need one); set -m
+    // gives it its own process group, like job control in an interactive shell.
+    script.write("#!/bin/sh\nset -m\necho \"client test ready\"\nwhile IFS= read -r line; do echo \"got:$line\"; [ \"$line\" = sleep ] && sleep 60; done\n");
     script.close();
     QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
 
@@ -437,6 +442,19 @@ void TestDaemonClient::tabsFromTheSidebar()
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.front().id, 5000);
     QTest::mouseMove(&tabs, tabs.rowRect(first).center());
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
+
+    // ... after confirming: Cancel has the focus, so Enter keeps the tab;
+    // Ctrl+Enter presses Close Tab.
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Cancel"))->hasFocus(), 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QTest::qWait(200);
+    QCOMPARE(layout.tabs.size(), std::size_t{3});
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QVERIFY(window.overlay()->findChild<QLabel*>() != nullptr);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return, Qt::ControlModifier);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
     QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
     shutdownDaemon(window.daemon());
@@ -505,10 +523,57 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.3) < 1e-6, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(std::abs((firstView->width() / static_cast<double>(splitter->width())) - 0.3) < 0.02, 5000);
 
-    // Closing the bottom pane collapses the nested split; its view goes away.
+    // Closing the bottom pane (only its shell runs: no question) collapses
+    // the nested split; its view goes away.
     window.runAction(Action::ClosePane);
     QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
     QCOMPARE(area.viewFor(first), firstView);
+    shutdownDaemon(window.daemon());
+}
+
+// Ctrl+Shift+W on a pane running a program asks first (Escape keeps it),
+// then closes it once confirmed.
+void TestDaemonClient::closingABusyPaneAsks()
+{
+    using matute::client::Action;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+
+    const auto paneCount = [&layout] {
+        const auto active = std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id);
+        return active == layout.tabs.end() ? std::size_t{0} : matute::protocol::panesInOrder(active->root).size();
+    };
+
+    window.runAction(Action::SplitRight);
+    QTRY_COMPARE_WITH_TIMEOUT(paneCount(), std::size_t{2}, 10000);
+    matute::client::TerminalView* busy = waitForFocusedView(window);
+    QVERIFY(busy != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*busy).contains(QStringLiteral("client test ready")), 10000);
+    QTest::keyClicks(busy, QStringLiteral("sleep"));
+    QTest::keyClick(busy, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*busy).contains(QStringLiteral("got:sleep")), 10000);
+
+    // The question names the program; Escape cancels.
+    window.runAction(Action::ClosePane);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("sleep")));
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QTest::qWait(200);
+    QCOMPARE(paneCount(), std::size_t{2});
+
+    // Confirming closes it.
+    window.runAction(Action::ClosePane);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Pane")), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(paneCount(), std::size_t{1}, 10000);
+    QVERIFY(area.viewFor(area.focusedPane()) != nullptr);
     shutdownDaemon(window.daemon());
 }

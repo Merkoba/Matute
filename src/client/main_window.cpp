@@ -3,6 +3,7 @@
 
 #include "client/main_window.h"
 
+#include "client/overlay.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/terminal_area.h"
@@ -17,6 +18,7 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QStringList>
 #include <QKeyEvent>
 #include <QSettings>
 
@@ -215,9 +217,107 @@ void MainWindow::activateTab(protocol::TabId tab)
     m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
 }
 
+Overlay* MainWindow::overlay() const
+{
+    return findChild<Overlay*>(QString(), Qt::FindDirectChildrenOnly);
+}
+
+Overlay* MainWindow::createConfirmation(const QString& title, const QString& message, const QString& action, std::function<void()> run)
+{
+    auto* dialog = new Overlay(this);
+    dialog->setTitle(title);
+    dialog->setMessage(message);
+
+    dialog->setButtons({
+        Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
+        Overlay::Button{.label = action, .kind = TextButton::Kind::Destructive, .run = std::move(run), .accept = true},
+    });
+
+    return dialog;
+}
+
+void MainWindow::showOverlay(Overlay* overlay, bool animate)
+{
+    // One dialog at a time: a new one replaces what was open.
+    for (Overlay* open : findChildren<Overlay*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (open != overlay) {
+            open->dismiss();
+        }
+    }
+
+    connect(overlay, &Overlay::finished, this, [this] {
+        m_area->focusTerminal();
+    });
+
+    overlay->open(animate);
+    m_frame->raiseGrips();
+}
+
 void MainWindow::closeTab(protocol::TabId tab)
 {
-    m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+    const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
+
+    m_daemon->request(method::kTabCloseInfo, params, [this, tab, params](const DaemonClient::Reply& reply) {
+        const protocol::TabLayout* found = findTab(tab);
+
+        if (!reply || found == nullptr) {
+            return;
+        }
+
+        // "2 panes · running: claude, vim"
+        const QJsonObject info = reply->toObject();
+        const auto panes = info.value(QLatin1String("panes")).toInteger();
+        QStringList running;
+
+        for (const auto& name : info.value(QLatin1String("running")).toArray()) {
+            running.append(name.toString());
+        }
+
+        QString detail = panes == 1 ? QStringLiteral("1 pane") : QStringLiteral("%1 panes").arg(panes);
+        detail += running.isEmpty() ? QStringLiteral(" · nothing running") : QStringLiteral(" · running: %1").arg(running.join(QStringLiteral(", ")));
+        const QString name = found->name.isEmpty() ? QStringLiteral("Terminal") : found->name;
+
+        const auto close = [this, params] {
+            m_daemon->request(method::kTabClose, params);
+        };
+
+        showOverlay(createConfirmation(QStringLiteral("Close tab \u201C%1\u201D?").arg(name), detail, QStringLiteral("Close Tab"), close));
+    });
+}
+
+void MainWindow::closePane(protocol::PaneId pane)
+{
+    const protocol::TabId tab = tabOf(pane);
+    const protocol::TabLayout* found = findTab(tab);
+
+    if (found == nullptr) {
+        return;
+    }
+
+    if (found->root.isLeaf()) {
+        closeTab(tab);
+        return;
+    }
+
+    m_daemon->request(method::kPaneInfo, paneParams(pane), [this, pane](const DaemonClient::Reply& reply) {
+        if (!reply) {
+            return;
+        }
+
+        const QJsonObject info = reply->toObject();
+        const auto close = [this, pane] {
+            m_daemon->request(method::kPaneClose, paneParams(pane));
+        };
+
+        // Only the shell at its prompt: nothing to lose.
+        if (info.value(QLatin1String("fg_is_shell")).toBool(true)) {
+            close();
+            return;
+        }
+
+        const QString message = QStringLiteral("running: %1").arg(info.value(QLatin1String("fg_comm")).toString());
+        showOverlay(createConfirmation(QStringLiteral("Close pane?"), message, QStringLiteral("Close Pane"), close));
+    });
 }
 
 void MainWindow::splitPane(protocol::PaneId pane, bool right)
@@ -240,10 +340,7 @@ void MainWindow::runAction(Action action)
         m_daemon->request(method::kTabCreate, pane != 0 ? QJsonObject{{QStringLiteral("cwd_from_pane"), static_cast<qint64>(pane)}} : QJsonObject{});
         break;
     case Action::ClosePane:
-        if (pane != 0) {
-            m_daemon->request(method::kPaneClose, paneParams(pane));
-        }
-
+        closePane(pane);
         break;
     case Action::SplitRight:
     case Action::SplitDown:

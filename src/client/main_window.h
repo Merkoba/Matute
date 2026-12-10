@@ -12,10 +12,12 @@
 
 #include <QWidget>
 
+#include <functional>
 #include <map>
 
 namespace matute::client {
 
+class Overlay;
 class Sidebar;
 class Splitter;
 class TabList;
@@ -33,6 +35,16 @@ class MainWindow : public QWidget {
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+
+    // The open dialog, if any (tests, screenshots).
+    [[nodiscard]] Overlay* overlay() const;
+
+    // A "Cancel | <action>" confirmation (destructive action, Cancel focused).
+    Overlay* createConfirmation(const QString& title, const QString& message, const QString& action, std::function<void()> run);
+
+    // Shows an overlay over the window (one at a time; resize grips stay on
+    // top) and focuses the terminal again when it closes.
+    void showOverlay(Overlay* overlay, bool animate = true);
     ~MainWindow() override;
 
     // Starts connecting to the daemon.
@@ -80,7 +92,13 @@ private:
     // Makes a tab active (or, if it is already, focuses its terminal).
     void activateTab(protocol::TabId tab);
 
+    // Closing a tab always asks first (tab.close_info lists what dies).
     void closeTab(protocol::TabId tab);
+
+    // Ctrl+Shift+W: the tab's last pane closes the tab (asks); another pane
+    // asks only if a program other than the shell runs in it.
+    void closePane(protocol::PaneId pane);
+
     void splitPane(protocol::PaneId pane, bool right);
 
     // The tab holding a pane (0 if none).

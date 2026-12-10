@@ -17,6 +17,8 @@ add_library(matute_client STATIC
     key_map.h
     main_window.cpp
     main_window.h
+    overlay.cpp
+    overlay.h
     popup_menu.cpp
     popup_menu.h
     screen_model.cpp
