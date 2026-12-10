@@ -9,8 +9,13 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDir>
+#include <QFile>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPointer>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QVariantMap>
 
 namespace matute::client {
@@ -27,6 +32,53 @@ const QString kDefaultAction = QStringLiteral("default");
 QDBusMessage notificationsCall(const QString& method)
 {
     return QDBusMessage::createMethodCall(kService, kPath, kInterface, method);
+}
+
+// The app_icon for Notify. An installed build has the icon in the hicolor
+// theme, so the name is enough (and follows the user's icon theme). A build
+// run from the tree has no installed icon, so the server would show a generic
+// one; the built-in 256 px icon is then copied to the cache directory and sent
+// as an absolute path, which the notification spec also accepts.
+QString appIconForNotifications()
+{
+    const QString name = QGuiApplication::desktopFileName();
+
+    if (QIcon::hasThemeIcon(name)) {
+        return name;
+    }
+
+    QFile source(QStringLiteral(":/app/app-icon.png"));
+
+    if (!source.open(QIODevice::ReadOnly)) {
+        return name;
+    }
+
+    const QByteArray bytes = source.readAll();
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+
+    // No usable cache directory (no HOME): a path would resolve to the root.
+    if (dir.isEmpty()) {
+        return name;
+    }
+
+    const QString path = dir + QStringLiteral("/notification-icon.png");
+
+    // Rewritten only when missing or stale, so a running server never sees a
+    // half-written file (QSaveFile also renames into place atomically).
+    QFile existing(path);
+
+    if (existing.open(QIODevice::ReadOnly) && existing.readAll() == bytes) {
+        return path;
+    }
+
+    QSaveFile out(path);
+
+    if (!QDir().mkpath(dir) || !out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.commit()) {
+        qCWarning(lcUi) << "could not cache the notification icon at" << path;
+        return name;
+    }
+
+    return path;
 }
 
 } // namespace
@@ -138,6 +190,7 @@ void Notifier::handleClosed(std::uint32_t id)
 
 DbusNotifier::DbusNotifier(QObject* parent)
     : Notifier(parent)
+    , m_appIcon(appIconForNotifications())
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
 
@@ -176,7 +229,7 @@ void DbusNotifier::send(std::uint32_t replacesId, const QString& summary, const 
         {QStringLiteral("urgency"), QVariant::fromValue(static_cast<uchar>(1))},
     };
 
-    call << QGuiApplication::applicationDisplayName() << replacesId << QGuiApplication::desktopFileName() << summary
+    call << QGuiApplication::applicationDisplayName() << replacesId << m_appIcon << summary
          << (m_bodyMarkup ? body.toHtmlEscaped() : body) << QStringList{QStringLiteral("default"), QStringLiteral("Show")} << hints
          << -1;
 

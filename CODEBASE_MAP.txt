@@ -272,7 +272,8 @@ src/client/   (library matute_client + executable matute)
   notifier.h/.cpp       Notifier (one desktop notification per pane: show/withdraw/shownPanes, activated(pane, token);
                         send/close virtual, handleActivationToken/ActionInvoked/Closed), DbusNotifier
                         (org.freedesktop.Notifications via QtDBus, async Notify/CloseNotification, GetCapabilities
-                        body-markup -> escape, desktop-entry hint).
+                        body-markup -> escape, desktop-entry hint, app_icon = theme name if installed else
+                        cached copy of :/app/app-icon.png in CacheLocation).
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal

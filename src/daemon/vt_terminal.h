@@ -10,10 +10,10 @@
 #include <QString>
 
 #include <cstdint>
-#include <optional>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace matute::daemon {

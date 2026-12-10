@@ -93,6 +93,10 @@ private:
     // Whether the server renders body markup (then untrusted text is escaped).
     // Assumed until GetCapabilities answers.
     bool m_bodyMarkup = true;
+
+    // The Notify app_icon: the theme icon name when installed, otherwise the
+    // path of a cached copy of the built-in icon (see appIconForNotifications).
+    QString m_appIcon;
 };
 
 } // namespace matute::client
