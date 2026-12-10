@@ -100,7 +100,7 @@ src/protocol/ (library matute_protocol)
                         kMaxTemplateDepth, kMaxTemplateText, one focus).
   screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
                         ScreenUpdate, RowsPage, TerminalTheme, KeyInput (mods::), TextInput, MouseInput, FocusInput,
-                        ReadRowsRequest, SelectionRequest; toJson/fromJson with bounds checks; grid limits kMaxGrid*;
+                        ReadRowsRequest, SelectionRequest (optional history_dropped); toJson/fromJson with bounds checks; grid limits kMaxGrid*;
                         ScreenUpdate::toBinary/fromBinary (kind 0x02 payload, BinaryWriter/BinaryReader, Latin-1 runs).
 
 src/daemon/   (library matute_daemon + executable matuted)
@@ -112,7 +112,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         processName(), processWorkingDirectory().
   vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks + scrollback lines), write, resize, title, rawPwd,
                         encodeKey (kKeyCodeNames: W3C code -> GhosttyKey), encodeMouse, paste (PasteSource), encodeFocus,
-                        plainText/selectionText (formatter), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
+                        plainText/selectionText (formatter; shifted by rows dropped since the client's history_dropped), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
                         (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages),
                         historyDropped counter (tracked grid ref on the active area's top row; rows pruned from a full scrollback).
                         Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
@@ -336,7 +336,8 @@ tests/
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
-                        snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
+                        snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText
+                        (+ selectionFollowsDroppedRows: shift, clip, fully dropped).
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
                         render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
@@ -524,7 +525,8 @@ Screen to pixels: binary frame -> DaemonClient::onReadyRead (ScreenUpdate::fromB
   (TerminalRenderer::paintRow into the QImage) -> blit -> paintCursor.
 Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
   -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
-Copy: selection (ScreenModel, absolute coords) -> copySelection -> pane.selection_text -> VtTerminal::selectionText -> QClipboard.
+Copy: selection (ScreenModel, absolute coords) -> copySelection (+ history_dropped) -> pane.selection_text -> VtTerminal::selectionText
+  (shifted by rows dropped meanwhile) -> QClipboard.
 Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
 Attach / reattach: window closed -> socket closed -> daemon frees the attach slot, panes keep running at their size.
   New window: DaemonClient::onConnected -> hello -> session.attach -> attached(layout, panes) -> MainWindow (m_panes,

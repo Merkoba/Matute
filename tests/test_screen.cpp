@@ -298,12 +298,24 @@ void TestScreen::readRowsBounds()
 
 void TestScreen::selectionRoundTrip()
 {
-    const SelectionRequest request{4, ScreenPoint{3, 4000000000U}, ScreenPoint{0, 1}, true};
+    const SelectionRequest request{4, ScreenPoint{3, 4000000000U}, ScreenPoint{0, 1}, true, std::nullopt};
     auto decoded = SelectionRequest::fromJson(reparse(request.toJson()));
     QVERIFY(decoded.has_value());
     QCOMPARE(decoded->start, request.start);
     QCOMPARE(decoded->end, request.end);
     QVERIFY(decoded->rectangle);
+    QVERIFY(!decoded->historyDropped.has_value());
+
+    // The dropped-rows counter is optional and round-trips when present.
+    SelectionRequest numbered = request;
+    numbered.historyDropped = 51200;
+    auto withDropped = SelectionRequest::fromJson(reparse(numbered.toJson()));
+    QVERIFY(withDropped.has_value());
+    QCOMPARE(withDropped->historyDropped, std::optional<std::uint64_t>{51200});
+
+    QJsonObject negative = numbered.toJson();
+    negative.insert(QStringLiteral("history_dropped"), -1);
+    QVERIFY(!SelectionRequest::fromJson(negative).has_value());
 }
 
 void TestScreen::binaryRoundTrip()

@@ -370,6 +370,11 @@ struct SelectionRequest {
     ScreenPoint end;
     bool rectangle = false;
 
+    // The history_dropped the coordinates are numbered with (the client's
+    // last screen update); the daemon shifts them by rows dropped since.
+    // Absent: taken as current.
+    std::optional<std::uint64_t> historyDropped;
+
     [[nodiscard]] QJsonObject toJson() const;
     static std::expected<SelectionRequest, QString> fromJson(const QJsonObject& json);
 };

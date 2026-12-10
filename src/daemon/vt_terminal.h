@@ -10,6 +10,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <optional>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -157,7 +158,16 @@ public:
 
     // Text between two cells in absolute screen coordinates (both included),
     // soft wraps joined and trailing spaces trimmed. Empty if out of range.
-    [[nodiscard]] QString selectionText(protocol::ScreenPoint start, protocol::ScreenPoint end, bool rectangle) const;
+    // With historyDropped (the counter the coordinates were numbered with),
+    // they are first shifted by the rows dropped since; a selection that
+    // starts in dropped rows is clipped to what is left, one entirely
+    // dropped gives empty text.
+    [[nodiscard]] QString selectionText(
+        protocol::ScreenPoint start,
+        protocol::ScreenPoint end,
+        bool rectangle,
+        std::optional<std::uint64_t> historyDropped = std::nullopt
+    ) const;
 
 private:
     struct Impl;

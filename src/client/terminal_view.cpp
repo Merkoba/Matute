@@ -697,8 +697,15 @@ void TerminalView::copySelection(QClipboard::Mode mode)
     }
 
     // The daemon has every row (also scrollback we never fetched) and joins
-    // soft-wrapped lines.
-    const protocol::SelectionRequest request{m_pane, range->first, range->second, m_model.selectionIsRectangle()};
+    // soft-wrapped lines. Our row numbers may lag behind rows it dropped
+    // meanwhile; the counter lets it shift them back onto the same text.
+    const protocol::SelectionRequest request{
+        m_pane,
+        range->first,
+        range->second,
+        m_model.selectionIsRectangle(),
+        m_model.historyDropped(),
+    };
 
     m_daemon.request(method::kPaneSelectionText, request.toJson(), [mode](const DaemonClient::Reply& reply) {
         if (reply) {

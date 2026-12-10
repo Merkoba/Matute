@@ -38,6 +38,7 @@ private Q_SLOTS:
     void countsUnknownDropsAsEverything();
     void shrinkKeepsTextAfterSnapshots();
     void selectionText();
+    void selectionFollowsDroppedRows();
     void encodeKeys();
     void encodeKittyKeys();
     void pasteBracketing();
@@ -514,6 +515,54 @@ void TestVtTerminal::selectionText()
     QCOMPARE((*vt)->selectionText({0, top + 2}, {9, top + 2}, false), QStringLiteral("next"));
     QCOMPARE((*vt)->selectionText({0, top}, {1, top + 2}, true), QStringLiteral("ab\nKL\nne"));
     QVERIFY((*vt)->selectionText({0, top + 100}, {1, top + 100}, false).isEmpty());
+}
+
+void TestVtTerminal::selectionFollowsDroppedRows()
+{
+    // Same setup as countsRowsDroppedFromFullScrollback: absolute row y holds
+    // "line N" with N = dropped + y + 1.
+    auto vt = VtTerminal::create(20, 3, {}, 8000);
+    QVERIFY(vt.has_value());
+    ScreenDamage damage;
+    int written = 0;
+
+    const auto writeLines = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            (*vt)->write("line " + QByteArray::number(++written) + "\r\n");
+        }
+    };
+
+    // Fill until rows are being dropped, then number a selection like a client.
+    ScreenUpdate before;
+
+    for (int batch = 0; batch < 400 && before.historyDropped == 0; ++batch) {
+        writeLines(100);
+        before = snapshot(**vt, damage);
+    }
+
+    QVERIFY(before.historyDropped > 0);
+    const std::uint32_t row = before.historyRows / 2;
+    const QString expected = QStringLiteral("line %1").arg(before.historyDropped + row + 1);
+    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, false, before.historyDropped), expected);
+
+    // More rows drop before the request arrives: the same text either way.
+    const std::uint64_t dropped = before.historyDropped;
+
+    while (snapshot(**vt, damage).historyDropped == dropped) {
+        writeLines(100);
+    }
+
+    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, false, dropped), expected);
+    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, true, dropped), expected);
+    QVERIFY((*vt)->selectionText({0, row}, {19, row}, false) != expected);
+
+    // A selection that starts in dropped rows keeps the part that is left;
+    // one entirely dropped (or a counter from another numbering) gives nothing.
+    const std::uint64_t now = snapshot(**vt, damage).historyDropped;
+    const auto moved = static_cast<std::uint32_t>(now - dropped);
+    QCOMPARE((*vt)->selectionText({5, 0}, {19, moved}, false, dropped), QStringLiteral("line %1").arg(now + 1));
+    QVERIFY((*vt)->selectionText({0, 0}, {19, moved - 1}, false, dropped).isEmpty());
+    QVERIFY((*vt)->selectionText({0, row}, {19, row}, false, now + 1).isEmpty());
 }
 
 matute::protocol::KeyInput TestVtTerminal::key(const char* code, std::uint16_t mods, const char* text, char32_t unshifted)

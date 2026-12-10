@@ -1362,7 +1362,12 @@ protocol::RowsPage VtTerminal::readRows(std::uint32_t from, std::uint16_t count)
     return page;
 }
 
-QString VtTerminal::selectionText(protocol::ScreenPoint start, protocol::ScreenPoint end, bool rectangle) const
+QString VtTerminal::selectionText(
+    protocol::ScreenPoint start,
+    protocol::ScreenPoint end,
+    bool rectangle,
+    std::optional<std::uint64_t> historyDropped
+) const
 {
     const std::uint16_t width = cols();
 
@@ -1373,6 +1378,37 @@ QString VtTerminal::selectionText(protocol::ScreenPoint start, protocol::ScreenP
     // A linear selection is read top to bottom whichever way it was dragged.
     if (!rectangle && (end.y < start.y || (end.y == start.y && end.x < start.x))) {
         std::swap(start, end);
+    }
+
+    // Rows dropped off the top of the scrollback since the client numbered
+    // the selection moved every row up by as many.
+    if (historyDropped) {
+        const std::uint64_t now = m_impl->updateHistoryDropped();
+
+        // The counter only grows: a larger one is a different numbering.
+        if (*historyDropped > now) {
+            return {};
+        }
+
+        const std::uint64_t moved = now - *historyDropped;
+
+        if (std::max(start.y, end.y) < moved) {
+            return {};
+        }
+
+        // Only the top of the selection can lie in dropped rows: it then
+        // starts at the oldest row left (a linear one at its first column).
+        const auto shift = [moved, rectangle](protocol::ScreenPoint& point) {
+            if (point.y < moved) {
+                point.y = 0;
+                point.x = rectangle ? point.x : 0;
+            } else {
+                point.y = static_cast<std::uint32_t>(point.y - moved);
+            }
+        };
+
+        shift(start);
+        shift(end);
     }
 
     GhosttySelection selection{};

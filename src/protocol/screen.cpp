@@ -1550,12 +1550,18 @@ std::expected<ReadRowsRequest, QString> ReadRowsRequest::fromJson(const QJsonObj
 
 QJsonObject SelectionRequest::toJson() const
 {
-    return QJsonObject{
+    QJsonObject json{
         {QStringLiteral("pane"), paneValue(pane)},
         {QStringLiteral("start"), pointToJson(start)},
         {QStringLiteral("end"), pointToJson(end)},
         {QStringLiteral("rectangle"), rectangle},
     };
+
+    if (historyDropped) {
+        json.insert(QStringLiteral("history_dropped"), static_cast<qint64>(*historyDropped));
+    }
+
+    return json;
 }
 
 std::expected<SelectionRequest, QString> SelectionRequest::fromJson(const QJsonObject& json)
@@ -1564,12 +1570,19 @@ std::expected<SelectionRequest, QString> SelectionRequest::fromJson(const QJsonO
     auto start = pointFromJson(json.value(QLatin1String("start")));
     auto end = pointFromJson(json.value(QLatin1String("end")));
     auto rectangle = optionalBool(json, QLatin1StringView("rectangle"), false);
+    auto dropped = optionalInt(json, QLatin1StringView("history_dropped"), 0, kMaxSafeInteger);
 
-    if (!pane || !start || !end || !rectangle) {
+    if (!pane || !start || !end || !rectangle || !dropped) {
         return std::unexpected(QStringLiteral("invalid selection"));
     }
 
-    return SelectionRequest{*pane, *start, *end, *rectangle};
+    SelectionRequest request{*pane, *start, *end, *rectangle, std::nullopt};
+
+    if (*dropped) {
+        request.historyDropped = static_cast<std::uint64_t>(**dropped);
+    }
+
+    return request;
 }
 
 } // namespace matute::protocol

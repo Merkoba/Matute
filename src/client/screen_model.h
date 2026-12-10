@@ -71,6 +71,10 @@ public:
     [[nodiscard]] std::uint16_t cols() const { return m_cols; }
     [[nodiscard]] std::uint16_t rows() const { return m_rows; }
     [[nodiscard]] std::uint32_t historyRows() const { return m_historyRows; }
+
+    // The daemon's dropped-rows counter the absolute row numbers are based on.
+    [[nodiscard]] std::uint64_t historyDropped() const { return m_historyDropped; }
+
     [[nodiscard]] const protocol::Cursor& cursor() const { return m_cursor; }
     [[nodiscard]] const protocol::Modes& modes() const { return m_modes; }
     [[nodiscard]] const protocol::ScreenColors& colors() const { return m_colors; }

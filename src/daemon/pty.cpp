@@ -21,6 +21,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace matute::daemon {
@@ -128,12 +129,19 @@ std::expected<PtyProcess, SysError> PtyProcess::spawn(const SpawnSpec& spec)
 
     UniqueFd master(masterFd);
 
+    // No pane will own the child: kill it rather than rely on the hangup
+    // (a shell may ignore SIGHUP). reapChildren() collects it.
+    const auto abandon = [pid](SysError error) {
+        ::kill(pid, SIGKILL);
+        return std::unexpected(std::move(error));
+    };
+
     if (::fcntl(master.get(), F_SETFD, FD_CLOEXEC) != 0) {
-        return std::unexpected(SysError::fromErrno(QStringLiteral("fcntl(FD_CLOEXEC)")));
+        return abandon(SysError::fromErrno(QStringLiteral("fcntl(FD_CLOEXEC)")));
     }
 
     if (auto result = setNonBlocking(master.get(), true); !result) {
-        return std::unexpected(result.error());
+        return abandon(result.error());
     }
 
     qCDebug(lcPty) << "spawned" << spec.program << "pid" << pid << "in" << spec.workingDirectory;

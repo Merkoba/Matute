@@ -237,7 +237,7 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 | Method                      | Dir     | Params → Result |
 |-----------------------------|---------|-----------------|
 | `pane.read_rows` (request)  | C→D     | `{"pane", "from": u32, "count": u16 (≤ 500)}` → `{"total_rows", "history_rows", "history_dropped", "rows": [Row, ...]}` — `from` is an absolute screen row (0 = oldest scrollback row); rows past the end are omitted; `history_dropped` as in §5.3 (the numbering the rows were read with) |
-| `pane.selection_text` (request) | C→D | `{"pane", "start": {"x", "y"}, "end": {"x", "y"}, "rectangle": false}` (absolute screen coords, inclusive) → `{"text": "..."}` (unwrapped, trailing spaces trimmed) |
+| `pane.selection_text` (request) | C→D | `{"pane", "start": {"x", "y"}, "end": {"x", "y"}, "rectangle": false, "history_dropped"?: u53}` (absolute screen coords, inclusive) → `{"text": "..."}` (unwrapped, trailing spaces trimmed). `history_dropped` (optional) is the §5.3 counter the coordinates were numbered with: rows dropped since then shift them up, a selection starting in dropped rows is clipped to the oldest row left, and one entirely dropped (or a counter above the daemon's) gives `""`. Without it, the coordinates are taken as current |
 
 ### 5.3 Screen updates (D→C notif `screen.update`)
 

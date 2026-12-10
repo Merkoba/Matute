@@ -887,7 +887,7 @@ Server::Result Server::handleSelectionText(const QJsonObject& params)
         return std::unexpected(pane.error());
     }
 
-    const QString text = (*pane)->terminal().selectionText(request->start, request->end, request->rectangle);
+    const QString text = (*pane)->terminal().selectionText(request->start, request->end, request->rectangle, request->historyDropped);
     return QJsonObject{{QStringLiteral("text"), text}};
 }
 

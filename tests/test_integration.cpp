@@ -255,7 +255,7 @@ void TestIntegration::guiInputReachesShell()
     }
 
     QVERIFY(echoed.has_value());
-    const SelectionRequest selection{1, ScreenPoint{0, *echoed}, ScreenPoint{39, *echoed}, false};
+    const SelectionRequest selection{1, ScreenPoint{0, *echoed}, ScreenPoint{39, *echoed}, false, std::nullopt};
     auto text = gui.call(QStringLiteral("pane.selection_text"), selection.toJson());
     QVERIFY(text.has_value());
     QCOMPARE(text->toObject().value(QLatin1String("text")).toString(), QStringLiteral("got:typed"));
