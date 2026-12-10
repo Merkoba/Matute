@@ -20,6 +20,10 @@ namespace matute::client {
 
 class Notifier;
 
+// The matutectl written into hook commands: next to this executable (as
+// invoked, symlinks kept), else the build tree's, else $PATH; empty if none.
+QString matutectlPath();
+
 class Overlay;
 class PopupMenu;
 class Sidebar;
@@ -76,6 +80,12 @@ public:
     void openMainMenu(bool animate = true);
 
     void showAbout();
+
+    // "Install/Remove Claude Code Hooks…": the same plan/apply code as
+    // matutectl (ctl/hook_setup.h) on the default settings file, shown as a
+    // confirmation overlay, then a result overlay. animate = false skips the
+    // fades (screenshots).
+    void manageClaudeHooks(bool install, bool animate = true);
 
     // "Quit and Kill All Sessions…": asks, then daemon.shutdown
     // {kill_sessions} and closes the window.

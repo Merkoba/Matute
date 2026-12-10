@@ -404,10 +404,15 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 - Close confirmations: closing a tab always asks (`tab.close_info`:
   "2 panes · running: claude, vim"); closing one pane of a split asks only
   if `pane.info` reports a foreground program other than the shell.
-- Main menu: New Tab, Split Right/Down, Toggle Sidebar, About, Minimize,
-  Maximize/Restore, Close Window, Quit and Kill All Sessions… (confirmation,
-  `daemon.shutdown`, `DaemonClient::stop()` so no new daemon starts, then
-  the window closes). Claude Code hook items arrive in milestone 4.
+- Main menu: New Tab, Split Right/Down, Toggle Sidebar, Install/Remove
+  Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
+  and Kill All Sessions… (confirmation, `daemon.shutdown`,
+  `DaemonClient::stop()` so no new daemon starts, then the window closes).
+- The hook items run the same plan/apply code as `matutectl install-hooks`
+  (`ctl/hook_setup.h`, linked into the GUI) on the default settings file:
+  a confirmation card (what changes, the file, the matutectl path: the one
+  next to `matute` as invoked, else the build tree's, else `$PATH`), then a
+  result card (backup path, or the error; invalid files are never touched).
 - About lists the third-party components (`about.cpp`, in sync with
   `THIRD_PARTY.md`) and shows their full license texts, compiled in from
   `resources/licenses/`.
@@ -480,9 +485,10 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
 - `notify`: reads `MATUTE_PANE_ID`/`MATUTE_SOCKET`; if absent, or connect
   fails, or anything goes wrong → exit 0 silently. Total budget ~200 ms.
 - `install-hooks claude` / `uninstall-hooks claude`: pure JSON merge logic in
-  `hooks.cpp` (unit-tested), file I/O with a timestamped backup, a printed
-  diff summary and a y/N prompt (`--yes` skips). The GUI menu calls the same
-  library code and shows the result in an overlay.
+  `hooks.cpp` over an order-preserving JSON document (`json_document.cpp`),
+  file I/O in `hook_setup.cpp` (changed-meanwhile check, timestamped backup,
+  atomic write), a printed summary and a y/N prompt (`--yes` skips). The GUI
+  menu calls the same library code and shows the result in an overlay.
 
 ## 6. Build (`CMakeLists.txt`, `flake.nix`, `third_party/ghostty/`)
 

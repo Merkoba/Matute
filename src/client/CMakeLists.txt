@@ -47,7 +47,7 @@ add_library(matute_client STATIC
     window_frame.h
 )
 
-target_link_libraries(matute_client PUBLIC matute_protocol Qt6::Core Qt6::DBus Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)
+target_link_libraries(matute_client PUBLIC matute_ctl matute_protocol Qt6::Core Qt6::DBus Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)
 matute_target_defaults(matute_client)
 
 # Icons (and later license texts) compiled into the binary, under :/icons/...

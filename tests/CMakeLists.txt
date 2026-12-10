@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 # Copyright (C) 2026 Merkoba
 
-# Tests run under the same sanitizers as the binaries (Debug builds), and
-# without a D-Bus session bus so no test can post a real desktop notification.
+# Tests run under the same sanitizers as the binaries (Debug builds),
+# without a D-Bus session bus so no test can post a real desktop
+# notification, and with Claude Code's config dir in the build tree so no
+# test can reach the real ~/.claude/settings.json.
 set(MATUTE_LSAN_SUPPRESSIONS ${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp)
 
 function(matute_add_test name)
@@ -13,7 +15,7 @@ function(matute_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 
     set_tests_properties(${name} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/matute-tests-have-no-bus;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/matute-tests-have-no-bus;CLAUDE_CONFIG_DIR=${CMAKE_CURRENT_BINARY_DIR}/claude-config;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
         TIMEOUT 120
     )
 endfunction()
@@ -42,8 +44,12 @@ if(TARGET matute_client)
     matute_add_test(test_client_render SOURCES test_client_render.cpp LIBS matute_client)
     matute_add_test(test_key_map SOURCES test_key_map.cpp LIBS matute_client)
     matute_add_test(test_daemon_client SOURCES test_daemon_client.cpp LIBS matute_client)
-    add_dependencies(test_daemon_client matuted)
-    target_compile_definitions(test_daemon_client PRIVATE MATUTED_PATH="$<TARGET_FILE:matuted>")
+    add_dependencies(test_daemon_client matuted matutectl)
+
+    target_compile_definitions(test_daemon_client PRIVATE
+        MATUTED_PATH="$<TARGET_FILE:matuted>"
+        MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
+    )
 endif()
 
 # Screen update benchmark: built with the tests but not run by ctest

@@ -14,12 +14,14 @@
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
+#include "ctl/hook_setup.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
 
 #include <QClipboard>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
@@ -164,6 +166,7 @@ private Q_SLOTS:
     void agentBadgesAndAttention();
     void desktopNotifications();
     void oscNotificationsAndAttach();
+    void hooksFromTheMenu();
     void closingABusyPaneAsks();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
@@ -208,6 +211,11 @@ void TestDaemonClient::initTestCase()
     qputenv("MATUTE_SHELL", shell.toLocal8Bit());
     qunsetenv("MATUTE_SOCKET");
     qunsetenv("MATUTE_LOG_FILE");
+
+    // The hook menu items edit $CLAUDE_CONFIG_DIR/settings.json; they find
+    // matutectl in $PATH (this binary has no sibling).
+    qputenv("CLAUDE_CONFIG_DIR", m_dir.filePath(QStringLiteral("claude")).toLocal8Bit());
+    qputenv("PATH", QFileInfo(QStringLiteral(MATUTECTL_PATH)).absolutePath().toLocal8Bit() + ':' + qgetenv("PATH"));
 
     // MainWindow reads (and on close writes) QSettings: keep them in the temp dir.
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_dir.filePath(QStringLiteral("config")));
@@ -817,6 +825,72 @@ void TestDaemonClient::oscNotificationsAndAttach()
     QTest::qWait(300);
     QVERIFY(secondNotifier->shown.empty());
     shutdownDaemon(second.daemon());
+}
+
+void TestDaemonClient::hooksFromTheMenu()
+{
+    using matute::client::Overlay;
+
+    // No daemon needed: the menu items only edit Claude Code's settings.
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    const QString settings = m_dir.filePath(QStringLiteral("claude/settings.json"));
+    QCOMPARE(matute::ctl::defaultClaudeSettingsPath(), settings);
+    QCOMPARE(matute::client::matutectlPath(), QStringLiteral(MATUTECTL_PATH));
+
+    const auto card = [&window]() -> Overlay* {
+        return window.overlay();
+    };
+
+    const auto press = [&card](const QString& label) {
+        QTest::mouseClick(card()->button(label), Qt::LeftButton);
+    };
+
+    // Cancel changes nothing.
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr, 5000);
+    QCOMPARE(card()->title(), QStringLiteral("Install Claude Code hooks?"));
+    press(QStringLiteral("Cancel"));
+    QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
+    QVERIFY(!QFile::exists(settings));
+
+    // Install: the file gets our command, the result card says so.
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr, 5000);
+    press(QStringLiteral("Install Hooks"));
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Claude Code hooks installed"), 5000);
+    QFile file(settings);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains(QStringLiteral("'%1' notify --agent claude --claude-hook").arg(QStringLiteral(MATUTECTL_PATH)).toUtf8()));
+    file.close();
+    press(QStringLiteral("OK"));
+    QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
+
+    // Again: nothing to do.
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Hooks already installed"), 5000);
+    press(QStringLiteral("OK"));
+
+    // Remove (with Ctrl+Enter, the accept key).
+    window.manageClaudeHooks(false);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Remove Claude Code hooks?"), 5000);
+    QTest::keyClick(card(), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Claude Code hooks removed"), 5000);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("{}\n"));
+    file.close();
+    press(QStringLiteral("OK"));
+
+    // A file that isn't JSON is reported and left alone.
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("{oops");
+    file.close();
+    window.manageClaudeHooks(true);
+    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Couldn't install the hooks"), 5000);
+    press(QStringLiteral("OK"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("{oops"));
 }
 
 void TestDaemonClient::closingABusyPaneAsks()

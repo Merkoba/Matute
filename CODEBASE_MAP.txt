@@ -125,7 +125,10 @@ src/client/   (library matute_client + executable matute)
                         storePaneMeta (agent fields; live changes -> notifyAgentChange) -> paneInfoChanged (TabList +
                         TerminalArea attention); paneInfo(); notifications: setNotifier/notifier, paneVisible,
                         notifyAgentChange, notifyFromPane (OSC 9/777, not hooked), withdrawSeenNotifications (layout,
-                        ActivationChange), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus).
+                        ActivationChange), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus);
+                        manageClaudeHooks(install) (ctl planClaudeHooks -> confirmation card -> applyClaudeHooks -> result
+                        card; wrappablePath, describeChangesShort); free matutectlPath() (sibling as invoked, build tree,
+                        $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        SidebarHeader (app mark + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
                         double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
@@ -139,7 +142,7 @@ src/client/   (library matute_client + executable matute)
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
                         createAboutDialog (mark, version + commit, copyright, dual license, Licenses rows with View),
                         createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
-  overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title/message/mark/extra content,
+  overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title (+ title())/message/mark/extra content,
                         Button {label, kind, run, cancel, accept}; focus trap (Tab cycles buttons), Escape/outside click =
                         cancel, Enter = focused button (cancel first), Ctrl+Enter = accept; dismiss(); deletes itself.
   popup_menu.h/.cpp     PopupMenu (Qt::Popup, translucent): MenuItem {label, shortcut, run, enabled, destructive,
@@ -182,7 +185,8 @@ src/client/   (library matute_client + executable matute)
                         -selection-1x, controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
                         canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
                         state, frozen animations), card-{disconnected,taken-over,incompatible}-1x,
-                        menu-main-2x, dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
+                        menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
+                        dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,
@@ -257,7 +261,8 @@ tests/
                         desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
                         leaving withdraws, click selects tab + pane, inactive window, activation withdraws);
                         oscNotificationsAndAttach (OSC 777 from a background pane, dropped once hooked, attach-time
-                        states don't notify); closingABusyPaneAsks (fg program -> confirmation, Escape,
+                        states don't notify); hooksFromTheMenu (CLAUDE_CONFIG_DIR + PATH in the temp dir: cancel,
+                        install, already installed, remove via Ctrl+Enter, invalid JSON left alone); closingABusyPaneAsks (fg program -> confirmation, Escape,
                         confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
@@ -351,6 +356,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
                    drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios.
   (mouse)          tab row: click activate, double-click rename, middle-click / x close, drag reorder, right-click menu.
+  (menu)           Install/Remove Claude Code Hooks… -> MainWindow::manageClaudeHooks -> ctl/hook_setup (no shortcut)
   (mouse)          sidebar header: click = main menu, drag = move window, double-click = maximize; window edges resize;
                    sidebar edge drag = sidebar width (180-420).
 
@@ -417,7 +423,7 @@ New tab (GUI): Ctrl+Shift+T / New Tab button / empty state -> MainWindow::runAct
 Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
   -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
-Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / showAbout /
+Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
   showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).
 Close pane: Ctrl+Shift+W -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
   A shell exiting on its own never asks (Session::removePane on SIGCHLD).
@@ -454,8 +460,9 @@ ENV VARS AND PATHS
   MATUTE_DAEMON        matuted binary the GUI autostarts                                client/daemon_client.cpp daemonPath
   MATUTE_TEST_OLD_DAEMON  test_daemon_client: an older matuted for restartsARealOldDaemon (skipped if unset)
   MATUTE_CONFIG_DIR    GUI QSettings directory (run.sh: build/config)                   client/main.cpp configureSettings
-  CLAUDE_CONFIG_DIR    Claude Code's config dir: install-hooks default $CLAUDE_CONFIG_DIR/settings.json   ctl/hook_setup.cpp
-                       (tests point it at a temp dir; unset -> ~/.claude/settings.json)
+  CLAUDE_CONFIG_DIR    Claude Code's config dir: install-hooks / GUI menu default $CLAUDE_CONFIG_DIR/settings.json
+                       ctl/hook_setup.cpp (unset -> ~/.claude/settings.json; tests/CMakeLists.txt sets it to
+                       build/debug/tests/claude-config, tests and screenshots to temp dirs)
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log

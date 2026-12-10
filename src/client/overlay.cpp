@@ -117,6 +117,11 @@ void Overlay::setTitle(const QString& title)
     m_title->setText(title);
 }
 
+QString Overlay::title() const
+{
+    return m_title->text();
+}
+
 void Overlay::setMessage(const QString& message)
 {
     m_message->setText(message);

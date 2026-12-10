@@ -3,9 +3,8 @@
 
 #include "client/main_window.h"
 
-#include "client/notifier.h"
-
 #include "client/about.h"
+#include "client/notifier.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
 #include "client/sidebar.h"
@@ -15,10 +14,15 @@
 #include "client/theme.h"
 #include "client/window_frame.h"
 #include "common/logging.h"
+#include "ctl/hook_setup.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QStandardPaths>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -579,6 +583,21 @@ void MainWindow::openMainMenu(bool animate)
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
         MenuItem::line(),
         MenuItem{
+            .label = QStringLiteral("Install Claude Code Hooks…"),
+            .run =
+                [this] {
+                    manageClaudeHooks(true);
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Remove Claude Code Hooks…"),
+            .run =
+                [this] {
+                    manageClaudeHooks(false);
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
             .label = QStringLiteral("About Matute"),
             .run =
                 [this] {
@@ -631,6 +650,146 @@ void MainWindow::openMainMenu(bool animate)
         m_menu->setDoubleClickZone({});
         m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
     }
+}
+
+namespace {
+
+// Lets a long path wrap after its slashes (QLabel wraps only at spaces).
+QString wrappablePath(const QString& path)
+{
+    QString out = shortenHome(path);
+    out.replace(QLatin1Char('/'), QStringLiteral("/\u200B"));
+    return out;
+}
+
+// "add the hook to 12 events, update it in 1": the plan's changes, counted.
+QString describeChangesShort(const ctl::HookPlan& plan)
+{
+    const auto count = [&plan](ctl::HookChange::Kind kind) {
+        return std::ranges::count(plan.changes, kind, &ctl::HookChange::kind);
+    };
+
+    const auto events = [](qsizetype n) {
+        return n == 1 ? QStringLiteral("1 event") : QStringLiteral("%1 events").arg(n);
+    };
+
+    QStringList parts;
+
+    if (const auto added = count(ctl::HookChange::Kind::Added)) {
+        parts.append(QStringLiteral("add Matute's hook to ") + events(added));
+    }
+
+    if (const auto updated = count(ctl::HookChange::Kind::Updated)) {
+        parts.append(QStringLiteral("update it in ") + events(updated));
+    }
+
+    if (const auto removed = count(ctl::HookChange::Kind::Removed)) {
+        parts.append(QStringLiteral("remove it from ") + events(removed));
+    }
+
+    QString text = parts.join(QStringLiteral(", "));
+    text[0] = text.at(0).toUpper();
+    return text + QLatin1Char('.');
+}
+
+} // namespace
+
+QString matutectlPath()
+{
+    const QString self = ctl::invokedExecutablePath(QCoreApplication::arguments().value(0), QCoreApplication::applicationFilePath());
+    const QDir dir = QFileInfo(self).dir();
+
+    for (const QString& candidate : {dir.filePath(QStringLiteral("matutectl")), dir.filePath(QStringLiteral("../ctl/matutectl"))}) {
+        const QFileInfo info(candidate);
+
+        if (info.isFile() && info.isExecutable()) {
+            return QDir::cleanPath(info.absoluteFilePath());
+        }
+    }
+
+    return QStandardPaths::findExecutable(QStringLiteral("matutectl"));
+}
+
+void MainWindow::manageClaudeHooks(bool install, bool animate)
+{
+    const auto action = install ? ctl::HookAction::Install : ctl::HookAction::Uninstall;
+    const QString settings = ctl::defaultClaudeSettingsPath();
+    const QString tool = install ? matutectlPath() : QString();
+    const QString what = install ? QStringLiteral("install") : QStringLiteral("remove");
+
+    // A message card with one OK button.
+    const auto inform = [this, animate](const QString& title, const QString& message) {
+        auto* card = new Overlay(this);
+        card->setTitle(title);
+        card->setMessage(message);
+        card->setButtons({Overlay::Button{.label = QStringLiteral("OK"), .kind = TextButton::Kind::Primary, .cancel = true, .accept = true}});
+        showOverlay(card, animate);
+    };
+
+    if (install && tool.isEmpty()) {
+        inform(QStringLiteral("Couldn't install the hooks"), QStringLiteral("matutectl was not found next to Matute or in $PATH."));
+        return;
+    }
+
+    auto plan = ctl::planClaudeHooks(action, settings, tool);
+
+    if (!plan) {
+        inform(QStringLiteral("Couldn't %1 the hooks").arg(what), plan.error());
+        return;
+    }
+
+    if (!plan->hasChanges()) {
+        inform(
+            install ? QStringLiteral("Hooks already installed") : QStringLiteral("No hooks to remove"),
+            install ? QStringLiteral("Matute's Claude Code hooks are already in %1.").arg(wrappablePath(settings))
+                    : QStringLiteral("%1 has no Matute hooks.").arg(wrappablePath(settings))
+        );
+
+        return;
+    }
+
+    QString message = describeChangesShort(*plan) + QStringLiteral("\n\nSettings: ") + wrappablePath(settings);
+
+    if (install) {
+        message += QStringLiteral("\nCommand: ") + wrappablePath(tool);
+    }
+
+    message += QStringLiteral("\n\nA backup of the file is saved next to it first.");
+
+    const auto apply = [inform, install, what, planned = *plan] {
+        auto result = ctl::applyClaudeHooks(planned);
+
+        if (!result) {
+            inform(QStringLiteral("Couldn't %1 the hooks").arg(what), result.error());
+            return;
+        }
+
+        QString text = install ? QStringLiteral("Tabs now show what Claude Code is doing. Running sessions pick up the change by "
+                                                "themselves; hooks run in folders you have trusted in Claude Code.")
+                               : QStringLiteral("Matute's hooks were removed from Claude Code's settings.");
+
+        if (!result->backupPath.isEmpty()) {
+            text += QStringLiteral("\n\nBackup: ") + wrappablePath(result->backupPath);
+        }
+
+        inform(install ? QStringLiteral("Claude Code hooks installed") : QStringLiteral("Claude Code hooks removed"), text);
+    };
+
+    auto* dialog = new Overlay(this);
+    dialog->setTitle(install ? QStringLiteral("Install Claude Code hooks?") : QStringLiteral("Remove Claude Code hooks?"));
+    dialog->setMessage(message);
+
+    dialog->setButtons({
+        Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
+        Overlay::Button{
+            .label = install ? QStringLiteral("Install Hooks") : QStringLiteral("Remove Hooks"),
+            .kind = TextButton::Kind::Primary,
+            .run = apply,
+            .accept = true,
+        },
+    });
+
+    showOverlay(dialog, animate);
 }
 
 void MainWindow::showAbout()

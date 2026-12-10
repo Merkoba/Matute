@@ -328,6 +328,29 @@ int renderWindowScreenshots(const QString& dir)
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
+    // The Claude Code hook cards, against a temporary config dir (the
+    // result card really applies the plan).
+    {
+        const QTemporaryDir claudeDir;
+        const QByteArray savedConfig = qgetenv("CLAUDE_CONFIG_DIR");
+        qputenv("CLAUDE_CONFIG_DIR", claudeDir.path().toLocal8Bit());
+        window.manageClaudeHooks(true, false);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-hooks-install-1x.png"));
+        failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-hooks-install-2x.png"));
+        window.overlay()->button(QStringLiteral("Install Hooks"))->click();
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-hooks-installed-2x.png"));
+        window.overlay()->dismiss();
+        QCoreApplication::processEvents();
+
+        if (savedConfig.isNull()) {
+            qunsetenv("CLAUDE_CONFIG_DIR");
+        } else {
+            qputenv("CLAUDE_CONFIG_DIR", savedConfig);
+        }
+    }
+
     // The main menu, the About card and one license text.
     window.openMainMenu(false);
     QCoreApplication::processEvents();
