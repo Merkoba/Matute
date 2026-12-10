@@ -36,6 +36,7 @@ private Q_SLOTS:
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
     void notifyClaudeHook();
+    void installAndUninstallHooks();
     void shellExitClosesTab();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
@@ -94,6 +95,9 @@ void TestIntegration::initTestCase()
     m_env.insert(QStringLiteral("MATUTE_SHELL"), shell);
     m_env.remove(QStringLiteral("MATUTE_SOCKET"));
     m_env.remove(QStringLiteral("MATUTE_PANE_ID"));
+
+    // Hook commands default to $CLAUDE_CONFIG_DIR/settings.json: never the real one.
+    m_env.insert(QStringLiteral("CLAUDE_CONFIG_DIR"), m_dir.filePath(QStringLiteral("claude")));
     m_daemon.setProcessEnvironment(m_env);
     m_daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     m_daemon.start(QStringLiteral(MATUTED_PATH), {});
@@ -506,6 +510,66 @@ void TestIntegration::notifyClaudeHook()
     agent = onlyPaneAgent();
     QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("none"));
     QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), false);
+}
+
+void TestIntegration::installAndUninstallHooks()
+{
+    const QString settings = m_dir.filePath(QStringLiteral("claude/settings.json"));
+    QVERIFY(!QFile::exists(settings));
+
+    // Declining changes nothing.
+    Result result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude")}, {}, "n\n");
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY(result.out.contains(QStringLiteral("Add Matute's hook to: SessionStart")));
+    QVERIFY(result.out.contains(QStringLiteral("Nothing changed.")));
+    QVERIFY(!QFile::exists(settings));
+
+    // Accepting writes the default file ($CLAUDE_CONFIG_DIR) with our absolute path.
+    result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude")}, {}, "y\n");
+    QCOMPARE(result.exitCode, 0);
+    QFile file(settings);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray installed = file.readAll();
+    file.close();
+    const QString expected = QLatin1Char('\'') + QStringLiteral(MATUTECTL_PATH) + QStringLiteral("' notify --agent claude --claude-hook");
+    QVERIFY(QString::fromUtf8(installed).contains(expected));
+    const QJsonObject hooks = QJsonDocument::fromJson(installed).object().value(QLatin1String("hooks")).toObject();
+    QVERIFY(hooks.contains(QLatin1String("PermissionRequest")));
+    QVERIFY(hooks.contains(QLatin1String("SessionEnd")));
+
+    // Again: nothing to do, file untouched, no backup.
+    result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude"), QStringLiteral("--yes")});
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(QStringLiteral("already installed")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), installed);
+    file.close();
+    QCOMPARE(QDir(m_dir.filePath(QStringLiteral("claude"))).entryList(QDir::Files).size(), 1);
+
+    // --settings targets another file; uninstall restores the user's content.
+    const QString other = m_dir.filePath(QStringLiteral("other.json"));
+    QFile otherFile(other);
+    QVERIFY(otherFile.open(QIODevice::WriteOnly));
+    otherFile.write("{\"model\": \"opus\"}\n");
+    otherFile.close();
+    result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude"), QStringLiteral("--settings"), other, QStringLiteral("--yes")});
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(QStringLiteral("Backup: ") + other + QStringLiteral(".matute-backup-")));
+    result = ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--settings"), other, QStringLiteral("-y")});
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(otherFile.open(QIODevice::ReadOnly));
+    QCOMPARE(otherFile.readAll(), QByteArray("{\n  \"model\": \"opus\"\n}\n"));
+    otherFile.close();
+
+    // Usage errors.
+    QCOMPARE(ctl({QStringLiteral("install-hooks")}).exitCode, 2);
+    QCOMPARE(ctl({QStringLiteral("install-hooks"), QStringLiteral("codex")}).exitCode, 2);
+    QCOMPARE(ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--bogus")}).exitCode, 2);
+
+    // Clean up the default file through the command itself.
+    result = ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--yes")});
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(QStringLiteral("Removed.")));
 }
 
 void TestIntegration::shellExitClosesTab()

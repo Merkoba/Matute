@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 
 #include <array>
+#include <tuple>
 
 namespace matute::ctl {
 
@@ -117,7 +118,281 @@ QString scanStringField(const QString& text, QLatin1StringView key)
     return QJsonDocument::fromJson(wrapped).array().at(0).toString();
 }
 
+json::Value string(const QString& text)
+{
+    return json::Value{text};
+}
+
+// {"type": "command", "command": ..., "timeout": 5}
+json::Value ourHandler(const QString& command)
+{
+    return json::Value{json::Object{
+        json::Member{QStringLiteral("type"), string(QStringLiteral("command"))},
+        json::Member{QStringLiteral("command"), string(command)},
+        json::Member{QStringLiteral("timeout"), json::Value{json::Number{QString::number(kClaudeHookTimeoutS)}}},
+    }};
+}
+
+bool isOurHandler(const json::Value& handler)
+{
+    const json::Object* object = handler.object();
+
+    if (object == nullptr) {
+        return false;
+    }
+
+    const json::Value* type = json::find(*object, u"type");
+    const json::Value* command = json::find(*object, u"command");
+
+    return type != nullptr && type->string() != nullptr && *type->string() == QLatin1String("command") && command != nullptr
+        && command->string() != nullptr && isMatuteHookCommand(*command->string());
+}
+
+// The "hooks" array of a matcher group, or null for anything that does not
+// look like one (left alone: it is not ours).
+json::Array* groupHandlers(json::Value& group)
+{
+    json::Object* object = group.object();
+
+    if (object == nullptr) {
+        return nullptr;
+    }
+
+    json::Value* handlers = json::find(*object, u"hooks");
+    return handlers != nullptr ? handlers->array() : nullptr;
+}
+
+// Removes our handlers from an event's groups (keeping the first one if
+// keepFirst), and the groups that this leaves empty. Returns how many were
+// removed; *first points at the kept handler, if any.
+int stripOurHandlers(json::Array& groups, bool keepFirst, json::Value** first)
+{
+    int removed = 0;
+
+    for (auto group = groups.begin(); group != groups.end();) {
+        json::Array* handlers = groupHandlers(*group);
+
+        if (handlers == nullptr) {
+            ++group;
+            continue;
+        }
+
+        const int before = removed;
+
+        for (auto handler = handlers->begin(); handler != handlers->end();) {
+            if (!isOurHandler(*handler)) {
+                ++handler;
+            } else if (keepFirst && *first == nullptr) {
+                *first = &*handler;
+                ++handler;
+            } else {
+                handler = handlers->erase(handler);
+                ++removed;
+            }
+        }
+
+        // Only groups we emptied go; an empty group the user wrote stays.
+        if (removed > before && handlers->empty()) {
+            group = groups.erase(group);
+        } else {
+            ++group;
+        }
+    }
+
+    return removed;
+}
+
+bool isClaudeHookEvent(const QString& event)
+{
+    return std::ranges::any_of(claudeHookEvents(), [&event](QLatin1StringView known) {
+        return event == known;
+    });
+}
+
+// The "hooks" object, created if missing (install) or null if missing.
+std::expected<json::Object*, QString> hooksObject(json::Value& settings, bool create)
+{
+    json::Object* root = settings.object();
+
+    if (root == nullptr) {
+        return std::unexpected(QStringLiteral("the settings file is not a JSON object"));
+    }
+
+    json::Value* hooks = json::find(*root, u"hooks");
+
+    if (hooks == nullptr) {
+        if (!create) {
+            return nullptr;
+        }
+
+        hooks = &json::findOrAppend(*root, u"hooks");
+        *hooks = json::Value{json::Object{}};
+    }
+
+    if (!hooks->isObject()) {
+        return std::unexpected(QStringLiteral("\"hooks\" in the settings file is not an object"));
+    }
+
+    return hooks->object();
+}
+
 } // namespace
+
+std::span<const QLatin1StringView> claudeHookEvents()
+{
+    static const auto kEvents = [] {
+        std::array<QLatin1StringView, std::tuple_size_v<decltype(kClaudeHookRules)>> out{};
+
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            out.at(i) = kClaudeHookRules.at(i).event;
+        }
+
+        return out;
+    }();
+
+    return kEvents;
+}
+
+QString claudeHookCommand(const QString& matutectlPath)
+{
+    QString quoted = matutectlPath;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QLatin1Char('\'') + quoted + QStringLiteral("' notify --agent claude --claude-hook");
+}
+
+bool isMatuteHookCommand(const QString& command)
+{
+    // The path may be quoted or not, and point anywhere.
+    static const QRegularExpression kPattern(
+        QStringLiteral(R"re((?:^|[/'"\s])matutectl['"]?\s+notify\s+--agent\s+claude\s+--claude-hook\s*$)re")
+    );
+
+    return kPattern.match(command).hasMatch();
+}
+
+std::expected<HookEdit, QString> installClaudeHooks(json::Value settings, const QString& command)
+{
+    HookEdit edit;
+    auto hooks = hooksObject(settings, true);
+
+    if (!hooks) {
+        return std::unexpected(hooks.error());
+    }
+
+    // Check every event first so a bad one fails before anything changes.
+    for (QLatin1StringView event : claudeHookEvents()) {
+        const json::Value* groups = json::find(**hooks, QString(event));
+
+        if (groups != nullptr && !groups->isArray()) {
+            return std::unexpected(QStringLiteral("\"hooks.%1\" in the settings file is not a list").arg(event));
+        }
+    }
+
+    for (QLatin1StringView eventName : claudeHookEvents()) {
+        const QString event(eventName);
+        json::Value& groups = json::findOrAppend(**hooks, event);
+
+        if (!groups.isArray()) {
+            groups = json::Value{json::Array{}};
+        }
+
+        json::Value* ours = nullptr;
+        const bool duplicates = stripOurHandlers(*groups.array(), true, &ours) > 0;
+
+        if (ours == nullptr) {
+            json::Value group{json::Object{json::Member{QStringLiteral("hooks"), json::Value{json::Array{ourHandler(command)}}}}};
+            groups.array()->push_back(std::move(group));
+            edit.changes.push_back({HookChange::Kind::Added, event});
+            continue;
+        }
+
+        // Ours exists: bring its command and timeout up to date in place,
+        // keeping any other fields. (One findOrAppend at a time: appending
+        // can move the other members.)
+        json::Object& handler = *ours->object();
+        bool stale = false;
+
+        const auto ensure = [&handler, &stale](QStringView key, const json::Value& wanted) {
+            json::Value& current = json::findOrAppend(handler, key);
+            stale = stale || !(current == wanted);
+            current = wanted;
+        };
+
+        ensure(u"command", string(command));
+        ensure(u"timeout", json::Value{json::Number{QString::number(kClaudeHookTimeoutS)}});
+
+        if (stale || duplicates) {
+            edit.changes.push_back({HookChange::Kind::Updated, event});
+        }
+    }
+
+    // Ours on events this version no longer uses (and those events, if that
+    // empties them).
+    std::vector<QString> emptied;
+
+    for (json::Member& member : **hooks) {
+        json::Array* groups = member.value.array();
+        json::Value* none = nullptr;
+
+        if (groups == nullptr || isClaudeHookEvent(member.key) || stripOurHandlers(*groups, false, &none) == 0) {
+            continue;
+        }
+
+        edit.changes.push_back({HookChange::Kind::Removed, member.key});
+
+        if (groups->empty()) {
+            emptied.push_back(member.key);
+        }
+    }
+
+    for (const QString& event : emptied) {
+        json::remove(**hooks, event);
+    }
+
+    edit.settings = std::move(settings);
+    return edit;
+}
+
+std::expected<HookEdit, QString> uninstallClaudeHooks(json::Value settings)
+{
+    HookEdit edit;
+    auto hooks = hooksObject(settings, false);
+
+    if (!hooks) {
+        return std::unexpected(hooks.error());
+    }
+
+    if (*hooks == nullptr) {
+        edit.settings = std::move(settings);
+        return edit;
+    }
+
+    std::vector<QString> emptied;
+
+    for (json::Member& member : **hooks) {
+        json::Array* groups = member.value.array();
+        json::Value* none = nullptr;
+
+        if (groups != nullptr && stripOurHandlers(*groups, false, &none) > 0) {
+            edit.changes.push_back({HookChange::Kind::Removed, member.key});
+
+            if (groups->empty()) {
+                emptied.push_back(member.key);
+            }
+        }
+    }
+
+    for (const QString& event : emptied) {
+        json::remove(**hooks, event);
+    }
+
+    if (!emptied.empty() && (*hooks)->empty()) {
+        json::remove(*settings.object(), u"hooks");
+    }
+
+    edit.settings = std::move(settings);
+    return edit;
+}
 
 ClaudeHookPayload parseClaudeHookPayload(QByteArrayView json)
 {

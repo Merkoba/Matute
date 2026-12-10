@@ -186,9 +186,15 @@ src/client/   (library matute_client + executable matute)
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
   commands.h/.cpp       runList/runDump/runNotify (--claude-hook: readStdinUntil, budget constants)/runNewTab/
-                        runSendText/runShutdown, printUsage.
+                        runSendText/runShutdown/runInstallHooks (install + uninstall, y/N prompt), printUsage.
   hooks.h/.cpp          Claude Code hooks: ClaudeHookPayload + parseClaudeHookPayload (full or truncated JSON),
-                        kClaudeHookRules mapping table -> claudeHookReport (HookReport {state, message} or no change).
+                        kClaudeHookRules mapping table -> claudeHookReport (HookReport {state, message} or no change);
+                        claudeHookEvents, claudeHookCommand (sh quoting), isMatuteHookCommand; pure settings edits
+                        installClaudeHooks/uninstallClaudeHooks -> HookEdit {settings, HookChange list}.
+  hook_setup.h/.cpp     File side, shared by matutectl and the GUI: defaultClaudeSettingsPath ($CLAUDE_CONFIG_DIR),
+                        invokedExecutablePath (argv0/PATH, symlinks kept), planClaudeHooks -> HookPlan (symlink
+                        followed, parse, edit), applyClaudeHooks (changed-meanwhile check, backup, QSaveFile, mode),
+                        describeHookChanges.
   json_document.h/.cpp  json:: ordered JSON for settings.json (QJsonObject sorts keys): Value (variant null/bool/Number
                         text/QString/Array/Object = vector<Member>), find/findOrAppend/remove, parse (RFC 8259, kMaxDepth,
                         ParseError with line), serialize (2-space indent like JSON.stringify, final newline).
@@ -203,7 +209,10 @@ tests/
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
-  test_hooks.cpp        Claude hook mapping (every row of the table), payload parsing, truncated payloads.
+  test_hooks.cpp        Claude hook mapping (every row of the table), payload parsing, truncated payloads; merge
+                        (empty file, others kept + order, idempotent, moved binary, duplicates/obsolete events,
+                        uninstall, bad structure); files in a QTemporaryDir (CLAUDE_CONFIG_DIR, invoked path via a
+                        symlink, missing file, backup + permissions, symlinked settings, invalid JSON, changed meanwhile).
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
@@ -211,7 +220,9 @@ tests/
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
                         render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
-                        stdin never closed, outside a pane), shell exit, second daemon, shutdown.
+                        stdin never closed, outside a pane), install/uninstall-hooks (CLAUDE_CONFIG_DIR = temp dir:
+                        decline, accept, idempotent, --settings + backup, usage errors), shell exit, second daemon,
+                        shutdown.
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, char/word/line/rectangle
                         selection) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
@@ -286,7 +297,8 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   send-text <pane> <text>     runSendText (escapes \n \r \t \e \\)
   shutdown                    runShutdown
   version / help
-  [m4] install-hooks claude, uninstall-hooks claude
+  install-hooks claude [--settings P] [--yes]     runInstallHooks(install) -> hook_setup planClaudeHooks/applyClaudeHooks
+  uninstall-hooks claude [--settings P] [--yes]   runInstallHooks(uninstall)
 matuted (src/daemon/main.cpp): --detach, --version, --help
 run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint --fuzz [SECS]
   --bench
@@ -337,6 +349,8 @@ Shell exit: SIGCHLD -> signal_pipe.cpp onSignal (pipe write) -> SignalPipe::drai
 Agent hook: Claude hook -> matutectl notify --claude-hook -> hooks.cpp parseClaudeHookPayload/claudeHookReport
   -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState
   -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
+Install hooks: matutectl install-hooks claude -> runInstallHooks -> invokedExecutablePath -> planClaudeHooks (read,
+  json::parse, installClaudeHooks, serialize) -> summary + y/N -> applyClaudeHooks (re-read, backup, QSaveFile).
 OSC 7501 (no hooks): VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus -> metaChanged.
 Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
 Screen to pixels: binary frame -> DaemonClient::onReadyRead (ScreenUpdate::fromBinary) [or JSON: handleNotification] -> screenUpdate
@@ -407,6 +421,8 @@ ENV VARS AND PATHS
   MATUTE_DAEMON        matuted binary the GUI autostarts                                client/daemon_client.cpp daemonPath
   MATUTE_TEST_OLD_DAEMON  test_daemon_client: an older matuted for restartsARealOldDaemon (skipped if unset)
   MATUTE_CONFIG_DIR    GUI QSettings directory (run.sh: build/config)                   client/main.cpp configureSettings
+  CLAUDE_CONFIG_DIR    Claude Code's config dir: install-hooks default $CLAUDE_CONFIG_DIR/settings.json   ctl/hook_setup.cpp
+                       (tests point it at a temp dir; unset -> ~/.claude/settings.json)
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log

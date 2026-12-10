@@ -422,16 +422,35 @@ matcher group per event above, appended to any existing groups:
 }
 ```
 
+- The file is `--settings PATH`, else `$CLAUDE_CONFIG_DIR/settings.json`,
+  else `~/.claude/settings.json` (Claude Code's own rule). A missing or blank
+  file counts as `{}`; a symlinked file is written through the link.
+- The matutectl path is the one it was started as, made absolute but with
+  symlinks not resolved (`argv[0]`, or its `$PATH` match), so a profile path
+  like `/etc/profiles/per-user/me/bin/matutectl` survives package upgrades.
+  The GUI uses the `matutectl` next to its own binary.
 - Ours are recognized by a command that ends with
-  `matutectl' notify --agent claude --claude-hook` (any path), so a moved
-  binary is updated in place, re-running changes nothing, and uninstall
-  removes exactly our handlers (and groups/events left empty by that).
-- Everything else in the file is preserved, including key order and unknown
-  fields. Before writing: a backup `settings.json.matute-backup-<timestamp>`,
-  a summary of the change, and a confirmation prompt (`--yes` to skip). The
-  write is atomic (temp file + rename).
+  `matutectl' notify --agent claude --claude-hook` (any path, quoted or not),
+  so a moved binary is updated in place (other fields of the handler kept),
+  re-running changes nothing, duplicates of ours and ours on events this
+  version no longer uses are removed, and uninstall removes exactly our
+  handlers (and the groups/events/`hooks` object left empty by that, never
+  ones that were already empty).
+- Everything else in the file is preserved, including key order, number
+  formatting and unknown fields (`src/ctl/json_document`; output is
+  2-space indented like Claude Code's own writes). Invalid JSON or an
+  unexpected structure (`hooks` not an object, an event not a list) is
+  reported and never overwritten.
+- Before writing: a summary of the change and a confirmation prompt (`--yes`
+  to skip). The file is re-read right before writing and the write is
+  refused if it changed meanwhile (Claude Code writes it too, e.g. `/model`).
+  Then a backup `settings.json.matute-backup-<yyyyMMdd-HHmmss>` (never
+  overwriting an older one) and an atomic replace (temp file + rename,
+  `QSaveFile`) keeping the file's permissions.
 - `matcher` is omitted (matches everything; events without matcher support
   ignore it anyway).
+- Claude Code runs settings-file hooks only in folders whose workspace trust
+  dialog was accepted; running sessions pick up the edit by themselves.
 
 ## 7. Versioning rules
 

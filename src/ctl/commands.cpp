@@ -5,14 +5,18 @@
 
 #include "build_info.h"
 #include "common/runtime_paths.h"
+#include "ctl/hook_setup.h"
 #include "ctl/hooks.h"
 #include "ctl/rpc_client.h"
 #include "protocol/layout.h"
 #include "protocol/messages.h"
 
+#include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -145,6 +149,12 @@ void printUsage()
     std::println("  new-tab                           open a tab with a new shell");
     std::println(R"(  send-text <pane> <text>           type text into a pane (escapes: \n \r \t \e \\))");
     std::println("  shutdown                          kill all sessions and stop the daemon");
+    std::println("  install-hooks claude [--settings PATH] [--yes]");
+    std::println("                                    add Matute's hooks to Claude Code's settings");
+    std::println("                                    (default $CLAUDE_CONFIG_DIR/settings.json or");
+    std::println("                                    ~/.claude/settings.json; a backup is made first)");
+    std::println("  uninstall-hooks claude [--settings PATH] [--yes]");
+    std::println("                                    remove them again");
     std::println("  version                           print the version");
     std::println();
     std::println("The daemon socket is $MATUTE_RUNTIME_DIR/matuted.sock, $MATUTE_SOCKET inside panes,");
@@ -448,6 +458,107 @@ int runShutdown(const QStringList& /*args*/)
     if (!result) {
         printError(result.error().message);
         return 1;
+    }
+
+    return 0;
+}
+
+int runInstallHooks(const QStringList& args, bool install)
+{
+    const char* name = install ? "install-hooks" : "uninstall-hooks";
+    QString agent;
+    QString settingsPath = defaultClaudeSettingsPath();
+    bool yes = false;
+
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        const QString& arg = args.at(i);
+
+        if (arg == QLatin1String("--yes") || arg == QLatin1String("-y")) {
+            yes = true;
+        } else if (arg == QLatin1String("--settings") && i + 1 < args.size()) {
+            settingsPath = args.at(++i);
+        } else if (agent.isEmpty() && !arg.startsWith(QLatin1Char('-'))) {
+            agent = arg;
+        } else {
+            std::println(stderr, "matutectl {}: unexpected argument '{}'", name, arg.toStdString());
+            return 2;
+        }
+    }
+
+    if (agent != QLatin1String("claude")) {
+        std::println(stderr, "matutectl {}: only 'claude' is supported (matutectl {} claude)", name, name);
+        return 2;
+    }
+
+    const QStringList arguments = QCoreApplication::arguments();
+    const QString self = invokedExecutablePath(arguments.value(0), QCoreApplication::applicationFilePath());
+    auto plan = planClaudeHooks(install ? HookAction::Install : HookAction::Uninstall, settingsPath, self);
+
+    if (!plan) {
+        printError(plan.error());
+        return 1;
+    }
+
+    if (!plan->hasChanges()) {
+        if (install) {
+            std::println("Matute's Claude Code hooks are already installed in {}.", settingsPath.toStdString());
+        } else {
+            std::println("No Matute hooks in {}.", settingsPath.toStdString());
+        }
+
+        return 0;
+    }
+
+    std::println("Claude Code settings: {}", settingsPath.toStdString());
+
+    if (plan->writePath != QFileInfo(settingsPath).absoluteFilePath()) {
+        std::println("  (a link to {})", plan->writePath.toStdString());
+    }
+
+    if (install) {
+        std::println("Hook command: {}", plan->command.toStdString());
+    }
+
+    for (const QString& line : describeHookChanges(*plan)) {
+        std::println("  {}", line.toStdString());
+    }
+
+    if (!yes) {
+        std::print("Apply? [y/N] ");
+        static_cast<void>(std::fflush(stdout));
+        QFile in;
+        QByteArray answer;
+
+        if (in.open(stdin, QIODevice::ReadOnly)) {
+            answer = in.readLine(64).trimmed().toLower();
+        }
+
+        // A piped answer is not echoed: end the prompt line ourselves.
+        if (::isatty(STDIN_FILENO) == 0) {
+            std::println();
+        }
+
+        if (answer != "y" && answer != "yes") {
+            std::println("Nothing changed.");
+            return 1;
+        }
+    }
+
+    auto result = applyClaudeHooks(*plan);
+
+    if (!result) {
+        printError(result.error());
+        return 1;
+    }
+
+    if (!result->backupPath.isEmpty()) {
+        std::println("Backup: {}", result->backupPath.toStdString());
+    }
+
+    if (install) {
+        std::println("Installed. Claude Code picks up the change by itself (hooks run in folders you have trusted).");
+    } else {
+        std::println("Removed.");
     }
 
     return 0;

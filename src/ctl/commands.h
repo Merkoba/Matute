@@ -32,6 +32,11 @@ int runSendText(const QStringList& args);
 // `matutectl shutdown`: kill all sessions and stop the daemon.
 int runShutdown(const QStringList& args);
 
+// `matutectl install-hooks claude [--settings PATH] [--yes]` and
+// `uninstall-hooks claude ...`: add or remove Matute's Claude Code hooks
+// (hook_setup.h). Shows the change and asks first unless --yes.
+int runInstallHooks(const QStringList& args, bool install);
+
 void printUsage();
 
 } // namespace matute::ctl
