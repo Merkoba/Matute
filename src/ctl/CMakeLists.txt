@@ -11,6 +11,8 @@ add_library(matute_ctl STATIC
     hooks.h
     json_document.cpp
     json_document.h
+    layout_template.cpp
+    layout_template.h
     rpc_client.cpp
     rpc_client.h
 )

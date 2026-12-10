@@ -16,7 +16,7 @@ namespace matute::protocol {
 // 1: milestone 1 (no screen updates). 2: screen.update, input, read_rows,
 // binary frames (milestone 2 changed what attach means but kept 1, so an old
 // daemon attached and never sent a screen).
-inline constexpr int kProtocolVersion = 2;
+inline constexpr int kProtocolVersion = 3;
 
 using PaneId = std::uint64_t;
 using TabId = std::uint64_t;

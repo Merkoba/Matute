@@ -286,6 +286,19 @@ void Pane::handleText(const QString& text)
     }
 }
 
+void Pane::typeCommand(const QString& command)
+{
+    QString line = command;
+
+    line.removeIf([](QChar c) {
+        return c.unicode() < 0x20 || c.unicode() == 0x7F;
+    });
+
+    if (!line.trimmed().isEmpty()) {
+        sendInput((line + QLatin1Char('\r')).toUtf8());
+    }
+}
+
 void Pane::handlePaste(const QString& text, bool primary)
 {
     if (!text.isEmpty()) {

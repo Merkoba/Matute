@@ -82,6 +82,15 @@ public:
     // top-left corner while the sidebar is hidden.
     void openMainMenu(bool animate = true);
 
+    // The New Tab button: a single-pane tab, or with layouts configured a
+    // picker below the button (Single Pane first, then the layouts by last
+    // use, the last choice highlighted).
+    void openNewTab(bool animate = true);
+
+    // A new tab built from a configured layout (tab.create with a template),
+    // remembered as the last choice.
+    void newTabWithLayout(const config::LayoutDefinition& layout);
+
     void showAbout();
 
     // The settings window (one; raised if open), at a 1-based line of the

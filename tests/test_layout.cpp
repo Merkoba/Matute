@@ -25,11 +25,92 @@ private Q_SLOTS:
     void jsonRejectsBadInput_data();
     void jsonRejectsBadInput();
     void jsonRejectsDeepNesting();
+    void templateRoundTrip();
+    void templateRejectsBadInput();
 };
 
 static bool near(double a, double b)
 {
     return std::abs(a - b) < 1e-9;
+}
+
+void TestLayout::templateRoundTrip()
+{
+    LayoutTemplate editor;
+    editor.command = QStringLiteral("nvim .");
+    editor.focus = true;
+    LayoutTemplate logs;
+    logs.cwd = QStringLiteral("log");
+    LayoutTemplate row;
+    row.orientation = Orientation::Horizontal;
+    row.children = {LayoutTemplate{}, logs};
+    row.ratios = {0.5, 0.5};
+    LayoutTemplate root;
+    root.orientation = Orientation::Vertical;
+    root.children = {editor, row};
+    root.ratios = {0.6, 0.4};
+
+    auto parsed = layoutTemplateFromJson(toJson(root));
+    QVERIFY2(parsed, parsed ? "" : qPrintable(parsed.error()));
+    QCOMPARE(*parsed, root);
+
+    // Ratios are rescaled to sum 1.
+    QJsonObject scaled = toJson(row);
+    scaled.insert(QStringLiteral("ratios"), QJsonArray{2.0, 6.0});
+    parsed = layoutTemplateFromJson(scaled);
+    QVERIFY(parsed);
+    QVERIFY(near(parsed->ratios.at(0), 0.25) && near(parsed->ratios.at(1), 0.75));
+}
+
+void TestLayout::templateRejectsBadInput()
+{
+    const QJsonObject pane{{QStringLiteral("type"), QStringLiteral("pane")}};
+
+    const auto split = [](QJsonArray children, QJsonArray ratios) {
+        return QJsonObject{
+            {QStringLiteral("type"), QStringLiteral("split")},
+            {QStringLiteral("orientation"), QStringLiteral("horizontal")},
+            {QStringLiteral("children"), children},
+            {QStringLiteral("ratios"), ratios},
+        };
+    };
+
+    QVERIFY(layoutTemplateFromJson(pane));
+    QVERIFY(!layoutTemplateFromJson(QJsonObject{{QStringLiteral("type"), QStringLiteral("tab")}}));
+    QVERIFY(!layoutTemplateFromJson(split({pane}, {1.0})));
+    QVERIFY(!layoutTemplateFromJson(split({pane, pane}, {1.0})));
+    QVERIFY(!layoutTemplateFromJson(split({pane, pane}, {1.0, 0.0})));
+    QVERIFY(!layoutTemplateFromJson(split({pane, pane}, {1.0, QStringLiteral("x")})));
+
+    // Wrong field types, an overlong command, two focused panes.
+    QJsonObject badCwd = pane;
+    badCwd.insert(QStringLiteral("cwd"), 5);
+    QVERIFY(!layoutTemplateFromJson(badCwd));
+    QJsonObject longCommand = pane;
+    longCommand.insert(QStringLiteral("command"), QString(kMaxTemplateText + 1, QLatin1Char('x')));
+    QVERIFY(!layoutTemplateFromJson(longCommand));
+    QJsonObject focused = pane;
+    focused.insert(QStringLiteral("focus"), true);
+    QVERIFY(layoutTemplateFromJson(split({focused, pane}, {1.0, 1.0})));
+    QVERIFY(!layoutTemplateFromJson(split({focused, focused}, {1.0, 1.0})));
+
+    // Too many panes, too deep.
+    QJsonArray many;
+    QJsonArray ratios;
+
+    for (int i = 0; i <= kMaxTemplatePanes; ++i) {
+        many.append(pane);
+        ratios.append(1.0);
+    }
+
+    QVERIFY(!layoutTemplateFromJson(split(many, ratios)));
+    QJsonObject deep = pane;
+
+    for (int i = 0; i <= kMaxTemplateDepth; ++i) {
+        deep = split({deep, pane}, {1.0, 1.0});
+    }
+
+    QVERIFY(!layoutTemplateFromJson(deep));
 }
 
 void TestLayout::splitLeafCreatesSplit()

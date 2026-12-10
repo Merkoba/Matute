@@ -11,7 +11,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <optional>
 #include <string>
+#include <utility>
 #include <string_view>
 
 // toml++ is used header-only and without exceptions (parse() returns a
@@ -125,10 +128,16 @@ public:
 
     void checkRoot(const toml::table& root)
     {
-        const QStringList tables = settingTables();
+        QStringList tables = settingTables();
+        tables.append(QStringLiteral("layouts"));
 
         for (auto&& [key, node] : root) {
             const QString name = fromToml(key.str());
+
+            if (name == QLatin1String("layouts")) {
+                checkLayouts(node);
+                continue;
+            }
 
             if (tables.contains(name)) {
                 if (const toml::table* table = node.as_table()) {
@@ -148,9 +157,19 @@ public:
         }
     }
 
-    // Keeps the settings the file sets in schema order, and diagnostics by position.
+    // Keeps the settings the file sets in schema order, layouts in file
+    // order (toml++ tables are sorted by key), and diagnostics by position.
     void finish()
     {
+        std::ranges::sort(m_layoutLines, {}, &std::pair<int, std::size_t>::first);
+        std::vector<LayoutDefinition> layouts;
+
+        for (const auto& [line, index] : m_layoutLines) {
+            layouts.push_back(std::move(result.settings.layouts.at(index)));
+        }
+
+        result.settings.layouts = std::move(layouts);
+
         std::ranges::sort(result.present, std::less{});
 
         std::ranges::stable_sort(result.diagnostics, [](const Diagnostic& a, const Diagnostic& b) {
@@ -159,6 +178,191 @@ public:
     }
 
 private:
+    // [layouts]: one sub-table per layout.
+    void checkLayouts(const toml::node& node)
+    {
+        const toml::table* layouts = node.as_table();
+
+        if (layouts == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("“layouts” must be a table: write each layout as [layouts.name]"));
+            return;
+        }
+
+        for (auto&& [key, value] : *layouts) {
+            const QString id = fromToml(key.str());
+
+            if (const toml::table* layout = value.as_table()) {
+                checkLayout(id, key.source(), *layout);
+            } else {
+                add(Severity::Error, value.source(), QStringLiteral("layouts.%1 must be a table: put its settings under [layouts.%1]").arg(id));
+            }
+        }
+    }
+
+    // A string value of a layout, or nullopt (with an error) for another type.
+    std::optional<QString> layoutString(const QString& what, const toml::node& node)
+    {
+        if (const auto* text = node.as_string()) {
+            return fromToml(text->get());
+        }
+
+        add(Severity::Error, node.source(), QStringLiteral("%1 must be a string").arg(what));
+        return std::nullopt;
+    }
+
+    void checkLayout(const QString& id, const toml::source_region& where, const toml::table& table)
+    {
+        static const QStringList keys = {
+            QStringLiteral("shape"),
+            QStringLiteral("name"),
+            QStringLiteral("cwd"),
+            QStringLiteral("focus"),
+            QStringLiteral("panes"),
+        };
+
+        const QString prefix = QStringLiteral("layouts.") + id;
+        LayoutDefinition layout;
+        layout.id = id;
+        bool hasShape = false;
+        bool shapeOk = false;
+        const toml::node* focusNode = nullptr;
+        const toml::table* panesTable = nullptr;
+
+        for (auto&& [key, node] : table) {
+            const QString name = fromToml(key.str());
+            const QString what = prefix + QLatin1Char('.') + name;
+
+            if (name == QLatin1String("shape")) {
+                hasShape = true;
+
+                if (const auto text = layoutString(what, node)) {
+                    layout.shapeText = *text;
+                    shapeOk = checkShape(*text, node, layout.shape);
+                }
+            } else if (name == QLatin1String("name")) {
+                layout.name = layoutString(what, node).value_or(QString());
+            } else if (name == QLatin1String("cwd")) {
+                layout.cwd = layoutString(what, node).value_or(QString());
+            } else if (name == QLatin1String("focus")) {
+                layout.focus = layoutString(what, node).value_or(QString());
+                focusNode = &node;
+            } else if (name == QLatin1String("panes")) {
+                panesTable = node.as_table();
+
+                if (panesTable == nullptr) {
+                    add(Severity::Error, node.source(), QStringLiteral("%1 must be a table: write each pane as [%1.name]").arg(what));
+                }
+            } else {
+                unknownLayoutKey(what, name, keys, key.source());
+            }
+        }
+
+        if (!hasShape) {
+            add(Severity::Error, where, QStringLiteral("[%1] needs a shape, like shape = \"main | side\"").arg(prefix));
+        }
+
+        if (!shapeOk) {
+            return;
+        }
+
+        // Names the shape uses, for checking focus and the panes table.
+        QStringList names;
+
+        for (const ShapeNode* pane : shapePanes(layout.shape)) {
+            if (!pane->name.isEmpty()) {
+                names.append(pane->name);
+            }
+        }
+
+        if (focusNode != nullptr && !layout.focus.isEmpty() && !names.contains(layout.focus)) {
+            add(Severity::Warning, focusNode->source(), QStringLiteral("“%1” isn't a pane of this layout's shape, so the first pane gets the focus").arg(layout.focus));
+            layout.focus.clear();
+        }
+
+        if (panesTable != nullptr) {
+            checkLayoutPanes(prefix + QStringLiteral(".panes"), *panesTable, names, layout.panes);
+        }
+
+        m_layoutLines.emplace_back(static_cast<int>(where.begin.line), result.settings.layouts.size());
+        result.settings.layouts.push_back(std::move(layout));
+    }
+
+    // Parses a shape; errors point into the string, past its opening quote.
+    bool checkShape(const QString& text, const toml::node& node, ShapeNode& out)
+    {
+        auto shape = parseShape(text);
+
+        if (shape) {
+            out = std::move(*shape);
+            return true;
+        }
+
+        toml::source_region region = node.source();
+
+        // A single-line string has one quote before the text. With triple
+        // quotes or escapes the mark is a little off; the message still
+        // says what's wrong.
+        if (region.begin.line == region.end.line) {
+            region.begin.column += static_cast<toml::source_index>(1 + shape.error().offset);
+            region.end = region.begin;
+            region.end.column += static_cast<toml::source_index>(shape.error().length);
+        }
+
+        add(Severity::Error, region, QStringLiteral("Shape: %1").arg(shape.error().message));
+        return false;
+    }
+
+    void checkLayoutPanes(const QString& prefix, const toml::table& panes, const QStringList& names, std::map<QString, LayoutPane>& out)
+    {
+        static const QStringList keys = {QStringLiteral("command"), QStringLiteral("cwd")};
+
+        for (auto&& [key, node] : panes) {
+            const QString name = fromToml(key.str());
+            const QString what = prefix + QLatin1Char('.') + name;
+            const toml::table* table = node.as_table();
+
+            if (table == nullptr) {
+                add(Severity::Error, node.source(), QStringLiteral("%1 must be a table, like %2 = { command = \"htop\" }").arg(what, name));
+                continue;
+            }
+
+            if (!names.contains(name)) {
+                const QString guess = closestMatch(name, names);
+                const QString message = QStringLiteral("“%1” isn't a pane of this layout's shape").arg(name);
+                add(Severity::Warning, key.source(), guess.isEmpty() ? message : message + QStringLiteral(". Did you mean “%1”?").arg(guess), guess);
+                continue;
+            }
+
+            LayoutPane pane;
+
+            for (auto&& [field, value] : *table) {
+                const QString fieldName = fromToml(field.str());
+                const QString fieldWhat = what + QLatin1Char('.') + fieldName;
+
+                if (fieldName == QLatin1String("command")) {
+                    pane.command = layoutString(fieldWhat, value).value_or(QString());
+                } else if (fieldName == QLatin1String("cwd")) {
+                    pane.cwd = layoutString(fieldWhat, value).value_or(QString());
+                } else {
+                    unknownLayoutKey(fieldWhat, fieldName, keys, field.source());
+                }
+            }
+
+            out.insert_or_assign(name, std::move(pane));
+        }
+    }
+
+    void unknownLayoutKey(const QString& what, const QString& name, const QStringList& keys, const toml::source_region& where)
+    {
+        const QString guess = closestMatch(name, keys);
+
+        if (!guess.isEmpty()) {
+            add(Severity::Warning, where, QStringLiteral("Unknown key %1. Did you mean “%2”?").arg(what, guess), guess);
+        } else {
+            add(Severity::Warning, where, QStringLiteral("Unknown key %1 (keys: %2)").arg(what, keys.join(QStringLiteral(", "))));
+        }
+    }
+
     void unknownTable(const QString& name, const toml::source_region& where, const QStringList& tables)
     {
         const QString guess = closestMatch(name, tables);
@@ -398,6 +602,9 @@ private:
     }
 
     Lines m_lines;
+
+    // Each parsed layout's line and index in result.settings.layouts.
+    std::vector<std::pair<int, std::size_t>> m_layoutLines;
 };
 
 } // namespace

@@ -420,4 +420,130 @@ bool setRatios(LayoutNode& root, NodeId node, std::vector<double> ratios)
     return true;
 }
 
+namespace {
+
+QString orientationName(Orientation orientation)
+{
+    return orientation == Orientation::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical");
+}
+
+std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, int depth, int& panes, int& focused)
+{
+    if (depth > kMaxTemplateDepth) {
+        return std::unexpected(QStringLiteral("layout nested too deeply"));
+    }
+
+    const QString type = object.value(QLatin1String("type")).toString();
+    LayoutTemplate node;
+
+    if (type == QLatin1String("pane")) {
+        auto cwd = optionalString(object, QLatin1StringView("cwd"), kMaxTemplateText);
+        auto command = optionalString(object, QLatin1StringView("command"), kMaxTemplateText);
+        auto focus = optionalBool(object, QLatin1StringView("focus"), false);
+
+        if (!cwd || !command || !focus) {
+            return std::unexpected(!cwd ? cwd.error() : !command ? command.error() : focus.error());
+        }
+
+        if (++panes > kMaxTemplatePanes) {
+            return std::unexpected(QStringLiteral("too many panes in layout"));
+        }
+
+        if (*focus && ++focused > 1) {
+            return std::unexpected(QStringLiteral("more than one focused pane in layout"));
+        }
+
+        node.cwd = cwd->value_or(QString());
+        node.command = command->value_or(QString());
+        node.focus = *focus;
+        return node;
+    }
+
+    if (type != QLatin1String("split")) {
+        return std::unexpected(QStringLiteral("unknown layout node type"));
+    }
+
+    const QString orientation = object.value(QLatin1String("orientation")).toString();
+
+    if (orientation == QLatin1String("horizontal")) {
+        node.orientation = Orientation::Horizontal;
+    } else if (orientation == QLatin1String("vertical")) {
+        node.orientation = Orientation::Vertical;
+    } else {
+        return std::unexpected(QStringLiteral("invalid split orientation"));
+    }
+
+    const QJsonArray children = object.value(QLatin1String("children")).toArray();
+    const QJsonArray ratios = object.value(QLatin1String("ratios")).toArray();
+
+    if (children.size() < 2 || children.size() > kMaxTemplatePanes || ratios.size() != children.size()) {
+        return std::unexpected(QStringLiteral("invalid split children"));
+    }
+
+    for (qsizetype i = 0; i < children.size(); ++i) {
+        const double ratio = ratios.at(i).toDouble(-1);
+
+        if (!children.at(i).isObject() || !ratios.at(i).isDouble() || !(ratio > 0) || !std::isfinite(ratio)) {
+            return std::unexpected(QStringLiteral("invalid split children"));
+        }
+
+        auto child = parseTemplate(children.at(i).toObject(), depth + 1, panes, focused);
+
+        if (!child) {
+            return std::unexpected(child.error());
+        }
+
+        node.children.push_back(std::move(*child));
+        node.ratios.push_back(ratio);
+    }
+
+    rescale(node.ratios);
+    return node;
+}
+
+} // namespace
+
+QJsonObject toJson(const LayoutTemplate& layout)
+{
+    if (layout.isPane()) {
+        QJsonObject pane{{QStringLiteral("type"), QStringLiteral("pane")}};
+
+        if (!layout.cwd.isEmpty()) {
+            pane.insert(QStringLiteral("cwd"), layout.cwd);
+        }
+
+        if (!layout.command.isEmpty()) {
+            pane.insert(QStringLiteral("command"), layout.command);
+        }
+
+        if (layout.focus) {
+            pane.insert(QStringLiteral("focus"), true);
+        }
+
+        return pane;
+    }
+
+    QJsonArray children;
+    QJsonArray ratios;
+
+    for (std::size_t i = 0; i < layout.children.size(); ++i) {
+        children.append(toJson(layout.children[i]));
+        ratios.append(i < layout.ratios.size() ? layout.ratios[i] : 1.0);
+    }
+
+    return QJsonObject{
+        {QStringLiteral("type"), QStringLiteral("split")},
+        {QStringLiteral("orientation"), orientationName(layout.orientation)},
+        {QStringLiteral("children"), children},
+        {QStringLiteral("ratios"), ratios},
+    };
+}
+
+std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object)
+{
+    int panes = 0;
+    int focused = 0;
+    return parseTemplate(object, 0, panes, focused);
+}
+
 } // namespace matute::protocol

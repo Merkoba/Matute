@@ -60,6 +60,11 @@ public:
     // the sidebar header opens the menu on click and maximizes on double-click.
     void setDoubleClickZone(const QRect& globalRect) { m_doubleClickZone = globalRect; }
 
+    // Highlights an item, as if reached with the arrow keys (Enter runs it).
+    // Call after popup(), which clears the highlight. Separators and
+    // disabled items are ignored.
+    void setCurrentItem(int index);
+
     // The card's size (the widget adds a margin for the shadow).
     [[nodiscard]] QSize cardSize() const;
 

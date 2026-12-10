@@ -431,8 +431,8 @@ int renderWindowScreenshots(const QString& dir)
         std::pair{DaemonClient::State::Incompatible, QStringLiteral("incompatible")},
     };
 
-    const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 1) is not compatible with this "
-                                                "Matute (version 1.0.0, protocol 2).");
+    const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
+                                                "Matute (version 1.0.0, protocol 3).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
@@ -456,6 +456,23 @@ int renderWindowScreenshots(const QString& dir)
     window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
     failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
     menu->close();
+
+    // The New Tab layout picker, with two layouts.
+    {
+        const config::Settings previous = theme::settings();
+        config::Settings withLayouts = previous;
+
+        withLayouts.layouts = config::parseSettings(QStringLiteral("[layouts.dev]\nshape = \"editor:60 / (shell | logs | tests)\"\n"
+                                                                   "[layouts.review]\nshape = \"diff | notes\"\n"))
+                                  .settings.layouts;
+
+        theme::setSettings(withLayouts);
+        window.openNewTab(false);
+        auto* picker = window.findChild<PopupMenu*>(QString(), Qt::FindDirectChildrenOnly);
+        failures += saveImage(grabWidget(*picker, 2.0), dir + QStringLiteral("/menu-new-tab-2x.png"));
+        picker->close();
+        theme::setSettings(previous);
+    }
 
     // Cancel the rename from above (Escape), then a Shift+click range from
     // the active tab down to tab 3.

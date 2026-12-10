@@ -9,6 +9,7 @@
 #include "config/schema.h"
 #include "ctl/hook_setup.h"
 #include "ctl/hooks.h"
+#include "ctl/layout_template.h"
 #include "ctl/rpc_client.h"
 #include "protocol/layout.h"
 #include "protocol/messages.h"
@@ -148,7 +149,8 @@ void printUsage()
     std::println("                                    (states: none idle working needs_input done)");
     std::println("  notify --agent claude --claude-hook");
     std::println("                                    same, state from a Claude Code hook payload on stdin");
-    std::println("  new-tab                           open a tab with a new shell");
+    std::println("  new-tab [--layout NAME]           open a tab with a new shell, or with a layout");
+    std::println("                                    from [layouts.NAME] in the settings file");
     std::println(R"(  send-text <pane> <text>           type text into a pane (escapes: \n \r \t \e \\))");
     std::println("  shutdown                          kill all sessions and stop the daemon");
     std::println("  install-hooks claude [--settings PATH] [--yes]");
@@ -367,15 +369,53 @@ int runNotify(const QStringList& args)
     return 0;
 }
 
-int runNewTab(const QStringList& /*args*/)
+int runNewTab(const QStringList& args)
 {
+    QJsonObject params;
+    const qsizetype layoutFlag = args.indexOf(QLatin1String("--layout"));
+
+    // A layout comes from the settings file, checked like `config check`
+    // would; only that layout has to be valid.
+    if (layoutFlag >= 0) {
+        const QString id = args.value(layoutFlag + 1);
+
+        if (id.isEmpty()) {
+            printError(QStringLiteral("--layout needs a layout name"));
+            return 2;
+        }
+
+        const auto text = config::readConfigText(config::configFilePath());
+
+        if (!text) {
+            printError(text.error());
+            return 1;
+        }
+
+        const config::ParseResult settings = config::parseSettings(*text);
+        const config::LayoutDefinition* layout = ctl::findLayout(settings.settings.layouts, id);
+
+        if (layout == nullptr) {
+            QStringList ids;
+
+            for (const config::LayoutDefinition& candidate : settings.settings.layouts) {
+                ids.append(candidate.id);
+            }
+
+            const QString known = ids.isEmpty() ? QStringLiteral("none are defined") : QStringLiteral("layouts: %1").arg(ids.join(QStringLiteral(", ")));
+            printError(QStringLiteral("no usable layout “%1” in %2 (%3; `matutectl config check` shows problems)").arg(id, config::configFilePath(), known));
+            return 1;
+        }
+
+        params = ctl::tabCreateParams(*layout);
+    }
+
     auto client = connectOrReport(kCommandTimeoutMs);
 
     if (!client) {
         return 1;
     }
 
-    auto result = client->call(protocol::method::kTabCreate, {});
+    auto result = client->call(protocol::method::kTabCreate, params);
 
     if (!result) {
         printError(result.error().message);

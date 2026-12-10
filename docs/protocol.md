@@ -70,8 +70,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 2, "client": "gui" | "ctl", "client_version": "1.0.0"}
-result: {"protocol_version": 2, "daemon_version": "1.0.0", "pid": 12345}
+params: {"protocol_version": 3, "client": "gui" | "ctl", "client_version": "1.0.0"}
+result: {"protocol_version": 3, "daemon_version": "1.0.0", "pid": 12345}
 ```
 
 On mismatch the daemon answers error `-32001` with
@@ -167,7 +167,7 @@ Direction: **C→D** client (GUI) to daemon, **T→D** matutectl to daemon,
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd_from_pane"?: id}` (default: focused pane of active tab) | `{"tab": id, "pane": id}` |
+| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "..."}` (cwd default: focused pane of active tab; see below) | `{"tab": id, "pane": id}` (the focused pane) |
 | `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first)        | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
@@ -178,6 +178,19 @@ Direction: **C→D** client (GUI) to daemon, **T→D** matutectl to daemon,
 | `pane.focus`      | `{"pane": id}` (sets the tab's focused pane; acknowledges `done`, §6) | `{}`           |
 | `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
 | `split.set_ratios`| `{"node": id, "ratios": [..]}` (after the user drags a divider) | `{}`                 |
+
+`tab.create`'s `layout` builds the new tab from a template instead of one
+shell: the §4.1 node shapes without ids. A split is
+`{"type": "split", "orientation": "horizontal" | "vertical", "children": [...],
+"ratios": [...]}` (2+ children, positive ratios, rescaled to sum 1); a pane is
+`{"type": "pane", "cwd"?: "...", "command"?: "...", "focus"?: bool}`. `cwd` is
+absolute or relative to the tab's directory (a missing directory falls back to
+it); `command` is typed into the pane's shell followed by Enter (control
+characters dropped); at most one pane has `focus` (default: the first).
+Bounds: 16 panes, nesting depth 8, 4096 characters per string. If any pane
+fails to start, the ones already started are closed and the request fails.
+The GUI builds templates from `[layouts.<name>]` in config.toml. `name` sets
+the tab's custom name.
 
 ### 5.2 Input and pane I/O (C→D)
 
@@ -491,4 +504,6 @@ matcher group per event above, appended to any existing groups:
   `screen.update` without a bump, so a milestone 1 daemon attached the new
   GUI and never sent a screen (a blank window); version 2 fixes that.
 - History: 1 = milestone 1 (layout and ctl only); 2 = milestone 2+ (screen
-  updates, input, `read_rows`, binary frames).
+  updates, input, `read_rows`, binary frames); 3 = `tab.create` builds
+  layouts (`layout`, `name`); an older daemon would ignore them and open a
+  single pane.

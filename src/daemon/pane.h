@@ -78,6 +78,11 @@ public:
     // `done` agent state.
     void handleKey(const protocol::KeyInput& key);
     void handleText(const QString& text);
+
+    // Types a command into the shell and presses Enter (a layout's pane
+    // command). Control characters are dropped, so it is one line. Not user
+    // input: it doesn't acknowledge agent states.
+    void typeCommand(const QString& command);
     void handlePaste(const QString& text, bool primary);
     void handleMouse(const protocol::MouseInput& mouse);
     void handleFocus(bool focused);

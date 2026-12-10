@@ -59,7 +59,8 @@ QString agentSummary(const PaneInfo& pane);
 // (and clears the filter and the selection), Shift+click selects the range
 // from the anchor (the last clicked tab, else the active one), Ctrl+click
 // toggles a tab in the selection; "x" on a selected tab closes the whole
-// selection. Middle-click closes at once when nothing runs, "x" asks
+// selection, and so does Delete while a selection of two or more holds
+// the focus (Escape clears it). Middle-click closes at once when nothing runs, "x" asks
 // first; double-click renames inline (Enter commits, Escape cancels,
 // empty restores the automatic name), drag reorders, right-click opens a
 // context menu, double-click on the empty space below the rows asks for a
@@ -143,6 +144,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
@@ -195,6 +197,11 @@ private:
     // adds or removes `tab` (a fresh selection starts with the active tab).
     void selectRange(protocol::TabId tab);
     void toggleSelected(protocol::TabId tab);
+
+    // With two or more tabs selected the list takes the keyboard focus, so
+    // Delete closes them and Escape clears them (instead of reaching the
+    // shell).
+    void focusForSelection();
 
     // "x" or the menu's close: the whole selection when `tab` is in one of
     // two or more tabs, else just `tab`.

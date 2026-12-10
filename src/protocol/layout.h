@@ -56,6 +56,35 @@ struct Layout {
     friend bool operator==(const Layout&, const Layout&) = default;
 };
 
+// What tab.create builds from its "layout" param (docs/protocol.md §5.1):
+// a split tree without ids, each pane with an optional start directory,
+// a command typed into its shell, and a focus flag. Splits have 2 or more
+// children; ratios match them (rescaled to sum 1 when parsed).
+struct LayoutTemplate {
+    Orientation orientation = Orientation::Horizontal;
+    std::vector<LayoutTemplate> children;
+    std::vector<double> ratios;
+
+    // Panes only. cwd: absolute, or relative to the tab's directory (empty:
+    // the tab's directory). command: typed into the shell, then Enter.
+    QString cwd;
+    QString command;
+    bool focus = false;
+
+    [[nodiscard]] bool isPane() const { return children.empty(); }
+    friend bool operator==(const LayoutTemplate&, const LayoutTemplate&) = default;
+};
+
+// Bounds of a template: panes, nesting, and the length of cwd/command.
+inline constexpr int kMaxTemplatePanes = 16;
+inline constexpr int kMaxTemplateDepth = 8;
+inline constexpr qsizetype kMaxTemplateText = 4096;
+
+QJsonObject toJson(const LayoutTemplate& layout);
+
+// Validates the whole tree (bounds, ratios, at most one focused pane).
+std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object);
+
 // JSON (docs/protocol.md §4.1). The parsers validate structure, ids, ratios
 // and nesting depth, and never trust the input.
 QJsonObject toJson(const LayoutNode& node);

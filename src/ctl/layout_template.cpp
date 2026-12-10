@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "ctl/layout_template.h"
+
+#include <QDir>
+
+#include <algorithm>
+
+namespace matute::ctl {
+
+namespace {
+
+// The pane's directory: absolute paths win, relative ones go under the
+// layout's directory (or stay relative to the tab's when it has none).
+QString joinDirectory(const QString& layoutCwd, const QString& paneCwd)
+{
+    const QString base = config::expandHome(layoutCwd);
+    const QString own = config::expandHome(paneCwd);
+
+    if (own.isEmpty()) {
+        return base;
+    }
+
+    if (QDir::isAbsolutePath(own) || base.isEmpty()) {
+        return own;
+    }
+
+    return QDir(base).filePath(own);
+}
+
+protocol::LayoutTemplate convert(const config::ShapeNode& node, const config::LayoutDefinition& layout)
+{
+    protocol::LayoutTemplate out;
+
+    if (node.isPane()) {
+        const auto pane = layout.panes.find(node.name);
+        const config::LayoutPane details = pane != layout.panes.end() ? pane->second : config::LayoutPane{};
+        out.cwd = joinDirectory(layout.cwd, details.cwd);
+        out.command = details.command;
+        out.focus = !node.name.isEmpty() && node.name == layout.focus;
+        return out;
+    }
+
+    out.orientation = node.kind == config::ShapeNode::Kind::SideBySide ? protocol::Orientation::Horizontal : protocol::Orientation::Vertical;
+    out.ratios = config::shapeRatios(node);
+
+    for (const config::ShapeNode& child : node.children) {
+        out.children.push_back(convert(child, layout));
+    }
+
+    return out;
+}
+
+} // namespace
+
+protocol::LayoutTemplate layoutTemplate(const config::LayoutDefinition& layout)
+{
+    return convert(layout.shape, layout);
+}
+
+QJsonObject tabCreateParams(const config::LayoutDefinition& layout)
+{
+    QJsonObject params{{QStringLiteral("layout"), protocol::toJson(layoutTemplate(layout))}};
+
+    if (!layout.name.isEmpty()) {
+        params.insert(QStringLiteral("name"), layout.name);
+    }
+
+    return params;
+}
+
+const config::LayoutDefinition* findLayout(std::span<const config::LayoutDefinition> layouts, const QString& id)
+{
+    const auto found = std::ranges::find(layouts, id, &config::LayoutDefinition::id);
+    return found == layouts.end() ? nullptr : &*found;
+}
+
+} // namespace matute::ctl

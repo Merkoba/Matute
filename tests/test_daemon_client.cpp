@@ -17,6 +17,7 @@
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
+#include "config/config_file.h"
 #include "ctl/hook_setup.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
@@ -170,6 +171,7 @@ private Q_SLOTS:
     void paneHeaders();
     void sidebarDoubleClicks();
     void tabFilterAndSelection();
+    void newTabPicker();
     void agentBadgesAndAttention();
     void desktopNotifications();
     void oscNotificationsAndAttach();
@@ -784,6 +786,7 @@ void TestDaemonClient::tabFilterAndSelection()
     // Shift+click selects from the clicked tab to this one.
     QTest::mouseClick(&tabs, Qt::LeftButton, Qt::ShiftModifier, tabs.rowRect(gamma).center());
     QCOMPARE(tabs.selectedTabs(), (std::vector<TabId>{alpha, beta, gamma}));
+    QTRY_VERIFY_WITH_TIMEOUT(tabs.hasFocus(), 5000);
 
     // Its "x" asks once for all three; Escape keeps them.
     QTest::mouseMove(&tabs, tabs.rowRect(beta).center());
@@ -794,8 +797,12 @@ void TestDaemonClient::tabFilterAndSelection()
     QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
     QCOMPARE(layout.tabs.size(), std::size_t{5});
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(beta).center());
+
+    // Delete asks the same (the selection survived the cancel).
+    QCOMPARE(tabs.selectedTabs().size(), std::size_t{3});
+    QTest::keyClick(&tabs, Qt::Key_Delete);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QCOMPARE(window.overlay()->title(), QStringLiteral("Close 3 tabs?"));
     QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return, Qt::ControlModifier);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
     QVERIFY(tabs.selectedTabs().empty());
@@ -811,6 +818,66 @@ void TestDaemonClient::tabFilterAndSelection()
     QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(layout.tabs.back().id).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
     QVERIFY(window.overlay() == nullptr);
+    shutdownDaemon(window.daemon());
+}
+
+// New Tab without layouts opens a single pane; with layouts it opens a
+// picker (Single Pane first), and the last choice is preselected.
+void TestDaemonClient::newTabPicker()
+{
+    using matute::client::PopupMenu;
+    namespace theme = matute::client::theme;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    const matute::config::Settings previous = theme::settings();
+
+    const auto openMenu = [&window]() -> PopupMenu* {
+        for (PopupMenu* menu : window.findChildren<PopupMenu*>()) {
+            if (menu->isVisible()) {
+                return menu;
+            }
+        }
+
+        return nullptr;
+    };
+
+    matute::config::Settings settings = previous;
+    settings.layouts.clear();
+    theme::setSettings(settings);
+    window.openNewTab(false);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QVERIFY(layout.tabs.back().root.isLeaf());
+    QVERIFY(openMenu() == nullptr);
+
+    const auto parsed = matute::config::parseSettings(QStringLiteral("[layouts.trio]\nshape = \"a | (b / c)\"\nname = \"trio\"\n"));
+    QCOMPARE(parsed.settings.layouts.size(), std::size_t{1});
+    settings.layouts = parsed.settings.layouts;
+    theme::setSettings(settings);
+
+    // Nothing chosen yet: Single Pane is highlighted; Down skips the line
+    // to the layout.
+    window.openNewTab(false);
+    PopupMenu* menu = openMenu();
+    QVERIFY(menu != nullptr);
+    QTest::keyClick(menu, Qt::Key_Down);
+    QTest::keyClick(menu, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    QCOMPARE(layout.tabs.back().name, QStringLiteral("trio"));
+    QCOMPARE(matute::protocol::panesInOrder(layout.tabs.back().root).size(), std::size_t{3});
+
+    // Now the layout is the last choice: Enter repeats it.
+    window.openNewTab(false);
+    menu = openMenu();
+    QVERIFY(menu != nullptr);
+    QTest::keyClick(menu, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{4}, 10000);
+    QCOMPARE(matute::protocol::panesInOrder(layout.tabs.back().root).size(), std::size_t{3});
+    theme::setSettings(previous);
     shutdownDaemon(window.daemon());
 }
 

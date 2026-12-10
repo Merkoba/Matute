@@ -7,6 +7,8 @@
 add_library(matute_config STATIC
     config_file.cpp
     config_file.h
+    layouts.cpp
+    layouts.h
     schema.cpp
     schema.h
     settings.cpp

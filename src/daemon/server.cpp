@@ -630,12 +630,30 @@ Server::Result Server::handleList(const QJsonObject& /*params*/)
 Server::Result Server::handleTabCreate(const QJsonObject& params)
 {
     auto cwdFrom = protocol::optionalId(params, QLatin1StringView("cwd_from_pane"));
+    auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
 
-    if (!cwdFrom) {
-        return std::unexpected(invalidParams(cwdFrom.error()));
+    if (!cwdFrom || !name) {
+        return std::unexpected(invalidParams(!cwdFrom ? cwdFrom.error() : name.error()));
     }
 
-    return m_session.createTab(*cwdFrom).transform([](const Session::NewTab& created) {
+    // An optional layout to build instead of a single pane.
+    std::optional<protocol::LayoutTemplate> layout;
+
+    if (const QJsonValue value = params.value(QLatin1String("layout")); !value.isUndefined() && !value.isNull()) {
+        if (!value.isObject()) {
+            return std::unexpected(invalidParams(QStringLiteral("layout must be an object")));
+        }
+
+        auto parsed = protocol::layoutTemplateFromJson(value.toObject());
+
+        if (!parsed) {
+            return std::unexpected(invalidParams(parsed.error()));
+        }
+
+        layout = std::move(*parsed);
+    }
+
+    return m_session.createTab(*cwdFrom, layout ? &*layout : nullptr, name->value_or(QString())).transform([](const Session::NewTab& created) {
         return QJsonValue(QJsonObject{
             {QStringLiteral("tab"), static_cast<qint64>(created.tab)},
             {QStringLiteral("pane"), static_cast<qint64>(created.pane)},

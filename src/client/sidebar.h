@@ -7,6 +7,7 @@
 #include <QWidget>
 
 class QLineEdit;
+class QWidget;
 
 namespace matute::client {
 
@@ -72,6 +73,9 @@ public:
 
     [[nodiscard]] QLineEdit* filterField() const { return m_filter; }
 
+    // The New Tab button (the layout picker opens below it).
+    [[nodiscard]] QWidget* newTabButton() const { return m_newTab; }
+
 Q_SIGNALS:
     void newTabClicked();
     void splitRightClicked();
@@ -84,6 +88,7 @@ protected:
 private:
     SidebarHeader* m_header;
     QLineEdit* m_filter;
+    QWidget* m_newTab = nullptr;
     TabList* m_list = nullptr;
 };
 

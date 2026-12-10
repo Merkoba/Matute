@@ -452,6 +452,40 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         entries.push_back(entry);
     }
 
+    // Layouts have no defaults, so they are documented with a commented-out
+    // example.
+    lines.append(QString());
+    lines.append(QStringLiteral("# [layouts.<name>]"));
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("Tab layouts. With at least one, the New Tab button offers them (Single Pane stays first, the "
+        "last choice is preselected); Ctrl+Shift+T always opens a single pane.")
+    );
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("shape (required): \"|\" puts panes side by side, \"/\" stacks them, parentheses group, and \":N\" "
+        "gives a pane or group N percent of its group (the rest share what is left). Pane names are letters, digits, "
+        "\"_\" and \"-\"; \"_\" alone is an unnamed shell. Mixing \"|\" and \"/\" in one group needs parentheses.")
+    );
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("Optional: name (the tab's name), cwd (where panes start; default: the current tab's directory), "
+        "focus (the pane with the cursor; default: the first), and per pane under [layouts.<name>.panes]: command "
+        "(typed into its shell) and cwd (relative paths are under the layout's cwd).")
+    );
+    lines.append(QStringLiteral("#"));
+    lines.append(QStringLiteral("# [layouts.dev]"));
+    lines.append(QStringLiteral("# shape = \"editor:60 / (shell | logs | tests)\""));
+    lines.append(QStringLiteral("# cwd = \"~/code/app\""));
+    lines.append(QStringLiteral("# focus = \"editor\""));
+    lines.append(QStringLiteral("#"));
+    lines.append(QStringLiteral("# [layouts.dev.panes]"));
+    lines.append(QStringLiteral("# editor = { command = \"nvim .\" }"));
+    lines.append(QStringLiteral("# logs = { command = \"tail -f dev.log\", cwd = \"log\" }"));
+    lines.append(QStringLiteral("# tests = { command = \"make test\" }"));
     lines.append(QString());
     return Reference{.text = lines.join(QLatin1Char('\n')), .entries = std::move(entries)};
 }

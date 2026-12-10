@@ -34,9 +34,17 @@ public:
         protocol::PaneId pane = 0;
     };
 
-    // New tab (appended, made active) with one shell. Its cwd comes from
-    // cwdFromPane, else the active tab's focused pane, else $HOME.
-    std::expected<NewTab, protocol::RpcError> createTab(std::optional<protocol::PaneId> cwdFromPane);
+    // New tab (appended, made active) with one shell, or with the panes of
+    // `layout` when given (its focused pane, else the first, gets focus). The
+    // tab's directory comes from cwdFromPane, else the active tab's focused
+    // pane, else $HOME; layout panes start there unless they name their own.
+    // A non-empty `name` becomes the tab's custom name. If a pane fails to
+    // start, the ones already started are closed and nothing is added.
+    std::expected<NewTab, protocol::RpcError> createTab(
+        std::optional<protocol::PaneId> cwdFromPane,
+        const protocol::LayoutTemplate* layout = nullptr,
+        const QString& name = {}
+    );
 
     // Splits a pane; the new pane starts in the same directory and gets focus.
     std::expected<protocol::PaneId, protocol::RpcError> splitPane(protocol::PaneId pane, protocol::Orientation orientation);
@@ -104,6 +112,16 @@ private:
     };
 
     std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory);
+
+    // Starts a template's panes depth-first and returns the matching tree
+    // (fresh split ids). Started panes are appended to `spawned`; `focus` is
+    // set to the pane flagged as focused.
+    std::expected<protocol::LayoutNode, protocol::RpcError> buildTemplate(
+        const protocol::LayoutTemplate& node,
+        const QString& tabDirectory,
+        std::vector<protocol::PaneId>& spawned,
+        protocol::PaneId& focus
+    );
     Tab* findTab(protocol::TabId id);
     [[nodiscard]] const Tab* findTab(protocol::TabId id) const;
     Tab* findTabOfPane(protocol::PaneId pane);

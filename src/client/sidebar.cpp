@@ -153,6 +153,7 @@ Sidebar::Sidebar(QWidget* parent)
     newTab->setFixedHeight(theme::kActionRowHeight);
     newTab->setToolTip(QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcutText(Action::NewTab)));
     newTab->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_newTab = newTab;
     auto* splitRight = new IconButton(Icon::SplitRight, this);
     splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight));
     auto* splitDown = new IconButton(Icon::SplitDown, this);

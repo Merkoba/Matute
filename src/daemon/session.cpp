@@ -6,6 +6,7 @@
 #include "common/logging.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QTimer>
 
 #include <algorithm>
@@ -84,7 +85,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     return pane;
 }
 
-std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protocol::PaneId> cwdFromPane)
+std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protocol::PaneId> cwdFromPane, const protocol::LayoutTemplate* layout, const QString& name)
 {
     QString cwd;
     Pane* source = nullptr;
@@ -99,20 +100,91 @@ std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protoc
         cwd = source->currentDirectory();
     }
 
-    auto created = spawnPane(cwd.isEmpty() ? QDir::homePath() : cwd);
+    const QString directory = cwd.isEmpty() ? QDir::homePath() : cwd;
+    const protocol::LayoutTemplate single;
+    std::vector<protocol::PaneId> spawned;
+    protocol::PaneId focus = 0;
+    auto root = buildTemplate(layout != nullptr ? *layout : single, directory, spawned, focus);
 
-    if (!created) {
-        return std::unexpected(created.error());
+    // Half a layout is worse than none: close what did start.
+    if (!root) {
+        for (const protocol::PaneId id : spawned) {
+            if (const auto it = m_panes.find(id); it != m_panes.end()) {
+                std::unique_ptr<Pane> started = std::move(it->second);
+                m_panes.erase(it);
+                retire(std::move(started));
+                Q_EMIT paneRemoved(id);
+            }
+        }
+
+        return std::unexpected(root.error());
     }
 
+    protocol::normalize(*root);
     Tab tab;
     tab.id = m_nextId++;
-    tab.root = protocol::LayoutNode::leaf((*created)->id());
-    tab.focusedPane = (*created)->id();
+    tab.customName = name.trimmed();
+    tab.root = std::move(*root);
+    tab.focusedPane = focus != 0 ? focus : spawned.front();
     m_tabs.push_back(tab);
     m_activeTab = tab.id;
     Q_EMIT layoutChanged();
     return NewTab{tab.id, tab.focusedPane};
+}
+
+std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
+    const protocol::LayoutTemplate& node,
+    const QString& tabDirectory,
+    std::vector<protocol::PaneId>& spawned,
+    protocol::PaneId& focus
+)
+{
+    if (node.isPane()) {
+        // Relative to the tab's directory; one that doesn't exist falls back
+        // to it rather than to $HOME (the spawn's own fallback).
+        QString directory = node.cwd.isEmpty() ? tabDirectory : QDir(tabDirectory).absoluteFilePath(node.cwd);
+
+        if (!QFileInfo(directory).isDir()) {
+            qCWarning(lcDaemon) << "layout pane directory" << directory << "doesn't exist, using" << tabDirectory;
+            directory = tabDirectory;
+        }
+
+        auto created = spawnPane(QDir::cleanPath(directory));
+
+        if (!created) {
+            return std::unexpected(created.error());
+        }
+
+        Pane* pane = *created;
+        spawned.push_back(pane->id());
+
+        if (!node.command.isEmpty()) {
+            pane->typeCommand(node.command);
+        }
+
+        if (node.focus) {
+            focus = pane->id();
+        }
+
+        return protocol::LayoutNode::leaf(pane->id());
+    }
+
+    protocol::LayoutNode split;
+    split.id = m_nextId++;
+    split.orientation = node.orientation;
+    split.ratios = node.ratios;
+
+    for (const protocol::LayoutTemplate& child : node.children) {
+        auto built = buildTemplate(child, tabDirectory, spawned, focus);
+
+        if (!built) {
+            return built;
+        }
+
+        split.children.push_back(std::move(*built));
+    }
+
+    return split;
 }
 
 std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId paneId, protocol::Orientation orientation)

@@ -225,6 +225,16 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         return std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id) == m_layout.tabs.end();
     });
 
+    // Nothing left to act on: typing goes back to the terminal (queued, as
+    // this runs inside MainWindow's layout update).
+    if (hasFocus() && m_selected.size() < 2) {
+        QTimer::singleShot(0, this, [this] {
+            if (hasFocus()) {
+                Q_EMIT activateRequested(m_layout.activeTab);
+            }
+        });
+    }
+
     // The tab being renamed went away.
     if (m_renaming != 0 && indexOf(m_renaming) < 0) {
         finishRename(false);
@@ -418,6 +428,31 @@ void TabList::toggleSelected(protocol::TabId tab)
 
     m_anchor = tab;
     update();
+}
+
+void TabList::focusForSelection()
+{
+    if (m_selected.size() > 1) {
+        setFocus(Qt::MouseFocusReason);
+    }
+}
+
+void TabList::keyPressEvent(QKeyEvent* event)
+{
+    // Only reached while a selection holds the focus (focusForSelection);
+    // other keys (bindings) go on to the window.
+    if (event->modifiers() == Qt::NoModifier && event->key() == Qt::Key_Delete && m_selected.size() > 1) {
+        Q_EMIT closeSelectedRequested(selectedTabs());
+        return;
+    }
+
+    if (event->modifiers() == Qt::NoModifier && event->key() == Qt::Key_Escape && !m_selected.empty()) {
+        clearSelection();
+        Q_EMIT activateRequested(m_layout.activeTab);
+        return;
+    }
+
+    QWidget::keyPressEvent(event);
 }
 
 bool TabList::inMultiSelection(protocol::TabId tab) const
@@ -929,8 +964,10 @@ void TabList::mousePressEvent(QMouseEvent* event)
 
     if (event->button() == Qt::LeftButton && !closeButtonRect(tab).contains(position) && modifiers.testFlag(Qt::ShiftModifier)) {
         selectRange(tab);
+        focusForSelection();
     } else if (event->button() == Qt::LeftButton && !closeButtonRect(tab).contains(position) && modifiers.testFlag(Qt::ControlModifier)) {
         toggleSelected(tab);
+        focusForSelection();
     } else if (event->button() == Qt::LeftButton) {
         m_pressedTab = tab;
         m_pressPosition = position;

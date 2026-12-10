@@ -3,11 +3,14 @@
 
 #pragma once
 
+#include "config/layouts.h"
+
 #include <QString>
 
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace matute::config {
 
@@ -66,6 +69,10 @@ struct Settings {
 
     // [notifications]
     bool desktopNotifications = true;
+
+    // [layouts.<id>], in file order. Not in the schema table: they are
+    // named by the user and checked by config_file.cpp itself.
+    std::vector<LayoutDefinition> layouts;
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };

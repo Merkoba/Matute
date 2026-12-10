@@ -266,6 +266,20 @@ void PopupMenu::hideEvent(QHideEvent* event)
     Q_EMIT closed();
 }
 
+void PopupMenu::setCurrentItem(int index)
+{
+    if (index < 0 || std::cmp_greater_equal(index, m_items.size())) {
+        return;
+    }
+
+    const MenuItem& item = m_items.at(static_cast<std::size_t>(index));
+
+    if (!item.separator && item.enabled) {
+        m_hovered = index;
+        update();
+    }
+}
+
 void PopupMenu::moveSelection(int step)
 {
     if (m_items.empty()) {

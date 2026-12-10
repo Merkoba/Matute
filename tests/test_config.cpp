@@ -2,13 +2,18 @@
 // Copyright (C) 2026 Merkoba
 
 #include "config/config_file.h"
+#include "config/layouts.h"
 #include "config/schema.h"
 #include "config/settings.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <array>
+#include <cmath>
 
 using namespace matute::config;
 
@@ -46,6 +51,13 @@ private Q_SLOTS:
     void insertFindsExistingValue();
     void insertWithoutTrailingNewline();
     void insertRefusesBrokenOrInlineTables();
+
+    // Layouts.
+    void shapeParses();
+    void shapeErrorsPointAtTheProblem();
+    void shapeRatiosShareTheRest();
+    void layoutsParseInFileOrder();
+    void layoutDiagnostics();
 
     // Files.
     void pathHonorsConfigDir();
@@ -99,6 +111,179 @@ void TestConfig::editDistanceAndSuggestions()
     const QStringList terminal{QStringLiteral("padding"), QStringLiteral("scrollback-lines"), QStringLiteral("shell")};
     QCOMPARE(closestMatch(u"scrollback_lines", terminal), QStringLiteral("scrollback-lines"));
     QCOMPARE(closestMatch(u"scrollback", terminal), QStringLiteral("scrollback-lines"));
+}
+
+void TestConfig::shapeParses()
+{
+    using Kind = ShapeNode::Kind;
+
+    // A single pane, named or not.
+    auto single = parseShape(u"main");
+    QVERIFY(single);
+    QVERIFY(single->isPane());
+    QCOMPARE(single->name, QStringLiteral("main"));
+    QVERIFY(parseShape(u" _ ")->name.isEmpty());
+
+    // "editor:60 / (shell | logs | tests)": a stack of a sized pane over a row of three.
+    auto shape = parseShape(u"editor:60 / (shell | logs | tests)");
+    QVERIFY2(shape, shape ? "" : qPrintable(shape.error().message));
+    QCOMPARE(shape->kind, Kind::Stacked);
+    QCOMPARE(shape->children.size(), std::size_t{2});
+    QCOMPARE(shape->children.at(0).name, QStringLiteral("editor"));
+    QCOMPARE(shape->children.at(0).size, std::optional<double>(60));
+    QCOMPARE(shape->children.at(1).kind, Kind::SideBySide);
+    QCOMPARE(shape->children.at(1).children.size(), std::size_t{3});
+    QCOMPARE(shapePanes(*shape).size(), std::size_t{4});
+    QCOMPARE(shapePanes(*shape).back()->name, QStringLiteral("tests"));
+
+    // Spaces are optional, "%" is allowed, unnamed panes may repeat, groups nest.
+    auto compact = parseShape(u"_:30%|(_/_)|((a|b)/c)");
+    QVERIFY2(compact, compact ? "" : qPrintable(compact.error().message));
+    QCOMPARE(compact->children.size(), std::size_t{3});
+    QCOMPARE(compact->children.at(0).size, std::optional<double>(30));
+    QCOMPARE(shapePanes(*compact).size(), std::size_t{6});
+}
+
+void TestConfig::shapeErrorsPointAtTheProblem()
+{
+    struct Case {
+        const char16_t* shape;
+        qsizetype offset;
+        const char* message;
+    };
+
+    const std::array cases = {
+        Case{u"", 0, "empty"},
+        Case{u"a | b / c", 6, "can't be mixed"},
+        Case{u"a | b)", 5, "has no “(”"},
+        Case{u"(a | b", 0, "never closed"},
+        Case{u"a |", 3, "ends too early"},
+        Case{u"a | a", 4, "appears twice"},
+        Case{u"a:abc | b", 1, "size in percent"},
+        Case{u"a:100 | b", 1, "between 0 and 100"},
+        Case{u"a:60 | b:60", 0, "add up to 120%"},
+        Case{u"a:70 | b:30 | c", 0, "leaving nothing"},
+        Case{u"a:40 | b:40", 0, "must add up to 100"},
+        Case{u"main:50", 0, "only means something inside a group"},
+        Case{u"(a:30) | b", 0, "put it after the “)”"},
+        Case{u"a | b!", 5, "unexpected “!”"},
+    };
+
+    for (const Case& c : cases) {
+        const auto parsed = parseShape(QStringView(c.shape));
+        QVERIFY2(!parsed, qPrintable(QString::fromUtf16(c.shape)));
+        QVERIFY2(parsed.error().message.contains(QString::fromUtf8(c.message)), qPrintable(parsed.error().message));
+        QCOMPARE(parsed.error().offset, c.offset);
+    }
+
+    // Limits: panes and nesting.
+    QStringList many;
+
+    for (int i = 0; i <= kMaxLayoutPanes; ++i) {
+        many.append(QStringLiteral("_"));
+    }
+
+    QVERIFY(parseShape(many.join(QLatin1Char('|'))).error().message.contains(QStringLiteral("too many panes")));
+    const QString deep = QString(kMaxShapeDepth + 1, QLatin1Char('(')) + QStringLiteral("a") + QString(kMaxShapeDepth + 1, QLatin1Char(')'));
+    QVERIFY(parseShape(deep).error().message.contains(QStringLiteral("nested")));
+}
+
+void TestConfig::shapeRatiosShareTheRest()
+{
+    const auto ratios = [](QStringView text) {
+        return shapeRatios(*parseShape(text));
+    };
+
+    const auto near = [](const std::vector<double>& actual, const std::vector<double>& expected) {
+        if (actual.size() != expected.size()) {
+            return false;
+        }
+
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            if (std::abs(actual.at(i) - expected.at(i)) > 1e-9) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    QVERIFY(near(ratios(u"a | b"), {0.5, 0.5}));
+    QVERIFY(near(ratios(u"a:60 / b"), {0.6, 0.4}));
+    QVERIFY(near(ratios(u"a:40 | b | c"), {0.4, 0.3, 0.3}));
+    QVERIFY(near(ratios(u"a:25 | b:75"), {0.25, 0.75}));
+}
+
+void TestConfig::layoutsParseInFileOrder()
+{
+    const ParseResult result = parseSettings(QStringLiteral(
+        "[layouts.zeta]\n"
+        "shape = \"a | b\"\n"
+        "\n"
+        "[layouts.alpha]\n"
+        "shape = \"editor:60 / (shell | logs)\"\n"
+        "name = \"app\"\n"
+        "cwd = \"~/code\"\n"
+        "focus = \"editor\"\n"
+        "\n"
+        "[layouts.alpha.panes]\n"
+        "editor = { command = \"nvim .\" }\n"
+        "logs = { command = \"tail -f x.log\", cwd = \"log\" }\n"
+    ));
+
+    QVERIFY2(result.diagnostics.empty(), result.diagnostics.empty() ? "" : qPrintable(result.diagnostics.front().message));
+    QCOMPARE(result.settings.layouts.size(), std::size_t{2});
+    QCOMPARE(result.settings.layouts.at(0).id, QStringLiteral("zeta"));
+    const LayoutDefinition& alpha = result.settings.layouts.at(1);
+    QCOMPARE(alpha.id, QStringLiteral("alpha"));
+    QCOMPARE(alpha.shapeText, QStringLiteral("editor:60 / (shell | logs)"));
+    QCOMPARE(alpha.name, QStringLiteral("app"));
+    QCOMPARE(alpha.cwd, QStringLiteral("~/code"));
+    QCOMPARE(alpha.focus, QStringLiteral("editor"));
+    QCOMPARE(alpha.panes.at(QStringLiteral("editor")).command, QStringLiteral("nvim ."));
+    QCOMPARE(alpha.panes.at(QStringLiteral("logs")).cwd, QStringLiteral("log"));
+    QCOMPARE(expandHome(QStringLiteral("~/code")), QDir::homePath() + QStringLiteral("/code"));
+    QCOMPARE(expandHome(QStringLiteral("/tmp")), QStringLiteral("/tmp"));
+}
+
+void TestConfig::layoutDiagnostics()
+{
+    const ParseResult result = parseSettings(QStringLiteral(
+        "[layouts.broken]\n"
+        "shape = \"a | b / c\"\n"
+        "\n"
+        "[layouts.noshape]\n"
+        "name = \"x\"\n"
+        "\n"
+        "[layouts.typos]\n"
+        "shap = \"a\"\n"
+        "shape = \"main | side\"\n"
+        "focus = \"nope\"\n"
+        "\n"
+        "[layouts.typos.panes]\n"
+        "mian = { command = \"x\" }\n"
+        "side = { comand = \"y\" }\n"
+        "\n"
+        "[layout]\n"
+    ));
+
+    // The shape error points into the string: past `shape = "a | b `.
+    const Diagnostic* shape = findDiagnostic(result, Severity::Error, 2);
+    QVERIFY(shape != nullptr);
+    QVERIFY(shape->message.contains(QStringLiteral("can't be mixed")));
+    QCOMPARE(shape->column, 16);
+    QCOMPARE(shape->length, 1);
+    QVERIFY(findDiagnostic(result, Severity::Error, 4)->message.contains(QStringLiteral("needs a shape")));
+    QCOMPARE(findDiagnostic(result, Severity::Warning, 8)->replacement, QStringLiteral("shape"));
+    QVERIFY(findDiagnostic(result, Severity::Warning, 10)->message.contains(QStringLiteral("first pane gets the focus")));
+    QCOMPARE(findDiagnostic(result, Severity::Warning, 13)->replacement, QStringLiteral("main"));
+    QCOMPARE(findDiagnostic(result, Severity::Warning, 14)->replacement, QStringLiteral("command"));
+    QCOMPARE(findDiagnostic(result, Severity::Warning, 16)->replacement, QStringLiteral("layouts"));
+
+    // Only the valid layout is kept, without the bad focus.
+    QCOMPARE(result.settings.layouts.size(), std::size_t{1});
+    QCOMPARE(result.settings.layouts.front().id, QStringLiteral("typos"));
+    QVERIFY(result.settings.layouts.front().focus.isEmpty());
 }
 
 void TestConfig::emptyFileIsDefaults()

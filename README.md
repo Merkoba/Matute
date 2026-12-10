@@ -103,7 +103,8 @@ its default width). In the tab list: click switches, double-click renames
 middle-click closes (asking only if something is running), right-click opens
 a menu, and double-clicking the empty space below the tabs opens a new one.
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
-on a selected tab closes the whole selection after one confirmation. The
+on a selected tab, or Delete, closes the whole selection after one
+confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Enter
 jumps to the first match, Escape clears it, and clicking a tab resets it. Clicking a pane focuses it. In a split tab every pane has a
 slim header with its title and a ✕ that closes that pane; dragging a header
@@ -145,6 +146,35 @@ scale = 1.25
 It takes effect the next time the window opens (closing the window keeps
 your sessions running); terminal text keeps its `font.size`.
 
+#### Layouts
+
+A layout opens a tab already split, with programs running. Describe the
+split as a `shape`: `|` puts panes side by side, `/` stacks them,
+parentheses group, and `:N` gives a pane or group N percent of its group
+(the others share the rest). Name the panes you want to configure; `_` is
+a plain shell. Mixing `|` and `/` in one group needs parentheses, so
+there's no precedence to remember.
+
+```toml
+[layouts.dev]
+shape = "editor:60 / (shell | logs | tests)"   # editor on top, three panes below
+cwd = "~/code/app"      # where panes start (default: the current tab's directory)
+name = "app"            # tab name (optional)
+focus = "editor"        # pane with the cursor (default: the first)
+
+[layouts.dev.panes]
+editor = { command = "nvim ." }                    # typed into the pane's shell
+logs = { command = "tail -f dev.log", cwd = "log" } # relative to the layout's cwd
+tests = { command = "make test" }
+```
+
+With layouts defined, the **New Tab** button opens a picker: **Single
+Pane** first, then your layouts by last use, with your last choice
+highlighted so Enter repeats it. Ctrl+Shift+T always opens a single pane.
+`matutectl new-tab --layout dev` opens one from the command line. Mistakes
+in a layout (an unclosed parenthesis, a pane named twice, sizes over 100%)
+are underlined in the settings editor like any other setting.
+
 You can also edit the file with any editor: Matute notices the change and
 applies it. A file with errors is not applied (Matute keeps the previous
 settings, or the defaults at startup) and a banner says why. Most settings
@@ -161,6 +191,7 @@ Try the daemon without the GUI:
 
 ```
 ./run.sh --ctl new-tab                         # tab 2 pane 1
+./run.sh --ctl new-tab --layout dev            # a tab from [layouts.dev]
 ./run.sh --ctl send-text 1 'ls -la\n'
 ./run.sh --ctl dump 1
 ./run.sh --ctl list

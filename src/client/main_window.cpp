@@ -17,6 +17,7 @@
 #include "client/window_frame.h"
 #include "common/logging.h"
 #include "ctl/hook_setup.h"
+#include "ctl/layout_template.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -49,6 +50,24 @@ const QString kSizeKey = QStringLiteral("window/size");
 const QString kMaximizedKey = QStringLiteral("window/maximized");
 const QString kSidebarWidthKey = QStringLiteral("sidebar/width");
 const QString kSidebarVisibleKey = QStringLiteral("sidebar/visible");
+
+// The New Tab picker's choices by last use, most recent first: layout ids,
+// and kSinglePaneChoice for a plain tab.
+const QString kRecentLayoutsKey = QStringLiteral("layouts/recent");
+const QString kSinglePaneChoice = QStringLiteral(":single");
+
+// Longest shape shown next to a layout in the picker.
+constexpr qsizetype kPickerShapeLength = 32;
+
+// Moves a choice to the front of the remembered order.
+void rememberLayoutChoice(const QString& choice)
+{
+    QSettings settings;
+    QStringList recent = settings.value(kRecentLayoutsKey).toStringList();
+    recent.removeAll(choice);
+    recent.prepend(choice);
+    settings.setValue(kRecentLayoutsKey, recent);
+}
 
 protocol::PaneId paneOf(const QJsonObject& meta)
 {
@@ -121,7 +140,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_sidebar, &Sidebar::newTabClicked, this, [this] {
-        runAction(Action::NewTab);
+        openNewTab();
     });
 
     connect(m_tabs, &TabList::newTabRequested, this, [this] {
@@ -838,6 +857,103 @@ void MainWindow::openMainMenu(bool animate)
         m_menu->setDoubleClickZone({});
         m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
     }
+}
+
+void MainWindow::openNewTab(bool animate)
+{
+    const std::vector<config::LayoutDefinition>& layouts = theme::settings().layouts;
+
+    if (layouts.empty()) {
+        runAction(Action::NewTab);
+        return;
+    }
+
+    // Layouts by last use (never used ones after, in file order).
+    const QStringList recent = QSettings().value(kRecentLayoutsKey).toStringList();
+    std::vector<const config::LayoutDefinition*> ordered;
+
+    for (const config::LayoutDefinition& layout : layouts) {
+        ordered.push_back(&layout);
+    }
+
+    std::ranges::stable_sort(ordered, [&recent](const config::LayoutDefinition* a, const config::LayoutDefinition* b) {
+        const auto rank = [&recent](const config::LayoutDefinition* layout) {
+            const qsizetype index = recent.indexOf(layout->id);
+            return index < 0 ? recent.size() : index;
+        };
+
+        return rank(a) < rank(b);
+    });
+
+    std::vector<MenuItem> items = {
+        MenuItem{
+            .label = QStringLiteral("Single Pane"),
+            .shortcut = shortcutText(Action::NewTab),
+            .run =
+                [this] {
+                    rememberLayoutChoice(kSinglePaneChoice);
+                    runAction(Action::NewTab);
+                },
+        },
+        MenuItem::line(),
+    };
+
+    int current = 0;
+
+    for (const config::LayoutDefinition* layout : ordered) {
+        QString shape = layout->shapeText.simplified();
+
+        if (shape.size() > kPickerShapeLength) {
+            shape = shape.first(kPickerShapeLength - 1) + QStringLiteral("…");
+        }
+
+        // The last choice is highlighted, so Enter repeats it.
+        if (!recent.isEmpty() && recent.front() == layout->id) {
+            current = static_cast<int>(items.size());
+        }
+
+        items.push_back(MenuItem{
+            .label = layout->id,
+            .shortcut = shape,
+            .run =
+                [this, id = layout->id] {
+                    // Settings may have changed while the menu was open.
+                    if (const config::LayoutDefinition* chosen = ctl::findLayout(theme::settings().layouts, id)) {
+                        newTabWithLayout(*chosen);
+                    }
+                },
+        });
+    }
+
+    m_menu->setItems(std::move(items));
+    m_menu->setDoubleClickZone({});
+    QWidget* button = m_sidebar->newTabButton();
+
+    if (sidebarVisible()) {
+        m_menu->popup(button->mapToGlobal(QPoint(0, button->height() + 4)), animate);
+    } else {
+        m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
+    }
+
+    m_menu->setCurrentItem(current);
+}
+
+void MainWindow::newTabWithLayout(const config::LayoutDefinition& layout)
+{
+    rememberLayoutChoice(layout.id);
+    QJsonObject params = ctl::tabCreateParams(layout);
+
+    // Like New Tab: the layout's relative directories start from the
+    // focused pane's.
+    if (const protocol::PaneId pane = m_area->focusedPane(); pane != 0) {
+        params.insert(QStringLiteral("cwd_from_pane"), static_cast<qint64>(pane));
+    }
+
+    m_daemon->request(method::kTabCreate, params, [id = layout.id](const DaemonClient::Reply& reply) {
+        if (!reply) {
+            qCWarning(lcUi) << "opening layout" << id << "failed:" << reply.error().message;
+        }
+    });
 }
 
 namespace {

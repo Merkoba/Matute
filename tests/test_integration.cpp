@@ -21,6 +21,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <cmath>
 
 #include <sys/stat.h>
 
@@ -37,6 +38,7 @@ private Q_SLOTS:
     void screenUpdates();
     void sessionConfigure();
     void configCommands();
+    void newTabFromLayout();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
     void notifyClaudeHook();
@@ -433,6 +435,80 @@ void TestIntegration::sessionConfigure()
     QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("scrollback_lines"), 2'000'000}}).has_value());
     QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("shell"), 3}}).has_value());
     QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("theme"), QJsonObject{}}}).has_value());
+}
+
+// `matutectl new-tab --layout` builds the tab from config.toml in one
+// tab.create: the split tree and ratios, the tab name, the focused pane,
+// each pane's directory and its command typed into the shell.
+void TestIntegration::newTabFromLayout()
+{
+    QProcessEnvironment env;
+    env.insert(QStringLiteral("MATUTE_CONFIG_DIR"), m_dir.filePath(QStringLiteral("layout-config")));
+    const QString path = m_dir.filePath(QStringLiteral("layout-config/matute/config.toml"));
+    const QString work = m_dir.filePath(QStringLiteral("work"));
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QVERIFY(QDir().mkpath(work + QStringLiteral("/sub")));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+
+    file.write(QStringLiteral("[layouts.dev]\n"
+                              "shape = \"top:60 / (left | right | _)\"\n"
+                              "name = \"dev tab\"\n"
+                              "cwd = \"%1\"\n"
+                              "focus = \"right\"\n"
+                              "\n"
+                              "[layouts.dev.panes]\n"
+                              "top = { command = \"echo layout-$((40 + 2))\" }\n"
+                              "right = { cwd = \"sub\", command = \"pwd\" }\n")
+                   .arg(work)
+                   .toUtf8());
+
+    file.close();
+
+    // An unknown name lists the ones there are.
+    Result result = ctl({QStringLiteral("new-tab"), QStringLiteral("--layout"), QStringLiteral("nope")}, env);
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY2(result.err.contains(QStringLiteral("layouts: dev")), qPrintable(result.err));
+
+    result = ctl({QStringLiteral("new-tab"), QStringLiteral("--layout"), QStringLiteral("dev")}, env);
+    QCOMPARE(result.exitCode, 0);
+    const QStringList words = result.out.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QCOMPARE(words.size(), 4);
+    const qint64 tabId = words.at(1).toLongLong();
+    const qint64 reported = words.at(3).toLongLong();
+    QJsonObject tab;
+
+    for (const auto& value : listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray()) {
+        if (value.toObject().value(QLatin1String("id")).toInteger() == tabId) {
+            tab = value.toObject();
+        }
+    }
+
+    QCOMPARE(tab.value(QLatin1String("name")).toString(), QStringLiteral("dev tab"));
+    QVERIFY(tab.value(QLatin1String("custom_name")).toBool());
+
+    // A 60/40 stack over a row of three.
+    const QJsonObject root = tab.value(QLatin1String("root")).toObject();
+    QCOMPARE(root.value(QLatin1String("orientation")).toString(), QStringLiteral("vertical"));
+    QVERIFY(std::abs(root.value(QLatin1String("ratios")).toArray().at(0).toDouble() - 0.6) < 1e-6);
+    const QJsonObject row = root.value(QLatin1String("children")).toArray().at(1).toObject();
+    QCOMPARE(row.value(QLatin1String("orientation")).toString(), QStringLiteral("horizontal"));
+    QCOMPARE(row.value(QLatin1String("children")).toArray().size(), 3);
+    const qint64 top = root.value(QLatin1String("children")).toArray().at(0).toObject().value(QLatin1String("pane")).toInteger();
+    const qint64 right = row.value(QLatin1String("children")).toArray().at(1).toObject().value(QLatin1String("pane")).toInteger();
+
+    // The focus is on "right", and the reply names it.
+    QCOMPARE(tab.value(QLatin1String("focused_pane")).toInteger(), right);
+    QCOMPARE(reported, right);
+
+    // Commands ran in their shells, in their directories.
+    QVERIFY(waitForDump(top, QStringLiteral("layout-42")));
+    QVERIFY(waitForDump(right, work + QStringLiteral("/sub")));
+
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tabId}}).has_value());
+    gui.disconnect();
 }
 
 void TestIntegration::configCommands()
