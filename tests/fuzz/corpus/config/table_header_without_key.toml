@@ -1,0 +1,4 @@
+shell = "x"
+[
+foo = 1
+[!colors]

@@ -56,7 +56,7 @@ std::span<const ThirdPartyComponent> thirdPartyComponents()
         ThirdPartyComponent{QStringLiteral("uucode"), QStringLiteral("0.2.0"), QStringLiteral("MIT and Unicode-3.0"), kUucodeTexts},
         ThirdPartyComponent{QStringLiteral("Wuffs"), QStringLiteral("0.4.0-alpha.10"), QStringLiteral("MIT (or Apache-2.0)"), kWuffsTexts},
         ThirdPartyComponent{QStringLiteral("translate-c"), QStringLiteral("2.0.0"), QStringLiteral("MIT"), kTranslateCTexts},
-        ThirdPartyComponent{QStringLiteral("toml++"), QStringLiteral("3.4.0"), QStringLiteral("MIT"), kTomlTexts},
+        ThirdPartyComponent{QStringLiteral("toml++"), QStringLiteral("3.5.1"), QStringLiteral("MIT"), kTomlTexts},
     };
 
     return components;

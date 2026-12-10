@@ -568,8 +568,11 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
   dir marked `SYSTEM`. Debug builds use `-Doptimize=ReleaseSafe` (keeps Zig's
   own safety checks; Debug Zig is very slow for `cat` of 100 MB), Release
   builds `ReleaseFast`. Only `matuted` (and the VT fuzzer) link it.
-- toml++ (nixpkgs `tomlplusplus`) is used header-only: `src/config/`
-  finds `toml++/toml.hpp` and adds it as a `SYSTEM` include of
+- toml++ (nixpkgs `tomlplusplus`, overridden to 3.5.1 in `flake.nix` until
+  nixpkgs updates; 3.4.0 hits a `__builtin_assume` on headers like `[!`) is
+  used header-only: `src/config/`
+  finds `toml++/toml.hpp` (uncached, and CMake requires >= 3.5.1) and adds it
+  as a `SYSTEM` include of
   `matute_config` only, and `config_file.cpp` defines `TOML_HEADER_ONLY`
   and `TOML_EXCEPTIONS 0` (nixpkgs' shared library is built with exceptions,
   which Matute doesn't use for errors).

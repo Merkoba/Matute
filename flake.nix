@@ -33,6 +33,27 @@
 
       qtLibs = [ qt.qtbase qt.qtsvg qt.qtwayland ];
 
+      # nixpkgs still ships toml++ 3.4.0, whose table-header parser hands a
+      # bad first key character (`[!`, `[` + newline) to parse_key(), which
+      # asserts in Debug and is a __builtin_assume (UB) in Release. 3.5.1
+      # rejects it with a parse error. Drop this once nixpkgs has >= 3.5.1.
+      # Matute only uses the headers, so tests and examples are skipped, and
+      # nixpkgs' 3.4.0-only examples patch is dropped.
+      tomlplusplus = pkgs.tomlplusplus.overrideAttrs (_: {
+        version = "3.5.1";
+
+        src = pkgs.fetchFromGitHub {
+          owner = "marzer";
+          repo = "tomlplusplus";
+          tag = "v3.5.1";
+          hash = "sha256-I10kkBxE5h052ZN2MfZVguk23XCxO/vQCeDkEXAcpto=";
+        };
+
+        patches = [ ];
+        mesonFlags = [ "-Dbuild_tests=false" "-Dbuild_examples=false" ];
+        doCheck = false;
+      });
+
       buildCommit = if self ? shortRev then self.shortRev else "dirty";
 
       matute = pkgs.stdenv.mkDerivation {
@@ -41,7 +62,7 @@
         src = pkgs.lib.cleanSource ./.;
 
         nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config zig qt.wrapQtAppsHook ];
-        buildInputs = qtLibs ++ [ pkgs.tomlplusplus ];
+        buildInputs = qtLibs ++ [ tomlplusplus ];
 
         # Zig's own setup hook would try to run `zig build`; we drive it from CMake.
         dontUseZigBuild = true;
@@ -90,7 +111,7 @@
 
       devShells.${system}.default = pkgs.mkShell {
         packages = qtLibs ++ [
-          pkgs.tomlplusplus
+          tomlplusplus
           pkgs.cmake
           pkgs.ninja
           pkgs.pkg-config

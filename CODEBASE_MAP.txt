@@ -25,7 +25,8 @@ Root
   cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_BUILD_COMMIT) every build; changes with
                         each commit/dirty flip, so only the files that show the commit include it (daemon/ctl main, About).
   flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs);
-                        pkgs.tomlplusplus (headers) in the devShell and the package. devShell disables fortify
+                        toml++ 3.5.1 (pkgs.tomlplusplus overridden: nixpkgs has 3.4.0, see comment) headers in the
+                        devShell and the package. devShell disables fortify
                         hardening (the cc wrapper would add -O2 to Debug builds).
                         Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default.
   run.sh                Dev entry point (enters nix develop itself); see CLI section.
@@ -67,7 +68,7 @@ src/common/   (library matute_common)
   logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty (matute.*), installLogging() (MATUTE_LOG, forces stderr).
   runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), ensureRuntimeDir() (0700, owner check).
 
-src/config/   (library matute_config; QtCore + toml++ headers; linked by matute_ctl, so GUI + matutectl)
+src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found uncached + version-checked; linked by matute_ctl, so GUI + matutectl)
   settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
                         Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
                         LayoutDefinition, file order; not in kSpecs).
@@ -331,7 +332,8 @@ tests/
                         (empty file, others kept + order, idempotent, moved binary, duplicates/obsolete events,
                         uninstall, bad structure); files in a QTemporaryDir (CLAUDE_CONFIG_DIR, invoked path via a
                         symlink, missing file, backup + permissions, symlinked settings, invalid JSON, changed meanwhile).
-  test_config.cpp       Settings: colors, suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), reference
+  test_config.cpp       Settings: colors, suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
+                        table headers (toml++ >= 3.5.1 regression), reference
                         (valid, = defaults, wrapped, entries, user values), insertSetting cases, path + read/write; shapes
                         (parse, errors with offsets, limits, ratios), layouts (file order, fields, diagnostics + fixes).
   test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow

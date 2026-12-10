@@ -41,7 +41,7 @@ QDBusMessage notificationsCall(const QString& method)
 // as an absolute path, which the notification spec also accepts.
 QString appIconForNotifications()
 {
-    const QString name = QGuiApplication::desktopFileName();
+    QString name = QGuiApplication::desktopFileName();
 
     if (QIcon::hasThemeIcon(name)) {
         return name;
@@ -61,7 +61,7 @@ QString appIconForNotifications()
         return name;
     }
 
-    const QString path = dir + QStringLiteral("/notification-icon.png");
+    QString path = dir + QStringLiteral("/notification-icon.png");
 
     // Rewritten only when missing or stale, so a running server never sees a
     // half-written file (QSaveFile also renames into place atomically).

@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QString>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -28,6 +30,7 @@ private Q_SLOTS:
     void emptyFileIsDefaults();
     void validValuesApply();
     void syntaxErrorHasPosition();
+    void tableHeaderWithoutKeyIsAnError();
     void unknownTableSuggestsFix();
     void unknownKeySuggestsFixInPlace();
     void keyInTheWrongTable();
@@ -362,6 +365,29 @@ void TestConfig::syntaxErrorHasPosition()
     const ParseResult twice = parseSettings(QStringLiteral("[font]\nsize = 12\nsize = 13\n"));
     QCOMPARE(twice.count(Severity::Error), 1);
     QCOMPARE(twice.diagnostics.front().line, 3);
+}
+
+// toml++ 3.4.0 asserted (Debug) or hit a __builtin_assume (Release) when a
+// table header's first character couldn't start a key; typing `[` on an
+// empty line above existing settings is enough. It must be a plain error.
+void TestConfig::tableHeaderWithoutKeyIsAnError()
+{
+    const QStringList inputs = {
+        QStringLiteral("shell = \"x\"\n[\nfoo = 1\n"),
+        QStringLiteral("[!colors]\n"),
+        QStringLiteral("[ = 1\n"),
+        QStringLiteral("[[#\n"),
+        QString(QStringLiteral("[")) + QChar(u'\0'),
+    };
+
+    for (const QString& input : inputs) {
+        const ParseResult result = parseSettings(input);
+        QVERIFY2(result.hasErrors(), qPrintable(input));
+        QVERIFY(result.settings == Settings{});
+    }
+
+    const ParseResult midFile = parseSettings(inputs.front());
+    QCOMPARE(midFile.diagnostics.front().line, 2);
 }
 
 void TestConfig::unknownTableSuggestsFix()

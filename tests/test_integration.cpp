@@ -539,7 +539,12 @@ void TestIntegration::selectionTextFollowsDroppedRows()
 
     // Later tests count panes: the tab goes away even when a check fails.
     const auto closeTab = qScopeGuard([&] {
-        static_cast<void>(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab.toLongLong()}}));
+        // Best effort: a failed close only leaks a tab into later tests, so warn
+        // instead of failing from inside the guard.
+        if (!gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab.toLongLong()}})) {
+            qWarning("could not close the selection-copy test tab");
+        }
+
         gui.disconnect();
     });
 
