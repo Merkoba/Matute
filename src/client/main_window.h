@@ -10,6 +10,7 @@
 #include "client/theme.h"
 #include "protocol/layout.h"
 
+#include <QPointer>
 #include <QWidget>
 
 #include <functional>
@@ -41,7 +42,18 @@ public:
     [[nodiscard]] Overlay* overlay() const;
 
     // A "Cancel | <action>" confirmation (destructive action, Cancel focused).
-    Overlay* createConfirmation(const QString& title, const QString& message, const QString& action, std::function<void()> run);
+    Overlay* createConfirmation(
+        const QString& title,
+        const QString& message,
+        const QString& action,
+        std::function<void()> run,
+        std::function<void()> cancelled = {}
+    );
+
+    // The card for a connection problem (disconnected, taken over,
+    // incompatible daemon) with the client's detail text; nullptr for the
+    // other states. Not shown yet.
+    Overlay* createConnectionCard(DaemonClient::State state, const QString& detail);
 
     // Shows an overlay over the window (one at a time; resize grips stay on
     // top) and focuses the terminal again when it closes.
@@ -92,6 +104,13 @@ private:
     void applyLayout(const protocol::Layout& layout);
     void onStateChanged();
 
+    // Shows the connection card for the current state (replacing another
+    // kind), or closes it once attached. It stays up while retrying.
+    void updateConnectionCard();
+
+    // "Restart Daemon…" on the incompatible card: asks, then restarts.
+    void confirmRestartDaemon();
+
     // Window title from the focused pane's title (OSC 0/2 or its program).
     void updateTitle();
 
@@ -137,6 +156,13 @@ private:
 
     // preview() was called: no connection states are shown.
     bool m_preview = false;
+
+    // The open connection card and the state it describes.
+    QPointer<Overlay> m_connectionCard;
+    DaemonClient::State m_connectionCardState = DaemonClient::State::Attached;
+
+    // Attached at least once (a lost daemon is "disconnected", not "can't start").
+    bool m_wasAttached = false;
 };
 
 } // namespace matute::client

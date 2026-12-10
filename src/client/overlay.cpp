@@ -177,8 +177,10 @@ void Overlay::layoutCard()
     setGeometry(m_window->rect());
     const int width = std::min(m_cardWidth + (2 * kCardMargin), this->width());
     m_card->setFixedWidth(width);
-    m_card->adjustSize();
-    const int height = std::min(m_card->sizeHint().height(), this->height());
+
+    // Word-wrapped labels need the height for this width, not the size hint.
+    const int wanted = m_card->hasHeightForWidth() ? m_card->heightForWidth(width) : m_card->sizeHint().height();
+    const int height = std::min(wanted, this->height());
     m_card->setGeometry((this->width() - width) / 2, (this->height() - height) / 2, width, height);
 }
 

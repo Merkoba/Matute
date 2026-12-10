@@ -24,6 +24,7 @@
 #include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QProcess>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSettings>
@@ -32,11 +33,83 @@
 #include <QTest>
 
 #include <cmath>
+#include <memory>
 
 #include <sys/stat.h>
+#include <csignal>
 #include <unistd.h>
 
 using matute::client::DaemonClient;
+
+namespace {
+
+// A fake daemon in this process, in its own runtime dir (MATUTE_RUNTIME_DIR
+// points there while it lives): answers hello with a version mismatch, like
+// a daemon from another release, or accepts hello and refuses everything
+// else (session.attach included).
+class FakeDaemon {
+public:
+    explicit FakeDaemon(bool refuseHello)
+        : m_refuseHello(refuseHello)
+        , m_savedRuntime(qgetenv("MATUTE_RUNTIME_DIR"))
+    {
+        qputenv("MATUTE_RUNTIME_DIR", m_runtime.path().toLocal8Bit());
+        m_listening = m_server.listen(m_runtime.filePath(QStringLiteral("matuted.sock")));
+
+        QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
+            QLocalSocket* peer = m_server.nextPendingConnection();
+            auto decoder = std::make_shared<matute::protocol::FrameDecoder>();
+
+            QObject::connect(peer, &QLocalSocket::readyRead, peer, [this, peer, decoder] {
+                decoder->feed(peer->readAll());
+
+                for (auto frame = decoder->next(); frame && *frame; frame = decoder->next()) {
+                    auto message = matute::protocol::parseMessage((*frame)->payload);
+                    const auto* request = message ? std::get_if<matute::protocol::Request>(&*message) : nullptr;
+
+                    if (request != nullptr) {
+                        peer->write(*matute::protocol::encodeFrame(matute::protocol::FrameKind::Json, reply(*request)));
+                    }
+                }
+            });
+        });
+    }
+
+    ~FakeDaemon() { qputenv("MATUTE_RUNTIME_DIR", m_savedRuntime); }
+
+    FakeDaemon(const FakeDaemon&) = delete;
+    FakeDaemon& operator=(const FakeDaemon&) = delete;
+    FakeDaemon(FakeDaemon&&) = delete;
+    FakeDaemon& operator=(FakeDaemon&&) = delete;
+
+    [[nodiscard]] bool isListening() const { return m_listening; }
+
+private:
+    [[nodiscard]] QByteArray reply(const matute::protocol::Request& request) const
+    {
+        using matute::protocol::ErrorCode;
+        using matute::protocol::RpcError;
+
+        if (request.method == QLatin1String("hello") && m_refuseHello) {
+            const QJsonObject data{{QStringLiteral("protocol_version"), 1}, {QStringLiteral("daemon_version"), QStringLiteral("0.0.9")}};
+            return matute::protocol::encodeError(request.id, RpcError::make(ErrorCode::VersionMismatch, QStringLiteral("protocol version mismatch"), data));
+        }
+
+        if (request.method == QLatin1String("hello")) {
+            return matute::protocol::encodeResult(request.id, QJsonObject{});
+        }
+
+        return matute::protocol::encodeError(request.id, RpcError::make(ErrorCode::MethodNotFound, QStringLiteral("unknown method")));
+    }
+
+    bool m_refuseHello;
+    QByteArray m_savedRuntime;
+    QTemporaryDir m_runtime;
+    QLocalServer m_server;
+    bool m_listening = false;
+};
+
+} // namespace
 
 class TestDaemonClient : public QObject {
     Q_OBJECT
@@ -54,6 +127,9 @@ private Q_SLOTS:
     void splitsFocusAndRatios();
     void closingABusyPaneAsks();
     void mainMenuAboutAndQuitAll();
+    void disconnectedAndTakenOverCards();
+    void incompatibleCard();
+    void restartsARealOldDaemon();
 
 private:
     // The view's visible text, one line per row.
@@ -147,50 +223,8 @@ void TestDaemonClient::incompatibleDaemon_data()
 void TestDaemonClient::incompatibleDaemon()
 {
     QFETCH(bool, refuseHello);
-    const QByteArray savedRuntime = qgetenv("MATUTE_RUNTIME_DIR");
-    QTemporaryDir runtime;
-    QVERIFY(runtime.isValid());
-    qputenv("MATUTE_RUNTIME_DIR", runtime.path().toLocal8Bit());
-    QLocalServer server;
-    QVERIFY(server.listen(runtime.filePath(QStringLiteral("matuted.sock"))));
-    matute::protocol::FrameDecoder decoder;
-    QLocalSocket* peer = nullptr;
-
-    connect(&server, &QLocalServer::newConnection, this, [&] {
-        peer = server.nextPendingConnection();
-
-        connect(peer, &QLocalSocket::readyRead, this, [&] {
-            decoder.feed(peer->readAll());
-
-            for (auto frame = decoder.next(); frame && *frame; frame = decoder.next()) {
-                auto message = matute::protocol::parseMessage((*frame)->payload);
-                QVERIFY(message);
-                const auto& request = std::get<matute::protocol::Request>(*message);
-                QByteArray reply;
-
-                if (request.method == QLatin1String("hello") && refuseHello) {
-                    reply = matute::protocol::encodeError(
-                        request.id,
-                        matute::protocol::RpcError::make(
-                            matute::protocol::ErrorCode::VersionMismatch,
-                            QStringLiteral("protocol version mismatch"),
-                            QJsonObject{{QStringLiteral("protocol_version"), 1}, {QStringLiteral("daemon_version"), QStringLiteral("0.0.9")}}
-                        )
-                    );
-                } else if (request.method == QLatin1String("hello")) {
-                    reply = matute::protocol::encodeResult(request.id, QJsonObject{});
-                } else {
-                    reply = matute::protocol::encodeError(
-                        request.id,
-                        matute::protocol::RpcError::make(matute::protocol::ErrorCode::MethodNotFound, QStringLiteral("unknown method"))
-                    );
-                }
-
-                peer->write(*matute::protocol::encodeFrame(matute::protocol::FrameKind::Json, reply));
-            }
-        });
-    });
-
+    FakeDaemon fake(refuseHello);
+    QVERIFY(fake.isListening());
     DaemonClient client;
     client.start();
     QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Incompatible, 5000);
@@ -207,7 +241,6 @@ void TestDaemonClient::incompatibleDaemon()
     client.reconnect();
     QTest::qWait(DaemonClient::kRetryMs + 200);
     QCOMPARE(client.state(), DaemonClient::State::Incompatible);
-    qputenv("MATUTE_RUNTIME_DIR", savedRuntime);
 }
 
 void TestDaemonClient::autostartsAndAttaches()
@@ -619,4 +652,101 @@ void TestDaemonClient::mainMenuAboutAndQuitAll()
     QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(m_socket), 10000);
     QTest::qWait(DaemonClient::kRetryMs * 2);
     QVERIFY(!QFile::exists(m_socket));
+}
+
+// The daemon goes away: the window keeps its terminals behind a
+// "Daemon disconnected" card and reattaches by itself (a new daemon). A
+// second window takes over: "Open in another window" with Reattach Here.
+void TestDaemonClient::disconnectedAndTakenOverCards()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+
+    window.daemon().request(QStringLiteral("daemon.shutdown"), {});
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Reconnect")) != nullptr, 10000);
+    QVERIFY(window.overlay()->findChild<QLabel*>()->text().contains(QStringLiteral("disconnected")));
+
+    // Retrying starts a new daemon; once attached the card goes away.
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QVERIFY(waitForFocusedView(window) != nullptr);
+
+    DaemonClient other;
+    other.start();
+    QTRY_COMPARE_WITH_TIMEOUT(other.state(), DaemonClient::State::Attached, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Reattach Here")) != nullptr, 10000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Reattach Here")), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(other.state(), DaemonClient::State::TakenOver, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// An incompatible daemon: the card names both versions; Restart Daemon…
+// asks first (Cancel brings the card back); a failed restart (the fake
+// daemon is this test process, not matuted) is reported, then the card is back.
+void TestDaemonClient::incompatibleCard()
+{
+    FakeDaemon fake(true);
+    QVERIFY(fake.isListening());
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+
+    const auto restartButton = [&window] {
+        return window.overlay() != nullptr ? window.overlay()->button(QStringLiteral("Restart Daemon…")) : nullptr;
+    };
+
+    QTRY_VERIFY_WITH_TIMEOUT(restartButton() != nullptr, 10000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("protocol 1")));
+    QTest::mouseClick(restartButton(), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Restart Daemon")) != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(restartButton() != nullptr, 5000);
+
+    QTest::mouseClick(restartButton(), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Restart Daemon")) != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Restart Daemon")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("OK")) != nullptr, 5000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("not matuted")));
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("OK")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(restartButton() != nullptr, 5000);
+    QCOMPARE(window.daemon().state(), DaemonClient::State::Incompatible);
+}
+
+// Opt-in: MATUTE_TEST_OLD_DAEMON=<a matuted from an older protocol> (e.g.
+// built from main before a protocol bump). The client must report it as
+// incompatible, find its pid and replace it with this build's daemon.
+void TestDaemonClient::restartsARealOldDaemon()
+{
+    const QString old = qEnvironmentVariable("MATUTE_TEST_OLD_DAEMON");
+
+    if (old.isEmpty()) {
+        QSKIP("set MATUTE_TEST_OLD_DAEMON to an older matuted to run this");
+    }
+
+    const QByteArray savedRuntime = qgetenv("MATUTE_RUNTIME_DIR");
+    QTemporaryDir runtime;
+    QVERIFY(runtime.isValid());
+    QVERIFY(::chmod(runtime.path().toLocal8Bit().constData(), 0700) == 0);
+    qputenv("MATUTE_RUNTIME_DIR", runtime.path().toLocal8Bit());
+    QCOMPARE(QProcess::execute(old, {QStringLiteral("--detach")}), 0);
+
+    DaemonClient client;
+    client.start();
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Incompatible, 10000);
+    qInfo() << "old daemon:" << client.detail();
+    const pid_t oldPid = client.daemonPid();
+    QVERIFY(oldPid > 0);
+    QVERIFY(client.restartDaemon());
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Attached, 15000);
+    QVERIFY(client.daemonPid() != oldPid);
+    QVERIFY(::kill(oldPid, 0) != 0);
+    client.request(QStringLiteral("daemon.shutdown"), {});
+    QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(runtime.filePath(QStringLiteral("matuted.sock"))), 10000);
+    qputenv("MATUTE_RUNTIME_DIR", savedRuntime);
 }

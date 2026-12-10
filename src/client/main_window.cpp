@@ -21,6 +21,7 @@
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QStringList>
+#include <QTimer>
 #include <QKeyEvent>
 #include <QSettings>
 
@@ -246,14 +247,20 @@ Overlay* MainWindow::overlay() const
     return nullptr;
 }
 
-Overlay* MainWindow::createConfirmation(const QString& title, const QString& message, const QString& action, std::function<void()> run)
+Overlay* MainWindow::createConfirmation(
+    const QString& title,
+    const QString& message,
+    const QString& action,
+    std::function<void()> run,
+    std::function<void()> cancelled
+)
 {
     auto* dialog = new Overlay(this);
     dialog->setTitle(title);
     dialog->setMessage(message);
 
     dialog->setButtons({
-        Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
+        Overlay::Button{.label = QStringLiteral("Cancel"), .run = std::move(cancelled), .cancel = true},
         Overlay::Button{.label = action, .kind = TextButton::Kind::Destructive, .run = std::move(run), .accept = true},
     });
 
@@ -625,15 +632,24 @@ QString MainWindow::statusText() const
         return {};
     case DaemonClient::State::Connecting:
     case DaemonClient::State::Attaching:
-        return QStringLiteral("Connecting…");
     case DaemonClient::State::StartingDaemon:
+        // Reconnecting after a loss keeps the last terminals on screen (a
+        // card covers them); only a first connection shows progress text.
+        if (!m_layout.tabs.empty()) {
+            return {};
+        }
+
+        if (m_daemon->state() != DaemonClient::State::StartingDaemon) {
+            return QStringLiteral("Connecting…");
+        }
+
         return m_daemon->detail().isEmpty() ? QStringLiteral("Starting the Matute daemon…") : m_daemon->detail();
     case DaemonClient::State::Disconnected:
-        return QStringLiteral("Disconnected from the Matute daemon — reconnecting…");
     case DaemonClient::State::TakenOver:
-        return QStringLiteral("Another Matute window took over this session.");
     case DaemonClient::State::Incompatible:
-        return m_daemon->detail();
+        // A connection card explains it; the last terminals stay visible
+        // (dimmed) behind it, or this text if there never were any.
+        return m_layout.tabs.empty() ? QStringLiteral("Matute daemon unavailable") : QString();
     }
 
     return {};
@@ -641,8 +657,164 @@ QString MainWindow::statusText() const
 
 void MainWindow::onStateChanged()
 {
+    if (m_daemon->state() == DaemonClient::State::Attached) {
+        m_wasAttached = true;
+    }
+
     m_area->setStatusText(statusText());
+    updateConnectionCard();
     m_area->focusTerminal();
+}
+
+Overlay* MainWindow::createConnectionCard(DaemonClient::State state, const QString& detail)
+{
+    if (state != DaemonClient::State::Disconnected && state != DaemonClient::State::TakenOver && state != DaemonClient::State::Incompatible) {
+        return nullptr;
+    }
+
+    auto* card = new Overlay(this);
+
+    const auto closeWindow = Overlay::Button{
+        .label = QStringLiteral("Close Window"),
+        .run =
+            [this] {
+                close();
+            },
+    };
+
+    switch (state) {
+    case DaemonClient::State::Disconnected:
+        card->setTitle(m_wasAttached ? QStringLiteral("Daemon disconnected") : QStringLiteral("Can\u2019t reach the Matute daemon"));
+
+        card->setMessage(
+            (m_wasAttached ? QStringLiteral("The connection to the Matute daemon was lost. If it stopped, its sessions are gone; a new daemon "
+                                            "starts on reconnect. Retrying every second…")
+                           : QStringLiteral("Matute could not connect to or start its daemon. Retrying every second…"))
+            + (detail.isEmpty() ? QString() : QStringLiteral("\n\n%1").arg(detail))
+        );
+
+        card->setButtons({
+            Overlay::Button{
+                .label = QStringLiteral("Reconnect"),
+                .kind = TextButton::Kind::Primary,
+                .run =
+                    [this] {
+                        m_daemon->reconnect();
+                    },
+                .accept = true,
+            },
+        });
+
+        break;
+    case DaemonClient::State::TakenOver:
+        card->setTitle(QStringLiteral("Open in another window"));
+        card->setMessage(QStringLiteral("Another Matute window attached to the sessions, so this one stopped showing them. Nothing was closed."));
+
+        card->setButtons({
+            closeWindow,
+            Overlay::Button{
+                .label = QStringLiteral("Reattach Here"),
+                .kind = TextButton::Kind::Primary,
+                .run =
+                    [this] {
+                        m_daemon->reconnect();
+                    },
+                .accept = true,
+            },
+        });
+
+        break;
+    case DaemonClient::State::Incompatible:
+        card->setTitle(QStringLiteral("Incompatible Matute daemon"));
+
+        card->setMessage(
+            detail
+            + QStringLiteral("\n\nIt is probably left over from before an update. Restart it to use this version (its sessions end), or "
+                             "close this window and keep using them with the old version.")
+        );
+
+        card->setButtons({
+            closeWindow,
+            Overlay::Button{
+                .label = QStringLiteral("Restart Daemon…"),
+                .kind = TextButton::Kind::Destructive,
+                .run =
+                    [this] {
+                        confirmRestartDaemon();
+                    },
+                .accept = true,
+            },
+        });
+
+        break;
+    default:
+        break;
+    }
+
+    card->setCardWidth(460);
+    return card;
+}
+
+void MainWindow::updateConnectionCard()
+{
+    if (m_preview) {
+        return;
+    }
+
+    const DaemonClient::State state = m_daemon->state();
+
+    if (state == DaemonClient::State::Attached) {
+        if (m_connectionCard != nullptr) {
+            m_connectionCard->dismiss();
+        }
+
+        return;
+    }
+
+    // Retrying passes through Connecting/StartingDaemon/Attaching: the card
+    // stays as it is until the outcome is known.
+    const bool problem = state == DaemonClient::State::Disconnected || state == DaemonClient::State::TakenOver || state == DaemonClient::State::Incompatible;
+
+    if (!problem || (m_connectionCard != nullptr && m_connectionCard->isVisible() && m_connectionCardState == state)) {
+        return;
+    }
+
+    m_connectionCard = createConnectionCard(state, m_daemon->detail());
+    m_connectionCardState = state;
+    showOverlay(m_connectionCard);
+}
+
+void MainWindow::confirmRestartDaemon()
+{
+    const pid_t pid = m_daemon->daemonPid();
+
+    const auto restart = [this] {
+        if (const auto restarted = m_daemon->restartDaemon(); !restarted) {
+            auto* error = new Overlay(this);
+            error->setTitle(QStringLiteral("Could not restart the daemon"));
+            error->setMessage(restarted.error());
+            error->setButtons({Overlay::Button{.label = QStringLiteral("OK"), .cancel = true, .accept = true}});
+
+            connect(error, &Overlay::finished, this, [this] {
+                QTimer::singleShot(0, this, &MainWindow::updateConnectionCard);
+            });
+
+            showOverlay(error);
+        }
+    };
+
+    // Cancel brings the incompatible card back.
+    const auto cancelled = [this] {
+        QTimer::singleShot(0, this, &MainWindow::updateConnectionCard);
+    };
+
+    showOverlay(createConfirmation(
+        QStringLiteral("Restart the daemon?"),
+        QStringLiteral("The old daemon (pid %1) and every session in it end. Then this version\u2019s daemon starts with a fresh session.").arg(pid),
+        QStringLiteral("Restart Daemon"),
+        restart,
+        cancelled
+    ));
 }
 
 void MainWindow::applyLayout(const protocol::Layout& layout)

@@ -28,6 +28,7 @@
 #include <QTextStream>
 
 #include <array>
+#include <utility>
 
 namespace matute::client {
 
@@ -315,6 +316,26 @@ int renderWindowScreenshots(const QString& dir)
     show(createLicenseViewer(&window, thirdPartyComponents().front(), show));
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));
+    window.overlay()->dismiss();
+    QCoreApplication::processEvents();
+
+    // The connection cards (the window keeps its last terminals behind them).
+    const std::array<std::pair<DaemonClient::State, QString>, 3> cards = {
+        std::pair{DaemonClient::State::Disconnected, QStringLiteral("disconnected")},
+        std::pair{DaemonClient::State::TakenOver, QStringLiteral("taken-over")},
+        std::pair{DaemonClient::State::Incompatible, QStringLiteral("incompatible")},
+    };
+
+    const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 1) is not compatible with this "
+                                                "Matute (version 0.1.0, protocol 2).");
+
+    for (const auto& [state, name] : cards) {
+        const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
+        window.showOverlay(window.createConnectionCard(state, detail), false);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/card-%2-1x.png").arg(dir, name));
+    }
+
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
