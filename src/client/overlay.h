@@ -21,7 +21,7 @@ class OverlayCard;
 
 // An in-app modal dialog (never a native QMessageBox): dims the whole
 // window (bg.overlay, fading in) and shows a centered card with an optional
-// app mark, a title, a message, optional extra content and a row of
+// app icon, a title, a message, optional extra content and a row of
 // buttons. Keyboard focus stays inside: Tab cycles the buttons, Escape
 // cancels, Enter presses the focused button (the cancel button has focus
 // first, so a destructive action needs a deliberate move or Ctrl+Enter,

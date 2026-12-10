@@ -59,7 +59,7 @@ protected:
 
         if (showMark) {
             painter.setRenderHint(QPainter::Antialiasing);
-            paintIcon(painter, QRectF(card.left() + kCardPadding, card.top() + kCardPadding, kMarkSize, kMarkSize), Icon::AppMark, kMarkSize);
+            paintIcon(painter, QRectF(card.left() + kCardPadding, card.top() + kCardPadding, kMarkSize, kMarkSize), Icon::AppIcon, kMarkSize);
         }
     }
 };

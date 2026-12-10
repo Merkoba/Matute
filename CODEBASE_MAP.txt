@@ -43,11 +43,11 @@ resources/
                         simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit; gpl-3.0.txt is an alias of LICENSE.
                         Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
   icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down, check,
-                        split-right, split-down; app-mark.svg (original, own colors; the in-UI mark).
+                        split-right, split-down.
                         Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
   icons/app-icon.png    Application icon, 1024 px source (README logo). Scaled to the hicolor PNGs at build time; the
                         256 px render is compiled in as :/app/app-icon.png (window icon; Icon::AppIcon, drawn in the
-                        sidebar's main menu button).
+                        sidebar's main menu button, the About card and the empty-terminal state).
 
 third_party/ghostty/
   CMakeLists.txt        Copies MATUTE_GHOSTTY_SRC to the build tree, runs `zig build [--system MATUTE_GHOSTTY_DEPS]`,
@@ -109,7 +109,7 @@ src/client/   (library matute_client + executable matute)
   render_icons.cpp      Build tool matute_render_icons (not installed): app-icon.png -> build/<cfg>/hicolor/NxN/apps PNGs.
   icons.h/.cpp          Icon enum, iconPixmap (QSvgRenderer or scaled PNG for AppIcon, tinted via SourceIn,
                         QPixmapCache), paintIcon (device-pixel
-                        snapped, uses the paint engine's device DPR), appMarkImage.
+                        snapped, uses the paint engine's device DPR).
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
                         (tooltip "Name  Shortcut"), TextButton (Flat/Normal/Destructive/Primary, focus ring).
   main_window.h/.cpp    MainWindow: frameless; Splitter(sidebar | TerminalArea) + WindowFrame grips; runAction (window-level
@@ -134,7 +134,7 @@ src/client/   (library matute_client + executable matute)
                         manageClaudeHooks(install) (ctl planClaudeHooks -> confirmation card -> applyClaudeHooks -> result
                         card; wrappablePath, describeChangesShort); free matutectlPath() (sibling as invoked, build tree,
                         $PATH). matute_client links matute_ctl.
-  sidebar.h/.cpp        SidebarHeader (app mark + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
+  sidebar.h/.cpp        SidebarHeader (app icon + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
                         double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         tooltip agentSummary; m_stateTimer runs via updateAnimation only while working/needs_input
@@ -145,9 +145,9 @@ src/client/   (library matute_client + executable matute)
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, agentState,
                         agentName, agentMessage, hooked}.
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
-                        createAboutDialog (mark, version + commit, copyright, dual license, Licenses rows with View),
+                        createAboutDialog (app icon, version + commit, copyright, dual license, Licenses rows with View),
                         createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
-  overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title (+ title())/message/mark/extra content,
+  overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title (+ title())/message/app icon/extra content,
                         Button {label, kind, run, cancel, accept}; focus trap (Tab cycles buttons), Escape/outside click =
                         cancel, Enter = focused button (cancel first), Ctrl+Enter = accept; dismiss(); deletes itself.
   popup_menu.h/.cpp     PopupMenu (Qt::Popup, translucent): MenuItem {label, shortcut, run, enabled, destructive,
@@ -455,7 +455,7 @@ WHERE TO CHANGE THINGS
   Pane environment         src/daemon/pane.cpp shellEnvironment()
   Hook mapping             src/ctl/hooks.cpp kClaudeHookRules
   Theme tokens / palette   src/client/theme.h (agent indicators: kSpinnerTurnMs, kAttentionPulseMs, kAttentionLineWidth)
-  Icons / app mark         resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
+  Icons                    resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
   Application icon         resources/icons/app-icon.png (hicolor sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
   Keybinding table         src/client/key_bindings.cpp kBindings
   Selection word characters  src/client/screen_model.cpp isWordCharacter

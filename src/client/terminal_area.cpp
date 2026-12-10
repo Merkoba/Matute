@@ -24,7 +24,7 @@ namespace {
 
 constexpr int kEmptyMarkSize = 56;
 
-// The empty state (every tab closed; the window stays open): app mark,
+// The empty state (every tab closed; the window stays open): app icon,
 // "Matute" and a New Tab button with its shortcut.
 class EmptyState : public QWidget {
 public:
@@ -49,7 +49,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const qreal center = width() / 2.0;
         const qreal middle = height() / 2.0;
-        paintIcon(painter, QRectF(center - (kEmptyMarkSize / 2.0), middle - 96, kEmptyMarkSize, kEmptyMarkSize), Icon::AppMark, kEmptyMarkSize);
+        paintIcon(painter, QRectF(center - (kEmptyMarkSize / 2.0), middle - 96, kEmptyMarkSize, kEmptyMarkSize), Icon::AppIcon, kEmptyMarkSize);
         painter.setPen(theme::color(theme::kText));
         painter.setFont(theme::uiFont(20, QFont::DemiBold));
         painter.drawText(QRectF(0, middle - 32, width(), 32), Qt::AlignCenter, QStringLiteral("Matute"));

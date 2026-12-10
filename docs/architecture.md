@@ -277,7 +277,7 @@ See `docs/protocol.md`.
 MainWindow (frameless QWidget)                        main_window.cpp
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
  │   ├─ Sidebar                                       sidebar.cpp
- │   │   ├─ SidebarHeader (app mark + "Matute" + chevron → main menu; drag handle)
+ │   │   ├─ SidebarHeader (app icon + "Matute" + chevron → main menu; drag handle)
  │   │   ├─ action row: New Tab | Split Right | Split Down (TextButton, IconButton)
  │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
@@ -405,8 +405,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   `sidebar/visible`. `QGuiApplication::setDesktopFileName("com.merkoba.Matute")`
   matches `dist/com.merkoba.Matute.desktop`; the hicolor icon is
   `resources/icons/app-icon.png` (PNGs scaled at build time; the 256 px one
-  is also compiled in as the window icon). The SVG app mark is only drawn
-  inside the UI.
+  is also compiled in as the window icon and drawn inside the UI: sidebar
+  header, About card, empty-terminal state).
 - Overlays (`Overlay`) are child widgets of the window, never native
   dialogs: a dimmed full-window layer that fades in and a centered card.
   Keyboard focus stays inside the card; Escape and clicks on the dim press
@@ -535,7 +535,7 @@ src/daemon/      main, Server, Session, Layout, Pane, Pty, VtTerminal, AgentStat
 src/client/      main, MainWindow, Sidebar, TabList, TerminalArea, Splitter, TerminalView, ScreenModel,
                  DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots
 src/ctl/         main, commands, hooks (merge logic shared with the GUI)
-resources/       SVG icons, app mark, app icon PNG, license texts for the About dialog
+resources/       SVG icons, app icon PNG, license texts for the About dialog
 dist/            matuted.service.in (systemd user), com.merkoba.Matute.desktop
                  (hicolor PNGs are scaled from the app icon at build time)
 tests/           unit + integration tests, lsan.supp

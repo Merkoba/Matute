@@ -28,7 +28,7 @@ struct ThirdPartyComponent {
 
 std::span<const ThirdPartyComponent> thirdPartyComponents();
 
-// The About card: app mark, name, version and build commit, copyright, the
+// The About card: app icon, name, version and build commit, copyright, the
 // dual-license line and the third-party licenses, each with a "View" button
 // that opens its full text (licenseViewer). Not shown yet; pass it to
 // MainWindow::showOverlay.

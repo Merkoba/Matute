@@ -10,7 +10,7 @@ namespace matute::client {
 
 class HoverFader;
 
-// The sidebar header: app mark, "Matute" and a chevron, painted as one
+// The sidebar header: app icon, "Matute" and a chevron, painted as one
 // button. Clicking opens the main menu; dragging moves the window
 // (QWindow::startSystemMove, the only drag handle of the frameless window);
 // double-clicking toggles maximize.

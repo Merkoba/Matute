@@ -188,7 +188,7 @@ protected:
             x += 36;
         }
 
-        paintIcon(painter, QRectF(16, 120, 40, 40), Icon::AppMark, 40);
+        paintIcon(painter, QRectF(16, 120, 40, 40), Icon::AppIcon, 40);
         painter.setPen(theme::color(theme::kText));
         painter.setFont(theme::uiFont(theme::kUiTitlePx, QFont::DemiBold));
         painter.drawText(QRectF(64, 120, 180, 40), Qt::AlignVCenter, QStringLiteral("Matute"));

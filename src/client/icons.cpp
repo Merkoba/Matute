@@ -30,8 +30,6 @@ QString resourcePath(Icon icon)
         return QStringLiteral(":/icons/split-right.svg");
     case Icon::SplitDown:
         return QStringLiteral(":/icons/split-down.svg");
-    case Icon::AppMark:
-        return QStringLiteral(":/icons/app-mark.svg");
     case Icon::AppIcon:
         return QStringLiteral(":/app/app-icon.png");
     }
@@ -71,7 +69,7 @@ QPixmap iconPixmap(Icon icon, int logicalSize, qreal devicePixelRatio, QColor co
         : renderSvg(resourcePath(icon), size);
 
     // Line icons are drawn in black; keep their alpha and replace the color.
-    if (icon != Icon::AppMark && icon != Icon::AppIcon && color.isValid()) {
+    if (icon != Icon::AppIcon && color.isValid()) {
         QPainter painter(&image);
         painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
         painter.fillRect(image.rect(), color);
@@ -96,11 +94,6 @@ void paintIcon(QPainter& painter, const QRectF& rect, Icon icon, int logicalSize
     // Snap to whole device pixels so thin strokes stay crisp.
     const QPointF snapped(std::round(topLeft.x() * dpr) / dpr, std::round(topLeft.y() * dpr) / dpr);
     painter.drawPixmap(snapped, pixmap);
-}
-
-QImage appMarkImage(int size)
-{
-    return renderSvg(resourcePath(Icon::AppMark), size);
 }
 
 } // namespace matute::client

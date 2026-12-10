@@ -54,7 +54,6 @@ matute_target_defaults(matute_client)
 
 # Icons (and later license texts) compiled into the binary, under :/icons/...
 set(MATUTE_ICONS
-    app-mark.svg
     check.svg
     chevron-down.svg
     plus.svg
