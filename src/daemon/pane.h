@@ -136,7 +136,12 @@ private:
     std::unique_ptr<VtTerminal> m_terminal;
     QSocketNotifier* m_readNotifier = nullptr;
     QSocketNotifier* m_writeNotifier = nullptr;
+
+    // Input not yet written to the PTY: bytes before m_pendingOffset are
+    // written already (dropped in bulk, not per partial write).
     QByteArray m_pendingInput;
+    qsizetype m_pendingOffset = 0;
+
     std::vector<char> m_readBuffer;
     AgentStatus m_agent;
     QString m_shellName;

@@ -252,7 +252,7 @@ void Pane::sendInput(QByteArrayView bytes)
         return;
     }
 
-    if (m_pendingInput.size() + bytes.size() > kMaxPendingInput) {
+    if (m_pendingInput.size() - m_pendingOffset + bytes.size() > kMaxPendingInput) {
         qCWarning(lcPty) << "pane" << m_id << "input buffer full, dropping" << bytes.size() << "bytes";
         return;
     }
@@ -430,11 +430,12 @@ bool Pane::readAvailable(qsizetype budget)
 
 void Pane::onWritable()
 {
-    while (!m_pendingInput.isEmpty()) {
-        const ssize_t count = ::write(m_process.masterFd(), m_pendingInput.constData(), static_cast<std::size_t>(m_pendingInput.size()));
+    while (m_pendingOffset < m_pendingInput.size()) {
+        const QByteArrayView rest = QByteArrayView(m_pendingInput).sliced(m_pendingOffset);
+        const ssize_t count = ::write(m_process.masterFd(), rest.data(), static_cast<std::size_t>(rest.size()));
 
         if (count > 0) {
-            m_pendingInput.remove(0, count);
+            m_pendingOffset += count;
             continue;
         }
 
@@ -443,14 +444,22 @@ void Pane::onWritable()
         }
 
         if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            // A big paste drains a few KiB per call; moving the rest down
+            // each time would be quadratic, so compact only once half is done.
+            if (m_pendingOffset > m_pendingInput.size() / 2) {
+                m_pendingInput.remove(0, m_pendingOffset);
+                m_pendingOffset = 0;
+            }
+
             return;
         }
 
         qCDebug(lcPty) << "pane" << m_id << "write failed, dropping pending input";
-        m_pendingInput.clear();
         break;
     }
 
+    m_pendingInput.clear();
+    m_pendingOffset = 0;
     m_writeNotifier->setEnabled(false);
 }
 

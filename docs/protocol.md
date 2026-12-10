@@ -26,7 +26,9 @@ Every message is one frame:
 - `length` counts `kind` + payload. Minimum 1, maximum **16 MiB**
   (`kMaxFrameSize`). A larger or zero length is a protocol error: the
   receiver closes the connection. The decoder never allocates more than the
-  declared length, and only after validating it.
+  declared length, and only after validating it. A daemon result that would
+  not fit in one frame (e.g. `pane.selection_text` of a huge selection) is
+  answered with `-32603` "result too large" instead.
 - `kind = 0x01`: UTF-8 JSON object (JSON-RPC 2.0 message).
 - `kind = 0x02`: binary payload; its first byte says what it holds
   (`1` = a binary `screen.update`, §5.3). Only the daemon sends these, and

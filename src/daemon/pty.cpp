@@ -12,7 +12,9 @@
 
 #include <array>
 #include <csignal>
+#include <cstdint>
 #include <fcntl.h>
+#include <limits>
 #include <pty.h>
 #include <pwd.h>
 #include <string>
@@ -82,6 +84,14 @@ constexpr std::array kResetSignals = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE,
     ::_exit(127);
 }
 
+// Pixel extent of `cells` cells of `cellSize` pixels for struct winsize; 0
+// (unknown) when it doesn't fit, rather than a wrapped, wrong size.
+unsigned short pixelExtent(std::uint16_t cells, std::uint16_t cellSize)
+{
+    const std::uint32_t pixels = std::uint32_t{cells} * cellSize;
+    return pixels <= std::numeric_limits<unsigned short>::max() ? static_cast<unsigned short>(pixels) : 0;
+}
+
 } // namespace
 
 PtyProcess::PtyProcess(UniqueFd master, pid_t pid)
@@ -102,8 +112,8 @@ std::expected<PtyProcess, SysError> PtyProcess::spawn(const SpawnSpec& spec)
     struct winsize size {};
     size.ws_col = spec.size.cols;
     size.ws_row = spec.size.rows;
-    size.ws_xpixel = static_cast<unsigned short>(spec.size.cols * spec.size.cellWidth);
-    size.ws_ypixel = static_cast<unsigned short>(spec.size.rows * spec.size.cellHeight);
+    size.ws_xpixel = pixelExtent(spec.size.cols, spec.size.cellWidth);
+    size.ws_ypixel = pixelExtent(spec.size.rows, spec.size.cellHeight);
 
     int masterFd = -1;
     const pid_t pid = ::forkpty(&masterFd, nullptr, nullptr, &size);
@@ -135,8 +145,8 @@ std::expected<void, SysError> PtyProcess::resize(PtySize size) const
     struct winsize ws {};
     ws.ws_col = size.cols;
     ws.ws_row = size.rows;
-    ws.ws_xpixel = static_cast<unsigned short>(size.cols * size.cellWidth);
-    ws.ws_ypixel = static_cast<unsigned short>(size.rows * size.cellHeight);
+    ws.ws_xpixel = pixelExtent(size.cols, size.cellWidth);
+    ws.ws_ypixel = pixelExtent(size.rows, size.cellHeight);
 
     if (::ioctl(m_master.get(), TIOCSWINSZ, &ws) != 0) {
         return std::unexpected(SysError::fromErrno(QStringLiteral("ioctl(TIOCSWINSZ)")));

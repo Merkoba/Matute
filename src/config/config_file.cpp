@@ -690,6 +690,7 @@ std::expected<void, QString> writeConfigText(const QString& path, const QString&
         const QString canonical = info.canonicalFilePath();
         target = canonical.isEmpty() ? info.symLinkTarget() : canonical;
     }
+
     QSaveFile file(target);
 
     if (!file.open(QIODevice::WriteOnly)) {

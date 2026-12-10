@@ -157,11 +157,13 @@ void ScreenFlusher::flush()
 
     for (const protocol::PaneId id : m_visible) {
         Pane* pane = m_session.pane(id);
-        PaneState& state = m_panes[id];
 
+        // Looked up only for live panes: a removed pane's state is gone for good.
         if (pane == nullptr) {
             continue;
         }
+
+        PaneState& state = m_panes[id];
 
         if (state.touched) {
             // Keep ticking so the hold's safety timeout is noticed.

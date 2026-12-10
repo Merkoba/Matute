@@ -37,7 +37,16 @@ bool ClientConnection::congested() const
 
 void ClientConnection::sendResult(protocol::RpcId id, const QJsonValue& result)
 {
-    sendFrame(protocol::encodeResult(id, result));
+    const QByteArray json = protocol::encodeResult(id, result);
+
+    // Too large for one frame (e.g. copying a huge selection): answer with an
+    // error rather than dropping it, so the caller isn't left waiting.
+    if (static_cast<std::size_t>(json.size()) + 1 > protocol::kMaxFrameSize) {
+        sendError(id, protocol::RpcError::make(protocol::ErrorCode::InternalError, QStringLiteral("result too large")));
+        return;
+    }
+
+    sendFrame(json);
 }
 
 void ClientConnection::sendError(protocol::RpcId id, const protocol::RpcError& error)
