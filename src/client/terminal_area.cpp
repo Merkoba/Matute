@@ -315,6 +315,15 @@ void TerminalArea::applyUpdate(const protocol::ScreenUpdate& update) const
     }
 }
 
+void TerminalArea::applySettings()
+{
+    for (const auto& [pane, frame] : m_frames) {
+        frame->view()->applySettings();
+    }
+
+    update();
+}
+
 void TerminalArea::resendSizes()
 {
     for (const auto& [pane, frame] : m_frames) {

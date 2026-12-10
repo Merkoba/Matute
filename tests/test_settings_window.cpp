@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/code_editor.h"
+#include "client/main_window.h"
+#include "client/settings_store.h"
+#include "client/settings_window.h"
+#include "client/theme.h"
+#include "config/config_file.h"
+
+#include <QFileInfo>
+#include <QListWidget>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextDocument>
+
+using namespace matute;
+using namespace matute::client;
+
+// The settings store (load, reject, reload from disk) and the settings
+// window (check on save, warnings, fixes, copying from the reference),
+// against files in a temporary directory.
+class TestSettingsWindow : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void init();
+    void cleanup();
+
+    void storeAppliesAndKeepsPrevious();
+    void storeSeesOutsideChanges();
+    void saveRefusesErrors();
+    void saveConfirmsWarnings();
+    void fixReplacesTypo();
+    void copyFromReference();
+    void missingFileStartsFromTemplate();
+    void outsideChangeReloadsOrAsks();
+    void mainWindowAppliesAndShowsBanner();
+
+private:
+    void write(const QString& text) const;
+    [[nodiscard]] QString read() const;
+
+    std::unique_ptr<QTemporaryDir> m_dir;
+    QString m_path;
+};
+
+void TestSettingsWindow::init()
+{
+    m_dir = std::make_unique<QTemporaryDir>();
+    m_path = m_dir->filePath(QStringLiteral("matute/config.toml"));
+}
+
+void TestSettingsWindow::cleanup()
+{
+    theme::setSettings(config::Settings{});
+    m_dir.reset();
+}
+
+void TestSettingsWindow::write(const QString& text) const
+{
+    QVERIFY(config::writeConfigText(m_path, text));
+}
+
+QString TestSettingsWindow::read() const
+{
+    return config::readConfigText(m_path).value_or(QString());
+}
+
+void TestSettingsWindow::storeAppliesAndKeepsPrevious()
+{
+    write(QStringLiteral("[font]\nsize = 14\n"));
+    SettingsStore store(m_path);
+    QSignalSpy changed(&store, &SettingsStore::settingsChanged);
+    store.load();
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(store.settings().fontSize, 14.0);
+    QVERIFY(!store.rejected());
+
+    // Errors: rejected, the previous settings stay.
+    write(QStringLiteral("[font]\nsize = 15\n[terminal]\npadding = -3\n"));
+    store.load();
+    QVERIFY(store.rejected());
+    QCOMPARE(store.settings().fontSize, 14.0);
+    QCOMPARE(changed.count(), 1);
+
+    // Warnings only: applied, the unknown line ignored.
+    write(QStringLiteral("[font]\nsize = 16\nszie = 3\n"));
+    store.load();
+    QVERIFY(!store.rejected());
+    QCOMPARE(store.settings().fontSize, 16.0);
+    QCOMPARE(store.lastResult().count(config::Severity::Warning), 1);
+
+    // save() refuses errors and leaves the file alone.
+    QVERIFY(!store.save(QStringLiteral("[font\n")));
+    QCOMPARE(read(), QStringLiteral("[font]\nsize = 16\nszie = 3\n"));
+    QVERIFY(store.save(QStringLiteral("[font]\nsize = 12\n")));
+    QCOMPARE(store.settings().fontSize, 12.0);
+    QCOMPARE(read(), QStringLiteral("[font]\nsize = 12\n"));
+}
+
+void TestSettingsWindow::storeSeesOutsideChanges()
+{
+    SettingsStore store(m_path);
+    store.load();
+    QCOMPARE(store.settings().fontSize, config::Settings{}.fontSize);
+
+    // Created, then replaced (as editors do), while watched.
+    write(QStringLiteral("[font]\nsize = 18\n"));
+    QTRY_COMPARE(store.settings().fontSize, 18.0);
+    write(QStringLiteral("[font]\nsize = 19\n"));
+    QTRY_COMPARE(store.settings().fontSize, 19.0);
+}
+
+void TestSettingsWindow::saveRefusesErrors()
+{
+    write(QStringLiteral("[font]\nsize = 14\n"));
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.fileEditor().setPlainText(QStringLiteral("[font]\nsize = 14\n[colors]\ncursor = \"blue\"\n"));
+    QVERIFY(window.hasUnsavedChanges());
+    QVERIFY(!window.save());
+    QVERIFY(window.statusText().contains(QStringLiteral("fix the 1 error")));
+    QCOMPARE(read(), QStringLiteral("[font]\nsize = 14\n"));
+
+    // The cursor went to the error.
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 3);
+    QVERIFY(window.problemList().isVisibleTo(&window));
+    QCOMPARE(window.problemList().count(), 1);
+}
+
+void TestSettingsWindow::saveConfirmsWarnings()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    const QString text = QStringLiteral("[font]\nsize = 13\nfamliy = \"Iosevka\"\n");
+    window.fileEditor().setPlainText(text);
+
+    // First Save explains, the second saves.
+    QVERIFY(!window.save());
+    QVERIFY(window.statusText().contains(QStringLiteral("Save again")));
+    QVERIFY(!QFileInfo::exists(m_path));
+    QVERIFY(window.save());
+    QCOMPARE(read(), text);
+    QCOMPARE(store.settings().fontSize, 13.0);
+    QVERIFY(!window.hasUnsavedChanges());
+
+    // An edit in between asks again.
+    window.fileEditor().setPlainText(text + QStringLiteral("x = 1\n"));
+    QVERIFY(!window.save());
+    window.fileEditor().setPlainText(text + QStringLiteral("y = 1\n"));
+    QVERIFY(!window.save());
+    QVERIFY(window.save());
+}
+
+void TestSettingsWindow::fixReplacesTypo()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.fileEditor().setPlainText(QStringLiteral("[fnot]\nszie = 13\n"));
+    window.revalidate();
+
+    // One fix per press: the table first, then the key inside it.
+    QVERIFY(window.applyFix());
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[font]\nszie = 13\n"));
+    QVERIFY(window.applyFix());
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[font]\nsize = 13\n"));
+    QVERIFY(!window.applyFix());
+    QVERIFY(window.save());
+
+    // Undo brings the typo back (the fix is an ordinary edit).
+    window.fileEditor().undo();
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[font]\nszie = 13\n"));
+}
+
+void TestSettingsWindow::copyFromReference()
+{
+    write(QStringLiteral("[colors]\ncursor = \"#ffffff\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.showReference();
+    QVERIFY(window.isReferenceShown());
+
+    // Put the cursor on "size = 11.0" in the reference.
+    const QTextCursor found = window.referenceView().document()->find(QStringLiteral("size = "));
+    QVERIFY(!found.isNull());
+    window.referenceView().setTextCursor(found);
+    QVERIFY(window.copyCurrentSetting());
+    QVERIFY(!window.isReferenceShown());
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[colors]\ncursor = \"#ffffff\"\n\n[font]\nsize = 11.0\n"));
+
+    // The value is selected, so typing replaces it.
+    QCOMPARE(window.fileEditor().textCursor().selectedText(), QStringLiteral("11.0"));
+    QTest::keyClicks(&window.fileEditor(), QStringLiteral("15"));
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[colors]\ncursor = \"#ffffff\"\n\n[font]\nsize = 15\n"));
+
+    // Copying it again finds the existing line instead of adding one.
+    window.showReference();
+    window.referenceView().setTextCursor(found);
+    QVERIFY(window.copyCurrentSetting());
+    QCOMPARE(window.fileEditor().toPlainText().count(QStringLiteral("size =")), 1);
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().fontSize, 15.0);
+
+    // The reference now shows the user's value.
+    window.showReference();
+    QVERIFY(window.referenceView().toPlainText().contains(QStringLiteral("# Yours: 15.0")));
+}
+
+void TestSettingsWindow::missingFileStartsFromTemplate()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    QCOMPARE(window.fileEditor().toPlainText(), config::newFileTemplate());
+    QVERIFY(!window.hasUnsavedChanges());
+    QVERIFY(window.statusText().contains(QStringLiteral("No settings file yet")));
+    QVERIFY(window.save());
+    QCOMPARE(read(), config::newFileTemplate());
+}
+
+void TestSettingsWindow::outsideChangeReloadsOrAsks()
+{
+    write(QStringLiteral("[font]\nsize = 14\n"));
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+
+    // Nothing unsaved: the new text is taken.
+    write(QStringLiteral("[font]\nsize = 15\n"));
+    QTRY_COMPARE(window.fileEditor().toPlainText(), QStringLiteral("[font]\nsize = 15\n"));
+    QVERIFY(!window.hasUnsavedChanges());
+
+    // Unsaved edits are kept, and the status says the file changed.
+    window.fileEditor().setPlainText(QStringLiteral("[font]\nsize = 20\n"));
+    write(QStringLiteral("[font]\nsize = 16\n"));
+    QTRY_VERIFY(window.statusText().contains(QStringLiteral("changed on disk")));
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[font]\nsize = 20\n"));
+    QCOMPARE(store.settings().fontSize, 16.0);
+}
+
+void TestSettingsWindow::mainWindowAppliesAndShowsBanner()
+{
+    const QByteArray saved = qgetenv("MATUTE_CONFIG_DIR");
+    qputenv("MATUTE_CONFIG_DIR", m_dir->path().toLocal8Bit());
+    write(QStringLiteral("[font]\nsize = 17\n[notifications]\ndesktop = false\n"));
+
+    {
+        MainWindow window;
+        QCOMPARE(window.settingsStore().path(), m_path);
+        window.settingsStore().load();
+        QCOMPARE(theme::settings().fontSize, 17.0);
+        QVERIFY(!theme::settings().desktopNotifications);
+        QCOMPARE(theme::terminalFont().pointSizeF(), 17.0);
+        QVERIFY(!window.settingsBanner().isVisibleTo(&window));
+
+        // A broken file: the banner, and the settings stay.
+        write(QStringLiteral("[font]\nsize = \"huge\"\n"));
+        QTRY_VERIFY(window.settingsBanner().isVisibleTo(&window));
+        QVERIFY(window.settingsBanner().message().contains(QStringLiteral("previous settings")));
+        QCOMPARE(theme::settings().fontSize, 17.0);
+
+        // Opening the settings window hides it and shows the problem.
+        window.openSettings(2);
+        QVERIFY(window.settingsWindow() != nullptr);
+        QVERIFY(!window.settingsBanner().isVisibleTo(&window));
+        QCOMPARE(window.settingsWindow()->fileEditor().textCursor().blockNumber(), 1);
+        window.settingsWindow()->close();
+    }
+
+    qputenv("MATUTE_CONFIG_DIR", saved);
+}
+
+QTEST_MAIN(TestSettingsWindow)
+#include "test_settings_window.moc"

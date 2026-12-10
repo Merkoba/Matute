@@ -23,6 +23,7 @@ class QTimer;
 namespace matute::daemon {
 
 class ScreenFlusher;
+struct SessionSettings;
 
 // Accepts clients on the Unix socket, answers requests against the Session and
 // pushes notifications to the attached GUI (docs/protocol.md).
@@ -55,6 +56,9 @@ private:
     void onRequest(ClientConnection* connection, const protocol::Request& request);
     void onNotification(ClientConnection* connection, const protocol::Notification& notification);
     void onClosed(ClientConnection* connection);
+
+    // Theme, shell and scrollback from session.attach / session.configure.
+    void applySessionSettings(const SessionSettings& settings);
 
     // Request handlers (one per method, see registerHandlers()).
     Result handleHello(ClientConnection& connection, const QJsonObject& params);

@@ -71,7 +71,7 @@ QString decodeOsc7Path(const QString& raw)
 
 std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions& options)
 {
-    const QString shell = loginShell();
+    const QString shell = resolveShell(options.shell);
     SpawnSpec spec;
     spec.program = shell;
 
@@ -90,7 +90,7 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
     std::unique_ptr<Pane> pane(new Pane(options.id, std::move(*process), options.size));
     pane->m_shellName = QFileInfo(shell).fileName();
 
-    if (!pane->initTerminal()) {
+    if (!pane->initTerminal(options.scrollbackLines)) {
         return std::unexpected(QStringLiteral("could not create the terminal state"));
     }
 
@@ -114,9 +114,9 @@ Pane::~Pane()
     }
 }
 
-bool Pane::initTerminal()
+bool Pane::initTerminal(std::size_t scrollbackLines)
 {
-    auto terminal = VtTerminal::create(m_size.cols, m_size.rows, makeCallbacks());
+    auto terminal = VtTerminal::create(m_size.cols, m_size.rows, makeCallbacks(), scrollbackLines);
 
     if (!terminal) {
         qCWarning(lcDaemon) << "pane" << m_id << terminal.error();

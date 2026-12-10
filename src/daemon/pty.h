@@ -73,6 +73,10 @@ private:
 // The user's login shell: $MATUTE_SHELL (tests), the passwd entry, $SHELL, /bin/sh.
 QString loginShell();
 
+// The shell for a new pane: $MATUTE_SHELL (tests) first, then the configured
+// one (a bare name is looked up in $PATH) if it's executable, else loginShell().
+QString resolveShell(const QString& configured);
+
 // Contents of /proc/<pid>/comm, or empty.
 QString processName(pid_t pid);
 

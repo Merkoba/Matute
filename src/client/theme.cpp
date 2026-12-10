@@ -7,7 +7,11 @@ namespace matute::client::theme {
 
 namespace {
 
-constexpr int kTerminalPointSize = 11;
+config::Settings& current()
+{
+    static config::Settings settings;
+    return settings;
+}
 
 protocol::Rgb toRgb(QRgb color)
 {
@@ -20,13 +24,29 @@ protocol::Rgb toRgb(QRgb color)
 
 } // namespace
 
+const config::Settings& settings()
+{
+    return current();
+}
+
+void setSettings(const config::Settings& settings)
+{
+    current() = settings;
+}
+
 QFont terminalFont()
 {
     QFont font;
-    font.setFamilies({QStringLiteral("JetBrains Mono"), QStringLiteral("monospace")});
+    QStringList families{QStringLiteral("monospace")};
+
+    if (!current().fontFamily.trimmed().isEmpty()) {
+        families.prepend(current().fontFamily.trimmed());
+    }
+
+    font.setFamilies(families);
     font.setStyleHint(QFont::Monospace, QFont::PreferDefault);
     font.setFixedPitch(true);
-    font.setPointSize(kTerminalPointSize);
+    font.setPointSizeF(current().fontSize);
 
     // Cell metrics come from whole-pixel advances; kerning would only shift
     // glyphs inside their cells.
@@ -66,16 +86,26 @@ QString applicationStyleSheet()
 
 protocol::TerminalTheme terminalTheme()
 {
+    const config::Settings& settings = current();
     protocol::TerminalTheme out;
-    out.foreground = toRgb(kTerminalForeground);
-    out.background = toRgb(kTerminalBackground);
-    out.cursor = toRgb(kTerminalCursor);
+    out.foreground = toRgb(settings.foreground);
+    out.background = toRgb(settings.background);
+    out.cursor = toRgb(settings.cursor);
 
-    for (std::size_t i = 0; i < kAnsiPalette.size(); ++i) {
-        out.palette.at(i) = toRgb(kAnsiPalette.at(i));
+    for (std::size_t i = 0; i < settings.palette.size(); ++i) {
+        out.palette.at(i) = toRgb(settings.palette.at(i));
     }
 
     return out;
+}
+
+QJsonObject sessionSettings()
+{
+    return QJsonObject{
+        {QStringLiteral("theme"), terminalTheme().toJson()},
+        {QStringLiteral("shell"), current().shell},
+        {QStringLiteral("scrollback_lines"), current().scrollbackLines},
+    };
 }
 
 } // namespace matute::client::theme

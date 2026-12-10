@@ -128,7 +128,7 @@ bool TerminalRenderer::setDevicePixelRatio(qreal dpr)
     const int ascent = static_cast<int>(std::lround(metrics.ascent() * dpr));
     const int glyphHeight = static_cast<int>(std::lround((metrics.ascent() + metrics.descent()) * dpr));
     next.baseline = ((next.cellHeight - glyphHeight) / 2) + ascent;
-    next.padding = devicePixels(theme::kTerminalPadding, dpr);
+    next.padding = devicePixels(theme::settings().padding, dpr);
     next.lineWidth = devicePixels(std::max<qreal>(metrics.lineWidth(), 1.0), dpr);
     next.underline = std::min(next.cellHeight - next.lineWidth, next.baseline + devicePixels(metrics.underlinePos(), dpr));
     next.strikeout = next.baseline - static_cast<int>(std::lround(metrics.strikeOutPos() * dpr));
@@ -324,7 +324,7 @@ void TerminalRenderer::paintCursor(
 ) const
 {
     // A program-set cursor color (OSC 12) wins over the theme's.
-    const QColor color = colors.cursor ? toColor(*colors.cursor) : theme::color(theme::kTerminalCursor);
+    const QColor color = colors.cursor ? toColor(*colors.cursor) : theme::color(theme::settings().cursor);
 
     const QRectF cell = m_metrics.cellRect(cursor.x, y, cursor.wide ? 2 : 1);
     const qreal line = std::max(m_metrics.lineWidth, 2) / m_metrics.dpr;
@@ -401,7 +401,7 @@ void TerminalRenderer::paintSelection(QPainter& painter, int y, int from, int to
         return;
     }
 
-    painter.fillRect(m_metrics.cellRect(from, y, to - from + 1), theme::color(theme::kSelection));
+    painter.fillRect(m_metrics.cellRect(from, y, to - from + 1), theme::color(theme::settings().selection));
 }
 
 QImage TerminalRenderer::renderScreen(const ScreenModel& model, QSize logicalSize, bool focused) const

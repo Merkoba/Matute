@@ -5,6 +5,8 @@
 
 #include "build_info.h"
 #include "common/runtime_paths.h"
+#include "config/config_file.h"
+#include "config/schema.h"
 #include "ctl/hook_setup.h"
 #include "ctl/hooks.h"
 #include "ctl/rpc_client.h"
@@ -155,6 +157,9 @@ void printUsage()
     std::println("                                    ~/.claude/settings.json; a backup is made first)");
     std::println("  uninstall-hooks claude [--settings PATH] [--yes]");
     std::println("                                    remove them again");
+    std::println("  config check [PATH]               check the settings file (default: config path)");
+    std::println("  config default                    print every setting with its default (the reference)");
+    std::println("  config path                       print where the settings file is");
     std::println("  version                           print the version");
     std::println();
     std::println("The daemon socket is $MATUTE_RUNTIME_DIR/matuted.sock, $MATUTE_SOCKET inside panes,");
@@ -559,6 +564,64 @@ int runInstallHooks(const QStringList& args, bool install)
         std::println("Installed. Claude Code picks up the change by itself (hooks run in folders you have trusted).");
     } else {
         std::println("Removed.");
+    }
+
+    return 0;
+}
+
+int runConfig(const QStringList& args)
+{
+    const QString sub = args.value(0);
+
+    if (sub == QLatin1String("path") && args.size() == 1) {
+        std::println("{}", config::configFilePath().toStdString());
+        return 0;
+    }
+
+    if (sub == QLatin1String("default") && args.size() == 1) {
+        std::print("{}", config::buildReference().text.toStdString());
+        return 0;
+    }
+
+    if (sub != QLatin1String("check") || args.size() > 2) {
+        printError(QStringLiteral("usage: matutectl config check [PATH] | default | path"));
+        return 2;
+    }
+
+    const QString path = args.size() == 2 ? args.at(1) : config::configFilePath();
+
+    if (!QFileInfo::exists(path)) {
+        std::println("{}: no settings file; every setting has its default.", path.toStdString());
+        return 0;
+    }
+
+    const auto text = config::readConfigText(path);
+
+    if (!text) {
+        printError(text.error());
+        return 1;
+    }
+
+    // Compiler-style lines, so editors can jump to them.
+    const config::ParseResult result = config::parseSettings(*text);
+
+    for (const config::Diagnostic& diagnostic : result.diagnostics) {
+        const char* kind = diagnostic.severity == config::Severity::Error ? "error" : (diagnostic.severity == config::Severity::Warning ? "warning" : "note");
+        std::println("{}:{}:{}: {}: {}", path.toStdString(), diagnostic.line, diagnostic.column, kind, diagnostic.message.toStdString());
+    }
+
+    const int errors = result.count(config::Severity::Error);
+    const int warnings = result.count(config::Severity::Warning);
+
+    if (errors > 0) {
+        std::println("{} error(s), {} warning(s): Matute won't use this file until the errors are fixed.", errors, warnings);
+        return 1;
+    }
+
+    if (warnings > 0) {
+        std::println("{} warning(s): those lines are ignored, everything else applies.", warnings);
+    } else {
+        std::println("{}: OK", path.toStdString());
     }
 
     return 0;

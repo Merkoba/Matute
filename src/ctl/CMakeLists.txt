@@ -15,7 +15,7 @@ add_library(matute_ctl STATIC
     rpc_client.h
 )
 
-target_link_libraries(matute_ctl PUBLIC matute_protocol Qt6::Core Qt6::Network)
+target_link_libraries(matute_ctl PUBLIC matute_config matute_protocol Qt6::Core Qt6::Network)
 matute_target_defaults(matute_ctl)
 
 add_executable(matutectl main.cpp)

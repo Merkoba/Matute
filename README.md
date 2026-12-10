@@ -92,6 +92,7 @@ Zig; later builds are incremental.
 | Ctrl+Shift+B | Toggle the sidebar |
 | F11 | Toggle fullscreen |
 | Ctrl+Shift+M | Main menu |
+| Ctrl+, | Settings |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 
 Mouse: drag the sidebar header to move the window (double-click maximizes,
@@ -109,6 +110,37 @@ next `matute` shows the same tabs and splits. To end everything, use
 If an older daemon is still running after an update (a different protocol
 version), the window says so and offers to restart it (its sessions end).
 
+### Settings
+
+Settings live in `~/.config/matute/config.toml` (TOML), and the file holds
+only what you change; everything else keeps its default, including defaults
+that improve in later versions. **Settings…** in the main menu (Ctrl+,)
+opens a window with two tabs:
+
+- **My Settings**: your file as text. It is checked as you type: problems
+  are underlined and listed below the editor, and a misspelled setting or
+  table gets a suggestion (`szie` → “Did you mean size?”) that one click (or
+  Ctrl+.) applies. Ctrl+S saves and applies at once. A file with errors
+  (bad syntax, wrong types, values out of range) can't be saved; with
+  warnings (unknown settings) the first Save explains and the second saves
+  anyway.
+- **Reference**: every setting with its documentation and default, generated
+  by Matute itself, so it always matches the version you run. Put the cursor
+  on a setting and press **Copy to My Settings** (Ctrl+Enter) to add it to
+  your file under the right table.
+
+You can also edit the file with any editor: Matute notices the change and
+applies it. A file with errors is not applied (Matute keeps the previous
+settings, or the defaults at startup) and a banner says why. Most settings
+apply at once; `terminal.shell` and `terminal.scrollback-lines` apply to
+new panes. From the command line:
+
+```
+matutectl config check     # check the file (compiler-style messages; exit 1 on errors)
+matutectl config default   # print the reference
+matutectl config path      # where the file is
+```
+
 Try the daemon without the GUI:
 
 ```
@@ -125,8 +157,9 @@ MATUTE_PANE_ID=1 ./run.sh --ctl notify --state needs_input --agent claude   # ba
 - `run.sh` sets `MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev`, so the dev
   socket and lock live apart from an installed Matute.
 - The detached dev daemon logs to `build/matuted.log` (`MATUTE_LOG_FILE`).
-- The dev GUI keeps its settings (window size, sidebar width and visibility) in `build/config/`
-  (`MATUTE_CONFIG_DIR`), never in your real `~/.config/Merkoba/Matute.conf`.
+- The dev GUI keeps its settings (window size, sidebar width and visibility,
+  and `config.toml`) in `build/config/` (`MATUTE_CONFIG_DIR`), never in your
+  real `~/.config/Merkoba/Matute.conf` or `~/.config/matute/config.toml`.
   `./run.sh --daemon` logs to the terminal instead.
 - Debug builds log verbosely. Filter with `MATUTE_LOG`, a comma-separated
   list of categories: `matute.daemon`, `matute.ipc`, `matute.ui`,
@@ -218,7 +251,7 @@ Scripts can set a pane's state too: `matutectl notify --state working
 | `MATUTE_LOG_FILE` | Where a detached daemon writes its log |
 | `MATUTE_SHELL` | Shell to start instead of the login shell (used by tests) |
 | `MATUTE_DAEMON` | `matuted` binary the GUI starts when no daemon is running (default: next to `matute`, then `$PATH`) |
-| `MATUTE_CONFIG_DIR` | Directory for the GUI's settings file instead of `~/.config` (`run.sh` uses `build/config`) |
+| `MATUTE_CONFIG_DIR` | Directory used instead of `~/.config` for the window state and `matute/config.toml` (`run.sh` uses `build/config`) |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own setting: `install-hooks` and the menu edit `$CLAUDE_CONFIG_DIR/settings.json` instead of `~/.claude/settings.json` |
 
 Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,

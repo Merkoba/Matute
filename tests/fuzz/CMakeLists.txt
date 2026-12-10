@@ -23,3 +23,6 @@ matute_add_fuzzer(fuzz_vt fuzz_vt.cpp matute_daemon)
 
 # Ordered JSON reader/writer (settings.json) and the Claude hook payload parser.
 matute_add_fuzzer(fuzz_json fuzz_json.cpp matute_ctl)
+
+# Settings files: TOML parsing, schema checks and copying settings in.
+matute_add_fuzzer(fuzz_config fuzz_config.cpp matute_config)

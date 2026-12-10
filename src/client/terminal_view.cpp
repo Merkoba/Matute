@@ -167,6 +167,16 @@ void TerminalView::resendSize()
     sendResize(true);
 }
 
+void TerminalView::applySettings()
+{
+    m_renderer = TerminalRenderer(theme::terminalFont());
+    m_renderer.setDevicePixelRatio(devicePixelRatio());
+    markAllDirty();
+    updateBlink();
+    scheduleResize();
+    update();
+}
+
 void TerminalView::scheduleResize()
 {
     m_resizeTimer->start();
@@ -686,7 +696,7 @@ void TerminalView::copySelection(QClipboard::Mode mode)
 
 void TerminalView::updateBlink()
 {
-    const bool blink = hasFocus() && m_model.cursor().blink && m_model.cursor().visible;
+    const bool blink = theme::settings().cursorBlink && hasFocus() && m_model.cursor().blink && m_model.cursor().visible;
 
     if (blink && !m_blinkTimer->isActive()) {
         m_blinkTimer->start();
@@ -746,10 +756,10 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
 
     if (!m_model.ready()) {
         QPainter painter(this);
-        painter.fillRect(rect(), theme::color(theme::kBgTerminal));
+        painter.fillRect(rect(), theme::color(theme::settings().background));
 
         if (m_dimmed) {
-            painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::kUnfocusedDim)));
+            painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::settings().unfocusedDim)));
         }
 
         paintAttention(painter);
@@ -783,7 +793,7 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
 
     // Over everything (one translucent fill, rows stay untouched).
     if (m_dimmed) {
-        painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::kUnfocusedDim)));
+        painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::settings().unfocusedDim)));
     }
 
     paintAttention(painter);

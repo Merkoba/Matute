@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "config/config_file.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QStandardPaths>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <string_view>
+
+// toml++ is used header-only and without exceptions (parse() returns a
+// parse_result), in this file only. Its formatters aren't needed: Matute
+// never writes TOML from a parsed tree.
+#define TOML_HEADER_ONLY 1
+#define TOML_EXCEPTIONS 0
+#define TOML_ENABLE_FORMATTERS 0
+#include <toml++/toml.hpp>
+
+namespace matute::config {
+
+namespace {
+
+// Largest settings file read (a real one is a few kilobytes).
+constexpr qint64 kMaxFileSize = qint64{1} * 1024 * 1024;
+
+// Positions from toml++ are 1-based lines and columns counted in code
+// points; QString columns are UTF-16 code units. Lines keeps the text's
+// lines to convert between the two.
+class Lines {
+public:
+    explicit Lines(const QString& text)
+        : m_lines(text.split(QLatin1Char('\n')))
+    {
+        qsizetype offset = 0;
+
+        for (const QString& line : m_lines) {
+            m_offsets.push_back(offset);
+            offset += line.size() + 1;
+        }
+    }
+
+    // UTF-16 column (1-based) of a code point column on a 1-based line.
+    [[nodiscard]] int column(int line, int codePointColumn) const
+    {
+        if (line < 1 || line > m_lines.size()) {
+            return codePointColumn;
+        }
+
+        const QString& text = m_lines.at(line - 1);
+        qsizetype index = 0;
+
+        for (int point = 1; point < codePointColumn && index < text.size(); ++point) {
+            index += (text.at(index).isHighSurrogate() && index + 1 < text.size()) ? 2 : 1;
+        }
+
+        return static_cast<int>(index) + 1;
+    }
+
+    // Character offset of a 1-based line and UTF-16 column.
+    [[nodiscard]] qsizetype offset(int line, int column) const
+    {
+        if (line < 1 || static_cast<std::size_t>(line) > m_offsets.size()) {
+            return m_offsets.empty() ? 0 : m_offsets.back() + m_lines.back().size();
+        }
+
+        return m_offsets.at(static_cast<std::size_t>(line - 1)) + std::max(column - 1, 0);
+    }
+
+    // Offset just past the end of a 1-based line (its '\n' included, if any).
+    [[nodiscard]] qsizetype lineEnd(int line) const
+    {
+        const qsizetype start = offset(line, 1);
+        return start + m_lines.at(line - 1).size() + (line < m_lines.size() ? 1 : 0);
+    }
+
+    [[nodiscard]] const QString& text(int line) const { return m_lines.at(line - 1); }
+    [[nodiscard]] int count() const { return static_cast<int>(m_lines.size()); }
+
+private:
+    QStringList m_lines;
+    std::vector<qsizetype> m_offsets;
+};
+
+QString fromToml(std::string_view text)
+{
+    return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+// Collects diagnostics with positions converted to UTF-16 columns.
+class Checker {
+public:
+    explicit Checker(const QString& text)
+        : m_lines(text)
+    {
+    }
+
+    ParseResult result;
+
+    void add(Severity severity, const toml::source_region& region, QString message, QString replacement = {})
+    {
+        const int line = static_cast<int>(region.begin.line);
+        const int column = m_lines.column(line, static_cast<int>(region.begin.column));
+        int length = 0;
+
+        // Multi-line regions mark to the end of the first line.
+        if (region.end.line == region.begin.line && region.end.column > region.begin.column) {
+            length = m_lines.column(line, static_cast<int>(region.end.column)) - column;
+        }
+
+        result.diagnostics.push_back(Diagnostic{
+            .severity = severity,
+            .line = line,
+            .column = column,
+            .length = length,
+            .message = std::move(message),
+            .replacement = std::move(replacement),
+        });
+    }
+
+    void checkRoot(const toml::table& root)
+    {
+        const QStringList tables = settingTables();
+
+        for (auto&& [key, node] : root) {
+            const QString name = fromToml(key.str());
+
+            if (tables.contains(name)) {
+                if (const toml::table* table = node.as_table()) {
+                    checkTable(name, *table);
+                } else {
+                    add(Severity::Error, node.source(), QStringLiteral("“%1” must be a table: put its settings under [%1]").arg(name));
+                }
+
+                continue;
+            }
+
+            if (node.is_table()) {
+                unknownTable(name, key.source(), tables);
+            } else {
+                settingOutsideTable(name, key.source());
+            }
+        }
+    }
+
+    // Keeps the settings the file sets in schema order, and diagnostics by position.
+    void finish()
+    {
+        std::ranges::sort(result.present, std::less{});
+
+        std::ranges::stable_sort(result.diagnostics, [](const Diagnostic& a, const Diagnostic& b) {
+            return std::pair(a.line, a.column) < std::pair(b.line, b.column);
+        });
+    }
+
+private:
+    void unknownTable(const QString& name, const toml::source_region& where, const QStringList& tables)
+    {
+        const QString guess = closestMatch(name, tables);
+
+        if (!guess.isEmpty()) {
+            add(Severity::Warning, where, QStringLiteral("Unknown table [%1]. Did you mean [%2]?").arg(name, guess), guess);
+        } else {
+            add(Severity::Warning, where, QStringLiteral("Unknown table [%1] (tables: %2)").arg(name, tables.join(QStringLiteral(", "))));
+        }
+    }
+
+    // A key at the top level, before any [table].
+    void settingOutsideTable(const QString& name, const toml::source_region& where)
+    {
+        QStringList owners;
+
+        for (const SettingSpec& spec : settingSpecs()) {
+            if (spec.key == name) {
+                owners.append(QLatin1Char('[') + spec.table + QLatin1Char(']'));
+            }
+        }
+
+        if (!owners.isEmpty()) {
+            add(Severity::Warning, where, QStringLiteral("“%1” belongs under %2, not at the top of the file").arg(name, owners.join(QStringLiteral(" or "))));
+            return;
+        }
+
+        QStringList keys;
+
+        for (const SettingSpec& spec : settingSpecs()) {
+            keys.append(spec.key);
+        }
+
+        // Settings live in tables, so the suggestion names the table too.
+        const QString guess = closestMatch(name, keys);
+        QStringList guesses;
+
+        for (const SettingSpec& spec : settingSpecs()) {
+            if (spec.key == guess) {
+                guesses.append(QStringLiteral("“%1” under [%2]").arg(spec.key, spec.table));
+            }
+        }
+
+        add(
+            Severity::Warning,
+            where,
+            guesses.isEmpty() ? QStringLiteral("Unknown setting “%1”").arg(name) : QStringLiteral("Unknown setting “%1”. Did you mean %2?").arg(name, guesses.join(QStringLiteral(" or ")))
+        );
+    }
+
+    void checkTable(const QString& table, const toml::table& values)
+    {
+        for (auto&& [key, node] : values) {
+            const QString name = fromToml(key.str());
+
+            if (const SettingSpec* spec = findSetting(table, name)) {
+                checkValue(*spec, node);
+            } else {
+                unknownKey(table, name, key.source());
+            }
+        }
+    }
+
+    void unknownKey(const QString& table, const QString& name, const toml::source_region& where)
+    {
+        QStringList sameTable;
+        QStringList elsewhere;
+
+        for (const SettingSpec& spec : settingSpecs()) {
+            if (spec.table == table) {
+                sameTable.append(spec.key);
+            } else {
+                elsewhere.append(spec.key);
+            }
+        }
+
+        // A typo of a key in this table can be fixed in place.
+        if (const QString guess = closestMatch(name, sameTable); !guess.isEmpty()) {
+            add(Severity::Warning, where, QStringLiteral("Unknown setting “%1” in [%2]. Did you mean “%3”?").arg(name, table, guess), guess);
+            return;
+        }
+
+        // A setting from another table needs moving.
+        for (const SettingSpec& spec : settingSpecs()) {
+            if (spec.key == name) {
+                add(Severity::Warning, where, QStringLiteral("“%1” belongs under [%2], not [%3]").arg(name, spec.table, table));
+                return;
+            }
+        }
+
+        // A typo of another table's key: name it with its table.
+        if (const QString guess = closestMatch(name, elsewhere); !guess.isEmpty()) {
+            const auto spec = std::ranges::find_if(settingSpecs(), [&](const SettingSpec& candidate) {
+                return candidate.key == guess && candidate.table != table;
+            });
+
+            add(Severity::Warning, where, QStringLiteral("Unknown setting “%1” in [%2]. Did you mean %3?").arg(name, table, spec->name()));
+            return;
+        }
+
+        add(Severity::Warning, where, QStringLiteral("Unknown setting “%1” in [%2] (settings: %3)").arg(name, table, sameTable.join(QStringLiteral(", "))));
+    }
+
+    void invalid(const SettingSpec& spec, const toml::node& node, const QString& detail = {})
+    {
+        QString message = QStringLiteral("%1 must be %2").arg(spec.name(), describeType(spec));
+
+        if (!detail.isEmpty()) {
+            message += QStringLiteral(" (%1)").arg(detail);
+        }
+
+        add(Severity::Error, node.source(), message);
+    }
+
+    std::optional<Rgba> color(const SettingSpec& spec, const toml::node& node)
+    {
+        const auto* text = node.as_string();
+
+        if (text == nullptr) {
+            invalid(spec, node);
+            return std::nullopt;
+        }
+
+        const QString value = fromToml(text->get());
+        const auto parsed = parseColor(value);
+
+        if (!parsed) {
+            invalid(spec, node, QStringLiteral("“%1” isn't a color").arg(value));
+        }
+
+        return parsed;
+    }
+
+    template<typename T>
+    bool checkInto(const SettingSpec& spec, const toml::node& node, T& out)
+    {
+        if constexpr (std::is_same_v<T, bool>) {
+            const auto* value = node.as_boolean();
+
+            if (value == nullptr) {
+                invalid(spec, node);
+                return false;
+            }
+
+            out = value->get();
+        } else if constexpr (std::is_same_v<T, int>) {
+            const auto* value = node.as_integer();
+
+            if (value == nullptr || static_cast<double>(value->get()) < spec.minimum || static_cast<double>(value->get()) > spec.maximum) {
+                invalid(spec, node);
+                return false;
+            }
+
+            out = static_cast<int>(value->get());
+        } else if constexpr (std::is_same_v<T, double>) {
+            // Integers are fine for a number (size = 13).
+            std::optional<double> value;
+
+            if (const auto* integer = node.as_integer()) {
+                value = static_cast<double>(integer->get());
+            } else if (const auto* floating = node.as_floating_point()) {
+                value = floating->get();
+            }
+
+            if (!value || !std::isfinite(*value) || *value < spec.minimum || *value > spec.maximum) {
+                invalid(spec, node);
+                return false;
+            }
+
+            out = *value;
+        } else if constexpr (std::is_same_v<T, QString>) {
+            const auto* value = node.as_string();
+
+            if (value == nullptr) {
+                invalid(spec, node);
+                return false;
+            }
+
+            out = fromToml(value->get());
+        } else if constexpr (std::is_same_v<T, Rgba>) {
+            const auto parsed = color(spec, node);
+
+            if (!parsed) {
+                return false;
+            }
+
+            out = *parsed;
+        } else {
+            const auto* array = node.as_array();
+
+            if (array == nullptr || array->size() != out.size()) {
+                const QString count = array != nullptr ? QStringLiteral("it has %1").arg(array->size()) : QString();
+                invalid(spec, node, count);
+                return false;
+            }
+
+            T colors{};
+            bool ok = true;
+
+            for (std::size_t i = 0; i < colors.size(); ++i) {
+                const auto parsed = color(spec, *array->get(i));
+                ok = ok && parsed.has_value();
+                colors.at(i) = parsed.value_or(0);
+            }
+
+            if (!ok) {
+                return false;
+            }
+
+            out = colors;
+        }
+
+        return true;
+    }
+
+    void checkValue(const SettingSpec& spec, const toml::node& node)
+    {
+        static const Settings defaults;
+
+        std::visit(
+            [&](auto member) {
+                auto value = defaults.*member;
+
+                if (!checkInto(spec, node, value)) {
+                    return;
+                }
+
+                result.settings.*member = value;
+                result.present.push_back(&spec);
+
+                if (value == defaults.*member) {
+                    add(Severity::Hint, node.source(), QStringLiteral("Same as the default; this line can be removed"));
+                }
+            },
+            spec.field
+        );
+    }
+
+    Lines m_lines;
+};
+
+} // namespace
+
+bool ParseResult::hasErrors() const
+{
+    return count(Severity::Error) > 0;
+}
+
+int ParseResult::count(Severity severity) const
+{
+    return static_cast<int>(std::ranges::count(diagnostics, severity, &Diagnostic::severity));
+}
+
+ParseResult parseSettings(const QString& text)
+{
+    const QByteArray utf8 = text.toUtf8();
+    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    Checker checker(text);
+
+    if (!parsed) {
+        const toml::parse_error& error = parsed.error();
+        checker.add(Severity::Error, error.source(), fromToml(error.description()));
+        return std::move(checker.result);
+    }
+
+    checker.checkRoot(parsed.table());
+    checker.finish();
+    return std::move(checker.result);
+}
+
+QString configDirectory()
+{
+    QString base = qEnvironmentVariable("MATUTE_CONFIG_DIR");
+
+    if (base.isEmpty()) {
+        base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    }
+
+    return QDir(base).filePath(QStringLiteral("matute"));
+}
+
+QString configFilePath()
+{
+    return QDir(configDirectory()).filePath(QStringLiteral("config.toml"));
+}
+
+std::expected<QString, QString> readConfigText(const QString& path)
+{
+    QFile file(path);
+
+    if (!file.exists()) {
+        return QString();
+    }
+
+    if (file.size() > kMaxFileSize) {
+        return std::unexpected(QStringLiteral("%1 is too large (over 1 MiB)").arg(path));
+    }
+
+    if (!file.open(QIODevice::ReadOnly)) {
+        return std::unexpected(QStringLiteral("can't read %1: %2").arg(path, file.errorString()));
+    }
+
+    return QString::fromUtf8(file.read(kMaxFileSize));
+}
+
+std::expected<void, QString> writeConfigText(const QString& path, const QString& text)
+{
+    const QFileInfo info(path);
+
+    if (!QDir().mkpath(info.absolutePath())) {
+        return std::unexpected(QStringLiteral("can't create %1").arg(info.absolutePath()));
+    }
+
+    // A symlinked config (dotfiles repos) is written through the link.
+    const QString target = info.isSymLink() ? info.symLinkTarget() : path;
+    QSaveFile file(target);
+
+    if (!file.open(QIODevice::WriteOnly)) {
+        return std::unexpected(QStringLiteral("can't write %1: %2").arg(target, file.errorString()));
+    }
+
+    file.write(text.toUtf8());
+
+    if (!file.commit()) {
+        return std::unexpected(QStringLiteral("can't write %1: %2").arg(target, file.errorString()));
+    }
+
+    return {};
+}
+
+QString newFileTemplate()
+{
+    return QStringLiteral(
+        "# Matute settings (TOML).\n"
+        "#\n"
+        "# Only the settings you change go here; everything else keeps its\n"
+        "# default. Every setting is listed, with its default, in the Reference\n"
+        "# tab of the settings window (or `matutectl config default`).\n"
+        "#\n"
+        "# Example:\n"
+        "#\n"
+        "# [font]\n"
+        "# size = 12.0\n"
+    );
+}
+
+std::expected<Insertion, QString> insertSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
+{
+    const QByteArray utf8 = text.toUtf8();
+    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+
+    if (!parsed) {
+        return std::unexpected(QStringLiteral("Fix the syntax error first, then copy the setting again."));
+    }
+
+    const Lines lines(text);
+    const QString assignment = formatAssignment(spec, settings);
+    const toml::table& root = parsed.table();
+    const std::string tableName = spec.table.toString().toStdString();
+    const toml::node* tableNode = root.get(tableName);
+
+    // No such table yet: add it at the end.
+    if (tableNode == nullptr) {
+        QString out = text;
+
+        if (!out.isEmpty() && !out.endsWith(QLatin1Char('\n'))) {
+            out += QLatin1Char('\n');
+        }
+
+        if (!out.isEmpty() && !out.endsWith(QStringLiteral("\n\n"))) {
+            out += QLatin1Char('\n');
+        }
+
+        out += QLatin1Char('[') + spec.table + QStringLiteral("]\n");
+        const qsizetype position = out.size() + spec.key.size() + 3;
+        out += assignment + QLatin1Char('\n');
+        return Insertion{.text = out, .position = position, .inserted = true};
+    }
+
+    const toml::table* table = tableNode->as_table();
+
+    if (table == nullptr) {
+        return std::unexpected(QStringLiteral("“%1” isn't a table; fix that first.").arg(spec.table));
+    }
+
+    const toml::source_region tableSource = table->source();
+
+    // Already set: point at the value instead of adding a duplicate.
+    if (const toml::node* existing = table->get(spec.key.toString().toStdString())) {
+        const int line = static_cast<int>(existing->source().begin.line);
+        const int column = lines.column(line, static_cast<int>(existing->source().begin.column));
+        return Insertion{.text = text, .position = lines.offset(line, column), .inserted = false};
+    }
+
+    if (table->is_inline()) {
+        return std::unexpected(QStringLiteral("[%1] is an inline table here; add %2 to it by hand.").arg(spec.table, spec.key));
+    }
+
+    // The new line goes after the table's last value (or its header). A table
+    // made only of dotted keys at the top level ("font.size = 12") has no
+    // header, so the new line uses a dotted key too. Sub-tables ([font.x])
+    // come after the table's own values, so they don't count.
+    const int headerLine = static_cast<int>(tableSource.begin.line);
+    const bool hasHeader = headerLine >= 1 && headerLine <= lines.count() && lines.text(headerLine).trimmed().startsWith(QLatin1Char('['));
+    const QString ownHeader = QLatin1Char('[') + spec.table + QLatin1Char(']');
+    int lastLine = std::max(headerLine, 1);
+
+    for (auto&& [key, node] : *table) {
+        const toml::table* sub = node.as_table();
+
+        if (sub == nullptr || sub->is_inline()) {
+            lastLine = std::max(lastLine, static_cast<int>(node.source().end.line));
+        }
+    }
+
+    // Only sub-table headers ([font.x], no [font]): a [font] header at the end
+    // (TOML allows it after its sub-tables).
+    if (hasHeader && !QString(lines.text(headerLine)).remove(QLatin1Char(' ')).remove(QLatin1Char('\t')).startsWith(ownHeader)) {
+        QString out = text;
+
+        if (!out.isEmpty() && !out.endsWith(QLatin1Char('\n'))) {
+            out += QLatin1Char('\n');
+        }
+
+        out += QLatin1Char('\n') + ownHeader + QLatin1Char('\n');
+        const qsizetype position = out.size() + spec.key.size() + 3;
+        out += assignment + QLatin1Char('\n');
+        return Insertion{.text = out, .position = position, .inserted = true};
+    }
+
+    const QString line = hasHeader ? assignment : spec.table + QLatin1Char('.') + assignment;
+    const qsizetype insertAt = lines.lineEnd(lastLine);
+    QString out = text;
+    QString inserted = line + QLatin1Char('\n');
+
+    // The last line of a file may lack its newline.
+    if (insertAt > 0 && insertAt == out.size() && !out.endsWith(QLatin1Char('\n'))) {
+        inserted.prepend(QLatin1Char('\n'));
+    }
+
+    out.insert(insertAt, inserted);
+    const qsizetype keyEnd = line.indexOf(QStringLiteral(" = ")) + 3;
+    const qsizetype position = insertAt + (inserted.startsWith(QLatin1Char('\n')) ? 1 : 0) + keyEnd;
+    return Insertion{.text = out, .position = position, .inserted = true};
+}
+
+} // namespace matute::config

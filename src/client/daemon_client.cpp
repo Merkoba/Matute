@@ -292,11 +292,9 @@ void DaemonClient::onConnected()
             return;
         }
 
-        const QJsonObject attach{
-            {QStringLiteral("theme"), theme::terminalTheme().toJson()},
-            {QStringLiteral("create_tab_if_empty"), true},
-            {QStringLiteral("screen_encoding"), QStringLiteral("binary")},
-        };
+        QJsonObject attach = theme::sessionSettings();
+        attach.insert(QStringLiteral("create_tab_if_empty"), true);
+        attach.insert(QStringLiteral("screen_encoding"), QStringLiteral("binary"));
 
         request(method::kSessionAttach, attach, [this](const Reply& attachReply) {
             // The daemon accepted our protocol version but not the attach

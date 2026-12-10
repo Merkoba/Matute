@@ -97,6 +97,11 @@ const std::array kBindings = {
         .keys = QKeyCombination(kCtrlShift, Qt::Key_M),
         .label = QStringLiteral("Main Menu"),
     },
+    KeyBinding{
+        .action = Action::Settings,
+        .keys = QKeyCombination(Qt::ControlModifier, Qt::Key_Comma),
+        .label = QStringLiteral("Settings"),
+    },
 };
 
 } // namespace

@@ -84,6 +84,7 @@ include(GNUInstallDirs)
 
 add_subdirectory(src/common)
 add_subdirectory(src/protocol)
+add_subdirectory(src/config)
 add_subdirectory(src/daemon)
 add_subdirectory(src/ctl)
 

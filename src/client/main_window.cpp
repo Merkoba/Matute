@@ -7,6 +7,8 @@
 #include "client/notifier.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
+#include "client/settings_store.h"
+#include "client/settings_window.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/terminal_area.h"
@@ -68,6 +70,8 @@ MainWindow::MainWindow(QWidget* parent)
     , m_area(new TerminalArea(*m_daemon, m_splitter))
     , m_frame(new WindowFrame(this))
     , m_menu(new PopupMenu(this))
+    , m_settings(new SettingsStore(config::configFilePath(), this))
+    , m_settingsBanner(new SettingsBanner(m_area))
 {
     setWindowFlag(Qt::FramelessWindowHint);
     setWindowTitle(QStringLiteral("Matute"));
@@ -80,6 +84,25 @@ MainWindow::MainWindow(QWidget* parent)
     m_splitter->addWidget(m_area);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
+
+    // The settings banner follows the terminal area's top-right corner.
+    m_area->installEventFilter(this);
+    connect(m_settings, &SettingsStore::settingsChanged, this, &MainWindow::applyUserSettings);
+    connect(m_settings, &SettingsStore::fileReloaded, this, &MainWindow::updateSettingsBanner);
+
+    connect(m_settingsBanner, &SettingsBanner::openRequested, this, [this] {
+        // At the first problem, so the reason is on screen.
+        const auto& diagnostics = m_settings->lastResult().diagnostics;
+        const auto first = std::ranges::find_if(diagnostics, [](const config::Diagnostic& diagnostic) {
+            return diagnostic.severity != config::Severity::Hint;
+        });
+
+        if (first != diagnostics.end()) {
+            openSettings(first->line, first->column);
+        } else {
+            openSettings();
+        }
+    });
 
     // The grips go over everything else.
     m_frame->raiseGrips();
@@ -196,7 +219,70 @@ MainWindow::~MainWindow() = default;
 
 void MainWindow::start()
 {
+    // Settings first, so the attach carries them.
+    m_settings->load();
     m_daemon->start();
+}
+
+void MainWindow::applyUserSettings(const config::Settings& settings)
+{
+    m_settingsApplied = true;
+    theme::setSettings(settings);
+    m_area->applySettings();
+
+    // An older daemon doesn't know session.configure; its panes keep the
+    // colors, shell and scrollback from the attach.
+    if (m_daemon->state() == DaemonClient::State::Attached) {
+        m_daemon->request(method::kSessionConfigure, theme::sessionSettings(), [](const DaemonClient::Reply& reply) {
+            if (!reply) {
+                qCWarning(lcUi) << "session.configure failed:" << reply.error().message;
+            }
+        });
+    }
+}
+
+void MainWindow::updateSettingsBanner()
+{
+    const QString message = SettingsBanner::messageFor(*m_settings, m_settingsApplied);
+    const bool error = m_settings->rejected();
+
+    // The settings window shows the same problems in place.
+    if (message.isEmpty() || (m_settingsWindow != nullptr && m_settingsWindow->isVisible())) {
+        m_settingsBanner->hide();
+        return;
+    }
+
+    m_settingsBanner->setMessage(message, error);
+    m_settingsBanner->show();
+    m_settingsBanner->reposition();
+}
+
+void MainWindow::openSettings(int line, int column)
+{
+    if (m_settingsWindow == nullptr) {
+        m_settingsWindow = new SettingsWindow(*m_settings, this);
+        m_settingsWindow->setAttribute(Qt::WA_DeleteOnClose);
+    }
+
+    m_settingsBanner->hide();
+    m_settingsWindow->show();
+    m_settingsWindow->raise();
+    m_settingsWindow->activateWindow();
+    m_settingsWindow->showFile(line, column);
+}
+
+SettingsWindow* MainWindow::settingsWindow() const
+{
+    return m_settingsWindow;
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_area && event->type() == QEvent::Resize) {
+        m_settingsBanner->reposition();
+    }
+
+    return QWidget::eventFilter(watched, event);
 }
 
 void MainWindow::preview(const protocol::Layout& layout, const QList<QJsonObject>& panes)
@@ -268,7 +354,7 @@ void MainWindow::notifyAgentChange(protocol::PaneId pane, protocol::AgentState p
         return;
     }
 
-    if (paneVisible(pane)) {
+    if (paneVisible(pane) || !theme::settings().desktopNotifications) {
         m_notifier->withdraw(pane);
         return;
     }
@@ -281,7 +367,7 @@ void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, con
 {
     // An agent with hooks reports through them; its own OSC notifications
     // would notify twice for one event.
-    if (hooked || tabOf(pane) == 0 || paneVisible(pane)) {
+    if (hooked || tabOf(pane) == 0 || paneVisible(pane) || !theme::settings().desktopNotifications) {
         return;
     }
 
@@ -537,6 +623,9 @@ void MainWindow::runAction(Action action)
     case Action::MainMenu:
         openMainMenu();
         break;
+    case Action::Settings:
+        openSettings();
+        break;
     case Action::Copy:
     case Action::Paste:
         break;
@@ -593,6 +682,7 @@ void MainWindow::openMainMenu(bool animate)
         MenuItem::line(),
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
         item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
+        item(QStringLiteral("Settings…"), Action::Settings),
         MenuItem::line(),
         MenuItem{
             .label = QStringLiteral("Install Claude Code Hooks…"),

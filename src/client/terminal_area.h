@@ -58,6 +58,9 @@ public:
     // Sends the active tab's pane sizes again (after attaching).
     void resendSizes();
 
+    // Every view re-renders with the current settings (theme::settings()).
+    void applySettings();
+
     // Panes in needs_input: those in split tabs get the attention line.
     void setAttentionPanes(std::set<protocol::PaneId> panes);
 

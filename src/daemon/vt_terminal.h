@@ -82,12 +82,14 @@ enum class PasteSource {
 // <ghostty/vt.h>. Not copyable or movable: the library holds a pointer to it.
 class VtTerminal {
 public:
+    // Until a GUI sends its settings (same as config::Settings::scrollbackLines).
     static constexpr std::size_t kDefaultScrollbackLines = 10000;
 
     static std::expected<std::unique_ptr<VtTerminal>, QString> create(
         std::uint16_t cols,
         std::uint16_t rows,
-        VtCallbacks callbacks
+        VtCallbacks callbacks,
+        std::size_t scrollbackLines = kDefaultScrollbackLines
     );
 
     ~VtTerminal();

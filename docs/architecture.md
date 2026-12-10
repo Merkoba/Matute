@@ -20,8 +20,8 @@ engine. This document is the design; `docs/protocol.md` is the wire protocol.
 | Binary      | Links                          | Owns                                                              |
 |-------------|--------------------------------|-------------------------------------------------------------------|
 | `matuted`   | QtCore, QtNetwork, libghostty-vt (static) | PTYs, children, terminal state, layout, agent state     |
-| `matute`    | QtCore, QtGui, QtWidgets, QtNetwork, QtSvg, QtDBus | Rendering, input translation, client preferences |
-| `matutectl` | QtCore, QtNetwork              | Nothing; short blocking requests                                  |
+| `matute`    | QtCore, QtGui, QtWidgets, QtNetwork, QtSvg, QtDBus, toml++ (header-only) | Rendering, input translation, user settings (`config.toml`), client preferences |
+| `matutectl` | QtCore, QtNetwork, toml++ (header-only) | Nothing; short blocking requests (and `config check`)        |
 
 The daemon is the single source of truth. The GUI is a view that can go away
 and come back at any time; closing it detaches, it never kills anything.
@@ -415,8 +415,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 - Close confirmations: closing a tab always asks (`tab.close_info`:
   "2 panes · running: claude, vim"); closing one pane of a split asks only
   if `pane.info` reports a foreground program other than the shell.
-- Main menu: New Tab, Split Right/Down, Toggle Sidebar, Install/Remove
-  Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
+- Main menu: New Tab, Split Right/Down, Toggle Sidebar, Fullscreen,
+  Settings…, Install/Remove Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
   and Kill All Sessions… (confirmation, `daemon.shutdown`,
   `DaemonClient::stop()` so no new daemon starts, then the window closes).
 - The hook items run the same plan/apply code as `matutectl install-hooks`
@@ -450,8 +450,9 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 ### 4.4 Colors
 
 The terminal palette (16 ANSI colors, foreground, background, cursor,
-selection) is defined in the client theme file. On `session.attach` the
-client sends it to the daemon, which applies it to every terminal as the
+selection) comes from the user settings (§4.6; defaults in
+`config/settings.h`). On `session.attach` (and `session.configure` when the
+settings change) the client sends it to the daemon, which applies it to every terminal as the
 default colors (`OPT_COLOR_*`), so programs that query or change colors
 (OSC 4/10/11) see consistent values and the render state resolves palette
 indices to RGB. Screen updates therefore carry resolved RGB colors (or "default").
@@ -487,6 +488,53 @@ Tests replace the notifier with a fake (`MainWindow::setNotifier`), and the
 test environment points `DBUS_SESSION_BUS_ADDRESS` at nothing so no test
 can post a real notification.
 
+### 4.6 User settings (`src/config/`, `settings_store.h`, `settings_window.h`)
+
+One TOML file, `$XDG_CONFIG_HOME/matute/config.toml` (or
+`$MATUTE_CONFIG_DIR/matute/config.toml`), written by the user and holding
+only what they changed. QSettings keeps window state separately; that is
+state, not settings, and never ends up in the file people edit.
+
+- **Schema** (`config/schema.cpp kSpecs`): one row per setting with its
+  table, key, the `config::Settings` member it fills (which gives its
+  type), bounds, when it applies (live or new panes) and its documentation.
+  The defaults are the member initializers of `config::Settings`, nowhere
+  else. Validation, typo suggestions, the reference and the editor all come
+  from this table, so adding a setting is a member, a row and the code that
+  uses it.
+- **Parsing** (`config/config_file.cpp`, the only toml++ user, header-only
+  with exceptions off): TOML 1.0 syntax first, then every table, key and
+  value against the schema. Errors (syntax, type, range, bad color) make a
+  file unusable; warnings (unknown table or key) only skip that line; hints
+  (a value equal to its default) are informational. Unknown names get the
+  closest known one (edit distance with transpositions, `_` = `-`, prefixes)
+  in the same table first, with an in-place fix, then from other tables.
+  Positions are converted to UTF-16 columns for the editor.
+- **Never stale**: the full commented reference is generated from the
+  schema on demand (`buildReference`, `matutectl config default`), never
+  written into the user's file, so new settings and improved defaults reach
+  users who never touched them. Nothing writes TOML from a parsed tree: the
+  editor edits text, and copying a setting in (`insertSetting`) adds a line
+  after the table's last value (or a dotted key, or a new `[table]` at the
+  end), so comments and layout survive.
+- **SettingsStore** (GUI) loads the file at start (before the attach, so it
+  carries the settings), watches the directory (editors replace files) and
+  the file, and reloads after a 150 ms pause. A file with errors is not
+  applied: the previous settings, or the defaults at startup, stay, and the
+  main window shows a banner with Open Settings. Valid changes go to
+  `theme::setSettings` → `TerminalArea::applySettings` (each view rebuilds
+  its renderer: font, padding, colors, blink) → `session.configure` (theme,
+  shell, scrollback).
+- **SettingsWindow**: a separate top-level window (terminals stay visible
+  while settings change live). My Settings is the file in a `CodeEditor`
+  (TOML highlighting, line gutter with problem dots, wavy underlines,
+  tooltips) checked 300 ms after typing stops, with a problem list and a
+  fix button. Save refuses errors; warnings need a second Save. Reference
+  is the generated text, read-only, searchable, and Copy to My Settings
+  inserts the setting under the cursor (one undo step, value selected).
+  Outside changes reload an unmodified editor and never overwrite unsaved
+  edits.
+
 ## 5. matutectl (`src/ctl/`)
 
 Blocking `QLocalSocket` with timeouts (`waitForConnected`,
@@ -500,6 +548,10 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
   file I/O in `hook_setup.cpp` (changed-meanwhile check, timestamped backup,
   atomic write), a printed summary and a y/N prompt (`--yes` skips). The GUI
   menu calls the same library code and shows the result in an overlay.
+- `config check [PATH]` / `config default` / `config path`: the settings
+  checker and reference from `src/config/` (§4.6), no daemon needed;
+  compiler-style `file:line:col: error|warning|note: message` lines, exit 1
+  only on errors.
 
 ## 6. Build (`CMakeLists.txt`, `flake.nix`, `third_party/ghostty/`)
 
@@ -510,6 +562,11 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
   dir marked `SYSTEM`. Debug builds use `-Doptimize=ReleaseSafe` (keeps Zig's
   own safety checks; Debug Zig is very slow for `cat` of 100 MB), Release
   builds `ReleaseFast`. Only `matuted` (and the VT fuzzer) link it.
+- toml++ (nixpkgs `tomlplusplus`) is used header-only: `src/config/`
+  finds `toml++/toml.hpp` and adds it as a `SYSTEM` include of
+  `matute_config` only, and `config_file.cpp` defines `TOML_HEADER_ONLY`
+  and `TOML_EXCEPTIONS 0` (nixpkgs' shared library is built with exceptions,
+  which Matute doesn't use for errors).
 - Flake inputs: `nixpkgs`, `ghostty-vt-src` and `ghostty-vt-deps` (the
   official release tarballs, `flake = false`). The package build passes
   `--system <deps>` so Zig never touches the network; the devShell build
@@ -530,16 +587,18 @@ README.md  AGENTS.md  CODEBASE_MAP.txt  LICENSE  LICENSING.md  THIRD_PARTY.md
 docs/architecture.md  docs/protocol.md
 third_party/ghostty/CMakeLists.txt
 src/common/      UniqueFd, logging categories, runtime paths, version
+src/config/      settings schema + defaults, config.toml parsing/checking (toml++), reference
 src/protocol/    frame codec, message types, protocol version
 src/daemon/      main, Server, Session, Layout, Pane, Pty, VtTerminal, AgentState, SignalPipe
 src/client/      main, MainWindow, Sidebar, TabList, TerminalArea, Splitter, TerminalView, ScreenModel,
-                 DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots
+                 DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots,
+                 SettingsStore, SettingsWindow, CodeEditor
 src/ctl/         main, commands, hooks (merge logic shared with the GUI)
 resources/       SVG icons, app icon PNG, license texts for the About dialog
 dist/            matuted.service.in (systemd user), com.merkoba.Matute.desktop
                  (hicolor PNGs are scaled from the app icon at build time)
 tests/           unit + integration tests, lsan.supp
-tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, corpus/
+tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, fuzz_json.cpp, fuzz_config.cpp, corpus/
 ```
 
 ## 8. Corrections to the brief (found while reading the real APIs)

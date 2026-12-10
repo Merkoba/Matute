@@ -1,0 +1,432 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "config/schema.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace matute::config {
+
+namespace {
+
+using namespace Qt::StringLiterals;
+
+// Reference comments are wrapped to this many columns (including "# ").
+constexpr qsizetype kWrapColumn = 78;
+
+// Every setting, in reference order (grouped by table).
+const std::array kSpecs = {
+    // [font]
+    SettingSpec{
+        .table = "font"_L1,
+        .key = "family"_L1,
+        .field = &Settings::fontFamily,
+        .doc = "Terminal font family. When it isn't installed, the system's monospace font is used."_L1,
+    },
+    SettingSpec{
+        .table = "font"_L1,
+        .key = "size"_L1,
+        .field = &Settings::fontSize,
+        .minimum = 4,
+        .maximum = 96,
+        .doc = "Terminal font size, in points."_L1,
+    },
+    // [cursor]
+    SettingSpec{
+        .table = "cursor"_L1,
+        .key = "blink"_L1,
+        .field = &Settings::cursorBlink,
+        .doc = "Blink the cursor of the focused pane when the program asks for a blinking cursor. "
+               "false keeps it steady."_L1,
+    },
+    // [terminal]
+    SettingSpec{
+        .table = "terminal"_L1,
+        .key = "padding"_L1,
+        .field = &Settings::padding,
+        .minimum = 0,
+        .maximum = 64,
+        .doc = "Space between the text and the edges of a pane, in pixels."_L1,
+    },
+    SettingSpec{
+        .table = "terminal"_L1,
+        .key = "scrollback-lines"_L1,
+        .field = &Settings::scrollbackLines,
+        .minimum = 0,
+        .maximum = 1'000'000,
+        .apply = Apply::NewPanes,
+        .doc = "Lines of history each pane keeps."_L1,
+    },
+    SettingSpec{
+        .table = "terminal"_L1,
+        .key = "shell"_L1,
+        .field = &Settings::shell,
+        .apply = Apply::NewPanes,
+        .doc = "Program to run in new panes, started as a login shell. A name without a slash is "
+               "looked up in $PATH. Empty: your login shell (from the user database, then $SHELL, "
+               "then /bin/sh)."_L1,
+    },
+    // [colors]
+    SettingSpec{
+        .table = "colors"_L1,
+        .key = "foreground"_L1,
+        .field = &Settings::foreground,
+        .doc = "Default text color. Programs can change it while they run (OSC 10)."_L1,
+    },
+    SettingSpec{
+        .table = "colors"_L1,
+        .key = "background"_L1,
+        .field = &Settings::background,
+        .doc = "Default background color. Programs can change it while they run (OSC 11)."_L1,
+    },
+    SettingSpec{
+        .table = "colors"_L1,
+        .key = "cursor"_L1,
+        .field = &Settings::cursor,
+        .doc = "Cursor color, unless the program sets one (OSC 12)."_L1,
+    },
+    SettingSpec{
+        .table = "colors"_L1,
+        .key = "selection"_L1,
+        .field = &Settings::selection,
+        .doc = "Selection highlight, drawn over the text; use #rrggbbaa to keep the text readable "
+               "through it."_L1,
+    },
+    SettingSpec{
+        .table = "colors"_L1,
+        .key = "palette"_L1,
+        .field = &Settings::palette,
+        .doc = "The 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan and white, "
+               "then the bright version of each. Programs can change them (OSC 4)."_L1,
+    },
+    // [panes]
+    SettingSpec{
+        .table = "panes"_L1,
+        .key = "unfocused-dim"_L1,
+        .field = &Settings::unfocusedDim,
+        .minimum = 0,
+        .maximum = 0.9,
+        .doc = "How much the unfocused panes of a split tab are darkened: 0 turns it off."_L1,
+    },
+    // [notifications]
+    SettingSpec{
+        .table = "notifications"_L1,
+        .key = "desktop"_L1,
+        .field = &Settings::desktopNotifications,
+        .doc = "Desktop notifications when an agent in a pane you can't see finishes or needs "
+               "input, and for notifications programs send (OSC 9 and 777)."_L1,
+    },
+};
+
+// Lowercase with '_' read as '-', so "Scrollback_Lines" matches exactly.
+QString normalized(QStringView word)
+{
+    QString out = word.toString().toLower();
+    out.replace(QLatin1Char('_'), QLatin1Char('-'));
+    return out;
+}
+
+// A TOML basic string literal.
+QString quoted(const QString& text)
+{
+    QString out = QStringLiteral("\"");
+
+    for (const QChar c : text) {
+        switch (c.unicode()) {
+        case '"':
+            out += QStringLiteral("\\\"");
+            break;
+        case '\\':
+            out += QStringLiteral("\\\\");
+            break;
+        case '\t':
+            out += QStringLiteral("\\t");
+            break;
+        case '\n':
+            out += QStringLiteral("\\n");
+            break;
+        case '\r':
+            out += QStringLiteral("\\r");
+            break;
+        default:
+            if (c.unicode() < 0x20 || c.unicode() == 0x7F) {
+                out += QStringLiteral("\\u%1").arg(uint{c.unicode()}, 4, 16, QLatin1Char('0'));
+            } else {
+                out += c;
+            }
+        }
+    }
+
+    out += QLatin1Char('"');
+    return out;
+}
+
+QString formatNumber(double value)
+{
+    QString text = QString::number(value, 'g', 15);
+
+    // A TOML float needs a '.' or an exponent; 11 would read as an integer.
+    if (!text.contains(QLatin1Char('.')) && !text.contains(QLatin1Char('e'))) {
+        text += QStringLiteral(".0");
+    }
+
+    return text;
+}
+
+// Greedy word wrap into "# " comment lines.
+void appendComment(QStringList& lines, const QString& text)
+{
+    QString line = QStringLiteral("#");
+
+    for (const QString& word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        if (line.size() > 1 && line.size() + 1 + word.size() > kWrapColumn) {
+            lines.append(line);
+            line = QStringLiteral("#");
+        }
+
+        line += QLatin1Char(' ') + word;
+    }
+
+    lines.append(line);
+}
+
+} // namespace
+
+QString SettingSpec::name() const
+{
+    return table + QLatin1Char('.') + key;
+}
+
+std::span<const SettingSpec> settingSpecs()
+{
+    return kSpecs;
+}
+
+QStringList settingTables()
+{
+    QStringList tables;
+
+    for (const SettingSpec& spec : kSpecs) {
+        if (!tables.contains(spec.table)) {
+            tables.append(spec.table);
+        }
+    }
+
+    return tables;
+}
+
+const SettingSpec* findSetting(QStringView table, QStringView key)
+{
+    const auto* found = std::ranges::find_if(kSpecs, [&](const SettingSpec& spec) {
+        return spec.table == table && spec.key == key;
+    });
+
+    return found != kSpecs.end() ? found : nullptr;
+}
+
+QString describeType(const SettingSpec& spec)
+{
+    const auto bounds = [&spec] {
+        // Plain digits: "1000000", not "1e+06".
+        const auto number = [](double value) {
+            return QString::number(value, 'f', value == std::floor(value) ? 0 : 2);
+        };
+
+        return QStringLiteral("from %1 to %2").arg(number(spec.minimum), number(spec.maximum));
+    };
+
+    return std::visit(
+        [&](auto member) -> QString {
+            using T = std::remove_cvref_t<decltype(std::declval<Settings>().*member)>;
+
+            if constexpr (std::is_same_v<T, bool>) {
+                return QStringLiteral("true or false");
+            } else if constexpr (std::is_same_v<T, int>) {
+                return QStringLiteral("a whole number ") + bounds();
+            } else if constexpr (std::is_same_v<T, double>) {
+                return QStringLiteral("a number ") + bounds();
+            } else if constexpr (std::is_same_v<T, QString>) {
+                return QStringLiteral("a string");
+            } else if constexpr (std::is_same_v<T, Rgba>) {
+                return QStringLiteral("a color (\"#rrggbb\" or \"#rrggbbaa\")");
+            } else {
+                return QStringLiteral("a list of 16 colors");
+            }
+        },
+        spec.field
+    );
+}
+
+QString formatValue(const SettingSpec& spec, const Settings& settings)
+{
+    return std::visit(
+        [&](auto member) -> QString {
+            const auto& value = settings.*member;
+            using T = std::remove_cvref_t<decltype(value)>;
+
+            if constexpr (std::is_same_v<T, bool>) {
+                return value ? QStringLiteral("true") : QStringLiteral("false");
+            } else if constexpr (std::is_same_v<T, int>) {
+                return QString::number(value);
+            } else if constexpr (std::is_same_v<T, double>) {
+                return formatNumber(value);
+            } else if constexpr (std::is_same_v<T, QString>) {
+                return quoted(value);
+            } else if constexpr (std::is_same_v<T, Rgba>) {
+                return quoted(formatColor(value));
+            } else {
+                // Two rows of eight: the normal colors, then the bright ones.
+                QString out = QStringLiteral("[\n");
+
+                for (std::size_t row = 0; row < 2; ++row) {
+                    out += QStringLiteral("    ");
+
+                    for (std::size_t column = 0; column < 8; ++column) {
+                        out += quoted(formatColor(value.at((row * 8) + column))) + QLatin1Char(',');
+                        out += column < 7 ? QStringLiteral(" ") : QStringLiteral("\n");
+                    }
+                }
+
+                return out + QLatin1Char(']');
+            }
+        },
+        spec.field
+    );
+}
+
+QString formatAssignment(const SettingSpec& spec, const Settings& settings)
+{
+    return spec.key + QStringLiteral(" = ") + formatValue(spec, settings);
+}
+
+int editDistance(QStringView a, QStringView b)
+{
+    const auto rows = static_cast<std::size_t>(a.size()) + 1;
+    const auto columns = static_cast<std::size_t>(b.size()) + 1;
+    std::vector<int> d(rows * columns);
+
+    const auto at = [columns, &d](std::size_t i, std::size_t j) -> int& {
+        return d.at((i * columns) + j);
+    };
+
+    for (std::size_t i = 0; i < rows; ++i) {
+        at(i, 0) = static_cast<int>(i);
+    }
+
+    for (std::size_t j = 0; j < columns; ++j) {
+        at(0, j) = static_cast<int>(j);
+    }
+
+    for (std::size_t i = 1; i < rows; ++i) {
+        for (std::size_t j = 1; j < columns; ++j) {
+            const QChar ca = a.at(static_cast<qsizetype>(i - 1));
+            const QChar cb = b.at(static_cast<qsizetype>(j - 1));
+            const int cost = ca == cb ? 0 : 1;
+            at(i, j) = std::min({at(i - 1, j) + 1, at(i, j - 1) + 1, at(i - 1, j - 1) + cost});
+
+            // Swapped neighbors ("szie") count as one edit.
+            if (i > 1 && j > 1 && ca == b.at(static_cast<qsizetype>(j - 2)) && a.at(static_cast<qsizetype>(i - 2)) == cb) {
+                at(i, j) = std::min(at(i, j), at(i - 2, j - 2) + 1);
+            }
+        }
+    }
+
+    return at(rows - 1, columns - 1);
+}
+
+QString closestMatch(QStringView word, const QStringList& candidates)
+{
+    const QString target = normalized(word);
+
+    if (target.isEmpty()) {
+        return {};
+    }
+
+    // Short words tolerate fewer edits, or everything would match "a".
+    const int allowed = target.size() <= 4 ? 1 : (target.size() <= 8 ? 2 : 3);
+    QString best;
+    int bestScore = std::numeric_limits<int>::max();
+
+    for (const QString& candidate : candidates) {
+        const QString other = normalized(candidate);
+        int score = editDistance(target, other);
+
+        // A cut-off name ("scrollback" for "scrollback-lines") is a good guess too.
+        if (target.size() >= 4 && other.startsWith(target)) {
+            score = std::min(score, 1);
+        }
+
+        if (score < bestScore && score <= allowed && score < target.size()) {
+            best = candidate;
+            bestScore = score;
+        }
+    }
+
+    return best;
+}
+
+const ReferenceEntry* Reference::entryAt(int line) const
+{
+    const auto found = std::ranges::find_if(entries, [line](const ReferenceEntry& entry) {
+        return line >= entry.firstLine && line <= entry.lastLine;
+    });
+
+    return found != entries.end() ? &*found : nullptr;
+}
+
+Reference buildReference(const Settings* user, std::span<const SettingSpec* const> overridden)
+{
+    static const Settings defaults;
+    QStringList lines;
+    std::vector<ReferenceEntry> entries;
+
+    lines.append(QStringLiteral("# Matute settings reference"));
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("Every setting with its default value, generated by Matute itself, so it always matches "
+        "the version you run. Copy only the settings you want to change into your own "
+        "config.toml; everything you leave out keeps its default, including defaults that "
+        "improve in later versions.")
+    );
+    lines.append(QStringLiteral("#"));
+    appendComment(lines, QStringLiteral("Strings and colors are quoted. Colors are \"#rrggbb\", or \"#rrggbbaa\" with transparency."));
+    QString table;
+
+    for (const SettingSpec& spec : kSpecs) {
+        if (spec.table != table) {
+            table = spec.table;
+            lines.append(QString());
+            lines.append(QLatin1Char('[') + table + QLatin1Char(']'));
+        }
+
+        lines.append(QString());
+        ReferenceEntry entry{.spec = &spec, .firstLine = static_cast<int>(lines.size())};
+        appendComment(lines, spec.doc.toString());
+        QString accepts = QStringLiteral("Accepts %1.").arg(describeType(spec));
+
+        if (spec.apply == Apply::NewPanes) {
+            accepts += QStringLiteral(" Applies to new panes.");
+        }
+
+        appendComment(lines, accepts);
+
+        if (user != nullptr && std::ranges::find(overridden, &spec) != overridden.end()) {
+            // A multi-line value (the palette) is shown as a note only.
+            const QString mine = formatValue(spec, *user);
+            appendComment(lines, mine.contains(QLatin1Char('\n')) ? QStringLiteral("You set this one.") : QStringLiteral("Yours: ") + mine);
+        }
+
+        lines.append(formatAssignment(spec, defaults).split(QLatin1Char('\n')));
+        entry.lastLine = static_cast<int>(lines.size()) - 1;
+        entries.push_back(entry);
+    }
+
+    lines.append(QString());
+    return Reference{.text = lines.join(QLatin1Char('\n')), .entries = std::move(entries)};
+}
+
+} // namespace matute::config

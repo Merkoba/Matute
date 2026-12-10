@@ -3,16 +3,19 @@
 
 #pragma once
 
+#include "config/settings.h"
 #include "protocol/screen.h"
 
 #include <QColor>
 #include <QFont>
+#include <QJsonObject>
 #include <QRgb>
 
 #include <array>
 
 // Every color, size and font the GUI uses, in one place (dark only). Widgets
-// read these tokens; nothing else hard-codes a color.
+// read these tokens; nothing else hard-codes a color. The terminal's own
+// font, colors and spacing are user settings (settings() below).
 namespace matute::client::theme {
 
 // UI colors.
@@ -30,40 +33,9 @@ inline constexpr QRgb kStateAttention = 0xFFF0B45E;
 inline constexpr QRgb kStateDone = 0xFF74D39A;
 inline constexpr QRgb kDanger = 0xFFF07178;
 
-// Terminal defaults. Programs can change them (OSC 4/10/11/12); the daemon
-// resolves everything to RGB, so these only matter as defaults.
-inline constexpr QRgb kTerminalForeground = 0xFFD7DAE0;
-inline constexpr QRgb kTerminalBackground = kBgTerminal;
-inline constexpr QRgb kTerminalCursor = 0xFFC8CCFF;
-
-// Text under the cursor block.
-inline constexpr QRgb kTerminalCursorText = kBgTerminal;
-
-// Selection highlight, drawn over the cell background.
+// UI selection highlight (inline editors). Terminals use the user's
+// colors.selection.
 inline constexpr QRgb kSelection = 0x668A93FF;
-
-// Matute's own ANSI palette, tuned for kBgTerminal: 0-7 normal, 8-15 bright.
-inline constexpr std::array<QRgb, 16> kAnsiPalette = {
-    0xFF1C1F26, // black
-    0xFFE26D75, // red
-    0xFF7FC98F, // green
-    0xFFE0B866, // yellow
-    0xFF6F9BF0, // blue
-    0xFFB98EF0, // magenta
-    0xFF5FC4C9, // cyan
-    0xFFC9CCD4, // white
-    0xFF4A4F5C, // bright black
-    0xFFF2858C, // bright red
-    0xFF98DDA6, // bright green
-    0xFFF0CC80, // bright yellow
-    0xFF8DB2FA, // bright blue
-    0xFFC9A3F5, // bright magenta
-    0xFF7DD6DA, // bright cyan
-    0xFFEEF0F4, // bright white
-};
-
-// Inner padding of a terminal, in logical pixels, painted in its background.
-inline constexpr int kTerminalPadding = 8;
 
 // Faint text is drawn at this opacity.
 inline constexpr double kFaintOpacity = 0.55;
@@ -104,9 +76,6 @@ inline constexpr int kDividerGrab = 6;
 // The bar over each pane of a split tab (title + close button).
 inline constexpr int kPaneHeaderHeight = 24;
 
-// Unfocused panes are dimmed by this much (translucent black overlay).
-inline constexpr double kUnfocusedDim = 0.12;
-
 // A bell flashes the tab row for this long.
 inline constexpr int kBellFlashMs = 600;
 
@@ -124,7 +93,15 @@ inline constexpr int kUiTitlePx = 15;
 // Icons: the line icon size inside buttons (logical pixels).
 inline constexpr int kIconSize = 16;
 
-// Terminal font: "JetBrains Mono" if installed, else fontconfig's monospace.
+// The user's settings (config.toml, see config/settings.h): terminal font,
+// colors, padding, dimming, ... The defaults until MainWindow loads the file;
+// widgets read them when they paint, and MainWindow tells the terminals to
+// re-render when they change.
+const config::Settings& settings();
+void setSettings(const config::Settings& settings);
+
+// Terminal font: the font.family setting if installed, else fontconfig's
+// monospace, at font.size points.
 QFont terminalFont();
 
 // UI font: "Inter" if installed, else the system sans-serif, at a pixel size.
@@ -136,6 +113,10 @@ QString applicationStyleSheet();
 
 // The terminal colors sent to the daemon with session.attach.
 protocol::TerminalTheme terminalTheme();
+
+// What the daemon needs from the settings (theme, shell, scrollback), as
+// session.attach / session.configure params.
+QJsonObject sessionSettings();
 
 inline QColor color(QRgb rgba)
 {

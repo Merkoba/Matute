@@ -49,7 +49,11 @@ public:
     // Sends the current grid size even if unchanged (after (re)attaching).
     void resendSize();
 
-    // Unfocused panes of a split tab are dimmed (theme::kUnfocusedDim).
+    // The settings changed (theme::settings()): new font metrics and
+    // padding (maybe a new grid size), colors and blinking; repaints all.
+    void applySettings();
+
+    // Unfocused panes of a split tab are dimmed (the panes.unfocused-dim setting).
     void setDimmed(bool dimmed);
     [[nodiscard]] bool dimmed() const { return m_dimmed; }
 

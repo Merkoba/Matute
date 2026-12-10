@@ -31,6 +31,7 @@ constexpr std::array kSimdutfTexts = {":/licenses/simdutf-mit.txt"};
 constexpr std::array kUucodeTexts = {":/licenses/uucode.txt", ":/licenses/unicode-3.0.txt"};
 constexpr std::array kWuffsTexts = {":/licenses/wuffs-mit.txt"};
 constexpr std::array kTranslateCTexts = {":/licenses/translate-c-mit.txt"};
+constexpr std::array kTomlTexts = {":/licenses/tomlplusplus-mit.txt"};
 
 QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb color)
 {
@@ -45,7 +46,7 @@ QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb col
 
 std::span<const ThirdPartyComponent> thirdPartyComponents()
 {
-    // Matches THIRD_PARTY.md. libghostty-vt's own bundled projects follow it.
+    // Matches THIRD_PARTY.md: libghostty-vt's own bundled projects follow it; toml++ comes last.
     static const std::array components = {
         ThirdPartyComponent{QStringLiteral("Qt"), QStringLiteral(QT_VERSION_STR), QStringLiteral("LGPL-3.0-only"), kQtTexts},
         ThirdPartyComponent{QStringLiteral("libghostty-vt"), QStringLiteral("1.0.2"), QStringLiteral("MIT"), kGhosttyTexts},
@@ -54,6 +55,7 @@ std::span<const ThirdPartyComponent> thirdPartyComponents()
         ThirdPartyComponent{QStringLiteral("uucode"), QStringLiteral("0.2.0"), QStringLiteral("MIT and Unicode-3.0"), kUucodeTexts},
         ThirdPartyComponent{QStringLiteral("Wuffs"), QStringLiteral("0.4.0-alpha.10"), QStringLiteral("MIT (or Apache-2.0)"), kWuffsTexts},
         ThirdPartyComponent{QStringLiteral("translate-c"), QStringLiteral("2.0.0"), QStringLiteral("MIT"), kTranslateCTexts},
+        ThirdPartyComponent{QStringLiteral("toml++"), QStringLiteral("3.4.0"), QStringLiteral("MIT"), kTomlTexts},
     };
 
     return components;

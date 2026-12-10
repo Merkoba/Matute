@@ -26,6 +26,11 @@ struct PaneSpawnOptions {
     QString workingDirectory;
     QString socketPath;
     PtySize size;
+
+    // From the GUI's settings: the shell (empty: the login shell) and the
+    // scrollback length.
+    QString shell;
+    std::size_t scrollbackLines = VtTerminal::kDefaultScrollbackLines;
 };
 
 // One terminal: a shell on a PTY plus its libghostty-vt state. Reads PTY
@@ -111,7 +116,7 @@ Q_SIGNALS:
 
 private:
     Pane(protocol::PaneId id, PtyProcess process, PtySize size);
-    bool initTerminal();
+    bool initTerminal(std::size_t scrollbackLines);
     VtCallbacks makeCallbacks();
 
     void onReadable();

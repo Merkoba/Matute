@@ -8,8 +8,10 @@
 #include "test_client.h"
 
 #include <QDeadlineTimer>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -33,6 +35,8 @@ private Q_SLOTS:
     void sendTextReachesShell();
     void guiInputReachesShell();
     void screenUpdates();
+    void sessionConfigure();
+    void configCommands();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
     void notifyClaudeHook();
@@ -406,6 +410,78 @@ void TestIntegration::screenUpdates()
     QVERIFY(decode(*shown).full);
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), originalTab}}).has_value());
     gui.disconnect();
+}
+
+void TestIntegration::sessionConfigure()
+{
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+
+    // Every field is optional; the values apply to panes created later
+    // (later tests' panes: $MATUTE_SHELL still wins over the shell).
+    QVERIFY(gui.call(QStringLiteral("session.configure"), {}).has_value());
+
+    const QJsonObject settings{
+        {QStringLiteral("shell"), QStringLiteral("/bin/sh")},
+        {QStringLiteral("scrollback_lines"), 2000},
+    };
+
+    QVERIFY(gui.call(QStringLiteral("session.configure"), settings).has_value());
+
+    // Out of range or the wrong type: refused.
+    QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("scrollback_lines"), -1}}).has_value());
+    QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("scrollback_lines"), 2'000'000}}).has_value());
+    QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("shell"), 3}}).has_value());
+    QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("theme"), QJsonObject{}}}).has_value());
+}
+
+void TestIntegration::configCommands()
+{
+    QProcessEnvironment env;
+    env.insert(QStringLiteral("MATUTE_CONFIG_DIR"), m_dir.filePath(QStringLiteral("config")));
+    const QString path = m_dir.filePath(QStringLiteral("config/matute/config.toml"));
+
+    Result result = ctl({QStringLiteral("config"), QStringLiteral("path")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(result.out.trimmed(), path);
+
+    // No file: fine, everything is default.
+    result = ctl({QStringLiteral("config"), QStringLiteral("check")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(QStringLiteral("no settings file")));
+
+    // The reference is a valid settings file.
+    result = ctl({QStringLiteral("config"), QStringLiteral("default")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(QStringLiteral("[font]")));
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(result.out.toUtf8());
+    file.close();
+    result = ctl({QStringLiteral("config"), QStringLiteral("check")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(!result.out.contains(QStringLiteral("warning")));
+
+    // Warnings pass, errors fail; compiler-style positions with suggestions.
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write("[font]\nszie = 13\n");
+    file.close();
+    result = ctl({QStringLiteral("config"), QStringLiteral("check")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(path + QStringLiteral(":2:1: warning: Unknown setting “szie” in [font]. Did you mean “size”?")));
+
+    const QString other = m_dir.filePath(QStringLiteral("other.toml"));
+    QFile broken(other);
+    QVERIFY(broken.open(QIODevice::WriteOnly));
+    broken.write("[terminal]\npadding = 100\n");
+    broken.close();
+    result = ctl({QStringLiteral("config"), QStringLiteral("check"), other}, env);
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY(result.out.contains(other + QStringLiteral(":2:11: error: terminal.padding must be a whole number from 0 to 64")));
+
+    result = ctl({QStringLiteral("config"), QStringLiteral("nonsense")}, env);
+    QCOMPARE(result.exitCode, 2);
 }
 
 void TestIntegration::notifyUpdatesState()

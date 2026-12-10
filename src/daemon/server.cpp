@@ -27,6 +27,14 @@ using protocol::ErrorCode;
 using protocol::RpcError;
 namespace method = protocol::method;
 
+// The settings a GUI sends with session.attach and session.configure; every
+// field is optional.
+struct SessionSettings {
+    std::optional<protocol::TerminalTheme> theme;
+    std::optional<QString> shell;
+    std::optional<std::int64_t> scrollbackLines;
+};
+
 namespace {
 
 // Grace period between SIGHUP and SIGKILL when killing all sessions.
@@ -34,6 +42,35 @@ constexpr int kKillGraceMs = 1000;
 
 // Longest text accepted in a few string params (names, messages).
 constexpr qsizetype kMaxShortText = 4096;
+
+// Upper bound of scrollback_lines (the settings schema's limit).
+constexpr std::int64_t kMaxScrollbackLines = 1'000'000;
+
+std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& params)
+{
+    SessionSettings out;
+
+    if (const QJsonValue value = params.value(QLatin1String("theme")); !value.isUndefined() && !value.isNull()) {
+        auto parsed = protocol::TerminalTheme::fromJson(value.toObject());
+
+        if (!parsed) {
+            return std::unexpected(parsed.error());
+        }
+
+        out.theme = *parsed;
+    }
+
+    auto shell = protocol::optionalString(params, QLatin1StringView("shell"), kMaxShortText);
+    auto scrollback = protocol::optionalInt(params, QLatin1StringView("scrollback_lines"), 0, kMaxScrollbackLines);
+
+    if (!shell || !scrollback) {
+        return std::unexpected(!shell ? shell.error() : scrollback.error());
+    }
+
+    out.shell = *shell;
+    out.scrollbackLines = *scrollback;
+    return out;
+}
 
 RpcError invalidParams(const QString& message)
 {
@@ -171,6 +208,17 @@ void Server::registerHandlers()
 
     m_handlers.insert(method::kSessionAttach, [this](ClientConnection& c, const QJsonObject& p) {
         return handleAttach(c, p);
+    });
+
+    m_handlers.insert(method::kSessionConfigure, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto settings = parseSessionSettings(p);
+
+        if (!settings) {
+            return std::unexpected(invalidParams(settings.error()));
+        }
+
+        applySessionSettings(*settings);
+        return QJsonObject{};
     });
 
     m_handlers.insert(method::kSessionList, [this](ClientConnection&, const QJsonObject& p) {
@@ -487,6 +535,21 @@ Server::Result Server::handleHello(ClientConnection& connection, const QJsonObje
     };
 }
 
+void Server::applySessionSettings(const SessionSettings& settings)
+{
+    if (settings.theme) {
+        m_session.setTheme(*settings.theme);
+    }
+
+    if (settings.shell) {
+        m_session.setShell(*settings.shell);
+    }
+
+    if (settings.scrollbackLines) {
+        m_session.setScrollbackLines(static_cast<std::size_t>(*settings.scrollbackLines));
+    }
+}
+
 Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObject& params)
 {
     auto createIfEmpty = protocol::optionalBool(params, QLatin1StringView("create_tab_if_empty"), true);
@@ -504,17 +567,11 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
 
     const bool binary = encoding->value_or(QString()) == QLatin1String("binary");
 
-    // The theme is optional (matutectl-style clients attach without one).
-    std::optional<protocol::TerminalTheme> theme;
+    // Theme and settings are optional (matutectl-style clients attach without them).
+    auto settings = parseSessionSettings(params);
 
-    if (const QJsonValue value = params.value(QLatin1String("theme")); !value.isUndefined() && !value.isNull()) {
-        auto parsed = protocol::TerminalTheme::fromJson(value.toObject());
-
-        if (!parsed) {
-            return std::unexpected(invalidParams(parsed.error()));
-        }
-
-        theme = *parsed;
+    if (!settings) {
+        return std::unexpected(invalidParams(settings.error()));
     }
 
     // Single attach slot: a new GUI takes over from the previous one.
@@ -524,10 +581,7 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
     }
 
     m_attached = &connection;
-
-    if (theme) {
-        m_session.setTheme(*theme);
-    }
+    applySessionSettings(*settings);
 
     if (*createIfEmpty && m_session.empty()) {
         if (auto created = m_session.createTab(std::nullopt); !created) {

@@ -7,6 +7,8 @@ add_library(matute_client STATIC
     about.h
     box_drawing.cpp
     box_drawing.h
+    code_editor.cpp
+    code_editor.h
     controls.cpp
     controls.h
     daemon_client.cpp
@@ -31,6 +33,10 @@ add_library(matute_client STATIC
     screen_model.h
     screenshots.cpp
     screenshots.h
+    settings_store.cpp
+    settings_store.h
+    settings_window.cpp
+    settings_window.h
     sidebar.cpp
     sidebar.h
     splitter.cpp
@@ -77,6 +83,7 @@ set(MATUTE_LICENSE_FILES
     lgpl-3.0.txt
     libghostty-vt.txt
     simdutf-mit.txt
+    tomlplusplus-mit.txt
     translate-c-mit.txt
     unicode-3.0.txt
     uucode.txt

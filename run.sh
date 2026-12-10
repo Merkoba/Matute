@@ -286,7 +286,7 @@ case "$action" in
     fuzz)
         CC=clang CXX=clang++ build build/fuzz Debug -DMATUTE_BUILD_FUZZERS=ON -DMATUTE_BUILD_TESTS=OFF -DMATUTE_BUILD_GUI=OFF
 
-        for target in protocol vt json; do
+        for target in protocol vt json config; do
             work="build/fuzz/corpus-$target"
             mkdir -p "$work" "build/fuzz/artifacts-$target"
             echo "run.sh: fuzzing $target for ${fuzz_seconds}s"

@@ -41,7 +41,7 @@
         src = pkgs.lib.cleanSource ./.;
 
         nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config zig qt.wrapQtAppsHook ];
-        buildInputs = qtLibs;
+        buildInputs = qtLibs ++ [ pkgs.tomlplusplus ];
 
         # Zig's own setup hook would try to run `zig build`; we drive it from CMake.
         dontUseZigBuild = true;
@@ -90,6 +90,7 @@
 
       devShells.${system}.default = pkgs.mkShell {
         packages = qtLibs ++ [
+          pkgs.tomlplusplus
           pkgs.cmake
           pkgs.ninja
           pkgs.pkg-config

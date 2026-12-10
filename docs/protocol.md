@@ -104,6 +104,8 @@ params: {
     "foreground": "#d7dae0", "background": "#0e1014", "cursor": "#c8ccff",
     "palette": ["#......", ... 16 entries]   // 0-15; 16-255 use the xterm cube
   },
+  "shell": "",                     // optional: program for new panes ("" = login shell)
+  "scrollback_lines": 10000,       // optional: history of new panes (0..1000000)
   "create_tab_if_empty": true,
   "screen_encoding": "binary"      // optional: "json" (default) or "binary" (§5.3)
 }
@@ -118,6 +120,20 @@ pane of the active tab (at the pane's current size); a pane's first update
 after attach is always `full: true`, and so is the first one after a
 `pane.resize` that changes the grid, or after its tab becomes active. The
 `theme` is optional; without one the panes keep their current colors.
+`shell` and `scrollback_lines` come from the GUI's settings (`config.toml`,
+which only the GUI reads) and are optional too; until a client sends them,
+panes get the login shell and 10000 lines. `$MATUTE_SHELL` (tests) wins
+over `shell`; a `shell` that isn't an executable falls back to the login
+shell.
+
+### `session.configure` (gui → daemon, request)
+
+The GUI's settings changed: the same optional `theme`, `shell` and
+`scrollback_lines` fields as `session.attach`, validated the same way. The
+theme applies to every pane at once; `shell` and `scrollback_lines` to panes
+created afterwards. Result `{}`. The daemon remembers the values across
+detaches. A daemon from before settings answers method-not-found; the GUI
+logs it and carries on (its panes keep the attach-time values).
 
 ### 4.1 Layout
 

@@ -193,6 +193,22 @@ QString loginShell()
     return QStringLiteral("/bin/sh");
 }
 
+QString resolveShell(const QString& configured)
+{
+    if (configured.isEmpty() || qEnvironmentVariableIsSet("MATUTE_SHELL")) {
+        return loginShell();
+    }
+
+    const QString path = configured.contains(QLatin1Char('/')) ? configured : QStandardPaths::findExecutable(configured);
+
+    if (!path.isEmpty() && QFileInfo(path).isExecutable() && !QFileInfo(path).isDir()) {
+        return path;
+    }
+
+    qCWarning(lcPty) << "shell" << configured << "is not an executable; using the login shell";
+    return loginShell();
+}
+
 QString processName(pid_t pid)
 {
     QFile file(QStringLiteral("/proc/%1/comm").arg(pid));

@@ -4,11 +4,14 @@
 #include "client/screenshots.h"
 
 #include "client/about.h"
+#include "client/code_editor.h"
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/main_window.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
+#include "client/settings_store.h"
+#include "client/settings_window.h"
 #include "client/tab_list.h"
 #include "client/screen_model.h"
 #include "client/sidebar.h"
@@ -16,6 +19,7 @@
 #include "client/terminal_view.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
+#include "config/config_file.h"
 
 #include <QCoreApplication>
 #include <QCursor>
@@ -38,12 +42,15 @@ using protocol::Rgb;
 using protocol::Style;
 namespace flag = protocol::styleflag;
 
+// The settings window's screenshot size.
+constexpr QSize kSettingsWindowSize(900, 640);
+
 // Logical size of the terminal screenshots.
 constexpr QSize kScreenshotSize(820, 420);
 
 protocol::Rgb palette(int index)
 {
-    const QRgb color = theme::kAnsiPalette.at(static_cast<std::size_t>(index));
+    const QRgb color = theme::settings().palette.at(static_cast<std::size_t>(index));
     return Rgb{static_cast<std::uint8_t>(qRed(color)), static_cast<std::uint8_t>(qGreen(color)), static_cast<std::uint8_t>(qBlue(color))};
 }
 
@@ -369,6 +376,49 @@ int renderWindowScreenshots(const QString& dir)
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
+
+    // The settings window on a file with a typo and a bad color, its
+    // reference tab, and the banner the main window shows for such a file.
+    {
+        const QTemporaryDir configDir;
+        const QString path = configDir.filePath(QStringLiteral("config.toml"));
+
+        const QString sample = QStringLiteral(
+            "# Matute settings (TOML).\n"
+            "\n"
+            "[font]\n"
+            "family = \"Iosevka Term\"\n"
+            "szie = 13\n"
+            "\n"
+            "[colors]\n"
+            "background = \"#101216\"\n"
+            "selection = \"#8a93ff5\"  # one digit short\n"
+            "\n"
+            "[terminal]\n"
+            "scrollback-lines = 50000\n"
+        );
+
+        static_cast<void>(config::writeConfigText(path, sample));
+        SettingsStore store(path);
+        store.load();
+        SettingsWindow settings(store);
+        settings.resize(kSettingsWindowSize);
+        settings.show();
+        settings.showFile(5, 1);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-file-1x.png"));
+        settings.showReference();
+        settings.referenceView().goTo(20, 1);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-reference-1x.png"));
+        settings.close();
+        window.settingsBanner().setMessage(SettingsBanner::messageFor(store, true), store.rejected());
+        window.settingsBanner().show();
+        window.settingsBanner().reposition();
+        fillViews(window, layout);
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-settings-banner-1x.png"));
+        window.settingsBanner().hide();
+    }
 
     // The connection cards (the window keeps its last terminals behind them).
     const std::array<std::pair<DaemonClient::State, QString>, 3> cards = {

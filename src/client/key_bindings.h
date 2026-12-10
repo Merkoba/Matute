@@ -34,6 +34,7 @@ enum class Action {
     ToggleSidebar,
     ToggleFullScreen,
     MainMenu,
+    Settings,
 };
 
 struct KeyBinding {

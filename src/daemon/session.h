@@ -76,6 +76,11 @@ public:
     // pane now and to panes created later.
     void setTheme(const protocol::TerminalTheme& theme);
 
+    // The GUI's shell (empty: the login shell) and scrollback length, used
+    // for panes created from now on.
+    void setShell(const QString& shell) { m_shell = shell; }
+    void setScrollbackLines(std::size_t lines) { m_scrollbackLines = lines; }
+
     [[nodiscard]] bool empty() const { return m_tabs.empty(); }
 
 Q_SIGNALS:
@@ -119,6 +124,8 @@ private:
     std::uint64_t m_nextId = 1;
     PtySize m_lastSize;
     std::optional<protocol::TerminalTheme> m_theme;
+    QString m_shell;
+    std::size_t m_scrollbackLines = VtTerminal::kDefaultScrollbackLines;
 };
 
 } // namespace matute::daemon

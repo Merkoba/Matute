@@ -26,6 +26,9 @@ QString matutectlPath();
 
 class Overlay;
 class PopupMenu;
+class SettingsBanner;
+class SettingsStore;
+class SettingsWindow;
 class Sidebar;
 class Splitter;
 class TabList;
@@ -81,6 +84,13 @@ public:
 
     void showAbout();
 
+    // The settings window (one; raised if open), at a 1-based line of the
+    // user's file if given.
+    void openSettings(int line = 0, int column = 1);
+    [[nodiscard]] SettingsWindow* settingsWindow() const;
+    [[nodiscard]] SettingsStore& settingsStore() const { return *m_settings; }
+    [[nodiscard]] SettingsBanner& settingsBanner() const { return *m_settingsBanner; }
+
     // "Install/Remove Claude Code Hooks…": the same plan/apply code as
     // matutectl (ctl/hook_setup.h) on the default settings file, shown as a
     // confirmation overlay, then a result overlay. animate = false skips the
@@ -114,10 +124,18 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void restoreSettings();
     void saveSettings() const;
+
+    // New user settings (config.toml): theme tokens, every terminal, and the
+    // daemon's part (session.configure).
+    void applyUserSettings(const config::Settings& settings);
+
+    // Shows or hides the banner for the settings file's state.
+    void updateSettingsBanner();
 
     // Text shown instead of the terminals; empty while attached.
     [[nodiscard]] QString statusText() const;
@@ -189,6 +207,14 @@ private:
     TerminalArea* m_area;
     WindowFrame* m_frame;
     PopupMenu* m_menu;
+    SettingsStore* m_settings;
+    SettingsBanner* m_settingsBanner;
+    QPointer<SettingsWindow> m_settingsWindow;
+
+    // A settings file was applied at least once (errors keep "previous"
+    // settings rather than the defaults).
+    bool m_settingsApplied = false;
+
     Notifier* m_notifier = nullptr;
     protocol::Layout m_layout;
 

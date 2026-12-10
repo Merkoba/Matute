@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#pragma once
+
+#include <QString>
+
+#include <array>
+#include <cstdint>
+#include <optional>
+
+namespace matute::config {
+
+// A color as 0xAARRGGBB (the same layout as QRgb, without needing QtGui).
+using Rgba = std::uint32_t;
+
+// Every user setting with its default. The defaults here are the only ones:
+// the schema (schema.h) reads them to write the reference file, and the GUI
+// and the daemon read the values. Adding a setting: a member here, a row in
+// schema.cpp kSpecs, then the code that uses it.
+struct Settings {
+    // [font]
+    QString fontFamily = QStringLiteral("JetBrains Mono");
+    double fontSize = 11.0;
+
+    // [cursor]
+    bool cursorBlink = true;
+
+    // [terminal]
+    int padding = 8;
+    int scrollbackLines = 10000;
+    QString shell;
+
+    // [colors]
+    Rgba foreground = 0xFFD7DAE0;
+    Rgba background = 0xFF0E1014;
+    Rgba cursor = 0xFFC8CCFF;
+    Rgba selection = 0x668A93FF;
+
+    // Matute's own ANSI palette, tuned for the default background:
+    // 0-7 normal, 8-15 bright.
+    std::array<Rgba, 16> palette = {
+        0xFF1C1F26, // black
+        0xFFE26D75, // red
+        0xFF7FC98F, // green
+        0xFFE0B866, // yellow
+        0xFF6F9BF0, // blue
+        0xFFB98EF0, // magenta
+        0xFF5FC4C9, // cyan
+        0xFFC9CCD4, // white
+        0xFF4A4F5C, // bright black
+        0xFFF2858C, // bright red
+        0xFF98DDA6, // bright green
+        0xFFF0CC80, // bright yellow
+        0xFF8DB2FA, // bright blue
+        0xFFC9A3F5, // bright magenta
+        0xFF7DD6DA, // bright cyan
+        0xFFEEF0F4, // bright white
+    };
+
+    // [panes]
+    double unfocusedDim = 0.12;
+
+    // [notifications]
+    bool desktopNotifications = true;
+
+    friend bool operator==(const Settings&, const Settings&) = default;
+};
+
+// "#rrggbb" or "#rrggbbaa" (case-insensitive) to a color; nullopt otherwise.
+std::optional<Rgba> parseColor(QStringView text);
+
+// "#rrggbb", or "#rrggbbaa" when the color isn't opaque.
+QString formatColor(Rgba color);
+
+} // namespace matute::config

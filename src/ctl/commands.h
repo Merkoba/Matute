@@ -37,6 +37,11 @@ int runShutdown(const QStringList& args);
 // (hook_setup.h). Shows the change and asks first unless --yes.
 int runInstallHooks(const QStringList& args, bool install);
 
+// `matutectl config check [PATH]`: checks the settings file (exit 1 on
+// errors, warnings and notes are printed); `config default`: prints the
+// generated reference; `config path`: prints the settings file's path.
+int runConfig(const QStringList& args);
+
 void printUsage();
 
 } // namespace matute::ctl

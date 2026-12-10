@@ -794,7 +794,8 @@ VtTerminal::~VtTerminal() = default;
 std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
     std::uint16_t cols,
     std::uint16_t rows,
-    VtCallbacks callbacks
+    VtCallbacks callbacks,
+    std::size_t scrollbackLines
 )
 {
     // make_unique can't reach the private constructor.
@@ -805,8 +806,8 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         return std::unexpected(QStringLiteral("ghostty_terminal_new failed"));
     }
 
-    // Scrollback: 10k lines. The byte limit defaults to only 10,000 bytes, so lift it.
-    const std::size_t maxLines = kDefaultScrollbackLines;
+    // Scrollback in lines. The byte limit defaults to only 10,000 bytes, so lift it.
+    const std::size_t maxLines = scrollbackLines;
     const std::size_t maxBytes = std::numeric_limits<std::size_t>::max();
 
     // Images (Kitty graphics) are out of scope for v1; 0 disables the protocol.
