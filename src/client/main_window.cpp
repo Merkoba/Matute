@@ -170,7 +170,13 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
+    // The x button and the tab menu ask first unless tabs.confirm-close is off.
     connect(m_tabs, &TabList::closeRequested, this, [this](protocol::TabId tab) {
+        if (!theme::settings().confirmTabClose) {
+            m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+            return;
+        }
+
         closeTab(tab);
     });
 
@@ -178,7 +184,17 @@ MainWindow::MainWindow(QWidget* parent)
         closeTab(tab, false);
     });
 
-    connect(m_tabs, &TabList::closeSelectedRequested, this, &MainWindow::closeTabs);
+    connect(m_tabs, &TabList::closeSelectedRequested, this, [this](const std::vector<protocol::TabId>& tabs) {
+        if (!theme::settings().confirmTabClose) {
+            for (const protocol::TabId tab : tabs) {
+                m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+            }
+
+            return;
+        }
+
+        closeTabs(tabs);
+    });
 
     connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
         m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});

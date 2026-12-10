@@ -149,6 +149,23 @@ void PaneHeader::mouseReleaseEvent(QMouseEvent* event)
     QWidget::mouseReleaseEvent(event);
 }
 
+void PaneHeader::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (event->button() != Qt::LeftButton) {
+        QWidget::mouseDoubleClickEvent(event);
+        return;
+    }
+
+    // The second press focuses like the first; no drag starts from it.
+    m_press.reset();
+    m_dragHandle = nullptr;
+    Q_EMIT pressed();
+
+    if (QSplitterHandle* handle = Splitter::handleAbove(parentWidget())) {
+        forwardMouseEvent(*handle, *event);
+    }
+}
+
 void PaneHeader::enterEvent(QEnterEvent* event)
 {
     // The bar drags the divider above it, so it shows the resize cursor,

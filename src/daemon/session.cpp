@@ -173,6 +173,7 @@ std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
     split.id = m_nextId++;
     split.orientation = node.orientation;
     split.ratios = node.ratios;
+    split.defaultRatios = node.ratios;
 
     for (const protocol::LayoutTemplate& child : node.children) {
         auto built = buildTemplate(child, tabDirectory, spawned, focus);

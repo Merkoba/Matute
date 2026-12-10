@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "client/code_editor.h"
 #include "config/schema.h"
 
 #include <QWidget>
@@ -16,7 +17,6 @@ class QTimer;
 
 namespace matute::client {
 
-class CodeEditor;
 class IconButton;
 class SettingsStore;
 class TextButton;
@@ -60,7 +60,7 @@ private:
 //
 //   My Settings  the user's config.toml as text. It is checked as you type
 //                (problems underlined and listed below, with fixes for
-//                typos). Save refuses a file with errors; with warnings
+//                typos); Ctrl+/ comments lines in and out. Save refuses a file with errors; with warnings
 //                (unknown settings) the first Save explains and a second
 //                one saves anyway. Saving applies the settings at once.
 //   Reference    every setting with its documentation and default,
@@ -68,6 +68,10 @@ private:
 //                My Settings" (Ctrl+Enter) adds the setting under the cursor
 //                to the user's file under its table, or jumps to it if the
 //                file sets it already.
+//
+// Ctrl+F searches the tab that is shown, each has its own search field;
+// Enter / F3 find the next match, Shift+Enter / Shift+F3 the previous one,
+// Escape closes the search and leaves the caret at the match.
 //
 // Changes to the file from outside (another editor) are picked up; unsaved
 // edits are never overwritten without asking.
@@ -99,6 +103,8 @@ public:
 
     [[nodiscard]] CodeEditor& fileEditor() const { return *m_editor; }
     [[nodiscard]] CodeEditor& referenceView() const { return *m_reference; }
+    [[nodiscard]] QLineEdit& fileSearch() const { return *m_fileSearch; }
+    [[nodiscard]] QLineEdit& referenceSearch() const { return *m_search; }
     [[nodiscard]] QListWidget& problemList() const { return *m_problems; }
     [[nodiscard]] QString statusText() const;
     [[nodiscard]] bool isReferenceShown() const;
@@ -125,8 +131,13 @@ private:
     void refreshReference();
     void setStatus(const QString& text, QRgb color);
 
-    // Search in the reference: the next match after the cursor (wrapping).
-    void findInReference(bool next);
+    // Search in the shown tab's text with its search field (wrapping).
+    // Ctrl+F first when the field is empty and the step is Next/Previous (F3).
+    void findInShownTab(CodeEditor::FindStep step);
+
+    // Ctrl+F: focuses the shown tab's search field, filled with the
+    // editor's selection if it is on one line.
+    void startSearch();
 
     [[nodiscard]] const config::SettingSpec* referenceSpecAtCursor() const;
 
@@ -135,6 +146,7 @@ private:
     QLabel* m_path;
     QStackedWidget* m_pages;
     CodeEditor* m_editor;
+    QLineEdit* m_fileSearch;
     QListWidget* m_problems;
     QLabel* m_status;
     TextButton* m_fix;

@@ -9,6 +9,7 @@
 #include "config/config_file.h"
 
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -34,6 +35,8 @@ private Q_SLOTS:
     void saveConfirmsWarnings();
     void fixReplacesTypo();
     void copyFromReference();
+    void ctrlSlashTogglesComments();
+    void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
     void restartSettingsAreNamedOnSave();
     void outsideChangeReloadsOrAsks();
@@ -211,6 +214,109 @@ void TestSettingsWindow::copyFromReference()
     // The reference now shows the user's value.
     window.showReference();
     QVERIFY(window.referenceView().toPlainText().contains(QStringLiteral("# Yours: 15.0")));
+}
+
+void TestSettingsWindow::ctrlSlashTogglesComments()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    CodeEditor& editor = window.fileEditor();
+    editor.setPlainText(QStringLiteral("[font]\n  size = 13\n\n  family = \"Mono\"\nend = 1\n"));
+
+    // Lines 2-4 selected down to the start of line 5, which isn't taken.
+    // Comments go at the smallest indentation; the blank line stays blank.
+    QTextCursor cursor(editor.document()->findBlockByNumber(1));
+    cursor.setPosition(editor.document()->findBlockByNumber(4).position(), QTextCursor::KeepAnchor);
+    editor.setTextCursor(cursor);
+    QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("[font]\n  # size = 13\n\n  # family = \"Mono\"\nend = 1\n"));
+
+    // Whole lines stay selected, "# " included.
+    QCOMPARE(editor.textCursor().selectionStart(), editor.document()->findBlockByNumber(1).position());
+
+    // Again: every line is a comment, so they're uncommented.
+    QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("[font]\n  size = 13\n\n  family = \"Mono\"\nend = 1\n"));
+
+    // Mixed lines get commented; Shift is allowed (layouts with a shifted '/').
+    editor.setPlainText(QStringLiteral("# a = 1\nb = 2\n"));
+    editor.selectAll();
+    QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("# # a = 1\n# b = 2\n"));
+
+    // No selection: just the cursor's line, and a '#' without a space too.
+    editor.setPlainText(QStringLiteral("a = 1\n#b = 2\n"));
+    editor.goTo(2, 3);
+    QTest::keyClick(&editor, Qt::Key_Slash, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nb = 2\n"));
+
+    // One undo step brings it all back.
+    editor.undo();
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\n#b = 2\n"));
+
+    // The read-only reference is left alone.
+    window.showReference();
+    const QString reference = window.referenceView().toPlainText();
+    QTest::keyClick(&window.referenceView(), Qt::Key_Slash, Qt::ControlModifier);
+    QCOMPARE(window.referenceView().toPlainText(), reference);
+}
+
+void TestSettingsWindow::searchFollowsTheShownTab()
+{
+    write(QStringLiteral("[font]\nsize = 13\n\n[colors]\ncursor = \"#ffffff\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // My Settings: Ctrl+F goes to its own field and searches the file.
+    QTest::keyClick(&window.fileEditor(), Qt::Key_F, Qt::ControlModifier);
+    QVERIFY(window.fileSearch().hasFocus());
+    QTest::keyClicks(&window.fileSearch(), QStringLiteral("CURSOR"));
+    QCOMPARE(window.fileEditor().textCursor().selectedText(), QStringLiteral("cursor"));
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 4);
+
+    // Nothing found: the cursor stays and the status says so.
+    QTest::keyClicks(&window.fileSearch(), QStringLiteral("zzz"));
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 4);
+    QVERIFY(window.statusText().startsWith(QStringLiteral("No match")));
+
+    // Enter wraps around to the first match.
+    window.fileSearch().setText(QStringLiteral("s"));
+    QTest::keyClick(&window.fileSearch(), Qt::Key_Return);
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 1);
+
+    // F3 goes forward ("[colors]"), Shift+F3 back, and again wraps to the
+    // last match ("cursor"); Shift+Enter is back too.
+    QTest::keyClick(&window.fileSearch(), Qt::Key_F3);
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 3);
+    QTest::keyClick(&window.fileSearch(), Qt::Key_F3, Qt::ShiftModifier);
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 1);
+    QTest::keyClick(&window.fileSearch(), Qt::Key_F3, Qt::ShiftModifier);
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 4);
+    QTest::keyClick(&window.fileSearch(), Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(window.fileEditor().textCursor().blockNumber(), 3);
+
+    // Escape goes back to the editor, the caret at the match's end and
+    // nothing left selected.
+    const int matchEnd = window.fileEditor().textCursor().selectionEnd();
+    QTest::keyClick(&window.fileSearch(), Qt::Key_Escape);
+    QVERIFY(window.fileEditor().hasFocus());
+    QVERIFY(!window.fileEditor().textCursor().hasSelection());
+    QCOMPARE(window.fileEditor().textCursor().position(), matchEnd);
+
+    // Reference: Ctrl+F goes to the reference's field, taking the selection.
+    window.showReference();
+    const QTextCursor found = window.referenceView().document()->find(QStringLiteral("scrollback-lines"));
+    QVERIFY(!found.isNull());
+    window.referenceView().setTextCursor(found);
+    QTest::keyClick(&window.referenceView(), Qt::Key_F, Qt::ControlModifier);
+    QVERIFY(window.referenceSearch().hasFocus());
+    QCOMPARE(window.referenceSearch().text(), QStringLiteral("scrollback-lines"));
+    QVERIFY(window.isReferenceShown());
+    QCOMPARE(window.fileSearch().text(), QStringLiteral("s"));
 }
 
 void TestSettingsWindow::missingFileStartsFromTemplate()

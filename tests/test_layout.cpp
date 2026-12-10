@@ -21,6 +21,7 @@ private Q_SLOTS:
     void removeMergesSameOrientation();
     void removeRedistributesRatios();
     void setRatiosValidates();
+    void resetRatiosUseDefaultsWhileTheyFit();
     void jsonRoundTrip();
     void jsonRejectsBadInput_data();
     void jsonRejectsBadInput();
@@ -209,6 +210,39 @@ void TestLayout::setRatiosValidates()
     QVERIFY(!setRatios(root, 100, {1.0, -1.0}));
     QVERIFY(!setRatios(root, 100, {1.0, std::numeric_limits<double>::infinity()}));
     QVERIFY(!setRatios(root, 999, {1.0, 1.0}));
+}
+
+void TestLayout::resetRatiosUseDefaultsWhileTheyFit()
+{
+    // A plain split resets to equal shares.
+    LayoutNode root = LayoutNode::leaf(1);
+    splitPane(root, 1, 2, Orientation::Horizontal, 100);
+    QVERIFY(setRatios(root, 100, {3.0, 1.0}));
+    QCOMPARE(resetRatios(root, 100), (std::vector<double>{0.5, 0.5}));
+    QVERIFY(!resetRatios(root, 999));
+
+    // A layout's split goes back to its shares, also through JSON...
+    root.defaultRatios = {0.7, 0.3};
+    auto parsed = layoutNodeFromJson(toJson(root));
+
+    if (!parsed) {
+        QFAIL(qPrintable(parsed.error()));
+    }
+
+    QCOMPARE(parsed->defaultRatios, (std::vector<double>{0.7, 0.3}));
+    QCOMPARE(resetRatios(*parsed, 100), (std::vector<double>{0.7, 0.3}));
+
+    // ...until its children change: then equal shares.
+    QVERIFY(splitPane(root, 2, 3, Orientation::Horizontal, 101));
+    QVERIFY(root.defaultRatios.empty());
+    QCOMPARE(resetRatios(root, 100)->size(), std::size_t{3});
+    QVERIFY(near(resetRatios(root, 100)->front(), 1.0 / 3.0));
+    QVERIFY(!toJson(root).contains(QStringLiteral("default_ratios")));
+
+    // Removing a pane clears them too.
+    root.defaultRatios = {0.5, 0.25, 0.25};
+    QCOMPARE(removePane(root, 3), RemoveResult::Removed);
+    QVERIFY(root.defaultRatios.empty());
 }
 
 void TestLayout::jsonRoundTrip()

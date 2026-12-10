@@ -98,8 +98,12 @@ Zig; later builds are incremental.
 Mouse: drag the sidebar header to move the window (double-click maximizes,
 click opens the menu), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
-its default width). In the tab list: click switches, double-click renames
-(empty = automatic name), drag reorders, the ✕ closes (after asking),
+its default width; double-clicking a split divider, or the header of the
+pane below it, evens that split out again,
+or restores the layout's sizes for a tab opened from a layout whose panes
+there haven't changed). In the tab list: click switches, double-click renames
+(empty = automatic name), drag reorders, the ✕ closes (after asking, unless
+`confirm-close = false` under `[tabs]`),
 middle-click closes (asking only if something is running), right-click opens
 a menu, and double-clicking the empty space below the tabs opens a new one.
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
@@ -127,7 +131,9 @@ opens a window with two tabs:
 - **My Settings**: your file as text. It is checked as you type: problems
   are underlined and listed below the editor, and a misspelled setting or
   table gets a suggestion (`szie` → “Did you mean size?”) that one click (or
-  Ctrl+.) applies. Ctrl+S saves and applies at once. A file with errors
+  Ctrl+.) applies. Ctrl+/ comments or uncomments the selected lines, and
+  Ctrl+F finds text in whichever tab is shown (Enter or F3 for the next
+  match, Shift+Enter or Shift+F3 for the previous one, Escape to close). Ctrl+S saves and applies at once. A file with errors
   (bad syntax, wrong types, values out of range) can't be saved; with
   warnings (unknown settings) the first Save explains and the second saves
   anyway.

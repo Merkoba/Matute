@@ -89,6 +89,11 @@ public:
     // Gives keyboard focus to the focused pane's view.
     void focusTerminal() const;
 
+    // Double-click on a split divider: the split's sizes go back to its
+    // layout's shares (or equal ones) and ratiosChanged reports them.
+    // False if there is no such split.
+    bool resetSplit(protocol::NodeId node);
+
 Q_SIGNALS:
     void actionRequested(matute::client::Action action);
 
@@ -98,7 +103,7 @@ Q_SIGNALS:
     // The user clicked a pane header's close button.
     void closeRequested(matute::protocol::PaneId pane);
 
-    // The user finished dragging a split divider.
+    // The user finished dragging a split divider, or reset it (double-click).
     void ratiosChanged(matute::protocol::NodeId node, const std::vector<double>& ratios);
 
 protected:

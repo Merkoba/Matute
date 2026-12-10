@@ -491,6 +491,9 @@ void TestIntegration::newTabFromLayout()
     const QJsonObject root = tab.value(QLatin1String("root")).toObject();
     QCOMPARE(root.value(QLatin1String("orientation")).toString(), QStringLiteral("vertical"));
     QVERIFY(std::abs(root.value(QLatin1String("ratios")).toArray().at(0).toDouble() - 0.6) < 1e-6);
+
+    // The layout's shares are kept as what a divider double-click resets to.
+    QVERIFY(std::abs(root.value(QLatin1String("default_ratios")).toArray().at(0).toDouble() - 0.6) < 1e-6);
     const QJsonObject row = root.value(QLatin1String("children")).toArray().at(1).toObject();
     QCOMPARE(row.value(QLatin1String("orientation")).toString(), QStringLiteral("horizontal"));
     QCOMPARE(row.value(QLatin1String("children")).toArray().size(), 3);

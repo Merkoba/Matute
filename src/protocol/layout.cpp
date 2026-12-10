@@ -62,7 +62,9 @@ LayoutNode* findParent(LayoutNode& node, PaneId pane, std::size_t& index)
     return nullptr;
 }
 
-LayoutNode* findSplit(LayoutNode& node, NodeId id)
+// The split with this id (const or not), or null.
+template <typename Node>
+Node* findSplit(Node& node, NodeId id)
 {
     if (node.isLeaf()) {
         return nullptr;
@@ -72,8 +74,8 @@ LayoutNode* findSplit(LayoutNode& node, NodeId id)
         return &node;
     }
 
-    for (LayoutNode& child : node.children) {
-        if (LayoutNode* found = findSplit(child, id)) {
+    for (Node& child : node.children) {
+        if (Node* found = findSplit(child, id)) {
             return found;
         }
     }
@@ -150,6 +152,28 @@ std::expected<LayoutNode, QString> parseNode(const QJsonObject& object, int dept
     }
 
     rescale(node.ratios);
+
+    // Optional; anything unusable is dropped rather than rejected (it only
+    // matters for a double-click on the divider).
+    const QJsonArray defaults = object.value(QLatin1String("default_ratios")).toArray();
+
+    if (defaults.size() == children.size()) {
+        for (const QJsonValue& value : defaults) {
+            const double ratio = value.toDouble(-1);
+
+            if (!value.isDouble() || !std::isfinite(ratio) || ratio <= 0.0) {
+                node.defaultRatios.clear();
+                break;
+            }
+
+            node.defaultRatios.push_back(ratio);
+        }
+
+        if (!node.defaultRatios.empty()) {
+            rescale(node.defaultRatios);
+        }
+    }
+
     return node;
 }
 
@@ -191,7 +215,7 @@ QJsonObject toJson(const LayoutNode& node)
         ratios.append(i < node.ratios.size() ? node.ratios[i] : 0.0);
     }
 
-    return QJsonObject{
+    QJsonObject out{
         {QStringLiteral("type"), QStringLiteral("split")},
         {QStringLiteral("id"), static_cast<qint64>(node.id)},
         {
@@ -201,6 +225,19 @@ QJsonObject toJson(const LayoutNode& node)
         {QStringLiteral("children"), children},
         {QStringLiteral("ratios"), ratios},
     };
+
+    // Only while they still fit the children.
+    if (!node.defaultRatios.empty() && node.defaultRatios.size() == node.children.size()) {
+        QJsonArray defaults;
+
+        for (const double ratio : node.defaultRatios) {
+            defaults.append(ratio);
+        }
+
+        out.insert(QStringLiteral("default_ratios"), defaults);
+    }
+
+    return out;
 }
 
 QJsonObject toJson(const Layout& layout)
@@ -331,6 +368,7 @@ bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orie
         const auto offset = static_cast<std::ptrdiff_t>(index + 1);
         parent->children.insert(parent->children.begin() + offset, LayoutNode::leaf(newPane));
         parent->ratios.insert(parent->ratios.begin() + offset, half);
+        parent->defaultRatios.clear();
         return true;
     }
 
@@ -354,6 +392,7 @@ RemoveResult removePane(LayoutNode& root, PaneId pane)
     const auto offset = static_cast<std::ptrdiff_t>(index);
     parent->children.erase(parent->children.begin() + offset);
     parent->ratios.erase(parent->ratios.begin() + offset);
+    parent->defaultRatios.clear();
     rescale(parent->ratios);
     normalize(root);
     return RemoveResult::Removed;
@@ -390,6 +429,11 @@ void normalize(LayoutNode& node)
         }
     }
 
+    // Merged children: the template's shares no longer fit.
+    if (children.size() != node.children.size()) {
+        node.defaultRatios.clear();
+    }
+
     node.children = std::move(children);
     node.ratios = std::move(ratios);
     rescale(node.ratios);
@@ -418,6 +462,21 @@ bool setRatios(LayoutNode& root, NodeId node, std::vector<double> ratios)
     rescale(ratios);
     split->ratios = std::move(ratios);
     return true;
+}
+
+std::optional<std::vector<double>> resetRatios(const LayoutNode& root, NodeId node)
+{
+    const LayoutNode* split = findSplit(root, node);
+
+    if (split == nullptr) {
+        return std::nullopt;
+    }
+
+    if (!split->defaultRatios.empty() && split->defaultRatios.size() == split->children.size()) {
+        return split->defaultRatios;
+    }
+
+    return std::vector<double>(split->children.size(), 1.0 / static_cast<double>(split->children.size()));
 }
 
 namespace {

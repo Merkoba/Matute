@@ -6,11 +6,13 @@
 #include "client/theme.h"
 
 #include <QHelpEvent>
+#include <QKeyEvent>
 #include <QPainter>
 #include <QTextBlock>
 #include <QToolTip>
 
 #include <algorithm>
+#include <limits>
 
 namespace matute::client {
 
@@ -50,6 +52,16 @@ QRgb severityColor(config::Severity severity)
     }
 
     return theme::kTextMuted;
+}
+
+// Index of the first non-space character, or the size for a blank line.
+int firstNonSpace(const QString& text)
+{
+    const auto found = std::ranges::find_if(text, [](QChar c) {
+        return !c.isSpace();
+    });
+
+    return static_cast<int>(found - text.begin());
 }
 
 bool isBareKeyChar(QChar c)
@@ -280,6 +292,122 @@ void CodeEditor::goTo(int line, int column)
     setFocus();
 }
 
+void CodeEditor::toggleComment()
+{
+    if (isReadOnly()) {
+        return;
+    }
+
+    const QTextCursor current = textCursor();
+    const QTextBlock first = document()->findBlock(current.selectionStart());
+    QTextBlock last = document()->findBlock(current.selectionEnd());
+
+    // A selection ending at the start of a line doesn't take that line.
+    if (current.hasSelection() && last != first && current.selectionEnd() == last.position()) {
+        last = last.previous();
+    }
+
+    const int lastNumber = last.blockNumber();
+
+    const auto forEachLine = [&first, lastNumber](auto run) {
+        for (QTextBlock block = first; block.isValid() && block.blockNumber() <= lastNumber; block = block.next()) {
+            run(block);
+        }
+    };
+
+    // Blank lines don't count: uncomment only if every other line is a
+    // comment; comments go at the smallest indentation, keeping them aligned.
+    bool anyText = false;
+    bool allComments = true;
+    int indent = std::numeric_limits<int>::max();
+
+    forEachLine([&](const QTextBlock& block) {
+        const QString text = block.text();
+        const int column = firstNonSpace(text);
+
+        if (column < text.size()) {
+            anyText = true;
+            indent = std::min(indent, column);
+            allComments = allComments && text.at(column) == QLatin1Char('#');
+        }
+    });
+
+    const bool startAtLineStart = current.hasSelection() && current.selectionStart() == first.position();
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+
+    forEachLine([&](const QTextBlock& block) {
+        const QString text = block.text();
+        const int column = firstNonSpace(text);
+
+        // Only blank lines (e.g. the cursor on an empty one): comment them.
+        if (!anyText) {
+            edit.setPosition(block.position());
+            edit.insertText(QStringLiteral("# "));
+            return;
+        }
+
+        if (column == text.size()) {
+            return;
+        }
+
+        if (allComments) {
+            // The '#' and the one space after it, if there is one.
+            const bool spaced = column + 1 < text.size() && text.at(column + 1) == QLatin1Char(' ');
+            edit.setPosition(block.position() + column);
+            edit.setPosition(block.position() + column + (spaced ? 2 : 1), QTextCursor::KeepAnchor);
+            edit.removeSelectedText();
+            return;
+        }
+
+        edit.setPosition(block.position() + indent);
+        edit.insertText(QStringLiteral("# "));
+    });
+
+    edit.endEditBlock();
+
+    // Text inserted at a selection's start pushes the start past it; keep
+    // whole selected lines selected, "# " included.
+    QTextCursor after = textCursor();
+
+    if (startAtLineStart && after.selectionStart() != first.position()) {
+        const bool forward = after.anchor() < after.position();
+        const int end = after.selectionEnd();
+        after.setPosition(forward ? first.position() : end);
+        after.setPosition(forward ? end : first.position(), QTextCursor::KeepAnchor);
+        setTextCursor(after);
+    }
+}
+
+bool CodeEditor::findText(const QString& text, FindStep step)
+{
+    if (text.isEmpty()) {
+        return false;
+    }
+
+    const QTextCursor current = textCursor();
+    const bool backward = step == FindStep::Previous;
+    const QTextDocument::FindFlags flags = backward ? QTextDocument::FindBackward : QTextDocument::FindFlags();
+    QTextCursor from(document());
+    from.setPosition(step == FindStep::Next ? current.selectionEnd() : current.selectionStart());
+    QTextCursor found = document()->find(text, from, flags);
+
+    // Wrap around to the other end.
+    if (found.isNull()) {
+        QTextCursor end(document());
+        end.movePosition(backward ? QTextCursor::End : QTextCursor::Start);
+        found = document()->find(text, end, flags);
+    }
+
+    if (found.isNull()) {
+        return false;
+    }
+
+    setTextCursor(found);
+    centerCursor();
+    return true;
+}
+
 int CodeEditor::gutterWidth() const
 {
     const int digits = static_cast<int>(QString::number(std::max(blockCount(), 99)).size());
@@ -378,6 +506,19 @@ void CodeEditor::updateSelections()
 
     setExtraSelections(selections);
     m_gutter->update();
+}
+
+void CodeEditor::keyPressEvent(QKeyEvent* event)
+{
+    // Ctrl+/ toggles comments. Shift is allowed because some layouts only
+    // type '/' with it (Shift+7 on Spanish and German ones).
+    if (event->key() == Qt::Key_Slash && event->modifiers().testFlag(Qt::ControlModifier) && !isReadOnly()) {
+        toggleComment();
+        event->accept();
+        return;
+    }
+
+    QPlainTextEdit::keyPressEvent(event);
 }
 
 bool CodeEditor::event(QEvent* event)

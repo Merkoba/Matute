@@ -113,6 +113,15 @@ const std::array kSpecs = {
         .doc = "The 16 ANSI colors: black, red, green, yellow, blue, magenta, cyan and white, "
                "then the bright version of each. Programs can change them (OSC 4)."_L1,
     },
+    // [tabs]
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "confirm-close"_L1,
+        .field = &Settings::confirmTabClose,
+        .doc = "Ask before closing a tab with its x button or its menu, saying what runs in it. "
+               "false closes it at once, even with programs running. Middle-click asks only when "
+               "something runs, either way."_L1,
+    },
     // [panes]
     SettingSpec{
         .table = "panes"_L1,

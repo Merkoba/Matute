@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <expected>
+#include <optional>
 #include <vector>
 
 namespace matute::protocol {
@@ -31,6 +32,12 @@ struct LayoutNode {
     Orientation orientation = Orientation::Horizontal;
     std::vector<LayoutNode> children;
     std::vector<double> ratios;
+
+    // The shares a layout template gave the split, what a double-click on
+    // its divider goes back to. Empty (equal shares) for splits made by
+    // splitting a pane, and cleared once the children change, since the
+    // template's shares no longer fit them.
+    std::vector<double> defaultRatios;
 
     [[nodiscard]] bool isLeaf() const { return pane != 0; }
     static LayoutNode leaf(PaneId paneId);
@@ -123,5 +130,10 @@ void normalize(LayoutNode& node);
 // Replaces the ratios of split `node`. Ratios must match the child count and be
 // positive and finite; they are rescaled to sum to 1.
 bool setRatios(LayoutNode& root, NodeId node, std::vector<double> ratios);
+
+// The ratios the split `node` resets to (double-click on its divider): its
+// defaultRatios while they match its children, else equal shares. Nullopt
+// if there is no such split.
+[[nodiscard]] std::optional<std::vector<double>> resetRatios(const LayoutNode& root, NodeId node);
 
 } // namespace matute::protocol

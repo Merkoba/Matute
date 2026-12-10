@@ -113,6 +113,25 @@ PaneFrame* TerminalArea::ensureFrame(protocol::PaneId pane)
     return frame;
 }
 
+bool TerminalArea::resetSplit(protocol::NodeId node)
+{
+    const auto splitter = m_splits.find(node);
+
+    if (splitter == m_splits.end()) {
+        return false;
+    }
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (auto ratios = protocol::resetRatios(tab.root, node)) {
+            splitter->second->setRatios(*ratios);
+            Q_EMIT ratiosChanged(node, splitter->second->ratios());
+            return true;
+        }
+    }
+
+    return false;
+}
+
 QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
 {
     if (node.isLeaf()) {
@@ -129,6 +148,10 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
 
         connect(splitter, &Splitter::dragFinished, this, [this, id, created] {
             Q_EMIT ratiosChanged(id, created->ratios());
+        });
+
+        connect(splitter, &Splitter::handleDoubleClicked, this, [this, id] {
+            resetSplit(id);
         });
     }
 

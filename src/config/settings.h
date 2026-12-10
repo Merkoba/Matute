@@ -64,6 +64,9 @@ struct Settings {
         0xFFEEF0F4, // bright white
     };
 
+    // [tabs]
+    bool confirmTabClose = true;
+
     // [panes]
     double unfocusedDim = 0.12;
 

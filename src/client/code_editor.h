@@ -52,12 +52,32 @@ public:
     // Moves the cursor to a 1-based line and column and shows it.
     void goTo(int line, int column = 1);
 
+    // Comments out the lines the cursor or selection touches ("# " at their
+    // common indentation), or uncomments them if every non-blank one is a
+    // comment already, like VS Code's Ctrl+/. One undo step.
+    void toggleComment();
+
+    // Where findText looks from.
+    enum class FindStep {
+        // The selection's start, so typing more keeps the same match.
+        FromSelection,
+        // After the selection (Enter, F3).
+        Next,
+        // Before the selection, backwards (Shift+Enter, Shift+F3).
+        Previous,
+    };
+
+    // Selects a match of text (ignoring case), wrapping around either end.
+    // False, leaving the cursor alone, if there is none.
+    bool findText(const QString& text, FindStep step);
+
     // Paints the gutter (called by its widget).
     void paintGutter(QPaintEvent* event);
     [[nodiscard]] int gutterWidth() const;
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
     bool event(QEvent* event) override;
 
 private:

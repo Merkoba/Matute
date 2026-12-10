@@ -618,6 +618,12 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.3) < 1e-6, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(std::abs((firstView->width() / static_cast<double>(splitter->width())) - 0.3) < 0.02, 5000);
 
+    // Double-clicking the divider goes back to equal shares (a plain split
+    // has no layout shares to go back to).
+    QTest::mouseDClick(splitter->handle(1), Qt::LeftButton, {}, splitter->handle(1)->rect().center());
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.5) < 1e-6, 5000);
+    QVERIFY(std::abs(splitter->ratios().at(0) - 0.5) < 1e-6);
+
     // Closing the bottom pane (only its shell runs: no question) collapses
     // the nested split; its view goes away.
     window.runAction(Action::ClosePane);
@@ -629,7 +635,8 @@ void TestDaemonClient::splitsFocusAndRatios()
 
 // Pane headers: shown only while the tab is split, labeled from pane.meta;
 // a press focuses the pane, the x closes it (a shell: no question); a
-// vertical drag on a header moves the divider above it.
+// vertical drag on a header moves the divider above it, a double-click
+// resets it.
 void TestDaemonClient::paneHeaders()
 {
     using matute::client::Action;
@@ -704,6 +711,12 @@ void TestDaemonClient::paneHeaders()
     send(QEvent::MouseButtonRelease, start - QPointF(0, 120), Qt::LeftButton, Qt::NoButton);
     QTRY_VERIFY_WITH_TIMEOUT(activeRoot().ratios.at(0) < 0.4, 5000);
     QVERIFY(std::abs(splitter->ratios().at(0) - activeRoot().ratios.at(0)) < 1e-6);
+
+    // Double-clicking the bottom header resets that divider, as a
+    // double-click on the divider itself does.
+    QTest::mouseDClick(header, Qt::LeftButton, {}, QPoint(30, 10));
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.5) < 1e-6, 5000);
+    QVERIFY(std::abs(splitter->ratios().at(0) - 0.5) < 1e-6);
     shutdownDaemon(window.daemon());
 }
 

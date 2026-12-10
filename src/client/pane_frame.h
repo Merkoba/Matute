@@ -21,8 +21,9 @@ class TerminalView;
 // directory on the left, a close button on the right. Pressing the bar
 // focuses the pane; dragging it up or down moves the split divider right
 // above it (Splitter::handleAbove), and the bar shows the resize cursor
-// whenever there is such a divider; the close button asks for the pane to
-// be closed.
+// whenever there is such a divider; double-clicking the bar is a
+// double-click on that divider (it resets the split's sizes). The close
+// button asks for the pane to be closed.
 class PaneHeader : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(PaneHeader)
@@ -51,6 +52,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 

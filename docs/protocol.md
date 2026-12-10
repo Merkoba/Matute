@@ -152,8 +152,15 @@ Tab = {
 Node = {"type": "pane", "pane": 12}
      | {"type": "split", "id": 40, "orientation": "horizontal" | "vertical",
         "children": [Node, ...],   // >= 2
-        "ratios": [0.5, 0.5]}      // same length, sums to 1
+        "ratios": [0.5, 0.5],      // same length, sums to 1
+        "default_ratios": [0.6, 0.4]}  // optional: the shares a layout
+                                   // template gave it; dropped once the
+                                   // children change
 ```
+
+A double-click on a divider sends `split.set_ratios` with `default_ratios`,
+or equal shares when the split has none. Clients ignore a `default_ratios`
+that doesn't match the children.
 
 `horizontal` means children side by side (split right), `vertical` means
 stacked (split down).

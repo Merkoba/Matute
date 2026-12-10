@@ -84,6 +84,38 @@ QString plural(int count, const QString& word)
     return QStringLiteral("%1 %2%3").arg(count).arg(word, count == 1 ? QString() : QStringLiteral("s"));
 }
 
+// A search field for a tab's bar. Escape goes back to the text it
+// searches, the caret where the match was (no selection left behind).
+QLineEdit* setUpSearchField(QLineEdit* field, const QString& placeholder, CodeEditor* editor)
+{
+    field->setPlaceholderText(placeholder);
+    field->setFixedWidth(kSearchWidth);
+    field->setClearButtonEnabled(true);
+    field->setFont(theme::uiFont(theme::kUiTextPx));
+
+    field->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
+                                        "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
+                             .arg(
+                                 theme::color(theme::kBgCard).name(),
+                                 theme::color(theme::kText).name(),
+                                 theme::color(theme::kBorder).name(),
+                                 theme::color(theme::kSelection).name(QColor::HexArgb),
+                                 theme::color(theme::kAccent).name()
+                             ));
+
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), field);
+    escape->setContext(Qt::WidgetShortcut);
+
+    QObject::connect(escape, &QShortcut::activated, editor, [editor] {
+        QTextCursor cursor = editor->textCursor();
+        cursor.clearSelection();
+        editor->setTextCursor(cursor);
+        editor->setFocus();
+    });
+
+    return field;
+}
+
 QLabel* makeLabel(QRgb color, int pixelSize = theme::kUiTextPx)
 {
     auto* label = new QLabel();
@@ -116,6 +148,7 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     , m_path(makeLabel(theme::kTextMuted, theme::kUiSmallPx + 1))
     , m_pages(new QStackedWidget())
     , m_editor(new CodeEditor())
+    , m_fileSearch(new QLineEdit())
     , m_problems(new QListWidget())
     , m_status(makeLabel(theme::kTextMuted))
     , m_fix(new TextButton(QString(), TextButton::Kind::Normal))
@@ -287,10 +320,28 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     });
 
     shortcut(QKeySequence(Qt::CTRL | Qt::Key_F), [this] {
-        showReference();
-        m_search->setFocus();
-        m_search->selectAll();
+        startSearch();
     });
+
+    shortcut(QKeySequence(Qt::Key_F3), [this] {
+        findInShownTab(CodeEditor::FindStep::Next);
+    });
+
+    shortcut(QKeySequence(Qt::SHIFT | Qt::Key_F3), [this] {
+        findInShownTab(CodeEditor::FindStep::Previous);
+    });
+
+    // Shift+Enter in a search field: the previous match (Enter is returnPressed).
+    for (QLineEdit* field : {m_fileSearch, m_search}) {
+        for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+            auto* previous = new QShortcut(QKeySequence(Qt::SHIFT | key), field);
+            previous->setContext(Qt::WidgetShortcut);
+
+            connect(previous, &QShortcut::activated, this, [this] {
+                findInShownTab(CodeEditor::FindStep::Previous);
+            });
+        }
+    }
 
     shortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp), [this] {
         m_tabs->setCurrentIndex(0);
@@ -311,15 +362,22 @@ SettingsWindow::~SettingsWindow() = default;
 
 void SettingsWindow::buildFileBar(QWidget* bar)
 {
+    setUpSearchField(m_fileSearch, QStringLiteral("Find  Ctrl+F"), m_editor);
     auto* open = new TextButton(QStringLiteral("Open in Editor"), TextButton::Kind::Flat);
     open->setToolTip(QStringLiteral("Open config.toml in your default editor for .toml files"));
     m_fix->hide();
     m_reload->hide();
     m_save->setToolTip(QStringLiteral("Save and apply  Ctrl+S"));
+
+    // Long messages wrap instead of widening the window (the bar fits two lines).
+    m_status->setWordWrap(true);
+
     m_revert->setToolTip(QStringLiteral("Back to the file on disk"));
     auto* layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(16, 0, 12, 0);
+    layout->setContentsMargins(12, 0, 12, 0);
     layout->setSpacing(8);
+    layout->addWidget(m_fileSearch);
+    layout->addSpacing(4);
     layout->addWidget(m_status, 1);
     layout->addWidget(m_fix);
     layout->addWidget(m_reload);
@@ -346,6 +404,14 @@ void SettingsWindow::buildFileBar(QWidget* bar)
         updateStatus();
     });
 
+    connect(m_fileSearch, &QLineEdit::textEdited, this, [this] {
+        findInShownTab(CodeEditor::FindStep::FromSelection);
+    });
+
+    connect(m_fileSearch, &QLineEdit::returnPressed, this, [this] {
+        findInShownTab(CodeEditor::FindStep::Next);
+    });
+
     connect(open, &TextButton::clicked, this, [this] {
         // The file must exist for an editor to open it.
         if (!QFileInfo::exists(m_store.path())) {
@@ -363,21 +429,7 @@ void SettingsWindow::buildFileBar(QWidget* bar)
 
 void SettingsWindow::buildReferenceBar(QWidget* bar)
 {
-    m_search->setPlaceholderText(QStringLiteral("Search settings  Ctrl+F"));
-    m_search->setFixedWidth(kSearchWidth);
-    m_search->setClearButtonEnabled(true);
-    m_search->setFont(theme::uiFont(theme::kUiTextPx));
-
-    m_search->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
-                                           "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-                                .arg(
-                                    theme::color(theme::kBgCard).name(),
-                                    theme::color(theme::kText).name(),
-                                    theme::color(theme::kBorder).name(),
-                                    theme::color(theme::kSelection).name(QColor::HexArgb),
-                                    theme::color(theme::kAccent).name()
-                                ));
-
+    setUpSearchField(m_search, QStringLiteral("Search settings  Ctrl+F"), m_reference);
     m_copy->setToolTip(QStringLiteral("Add the setting under the cursor to your file  Ctrl+Enter"));
     auto* layout = new QHBoxLayout(bar);
     layout->setContentsMargins(12, 0, 12, 0);
@@ -387,11 +439,11 @@ void SettingsWindow::buildReferenceBar(QWidget* bar)
     layout->addWidget(m_copy);
 
     connect(m_search, &QLineEdit::textEdited, this, [this] {
-        findInReference(false);
+        findInShownTab(CodeEditor::FindStep::FromSelection);
     });
 
     connect(m_search, &QLineEdit::returnPressed, this, [this] {
-        findInReference(true);
+        findInShownTab(CodeEditor::FindStep::Next);
     });
 
     connect(m_copy, &TextButton::clicked, this, [this] {
@@ -770,29 +822,53 @@ bool SettingsWindow::copyCurrentSetting()
     return true;
 }
 
-void SettingsWindow::findInReference(bool next)
+void SettingsWindow::startSearch()
 {
-    const QString needle = m_search->text();
+    const bool reference = isReferenceShown();
+    CodeEditor* editor = reference ? m_reference : m_editor;
+    QLineEdit* field = reference ? m_search : m_fileSearch;
 
-    if (needle.isEmpty()) {
+    // Like other editors: a selection on one line is what to look for.
+    // (selectedText() marks line breaks with U+2029.)
+    const QString selected = editor->textCursor().selectedText();
+
+    if (!selected.isEmpty() && !selected.contains(QChar::ParagraphSeparator)) {
+        field->setText(selected);
+    }
+
+    field->setFocus();
+    field->selectAll();
+}
+
+void SettingsWindow::findInShownTab(CodeEditor::FindStep step)
+{
+    const bool reference = isReferenceShown();
+    const QString needle = (reference ? m_search : m_fileSearch)->text();
+
+    // F3 with nothing to look for yet: like Ctrl+F.
+    if (needle.isEmpty() && step != CodeEditor::FindStep::FromSelection) {
+        startSearch();
         return;
     }
 
-    // Typing searches from the top; Enter moves to the next match.
-    if (!next) {
-        m_reference->moveCursor(QTextCursor::Start);
-    }
-
-    if (!m_reference->find(needle)) {
-        m_reference->moveCursor(QTextCursor::Start);
-
-        if (!m_reference->find(needle)) {
-            m_referenceStatus->setText(QStringLiteral("No setting matches “%1”.").arg(needle));
-            return;
+    if (needle.isEmpty() || (reference ? m_reference : m_editor)->findText(needle, step)) {
+        // A "no match" message from before goes away.
+        if (!reference && m_message.startsWith(QStringLiteral("No match"))) {
+            m_message.clear();
+            updateStatus();
         }
+
+        return;
     }
 
-    m_reference->centerCursor();
+    if (reference) {
+        m_referenceStatus->setText(QStringLiteral("No setting matches “%1”.").arg(needle));
+        return;
+    }
+
+    m_message = QStringLiteral("No match for “%1”.").arg(needle);
+    m_messageColor = theme::kTextMuted;
+    updateStatus();
 }
 
 void SettingsWindow::closeEvent(QCloseEvent* event)

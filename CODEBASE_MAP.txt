@@ -93,7 +93,8 @@ src/protocol/ (library matute_protocol)
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
   messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
   layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
-                        setRatios/containsPane/panesInOrder (pure, unit-tested); LayoutTemplate (tab.create "layout":
+                        setRatios/resetRatios (defaultRatios: template shares, cleared when children change; else equal)/
+                        containsPane/panesInOrder (pure, unit-tested); LayoutTemplate (tab.create "layout":
                         split tree without ids, pane cwd/command/focus) + toJson/layoutTemplateFromJson (kMaxTemplatePanes,
                         kMaxTemplateDepth, kMaxTemplateText, one focus).
   screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
@@ -213,15 +214,17 @@ src/client/   (library matute_client + executable matute)
                         maximized/fullscreen; raiseGrips().
   pane_frame.h/.cpp     PaneFrame (splitter leaf: PaneHeader over a TerminalView, closeRequested(pane)); PaneHeader (painted
                         kPaneHeaderHeight bar: title + shortened cwd, setFocused brightens, press -> view focus with
-                        MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, SplitVCursor on enter when
-                        there is one, IconButton X -> closeClicked).
+                        MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, double-click forwarded to
+                        that divider (-> TerminalArea::resetSplit), SplitVCursor on enter when there is one, IconButton X ->
+                        closeClicked).
   terminal_area.h/.cpp  TerminalArea: applySettings (every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
                         reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
                         ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs: headers shown with
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
-                        frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane;
+                        frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
+                        double-click -> protocol::resetRatios -> setRatios + ratiosChanged);
                         applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); EmptyState;
-                        signals actionRequested, focusRequested (click), ratiosChanged (divider drag).
+                        signals actionRequested, focusRequested (click), ratiosChanged (divider drag or reset).
   terminal_view.h/.cpp  TerminalView (QWidget): applySettings (new renderer: font, padding; repaint, blink, resize),
                         setDimmed (panes.unfocused-dim overlay), setAttention (paintAttention: 2px
                         kStateAttention line on top, not dimmed), clickedToFocus (MouseFocusReason only),
@@ -273,14 +276,17 @@ src/client/   (library matute_client + executable matute)
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
                         lastResult/rejected/readError/text.
   settings_window.h/.cpp  SettingsWindow (top-level, Ctrl+, / menu): QTabBar My Settings | Reference; CodeEditor + problem
-                        list + bar (status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save Ctrl+S:
-                        errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference (generated,
-                        read-only, search Ctrl+F, Copy to My Settings Ctrl+Enter -> config::insertSetting, value selected);
+                        list + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
+                        Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
+                        (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting, value
+                        selected); startSearch (Ctrl+F: the shown tab's field, prefilled from a one-line selection) +
+                        findInShownTab(FindStep) -> CodeEditor::findText; setUpSearchField (Escape: back to the editor, selection cleared);
                         onFileReloaded (unmodified -> reload, unsaved -> ask); closeEvent (discard confirmation overlay).
                         SettingsBanner: card over the terminal area's top-right (messageFor: read error / errors / ignored
                         lines), Open Settings -> MainWindow::openSettings at the first problem.
   code_editor.h/.cpp    CodeEditor (QPlainTextEdit): line gutter with problem dots, current line, diagnostics as wavy/dotted
-                        underlines (ExtraSelections) + tooltips, range/diagnosticAt/goTo; TomlHighlighter (comments, headers,
+                        underlines (ExtraSelections) + tooltips, range/diagnosticAt/goTo; toggleComment (Ctrl+/ in
+                        keyPressEvent, Shift allowed; editable only); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
                         keys, strings, numbers; multi-line strings + array depth in the block state).
 
 src/ctl/      (library matute_ctl + executable matutectl)
@@ -310,7 +316,7 @@ tests/
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
-  test_layout.cpp       Split tree ops, normalization, ratios, JSON validation, LayoutTemplate round trip + rejects.
+  test_layout.cpp       Split tree ops, normalization, ratios, reset ratios (default_ratios), JSON validation, LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback (+ hooked interrupt recovery), prompt start, sanitizing.
@@ -322,7 +328,8 @@ tests/
                         (valid, = defaults, wrapped, entries, user values), insertSetting cases, path + read/write; shapes
                         (parse, errors with offsets, limits, ratios), layouts (file order, fields, diagnostics + fixes).
   test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow
-                        (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, template for
+                        (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
+                        comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits); MainWindow applies settings + banner.
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
@@ -456,15 +463,19 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   F11              ToggleFullScreen   MainWindow::runAction -> windowState ^ WindowFullScreen (also in the main menu)
   Ctrl+Shift+M     MainMenu      MainWindow::openMainMenu (also the sidebar header click)
   Ctrl+,           Settings      MainWindow::openSettings -> SettingsWindow (also the main menu "Settings…")
-  (settings window) Ctrl+S save, Ctrl+. apply fix, Ctrl+Enter copy setting (Reference), Ctrl+F search, Ctrl+PgUp/PgDn
-                   tabs, Ctrl+W close (QShortcuts in SettingsWindow's constructor)
+  (settings window) Ctrl+S save, Ctrl+. apply fix, Ctrl+Enter copy setting (Reference), Ctrl+F find in the shown tab,
+                   Ctrl+PgUp/PgDn tabs, Ctrl+W close (QShortcuts in SettingsWindow's constructor); Ctrl+/ toggle
+                   comments (CodeEditor::keyPressEvent); F3 / Shift+F3 next/previous match (Shift+Enter in a find field
+                   too); Escape in a find field -> back to its editor, caret at the match
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
                    Shift overrides program mouse tracking; wheel scrolls history.
   (mouse)          pane header (split tabs): press focuses the pane, x -> MainWindow::closePane; vertical drag past the
                    drag distance moves the divider above (Splitter::handleAbove + forwardMouseEvent) -> dragFinished;
                    the header shows the vertical resize cursor whenever a divider lies above it.
   (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
-                   drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios.
+                   drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios;
+                   double-click it (or the pane header below it: PaneHeader::mouseDoubleClickEvent forwards):
+                   Splitter::handleDoubleClicked -> TerminalArea::resetSplit -> split.set_ratios.
   (mouse)          tab row: click activate (clears filter + selection), double-click rename, x close (asks; the whole
                    selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
                    right-click menu, Shift+click range select, Ctrl+click toggle select (2+ selected: Delete closes
@@ -540,8 +551,9 @@ New tab (GUI): Ctrl+Shift+T / empty state -> MainWindow::runAction(NewTab) -> ta
 New Tab button: Sidebar::newTabClicked -> MainWindow::openNewTab -> no layouts: runAction(NewTab); else PopupMenu below
   Sidebar::newTabButton (Single Pane, line, layouts by layouts/recent; setCurrentItem = last choice) ->
   newTabWithLayout -> ctl::tabCreateParams + cwd_from_pane -> tab.create {layout, name} -> Session::createTab ->
-  buildTemplate (spawnPane per pane, Pane::typeCommand) -> normalize -> layoutChanged. matutectl new-tab --layout: same params.
-Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
+  buildTemplate (spawnPane per pane, Pane::typeCommand; split defaultRatios = template ratios) -> normalize -> layoutChanged. matutectl new-tab --layout: same params.
+Close tab: x / context menu with tabs.confirm-close false -> tab.close at once (MainWindow constructor lambdas).
+  x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
   -> (middle-click with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
 Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
