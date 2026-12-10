@@ -189,6 +189,9 @@ src/ctl/      (library matute_ctl + executable matutectl)
                         runSendText/runShutdown, printUsage.
   hooks.h/.cpp          Claude Code hooks: ClaudeHookPayload + parseClaudeHookPayload (full or truncated JSON),
                         kClaudeHookRules mapping table -> claudeHookReport (HookReport {state, message} or no change).
+  json_document.h/.cpp  json:: ordered JSON for settings.json (QJsonObject sorts keys): Value (variant null/bool/Number
+                        text/QString/Array/Object = vector<Member>), find/findOrAppend/remove, parse (RFC 8259, kMaxDepth,
+                        ParseError with line), serialize (2-space indent like JSON.stringify, final newline).
   rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
 
 tests/
@@ -201,6 +204,8 @@ tests/
                         updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback, sanitizing.
   test_hooks.cpp        Claude hook mapping (every row of the table), payload parsing, truncated payloads.
+  test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
+                        rejected inputs, error line, depth limit, same data as QJsonDocument.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
                         snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText.
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
@@ -226,12 +231,13 @@ tests/
                         test shell: `sleep` line runs sleep 60 under set -m.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
-  fuzz/CMakeLists.txt   libFuzzer targets (clang only).
+  fuzz/CMakeLists.txt   libFuzzer targets (clang only): fuzz_protocol, fuzz_vt, fuzz_json.
   fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder (JSON and binary,
                         binary round trip must re-decode).
   fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
                         ScreenUpdate::fromJson, readRows, selectionText.
-  fuzz/corpus/protocol/, fuzz/corpus/vt/   Seed corpora.
+  fuzz/fuzz_json.cpp    json::parse (+ serialize/re-parse must round-trip exactly) and parseClaudeHookPayload.
+  fuzz/corpus/protocol/, fuzz/corpus/vt/, fuzz/corpus/json/   Seed corpora.
 
 PROTOCOL / RPC METHODS (routes)
 -------------------------------

@@ -20,3 +20,6 @@ matute_add_fuzzer(fuzz_protocol fuzz_protocol.cpp matute_protocol)
 
 # Arbitrary PTY output through VtTerminal.
 matute_add_fuzzer(fuzz_vt fuzz_vt.cpp matute_daemon)
+
+# Ordered JSON reader/writer (settings.json) and the Claude hook payload parser.
+matute_add_fuzzer(fuzz_json fuzz_json.cpp matute_ctl)
