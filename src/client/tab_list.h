@@ -4,9 +4,12 @@
 #pragma once
 
 #include "protocol/layout.h"
+#include "protocol/messages.h"
 
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QWidget>
+#include <QWindow>
 
 #include <map>
 #include <optional>
@@ -23,11 +26,29 @@ class PopupMenu;
 struct PaneInfo {
     QString title;
     QString cwd;
+    protocol::AgentState agentState = protocol::AgentState::None;
+    QString agentName;
+    QString agentMessage;
+
+    // A hook registered the pane (its OSC 9/777 notifications are dropped).
+    bool hooked = false;
 };
 
+// The pane of a tab whose agent state is the most urgent (needs_input >
+// done > working > idle), or 0 if no pane has one.
+protocol::PaneId mostUrgentPane(const protocol::TabLayout& tab, const std::map<protocol::PaneId, PaneInfo>& panes);
+
+// "Claude needs your input · Permission: Bash": the agent (capitalized, or
+// "Agent"), what its state means, and its message if any. Empty for
+// none/idle.
+QString agentSummary(const PaneInfo& pane);
+
 // The vertical tab list in the sidebar, painted as one widget (rows of
-// theme::kTabRowHeight). A row shows a fixed state slot (agent badges come
-// in milestone 4), the tab name with a muted pane count when split, the
+// theme::kTabRowHeight). A row shows a fixed state slot with the most urgent
+// agent state of its panes (spinner: working, pulsing amber dot:
+// needs_input, green check: done; tooltip with the agent's message; the
+// animations run only while the window is visible), the tab name with a
+// muted pane count when split, the
 // focused pane's directory (home as ~, elided from the left) and an "x"
 // visible on hover and on the active tab. Click activates, middle-click or
 // "x" closes, double-click renames inline (Enter commits, Escape cancels,
@@ -59,6 +80,13 @@ public:
     // The context menu (screenshots open it without a click).
     void openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate = true);
 
+    // Whether the state animations are running (tests).
+    [[nodiscard]] bool isAnimating() const;
+
+    // Paints the animations at a fixed time instead of the clock and stops
+    // them (screenshots).
+    void freezeAnimations(qint64 ms);
+
 Q_SIGNALS:
     void activateRequested(protocol::TabId tab);
     void closeRequested(protocol::TabId tab);
@@ -76,6 +104,9 @@ protected:
     void wheelEvent(QWheelEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    bool event(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -87,6 +118,15 @@ private:
     [[nodiscard]] int maxScroll() const;
 
     void paintRow(QPainter& painter, const protocol::TabLayout& tab, const QRect& row, bool dragged);
+    void paintAgentState(QPainter& painter, QPointF center, protocol::AgentState state) const;
+
+    // The state slot of a row.
+    [[nodiscard]] static QRect stateRect(const QRect& row);
+
+    // Starts the state animation timer while a tab is working or needs
+    // input and the window is visible (shown and exposed); stops it otherwise.
+    void updateAnimation();
+    [[nodiscard]] qint64 animationMs() const;
     void paintScrollIndicator(QPainter& painter);
 
     void setHovered(protocol::TabId tab);
@@ -131,6 +171,13 @@ private:
     protocol::TabId m_renaming = 0;
 
     PopupMenu* m_menu;
+
+    // Agent state animations: frame timer, their clock (or a frozen time),
+    // and the window whose expose events start and stop them.
+    QTimer* m_stateTimer;
+    QElapsedTimer m_stateClock;
+    std::optional<qint64> m_frozenMs;
+    QPointer<QWindow> m_watchedWindow;
 };
 
 // "~/code/matute" for a directory under home.

@@ -88,6 +88,7 @@ public:
     [[nodiscard]] TabList& tabList() const { return *m_tabs; }
     [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
+    [[nodiscard]] const std::map<protocol::PaneId, PaneInfo>& paneInfo() const { return m_panes; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -138,6 +139,9 @@ private:
 
     // pane.meta (or an attach result entry) -> m_panes and the tab list.
     void storePaneMeta(const QJsonObject& meta);
+
+    // Pushes m_panes to the tab list and the attention lines.
+    void paneInfoChanged();
 
     DaemonClient* m_daemon;
     Splitter* m_splitter;

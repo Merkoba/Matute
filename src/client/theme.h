@@ -107,6 +107,12 @@ inline constexpr double kUnfocusedDim = 0.12;
 // A bell flashes the tab row for this long.
 inline constexpr int kBellFlashMs = 600;
 
+// Agent state indicators: one spinner turn (working), one attention pulse
+// (needs_input), and the line along the top of a needs_input pane in a split.
+inline constexpr int kSpinnerTurnMs = 900;
+inline constexpr int kAttentionPulseMs = 1600;
+inline constexpr int kAttentionLineWidth = 2;
+
 // Typography (pixel sizes).
 inline constexpr int kUiTextPx = 13;
 inline constexpr int kUiSmallPx = 11;

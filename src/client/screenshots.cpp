@@ -204,12 +204,19 @@ protocol::TabLayout sampleTab(protocol::TabId id, const QString& name, protocol:
     return protocol::TabLayout{.id = id, .name = name, .customName = false, .focusedPane = focused, .root = std::move(root)};
 }
 
-QJsonObject sampleMeta(protocol::PaneId pane, const QString& title, const QString& cwd)
+QJsonObject sampleMeta(protocol::PaneId pane, const QString& title, const QString& cwd, protocol::AgentState state = protocol::AgentState::None, const QString& message = {})
 {
     return {
         {QStringLiteral("pane"), static_cast<qint64>(pane)},
         {QStringLiteral("title"), title},
         {QStringLiteral("cwd"), cwd},
+        {QStringLiteral("agent"),
+         QJsonObject{
+             {QStringLiteral("state"), protocol::agentStateName(state)},
+             {QStringLiteral("name"), QStringLiteral("claude")},
+             {QStringLiteral("message"), message},
+             {QStringLiteral("hooked"), state != protocol::AgentState::None},
+         }},
     };
 }
 
@@ -291,6 +298,27 @@ int renderWindowScreenshots(const QString& dir)
     fillViews(window, layout);
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
+
+    // Agent states: tab 1 has a working pane and one that needs input (the
+    // tab shows the more urgent; the split pane gets the attention line),
+    // tab 2 is done, tab 3 working, tab 4 idle (no indicator). Animations
+    // are frozen mid-turn / mid-pulse.
+    const QList<QJsonObject> agentPanes = {
+        sampleMeta(1, QStringLiteral("claude"), home + QStringLiteral("/code/matute"), protocol::AgentState::Working),
+        sampleMeta(2, QStringLiteral("claude"), home + QStringLiteral("/code/matute/docs"), protocol::AgentState::Done),
+        sampleMeta(3, QStringLiteral("claude"), home, protocol::AgentState::Working),
+        sampleMeta(4, QStringLiteral("cargo"), home + QStringLiteral("/projects/some/very/deeply/nested/workspace/crates/engine"), protocol::AgentState::Idle),
+        sampleMeta(5, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
+        sampleMeta(6, QStringLiteral("claude"), home + QStringLiteral("/code/matute"), protocol::AgentState::NeedsInput, QStringLiteral("Permission: Bash")),
+        sampleMeta(7, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
+    };
+
+    window.tabList().freezeAnimations(500);
+    window.preview(layout, agentPanes);
+    fillViews(window, layout);
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-agents-1x.png"));
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-agents-2x.png"));
+    window.preview(layout, panes);
 
     // The close-tab confirmation, as MainWindow::closeTab builds it.
     window.showOverlay(window.createConfirmation(QStringLiteral("Close tab \u201Cclaude\u201D?"), QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("Close Tab"), {}), false);

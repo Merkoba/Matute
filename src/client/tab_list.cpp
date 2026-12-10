@@ -11,10 +11,12 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QHelpEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
 #include <QTimer>
+#include <QToolTip>
 #include <QVariantAnimation>
 #include <QWheelEvent>
 
@@ -29,8 +31,14 @@ namespace {
 constexpr int kRowGap = 2;
 constexpr int kListInset = 8;
 
-// Fixed slot for the agent state indicator (milestone 4 fills it).
+// Fixed slot for the agent state indicator, and the indicators' sizes:
+// spinner diameter and stroke, attention dot and its widest halo, check.
 constexpr int kStateSlot = 22;
+constexpr qreal kSpinnerSize = 11;
+constexpr qreal kSpinnerStroke = 1.75;
+constexpr qreal kDotRadius = 3.5;
+constexpr qreal kHaloRadius = 7.5;
+constexpr int kCheckSize = 16;
 
 constexpr int kCloseSize = 22;
 constexpr int kAccentBarWidth = 2;
@@ -48,6 +56,51 @@ constexpr qreal kBellAlpha = 0.28;
 constexpr int kFrameMs = 16;
 
 } // namespace
+
+protocol::PaneId mostUrgentPane(const protocol::TabLayout& tab, const std::map<protocol::PaneId, PaneInfo>& panes)
+{
+    protocol::PaneId best = 0;
+    int bestUrgency = protocol::urgency(protocol::AgentState::Idle);
+
+    for (const protocol::PaneId pane : protocol::panesInOrder(tab.root)) {
+        const auto found = panes.find(pane);
+
+        if (found != panes.end() && protocol::urgency(found->second.agentState) > bestUrgency) {
+            best = pane;
+            bestUrgency = protocol::urgency(found->second.agentState);
+        }
+    }
+
+    return best;
+}
+
+QString agentSummary(const PaneInfo& pane)
+{
+    QString agent = pane.agentName.isEmpty() ? QStringLiteral("Agent") : pane.agentName;
+    agent[0] = agent.at(0).toUpper();
+    QString summary;
+
+    switch (pane.agentState) {
+    case protocol::AgentState::Working:
+        summary = agent + QStringLiteral(" is working");
+        break;
+    case protocol::AgentState::NeedsInput:
+        summary = agent + QStringLiteral(" needs your input");
+        break;
+    case protocol::AgentState::Done:
+        summary = agent + QStringLiteral(" is done");
+        break;
+    case protocol::AgentState::None:
+    case protocol::AgentState::Idle:
+        return {};
+    }
+
+    if (!pane.agentMessage.isEmpty()) {
+        summary += QStringLiteral(" \u00B7 ") + pane.agentMessage;
+    }
+
+    return summary;
+}
 
 QString shortenHome(const QString& path)
 {
@@ -72,6 +125,7 @@ TabList::TabList(QWidget* parent)
     , m_indicatorHold(new QTimer(this))
     , m_editor(new QLineEdit(this))
     , m_menu(new PopupMenu(this))
+    , m_stateTimer(new QTimer(this))
 {
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
@@ -105,6 +159,21 @@ TabList::TabList(QWidget* parent)
 
     connect(m_indicator, &QVariantAnimation::valueChanged, this, [this] {
         update();
+    });
+
+    // State animations: repaint only the slots that move.
+    m_stateTimer->setInterval(kFrameMs);
+    m_stateClock.start();
+
+    connect(m_stateTimer, &QTimer::timeout, this, [this] {
+        for (int i = 0; i < std::ssize(m_layout.tabs); ++i) {
+            const protocol::PaneId pane = mostUrgentPane(m_layout.tabs.at(static_cast<std::size_t>(i)), m_panes);
+            const protocol::AgentState state = pane != 0 ? m_panes.at(pane).agentState : protocol::AgentState::None;
+
+            if (state == protocol::AgentState::Working || state == protocol::AgentState::NeedsInput) {
+                update(stateRect(rowRectAt(i)));
+            }
+        }
     });
 
     connect(m_indicatorHold, &QTimer::timeout, this, [this] {
@@ -163,13 +232,102 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         m_editor->setGeometry(titleRect(rowRect(m_renaming)));
     }
 
+    updateAnimation();
     update();
 }
 
 void TabList::setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes)
 {
     m_panes = panes;
+    updateAnimation();
     update();
+}
+
+bool TabList::isAnimating() const
+{
+    return m_stateTimer->isActive();
+}
+
+void TabList::freezeAnimations(qint64 ms)
+{
+    m_frozenMs = ms;
+    updateAnimation();
+    update();
+}
+
+qint64 TabList::animationMs() const
+{
+    return m_frozenMs.value_or(m_stateClock.elapsed());
+}
+
+void TabList::updateAnimation()
+{
+    const bool moving = std::ranges::any_of(m_layout.tabs, [this](const protocol::TabLayout& tab) {
+        const protocol::PaneId pane = mostUrgentPane(tab, m_panes);
+        const protocol::AgentState state = pane != 0 ? m_panes.at(pane).agentState : protocol::AgentState::None;
+        return state == protocol::AgentState::Working || state == protocol::AgentState::NeedsInput;
+    });
+
+    // Hidden: the sidebar or window is hidden, or the compositor reports the
+    // window as not exposed (minimized, on another workspace, suspended).
+    const QWindow* handle = window()->windowHandle();
+    const bool visible = isVisible() && handle != nullptr && handle->isExposed();
+
+    if (moving && visible && !m_frozenMs) {
+        if (!m_stateTimer->isActive()) {
+            m_stateTimer->start();
+        }
+    } else {
+        m_stateTimer->stop();
+    }
+}
+
+QRect TabList::stateRect(const QRect& row)
+{
+    return {row.left() + 4, row.top(), kStateSlot, row.height()};
+}
+
+void TabList::paintAgentState(QPainter& painter, QPointF center, protocol::AgentState state) const
+{
+    const auto t = static_cast<qreal>(animationMs());
+
+    switch (state) {
+    case protocol::AgentState::Working: {
+        // A faint track with a rotating 3/4 arc (clockwise).
+        const QRectF circle(center.x() - (kSpinnerSize / 2), center.y() - (kSpinnerSize / 2), kSpinnerSize, kSpinnerSize);
+        QColor track = theme::color(theme::kAccent);
+        track.setAlphaF(0.22F);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(track, kSpinnerStroke));
+        painter.drawEllipse(circle);
+        const qreal turn = std::fmod(t, theme::kSpinnerTurnMs) / theme::kSpinnerTurnMs;
+        painter.setPen(QPen(theme::color(theme::kAccent), kSpinnerStroke, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(circle, static_cast<int>(-turn * 360 * 16), 270 * 16);
+        break;
+    }
+    case protocol::AgentState::NeedsInput: {
+        // A solid dot with a halo that grows and fades, eased so it breathes.
+        const qreal phase = std::fmod(t, theme::kAttentionPulseMs) / theme::kAttentionPulseMs;
+        const qreal eased = 1 - std::pow(1 - phase, 2);
+        QColor halo = theme::color(theme::kStateAttention);
+        halo.setAlphaF(static_cast<float>(0.4 * (1 - eased)));
+        const qreal radius = kDotRadius + ((kHaloRadius - kDotRadius) * eased);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(halo);
+        painter.drawEllipse(center, radius, radius);
+        painter.setBrush(theme::color(theme::kStateAttention));
+        painter.drawEllipse(center, kDotRadius, kDotRadius);
+        break;
+    }
+    case protocol::AgentState::Done: {
+        const QRectF box(center.x() - (kCheckSize / 2.0), center.y() - (kCheckSize / 2.0), kCheckSize, kCheckSize);
+        paintIcon(painter, box, Icon::Check, kCheckSize, theme::color(theme::kStateDone));
+        break;
+    }
+    case protocol::AgentState::None:
+    case protocol::AgentState::Idle:
+        break;
+    }
 }
 
 void TabList::flashBell(protocol::TabId tab)
@@ -357,6 +515,11 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         painter.drawRoundedRect(QRectF(area.left(), area.top() + 8, kAccentBarWidth, barHeight), 1, 1);
     }
 
+    // Agent state: the most urgent of the tab's panes.
+    if (const protocol::PaneId pane = mostUrgentPane(tab, m_panes)) {
+        paintAgentState(painter, QRectF(stateRect(row)).center(), m_panes.at(pane).agentState);
+    }
+
     // Title line: name, then a muted pane count when the tab is split.
     const bool showClose = active || hovered || dragged;
     const qreal textLeft = area.left() + kStateSlot + 6;
@@ -441,6 +604,55 @@ void TabList::resizeEvent(QResizeEvent* event)
     if (m_renaming != 0) {
         m_editor->setGeometry(titleRect(rowRect(m_renaming)));
     }
+}
+
+void TabList::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+
+    // Expose events of the top-level window start and stop the animations.
+    if (QWindow* handle = window()->windowHandle(); handle != nullptr && handle != m_watchedWindow) {
+        if (m_watchedWindow != nullptr) {
+            m_watchedWindow->removeEventFilter(this);
+        }
+
+        m_watchedWindow = handle;
+        handle->installEventFilter(this);
+    }
+
+    updateAnimation();
+}
+
+void TabList::hideEvent(QHideEvent* event)
+{
+    QWidget::hideEvent(event);
+    updateAnimation();
+}
+
+bool TabList::event(QEvent* event)
+{
+    // The state slot's tooltip: what the agent is doing.
+    if (event->type() == QEvent::ToolTip) {
+        const auto* help = dynamic_cast<QHelpEvent*>(event);
+        const int index = help != nullptr ? indexAt(help->pos()) : -1;
+        QString text;
+
+        if (index >= 0 && stateRect(rowRectAt(index)).contains(help->pos())) {
+            const protocol::PaneId pane = mostUrgentPane(m_layout.tabs.at(static_cast<std::size_t>(index)), m_panes);
+            text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
+        }
+
+        if (text.isEmpty()) {
+            QToolTip::hideText();
+            event->ignore();
+        } else {
+            QToolTip::showText(help->globalPos(), text, this, stateRect(rowRectAt(index)));
+        }
+
+        return true;
+    }
+
+    return QWidget::event(event);
 }
 
 void TabList::setHovered(protocol::TabId tab)
@@ -639,6 +851,11 @@ void TabList::finishRename(bool commit)
 
 bool TabList::eventFilter(QObject* watched, QEvent* event)
 {
+    // isExposed() already has the new value when the event arrives.
+    if (watched == m_watchedWindow && event->type() == QEvent::Expose) {
+        updateAnimation();
+    }
+
     if (watched == m_editor) {
         const auto* key = event->type() == QEvent::KeyPress ? dynamic_cast<QKeyEvent*>(event) : nullptr;
 

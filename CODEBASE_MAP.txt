@@ -121,14 +121,18 @@ src/client/   (library matute_client + executable matute)
                         keyPressEvent/event
                         (bindings when no terminal has focus); QSettings window/size, window/maximized, sidebar/width,
                         sidebar/visible; statusText per DaemonClient state; title from pane.meta (updateTitle); OSC 52
-                        pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon).
+                        pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon);
+                        storePaneMeta (agent fields) -> paneInfoChanged (TabList + TerminalArea attention); paneInfo().
   sidebar.h/.cpp        SidebarHeader (app mark + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
                         double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
-  tab_list.h/.cpp       TabList: painted rows (state slot, name + pane-count pill, cwd via shortenHome elided left, x on
+  tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
+                        tooltip agentSummary; m_stateTimer runs via updateAnimation only while working/needs_input
+                        and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill, cwd via shortenHome elided left, x on
                         hover/active, active fill + accent bar, hover fade, bell flash), click -> activateRequested,
                         x/middle -> closeRequested, double-click -> inline QLineEdit rename (Enter/Escape/focus-out),
                         drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab),
-                        wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd}.
+                        wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, agentState,
+                        agentName, agentMessage, hooked}.
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
                         createAboutDialog (mark, version + commit, copyright, dual license, Licenses rows with View),
                         createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
@@ -145,10 +149,12 @@ src/client/   (library matute_client + executable matute)
                         maximized/fullscreen; raiseGrips().
   terminal_area.h/.cpp  TerminalArea: QStackedWidget page per tab, each a tree of Splitters with TerminalView leaves; applyLayout
                         reconciles by id (buildNode, ensureView, m_expected children, parking widget, removeStale), applies
-                        ratios that differ, setCurrentWidget(active), updateDimming (unfocused panes of split tabs);
+                        ratios that differ, setCurrentWidget(active), updatePaneDecorations (dim unfocused panes of split
+                        tabs, setAttentionPanes -> attention line on needs_input panes of split tabs);
                         applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); EmptyState;
                         signals actionRequested, focusRequested (click), ratiosChanged (divider drag).
-  terminal_view.h/.cpp  TerminalView (QWidget): setDimmed (kUnfocusedDim overlay), clickedToFocus (MouseFocusReason only),
+  terminal_view.h/.cpp  TerminalView (QWidget): setDimmed (kUnfocusedDim overlay), setAttention (paintAttention: 2px
+                        kStateAttention line on top, not dimmed), clickedToFocus (MouseFocusReason only),
                         actionRequested (window-level bindings); ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
                         repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
@@ -171,7 +177,8 @@ src/client/   (library matute_client + executable matute)
   key_bindings.h/.cpp   Action enum + kBindings table (every app shortcut); actionForKey, bindingFor, shortcutText.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
                         -selection-1x, controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
-                        canned layout, fillViews): window-1x, sidebar-2x, card-{disconnected,taken-over,incompatible}-1x,
+                        canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
+                        state, frozen animations), card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
@@ -236,7 +243,8 @@ tests/
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); closingABusyPaneAsks (fg program -> confirmation, Escape,
+                        round trip, close pane collapses); agentBadgesAndAttention (agent.notify -> animation, attention
+                        line only when split, done still, focus acknowledges done, hidden window stops animation); closingABusyPaneAsks (fg program -> confirmation, Escape,
                         confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
@@ -351,7 +359,9 @@ Shell exit: SIGCHLD -> signal_pipe.cpp onSignal (pipe write) -> SignalPipe::drai
   -> Session::removePane (layout collapse, tab removal) -> retire() -> layout.changed.
 Agent hook: Claude hook -> matutectl notify --claude-hook -> hooks.cpp parseClaudeHookPayload/claudeHookReport
   -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState
-  -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta. [m4: badge, desktop notification]
+  -> agent_state.cpp applyHookReport -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta
+  -> DaemonClient::paneMeta -> MainWindow::storePaneMeta -> paneInfoChanged -> TabList::setPaneInfo (mostUrgentPane ->
+  paintAgentState, updateAnimation) + TerminalArea::setAttentionPanes -> TerminalView::setAttention.
 Install hooks: matutectl install-hooks claude -> runInstallHooks -> invokedExecutablePath -> planClaudeHooks (read,
   json::parse, installClaudeHooks, serialize) -> summary + y/N -> applyClaudeHooks (re-read, backup, QSaveFile).
 OSC 7501: VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> applyProgramStatus (no hooks: drives the
@@ -406,7 +416,7 @@ WHERE TO CHANGE THINGS
   Flush interval / render-hold timeout   src/daemon/screen_flusher.h kFlushIntervalMs / kRenderHoldTimeoutMs
   Pane environment         src/daemon/pane.cpp shellEnvironment()
   Hook mapping             src/ctl/hooks.cpp kClaudeHookRules
-  Theme tokens / palette   src/client/theme.h
+  Theme tokens / palette   src/client/theme.h (agent indicators: kSpinnerTurnMs, kAttentionPulseMs, kAttentionLineWidth)
   Icons / app mark         resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
   Keybinding table         src/client/key_bindings.cpp kBindings
   Selection word characters  src/client/screen_model.cpp isWordCharacter

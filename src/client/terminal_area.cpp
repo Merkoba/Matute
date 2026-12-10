@@ -226,7 +226,7 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
         m_stack->setCurrentWidget(active->second);
     }
 
-    updateDimming();
+    updatePaneDecorations();
     updateVisibility();
 }
 
@@ -266,7 +266,15 @@ void TerminalArea::removeStale(const std::set<protocol::PaneId>& panes, const st
     });
 }
 
-void TerminalArea::updateDimming()
+void TerminalArea::setAttentionPanes(std::set<protocol::PaneId> panes)
+{
+    if (panes != m_attention) {
+        m_attention = std::move(panes);
+        updatePaneDecorations();
+    }
+}
+
+void TerminalArea::updatePaneDecorations()
 {
     for (const protocol::TabLayout& tab : m_layout.tabs) {
         const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab.root);
@@ -274,6 +282,7 @@ void TerminalArea::updateDimming()
         for (const protocol::PaneId pane : panes) {
             if (TerminalView* view = viewFor(pane)) {
                 view->setDimmed(panes.size() > 1 && pane != tab.focusedPane);
+                view->setAttention(panes.size() > 1 && m_attention.contains(pane));
             }
         }
     }

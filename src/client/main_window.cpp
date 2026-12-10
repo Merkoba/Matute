@@ -26,6 +26,7 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <set>
 
 namespace matute::client {
 
@@ -205,7 +206,26 @@ void MainWindow::storePaneMeta(const QJsonObject& meta)
     PaneInfo& info = m_panes[paneOf(meta)];
     info.title = meta.value(QLatin1String("title")).toString();
     info.cwd = meta.value(QLatin1String("cwd")).toString();
+    const QJsonObject agent = meta.value(QLatin1String("agent")).toObject();
+    info.agentState = protocol::agentStateFromString(agent.value(QLatin1String("state")).toString()).value_or(protocol::AgentState::None);
+    info.agentName = agent.value(QLatin1String("name")).toString();
+    info.agentMessage = agent.value(QLatin1String("message")).toString();
+    info.hooked = agent.value(QLatin1String("hooked")).toBool();
+    paneInfoChanged();
+}
+
+void MainWindow::paneInfoChanged()
+{
     m_tabs->setPaneInfo(m_panes);
+    std::set<protocol::PaneId> attention;
+
+    for (const auto& [pane, info] : m_panes) {
+        if (info.agentState == protocol::AgentState::NeedsInput) {
+            attention.insert(pane);
+        }
+    }
+
+    m_area->setAttentionPanes(std::move(attention));
 }
 
 const protocol::TabLayout* MainWindow::findTab(protocol::TabId tab) const
@@ -827,8 +847,8 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     });
 
     m_tabs->setSessionLayout(layout);
-    m_tabs->setPaneInfo(m_panes);
     m_area->applyLayout(layout);
+    paneInfoChanged();
 
     // Follow the daemon's focus, unless the user is typing somewhere else
     // (renaming a tab, a dialog).

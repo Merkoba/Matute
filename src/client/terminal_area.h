@@ -54,6 +54,9 @@ public:
     // Sends the active tab's pane sizes again (after attaching).
     void resendSizes();
 
+    // Panes in needs_input: those in split tabs get the attention line.
+    void setAttentionPanes(std::set<protocol::PaneId> panes);
+
     // Text shown instead of the terminals (empty: show terminals).
     void setStatusText(const QString& text);
 
@@ -96,7 +99,9 @@ private:
     void removeStale(const std::set<protocol::PaneId>& panes, const std::set<protocol::TabId>& tabs);
 
     void updateVisibility();
-    void updateDimming();
+
+    // Dims unfocused panes of split tabs and marks attention panes.
+    void updatePaneDecorations();
 
     DaemonClient& m_daemon;
     QStackedWidget* m_stack;
@@ -106,6 +111,7 @@ private:
     QWidget* m_parking;
 
     std::map<protocol::PaneId, TerminalView*> m_views;
+    std::set<protocol::PaneId> m_attention;
     std::map<protocol::NodeId, Splitter*> m_splits;
     std::map<protocol::TabId, QWidget*> m_pages;
 

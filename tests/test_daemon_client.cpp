@@ -125,6 +125,7 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
+    void agentBadgesAndAttention();
     void closingABusyPaneAsks();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
@@ -573,6 +574,71 @@ void TestDaemonClient::splitsFocusAndRatios()
 
 // Ctrl+Shift+W on a pane running a program asks first (Escape keeps it),
 // then closes it once confirmed.
+void TestDaemonClient::agentBadgesAndAttention()
+{
+    using matute::client::Action;
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& area = window.terminalArea();
+    const auto& tabs = window.tabList();
+    const PaneId first = area.focusedPane();
+
+    // What a hook would send, through the same request.
+    const auto notify = [&window](PaneId pane, const char* state) {
+        window.daemon().request(
+            QStringLiteral("agent.notify"),
+            {{QStringLiteral("pane"), static_cast<qint64>(pane)}, {QStringLiteral("state"), QLatin1String(state)}, {QStringLiteral("agent"), QStringLiteral("claude")}}
+        );
+    };
+
+    const auto stateOf = [&window](PaneId pane) {
+        const auto found = window.paneInfo().find(pane);
+        return found == window.paneInfo().end() ? AgentState::None : found->second.agentState;
+    };
+
+    // One pane: needs_input animates the tab, but no attention line.
+    notify(first, "needs_input");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(first), AgentState::NeedsInput, 5000);
+    QVERIFY(tabs.isAnimating());
+    QVERIFY(!area.viewFor(first)->attention());
+
+    // Split: now the pane gets the line, the new pane none.
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(area.focusedPane() != first && area.viewFor(area.focusedPane()) != nullptr, 10000);
+    const PaneId second = area.focusedPane();
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(first)->attention(), 5000);
+    QVERIFY(!area.viewFor(second)->attention());
+
+    // Done: no line, nothing moving (a still check).
+    notify(first, "done");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(first), AgentState::Done, 5000);
+    QVERIFY(!area.viewFor(first)->attention());
+    QVERIFY(!tabs.isAnimating());
+
+    // Moving focus to the finished pane acknowledges it (daemon side).
+    window.runAction(Action::FocusLeft);
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(first), AgentState::Idle, 5000);
+
+    // Working animates only while the window is shown.
+    notify(second, "working");
+    QTRY_VERIFY_WITH_TIMEOUT(tabs.isAnimating(), 5000);
+    window.hide();
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.isAnimating(), 5000);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(tabs.isAnimating(), 5000);
+
+    // SessionEnd: back to nothing.
+    notify(second, "none");
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.isAnimating(), 5000);
+    shutdownDaemon(window.daemon());
+}
+
 void TestDaemonClient::closingABusyPaneAsks()
 {
     using matute::client::Action;
