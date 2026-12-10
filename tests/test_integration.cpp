@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -39,6 +40,7 @@ private Q_SLOTS:
     void sessionConfigure();
     void configCommands();
     void newTabFromLayout();
+    void selectionTextFollowsDroppedRows();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
     void notifyClaudeHook();
@@ -514,6 +516,115 @@ void TestIntegration::newTabFromLayout()
     QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tabId}}).has_value());
     gui.disconnect();
+}
+
+// A copy whose row numbers lag behind rows the daemon dropped off a full
+// scrollback meanwhile (heavy output between the GUI's last screen update and
+// the request) still gets the text the user selected.
+void TestIntegration::selectionTextFollowsDroppedRows()
+{
+    using namespace matute::protocol;
+
+    // A new pane gets sessionConfigure's 2000-line scrollback; output: "tab <id> pane <id>".
+    const Result created = ctl({QStringLiteral("new-tab")});
+    QCOMPARE(created.exitCode, 0);
+    const QString tab = created.out.trimmed().section(QLatin1Char(' '), 1, 1);
+    const QString pane = created.out.trimmed().section(QLatin1Char(' '), 3, 3);
+    const PaneId paneId = pane.toULongLong();
+    const qint64 dumpId = pane.toLongLong();
+    QVERIFY(paneId != 0);
+    QVERIFY(waitForDump(dumpId, QStringLiteral("ready pane=") + pane));
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+
+    // Later tests count panes: the tab goes away even when a check fails.
+    const auto closeTab = qScopeGuard([&] {
+        static_cast<void>(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab.toLongLong()}}));
+        gui.disconnect();
+    });
+
+    // Prints count numbers, then a marker once done. The marker is built by
+    // the shell, so the echoed command line doesn't match it early.
+    int next = 1;
+    int round = 0;
+
+    const auto flood = [&](int count) {
+        const QString done = QStringLiteral("flood-done-%1.").arg(++round);
+        const QString command = QStringLiteral("run seq %1 %2; echo flood-done-$((%3)).\\n").arg(next).arg(next + count - 1).arg(round);
+        next += count;
+        return ctl({QStringLiteral("send-text"), pane, command}).exitCode == 0 && waitForDump(dumpId, done, 20000);
+    };
+
+    // One row as the GUI would hold it, with the numbering it was read with.
+    const auto readRow = [&](std::uint32_t y) -> std::optional<RowsPage> {
+        auto reply = gui.call(QStringLiteral("pane.read_rows"), ReadRowsRequest{paneId, y, 1}.toJson());
+
+        if (!reply) {
+            return std::nullopt;
+        }
+
+        auto page = RowsPage::fromJson(reply->toObject(), kMaxGridCols);
+
+        if (!page || page->rows.size() != 1 || page->rows.front().runs.empty()) {
+            return std::nullopt;
+        }
+
+        return *page;
+    };
+
+    const auto textOf = [](const RowsPage& page) {
+        return page.rows.front().runs.front().text;
+    };
+
+    // Whole rows first..last, numbered with `dropped` (or as current).
+    const auto selectRows = [&](std::uint32_t first, std::uint32_t last, std::optional<std::uint64_t> dropped) {
+        const SelectionRequest request{paneId, ScreenPoint{0, first}, ScreenPoint{static_cast<std::uint16_t>(kMaxGridCols - 1), last}, false, dropped};
+        auto reply = gui.call(QStringLiteral("pane.selection_text"), request.toJson());
+        return reply ? reply->toObject().value(QLatin1String("text")).toString() : QStringLiteral("<error>");
+    };
+
+    // Counting starts with the first numbering a client sees (nothing is
+    // attached to this pane, so no screen update has started it). Then fill
+    // the scrollback until rows drop, and pick its newest row.
+    QVERIFY(readRow(0).has_value());
+    QVERIFY(flood(20000));
+    const auto top = readRow(0);
+    QVERIFY(top.has_value());
+    QVERIFY2(top->historyDropped > 0, qPrintable(QStringLiteral("the scrollback never filled up: %1 rows").arg(top->historyRows)));
+    const std::uint32_t row = top->historyRows - 1;
+    const auto before = readRow(row);
+    QVERIFY(before.has_value());
+    const QString expected = textOf(*before);
+    QCOMPARE(selectRows(row, row, before->historyDropped), expected);
+
+    // A little more output at a time until the next prune: fewer rows drop
+    // than the scrollback holds, so the selected row is still there.
+    std::optional<RowsPage> after;
+
+    for (int i = 0; i < 100; ++i) {
+        QVERIFY(flood(100));
+        after = readRow(0);
+        QVERIFY(after.has_value());
+
+        if (after->historyDropped > before->historyDropped) {
+            break;
+        }
+    }
+
+    QVERIFY2(after->historyDropped > before->historyDropped, "no rows dropped");
+    const std::uint64_t moved = after->historyDropped - before->historyDropped;
+    QVERIFY(moved <= row);
+
+    // The stale numbers still copy the selected text; without the counter
+    // they point at other text.
+    QCOMPARE(selectRows(row, row, before->historyDropped), expected);
+    QVERIFY(selectRows(row, row, std::nullopt) != expected);
+
+    // A selection starting in dropped rows keeps the part that is left; one
+    // entirely dropped copies nothing.
+    const auto movedRows = static_cast<std::uint32_t>(moved);
+    QCOMPARE(selectRows(0, movedRows, before->historyDropped), textOf(*after));
+    QCOMPARE(selectRows(0, movedRows - 1, before->historyDropped), QString());
 }
 
 void TestIntegration::configCommands()

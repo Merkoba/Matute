@@ -344,7 +344,8 @@ tests/
                         stdin never closed, outside a pane), install/uninstall-hooks (CLAUDE_CONFIG_DIR = temp dir:
                         decline, accept, idempotent, --settings + backup, usage errors), OSC 7501 idle ending a
                         hooked turn (interruptedHookedTurnEndsViaOsc7501), newTabFromLayout (new-tab --layout: tree,
-                        ratios, name, focus, cwd, commands), shell exit, second daemon,
+                        ratios, name, focus, cwd, commands), selectionTextFollowsDroppedRows (2000-line scrollback flooded
+                        with seq: stale numbering still copies the same row, clipped/empty when dropped), shell exit, second daemon,
                         shutdown.
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
                         selection) and TerminalRenderer
