@@ -18,6 +18,7 @@
 namespace matute::client {
 
 class Overlay;
+class PopupMenu;
 class Sidebar;
 class Splitter;
 class TabList;
@@ -56,6 +57,16 @@ public:
     // Runs an app action (from a key binding, a button or a menu).
     void runAction(Action action);
 
+    // Opens the main menu below the sidebar header, or at the window's
+    // top-left corner while the sidebar is hidden.
+    void openMainMenu(bool animate = true);
+
+    void showAbout();
+
+    // "Quit and Kill All Sessions…": asks, then daemon.shutdown
+    // {kill_sessions} and closes the window.
+    void confirmQuitAll();
+
     void setSidebarVisible(bool visible);
     [[nodiscard]] bool sidebarVisible() const;
 
@@ -63,6 +74,7 @@ public:
     [[nodiscard]] TerminalArea& terminalArea() const { return *m_area; }
     [[nodiscard]] Sidebar& sidebar() const { return *m_sidebar; }
     [[nodiscard]] TabList& tabList() const { return *m_tabs; }
+    [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
 
 protected:
@@ -114,6 +126,7 @@ private:
     TabList* m_tabs;
     TerminalArea* m_area;
     WindowFrame* m_frame;
+    PopupMenu* m_menu;
     protocol::Layout m_layout;
 
     // Latest title and directory of every pane (pane.meta, attach result).

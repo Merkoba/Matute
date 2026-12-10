@@ -3,7 +3,9 @@
 
 #include "client/main_window.h"
 
+#include "client/about.h"
 #include "client/overlay.h"
+#include "client/popup_menu.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/terminal_area.h"
@@ -57,6 +59,7 @@ MainWindow::MainWindow(QWidget* parent)
     , m_tabs(new TabList(m_sidebar))
     , m_area(new TerminalArea(*m_daemon, m_splitter))
     , m_frame(new WindowFrame(this))
+    , m_menu(new PopupMenu(this))
 {
     setWindowFlag(Qt::FramelessWindowHint);
     setWindowTitle(QStringLiteral("Matute"));
@@ -89,6 +92,20 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_sidebar, &Sidebar::splitDownClicked, this, [this] {
         runAction(Action::SplitDown);
+    });
+
+    connect(m_sidebar->header(), &SidebarHeader::menuRequested, this, [this] {
+        openMainMenu();
+    });
+
+    connect(m_menu, &PopupMenu::closed, this, [this] {
+        m_sidebar->header()->setMenuOpen(false);
+    });
+
+    // The second click of a double-click on the header (the first opened
+    // the menu) maximizes, as a double-click on the header always does.
+    connect(m_menu, &PopupMenu::doubleClickedThrough, this, [this] {
+        setWindowState(windowState() ^ Qt::WindowMaximized);
     });
 
     connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
@@ -219,7 +236,14 @@ void MainWindow::activateTab(protocol::TabId tab)
 
 Overlay* MainWindow::overlay() const
 {
-    return findChild<Overlay*>(QString(), Qt::FindDirectChildrenOnly);
+    // Dismissed overlays linger until their deleteLater runs; skip them.
+    for (Overlay* open : findChildren<Overlay*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (open->isVisible()) {
+            return open;
+        }
+    }
+
+    return nullptr;
 }
 
 Overlay* MainWindow::createConfirmation(const QString& title, const QString& message, const QString& action, std::function<void()> run)
@@ -368,6 +392,8 @@ void MainWindow::runAction(Action action)
         moveFocus(TerminalArea::Direction::Down);
         break;
     case Action::MainMenu:
+        openMainMenu();
+        break;
     case Action::Copy:
     case Action::Paste:
         break;
@@ -394,6 +420,118 @@ void MainWindow::cycleTab(int step)
     const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
     const std::ptrdiff_t next = (((index + step) % count) + count) % count;
     m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tabs.at(static_cast<std::size_t>(next)).id)}});
+}
+
+void MainWindow::openMainMenu(bool animate)
+{
+    const auto run = [this](Action action) {
+        return [this, action] {
+            runAction(action);
+        };
+    };
+
+    const auto item = [&run](const QString& label, Action action) {
+        return MenuItem{.label = label, .shortcut = shortcutText(action), .run = run(action)};
+    };
+
+    const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
+    const bool hasPane = m_area->focusedPane() != 0;
+    MenuItem splitRight = item(QStringLiteral("Split Right"), Action::SplitRight);
+    MenuItem splitDown = item(QStringLiteral("Split Down"), Action::SplitDown);
+    splitRight.enabled = hasPane;
+    splitDown.enabled = hasPane;
+    MenuItem newTab = item(QStringLiteral("New Tab"), Action::NewTab);
+    newTab.enabled = attached;
+
+    std::vector<MenuItem> items = {
+        newTab,
+        splitRight,
+        splitDown,
+        MenuItem::line(),
+        item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("About Matute"),
+            .run =
+                [this] {
+                    showAbout();
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Minimize"),
+            .run =
+                [this] {
+                    showMinimized();
+                },
+        },
+        MenuItem{
+            .label = isMaximized() ? QStringLiteral("Restore") : QStringLiteral("Maximize"),
+            .run =
+                [this] {
+                    setWindowState(windowState() ^ Qt::WindowMaximized);
+                },
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Close Window"),
+            .run =
+                [this] {
+                    close();
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Quit and Kill All Sessions…"),
+            .run =
+                [this] {
+                    confirmQuitAll();
+                },
+            .enabled = attached,
+            .destructive = true,
+        },
+    };
+
+    m_menu->setItems(std::move(items));
+    SidebarHeader* header = m_sidebar->header();
+
+    if (sidebarVisible()) {
+        const QRect button = header->buttonRect();
+        m_menu->setDoubleClickZone(QRect(header->mapToGlobal(button.topLeft()), button.size()));
+        header->setMenuOpen(true);
+        m_menu->popup(header->mapToGlobal(button.bottomLeft() + QPoint(0, 4)), animate);
+    } else {
+        m_menu->setDoubleClickZone({});
+        m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
+    }
+}
+
+void MainWindow::showAbout()
+{
+    const auto show = [this](Overlay* overlay) {
+        showOverlay(overlay);
+    };
+
+    showOverlay(createAboutDialog(this, show));
+}
+
+void MainWindow::confirmQuitAll()
+{
+    const auto quit = [this] {
+        // Close once the daemon has answered (it then hangs up and exits);
+        // stop() keeps the client from starting a new daemon meanwhile.
+        m_daemon->request(method::kDaemonShutdown, {{QStringLiteral("kill_sessions"), true}}, [this](const DaemonClient::Reply& /*reply*/) {
+            m_daemon->stop();
+            close();
+        });
+    };
+
+    showOverlay(createConfirmation(
+        QStringLiteral("Quit and kill all sessions?"),
+        QStringLiteral("Every program in every tab is ended (SIGHUP, then SIGKILL after a second), the Matute daemon stops and "
+                       "this window closes. To keep the sessions running, use Close Window instead."),
+        QStringLiteral("Kill All Sessions"),
+        quit
+    ));
 }
 
 void MainWindow::setSidebarVisible(bool visible)

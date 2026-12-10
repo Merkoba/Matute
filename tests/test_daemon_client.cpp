@@ -8,6 +8,7 @@
 #include "client/daemon_client.h"
 #include "client/main_window.h"
 #include "client/overlay.h"
+#include "client/popup_menu.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
@@ -52,6 +53,7 @@ private Q_SLOTS:
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
     void closingABusyPaneAsks();
+    void mainMenuAboutAndQuitAll();
 
 private:
     // The view's visible text, one line per row.
@@ -576,4 +578,45 @@ void TestDaemonClient::closingABusyPaneAsks()
     QTRY_COMPARE_WITH_TIMEOUT(paneCount(), std::size_t{1}, 10000);
     QVERIFY(area.viewFor(area.focusedPane()) != nullptr);
     shutdownDaemon(window.daemon());
+}
+
+// The main menu by keyboard (Down, Enter runs New Tab), the About card
+// (Enter presses its focused Close), then Quit and Kill All Sessions: the
+// daemon goes away, the window closes and no new daemon is started.
+void TestDaemonClient::mainMenuAboutAndQuitAll()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    QCOMPARE(layout.tabs.size(), std::size_t{1});
+
+    window.openMainMenu(false);
+    matute::client::PopupMenu& menu = window.mainMenu();
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!menu.isVisible(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+
+    // The offscreen platform leaves the closed popup as the active window (a
+    // compositor gives activation back to the main window).
+    window.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+
+    window.showAbout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Close"))->hasFocus(), 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Close")), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+
+    window.confirmQuitAll();
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Kill All Sessions")), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isVisible(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(m_socket), 10000);
+    QTest::qWait(DaemonClient::kRetryMs * 2);
+    QVERIFY(!QFile::exists(m_socket));
 }

@@ -207,8 +207,10 @@ void Overlay::open(bool animate)
         m_opacity = 0;
         m_fade->start();
     } else {
+        m_fade->stop();
         m_opacity = 1;
         m_card->graphicsEffect()->setEnabled(false);
+        update();
     }
 }
 

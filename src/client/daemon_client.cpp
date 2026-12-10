@@ -97,6 +97,14 @@ void DaemonClient::start()
     connectNow();
 }
 
+void DaemonClient::stop()
+{
+    m_stopped = true;
+    m_retryTimer->stop();
+    m_restartTimer->stop();
+    m_socket->abort();
+}
+
 void DaemonClient::reconnect()
 {
     if (m_state == State::Attached || m_state == State::Incompatible || m_restartTimer->isActive()) {
@@ -212,7 +220,7 @@ void DaemonClient::notify(QAnyStringView methodName, const QJsonObject& params)
 
 void DaemonClient::connectNow()
 {
-    if (m_state == State::TakenOver || m_state == State::Incompatible) {
+    if (m_stopped || m_state == State::TakenOver || m_state == State::Incompatible) {
         return;
     }
 
@@ -238,7 +246,7 @@ void DaemonClient::setState(State state, const QString& detail)
 
 void DaemonClient::scheduleRetry()
 {
-    if (m_state != State::TakenOver && m_state != State::Incompatible && !m_retryTimer->isActive()) {
+    if (!m_stopped && m_state != State::TakenOver && m_state != State::Incompatible && !m_retryTimer->isActive()) {
         m_retryTimer->start();
     }
 }

@@ -38,6 +38,9 @@ dist/
   com.merkoba.Matute.desktop  Desktop entry (app id = QGuiApplication::desktopFileName); installed to share/applications.
 
 resources/
+  licenses/*.txt        Full third-party license texts for About (:/licenses/): lgpl-3.0, libghostty-vt, highway-bsd-3-clause,
+                        simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit; gpl-3.0.txt is an alias of LICENSE.
+                        Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
   icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down, check,
                         split-right, split-down; app-mark.svg (original, own colors; also the hicolor icon).
                         Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
@@ -107,7 +110,9 @@ src/client/   (library matute_client + executable matute)
                         activateTab/closeTab/tab.rename/tab.move/splitPane; m_panes (PaneInfo per pane, from pane.meta);
                         pane.bell -> TabList::flashBell(tabOf(pane)); closeTab (tab.close_info -> confirmation), closePane
                         (last pane -> closeTab; pane.info fg_is_shell false -> confirmation); createConfirmation,
-                        showOverlay (one at a time, grips on top), overlay(); keyPressEvent/event
+                        showOverlay (one at a time, grips on top), overlay(); openMainMenu (PopupMenu below the header, or
+                        top-left with the sidebar hidden; header double-click passes through), showAbout, confirmQuitAll
+                        (daemon.shutdown {kill_sessions} -> DaemonClient::stop -> close); keyPressEvent/event
                         (bindings when no terminal has focus); QSettings window/size, window/maximized, sidebar/width,
                         sidebar/visible; statusText per DaemonClient state; title from pane.meta (updateTitle); OSC 52
                         pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon).
@@ -118,6 +123,9 @@ src/client/   (library matute_client + executable matute)
                         x/middle -> closeRequested, double-click -> inline QLineEdit rename (Enter/Escape/focus-out),
                         drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab),
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd}.
+  about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
+                        createAboutDialog (mark, version + commit, copyright, dual license, Licenses rows with View),
+                        createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
   overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title/message/mark/extra content,
                         Button {label, kind, run, cancel, accept}; focus trap (Tab cycles buttons), Escape/outside click =
                         cancel, Enter = focused button (cancel first), Ctrl+Enter = accept; dismiss(); deletes itself.
@@ -157,13 +165,13 @@ src/client/   (library matute_client + executable matute)
   key_bindings.h/.cpp   Action enum + kBindings table (every app shortcut); actionForKey, bindingFor, shortcutText.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
                         -selection-1x, controls-{1,2}x (ControlsSheet: buttons, icons, card); window-1x, window-no-sidebar-1x,
-                        sidebar-2x, dialog-close-tab-{1,2}x, sidebar-rename-bell-1x, menu-tab-2x, window-empty-1x (MainWindow::preview with a canned
+                        sidebar-2x, menu-main-2x, dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x, sidebar-rename-bell-1x, menu-tab-2x, window-empty-1x (MainWindow::preview with a canned
                         layout, fillViews); grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
                         incompatible states (hello mismatch, attach refused, unreadable layout -> setIncompatible),
-                        reconnect() (retry now / reattach), daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an
+                        stop() (no more retries, after Quit and Kill All), reconnect() (retry now / reattach), daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an
                         incompatible matuted, checkOldDaemonGone polling, then start).
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, kUnfocusedDim, type sizes, terminal palette; terminalFont(), uiFont(),
@@ -199,7 +207,8 @@ tests/
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
                         round trip, close pane collapses); closingABusyPaneAsks (fg program -> confirmation, Escape,
-                        confirm); test shell: `sleep` line runs sleep 60 under set -m.
+                        confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, quit all: daemon gone, no
+                        restart); test shell: `sleep` line runs sleep 60 under set -m.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
   test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
   fuzz/CMakeLists.txt   libFuzzer targets (clang only).
@@ -276,7 +285,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::moveFocus -> TerminalArea::neighbor -> pane.focus
   Ctrl+PgUp/PgDn   PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
   Ctrl+Shift+B     ToggleSidebar MainWindow::setSidebarVisible
-  Ctrl+Shift+M     MainMenu      MainWindow::runAction
+  Ctrl+Shift+M     MainMenu      MainWindow::openMainMenu (also the sidebar header click)
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
                    Shift overrides program mouse tracking; wheel scrolls history.
   (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
@@ -329,12 +338,15 @@ New tab (GUI): Ctrl+Shift+T / New Tab button / empty state -> MainWindow::runAct
 Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
   -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
+Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / showAbout /
+  showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).
 Close pane: Ctrl+Shift+W -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
   A shell exiting on its own never asks (Session::removePane on SIGCHLD).
 
 WHERE TO CHANGE THINGS
 ----------------------
   App version              CMakeLists.txt project(VERSION ...)
+  About license list       src/client/about.cpp thirdPartyComponents + resources/licenses/ + THIRD_PARTY.md
   Protocol version         src/protocol/messages.h kProtocolVersion
   Scrollback default       src/daemon/vt_terminal.h VtTerminal::kDefaultScrollbackLines
   PTY read budget          src/daemon/pane.h Pane::kReadBudget

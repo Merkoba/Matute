@@ -3,6 +3,8 @@
 
 # Everything except main(), so tests can link the GUI code.
 add_library(matute_client STATIC
+    about.cpp
+    about.h
     box_drawing.cpp
     box_drawing.h
     controls.cpp
@@ -63,6 +65,28 @@ qt_add_resources(matute_client "matute_icons"
     PREFIX "/icons"
     BASE ${CMAKE_SOURCE_DIR}/resources/icons
     FILES ${MATUTE_ICON_FILES}
+)
+
+# Third-party license texts for the About dialog (:/licenses/...). The GPL
+# text Qt's LGPL builds on is the repository's own LICENSE.
+set(MATUTE_LICENSE_FILES
+    highway-bsd-3-clause.txt
+    lgpl-3.0.txt
+    libghostty-vt.txt
+    simdutf-mit.txt
+    translate-c-mit.txt
+    unicode-3.0.txt
+    uucode.txt
+    wuffs-mit.txt
+)
+
+list(TRANSFORM MATUTE_LICENSE_FILES PREPEND ${CMAKE_SOURCE_DIR}/resources/licenses/)
+set_source_files_properties(${CMAKE_SOURCE_DIR}/LICENSE PROPERTIES QT_RESOURCE_ALIAS gpl-3.0.txt)
+
+qt_add_resources(matute_client "matute_licenses"
+    PREFIX "/licenses"
+    BASE ${CMAKE_SOURCE_DIR}/resources/licenses
+    FILES ${MATUTE_LICENSE_FILES} ${CMAKE_SOURCE_DIR}/LICENSE
 )
 
 add_executable(matute main.cpp)

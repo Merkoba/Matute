@@ -68,6 +68,10 @@ public:
     // Starts connecting (and keeps retrying until attached).
     void start();
 
+    // Disconnects and stops retrying for good (the window is about to close
+    // after "Quit and Kill All Sessions"); no daemon is started again.
+    void stop();
+
     // Connects again right away, also after a takeover (the "Reconnect" and
     // "Reattach" buttons). Does nothing while attached or incompatible.
     void reconnect();
@@ -149,6 +153,9 @@ private:
 
     // The daemon was already started once for this connection attempt.
     bool m_startedDaemon = false;
+
+    // stop() was called.
+    bool m_stopped = false;
 };
 
 } // namespace matute::client

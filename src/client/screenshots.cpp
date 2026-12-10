@@ -3,6 +3,7 @@
 
 #include "client/screenshots.h"
 
+#include "client/about.h"
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/main_window.h"
@@ -295,6 +296,25 @@ int renderWindowScreenshots(const QString& dir)
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-1x.png"));
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-tab-2x.png"));
+    window.overlay()->dismiss();
+    QCoreApplication::processEvents();
+
+    // The main menu, the About card and one license text.
+    window.openMainMenu(false);
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-main-2x.png"));
+    window.mainMenu().close();
+    const auto show = [&window](Overlay* overlay) {
+        window.showOverlay(overlay, false);
+    };
+
+    show(createAboutDialog(&window, show));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-about-1x.png"));
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-about-2x.png"));
+    show(createLicenseViewer(&window, thirdPartyComponents().front(), show));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
