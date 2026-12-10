@@ -152,6 +152,15 @@ private:
     bool m_listening = false;
 };
 
+// Sets tabs.confirm-close (off by default) in the GUI's settings; after
+// MainWindow::start, which applies the settings file.
+void setConfirmTabClose(bool on)
+{
+    matute::config::Settings settings = matute::client::theme::settings();
+    settings.confirmTabClose = on;
+    matute::client::theme::setSettings(settings);
+}
+
 } // namespace
 
 class TestDaemonClient : public QObject {
@@ -529,7 +538,9 @@ void TestDaemonClient::tabsFromTheSidebar()
     Q_EMIT tabs.moveRequested(first, 2);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().id, first, 5000);
 
-    // A click on its row activates it; a click on its "x" closes it.
+    // A click on its row activates it; a click on its "x" closes it (asking
+    // with tabs.confirm-close on, even for an idle tab).
+    setConfirmTabClose(true);
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(layout.tabs.front().id).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.front().id, 5000);
     QTest::mouseMove(&tabs, tabs.rowRect(first).center());
@@ -549,6 +560,7 @@ void TestDaemonClient::tabsFromTheSidebar()
     QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return, Qt::ControlModifier);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
     QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
+    setConfirmTabClose(false);
     shutdownDaemon(window.daemon());
 }
 
@@ -801,7 +813,8 @@ void TestDaemonClient::tabFilterAndSelection()
     QCOMPARE(tabs.selectedTabs(), (std::vector<TabId>{alpha, beta, gamma}));
     QTRY_VERIFY_WITH_TIMEOUT(tabs.hasFocus(), 5000);
 
-    // Its "x" asks once for all three; Escape keeps them.
+    // Its "x" asks once for all three (tabs.confirm-close on); Escape keeps them.
+    setConfirmTabClose(true);
     QTest::mouseMove(&tabs, tabs.rowRect(beta).center());
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(beta).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
@@ -826,6 +839,16 @@ void TestDaemonClient::tabFilterAndSelection()
     filter->setText(QStringLiteral("e"));
     QVERIFY(tabs.selectedTabs().empty());
     filter->clear();
+
+    // tabs.confirm-close off (the default): the "x" of an idle tab closes it at once.
+    setConfirmTabClose(false);
+    const TabId idle = layout.tabs.back().id;
+    QTest::mouseMove(&tabs, tabs.rowRect(idle).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(idle).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
+    QVERIFY(window.overlay() == nullptr);
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
 
     // Middle-click on an idle tab: gone, no confirmation.
     QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(layout.tabs.back().id).center());

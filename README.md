@@ -102,8 +102,8 @@ its default width; double-clicking a split divider, or the header of the
 pane below it, evens that split out again,
 or restores the layout's sizes for a tab opened from a layout whose panes
 there haven't changed). In the tab list: click switches, double-click renames
-(empty = automatic name), drag reorders, the ✕ closes (after asking, unless
-`confirm-close = false` under `[tabs]`),
+(empty = automatic name), drag reorders, the ✕ closes (asking only if something is
+running, or always with `confirm-close = true` under `[tabs]`),
 middle-click closes (asking only if something is running), right-click opens
 a menu, and double-clicking the empty space below the tabs opens a new one.
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕

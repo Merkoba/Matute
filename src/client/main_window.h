@@ -176,8 +176,9 @@ private:
     void closeTab(protocol::TabId tab, bool askWhenIdle = true);
 
     // Closes several tabs after one confirmation that counts them and lists
-    // what runs in all of them (the sidebar's multi-selection).
-    void closeTabs(const std::vector<protocol::TabId>& tabs);
+    // what runs in all of them (the sidebar's multi-selection); with
+    // `askWhenIdle` false, at once when nothing but shells run in them.
+    void closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhenIdle = true);
 
     // Ctrl+Shift+W: the tab's last pane closes the tab (asks); another pane
     // asks only if a program other than the shell runs in it.

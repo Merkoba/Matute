@@ -476,8 +476,8 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
                    drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios;
                    double-click it (or the pane header below it: PaneHeader::mouseDoubleClickEvent forwards):
                    Splitter::handleDoubleClicked -> TerminalArea::resetSplit -> split.set_ratios.
-  (mouse)          tab row: click activate (clears filter + selection), double-click rename, x close (asks; the whole
-                   selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
+  (mouse)          tab row: click activate (clears filter + selection), double-click rename, x close (asks if something
+                   runs, always with tabs.confirm-close; the whole selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
                    right-click menu, Shift+click range select, Ctrl+click toggle select (2+ selected: Delete closes
                    them after one confirmation, Escape clears);
                    double-click the empty space below the rows = new tab (TabList::newTabRequested).
@@ -552,9 +552,8 @@ New Tab button: Sidebar::newTabClicked -> MainWindow::openNewTab -> no layouts: 
   Sidebar::newTabButton (Single Pane, line, layouts by layouts/recent; setCurrentItem = last choice) ->
   newTabWithLayout -> ctl::tabCreateParams + cwd_from_pane -> tab.create {layout, name} -> Session::createTab ->
   buildTemplate (spawnPane per pane, Pane::typeCommand; split defaultRatios = template ratios) -> normalize -> layoutChanged. matutectl new-tab --layout: same params.
-Close tab: x / context menu with tabs.confirm-close false -> tab.close at once (MainWindow constructor lambdas).
-  x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
-  -> (middle-click with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
+Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
+  -> (middle-click, or x / menu with tabs.confirm-close false, with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
 Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
   showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).

@@ -170,14 +170,10 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
-    // The x button and the tab menu ask first unless tabs.confirm-close is off.
+    // The x button and the tab menu always ask about running programs;
+    // about idle tabs only while tabs.confirm-close is on.
     connect(m_tabs, &TabList::closeRequested, this, [this](protocol::TabId tab) {
-        if (!theme::settings().confirmTabClose) {
-            m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
-            return;
-        }
-
-        closeTab(tab);
+        closeTab(tab, theme::settings().confirmTabClose);
     });
 
     connect(m_tabs, &TabList::quickCloseRequested, this, [this](protocol::TabId tab) {
@@ -185,15 +181,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::closeSelectedRequested, this, [this](const std::vector<protocol::TabId>& tabs) {
-        if (!theme::settings().confirmTabClose) {
-            for (const protocol::TabId tab : tabs) {
-                m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
-            }
-
-            return;
-        }
-
-        closeTabs(tabs);
+        closeTabs(tabs, theme::settings().confirmTabClose);
     });
 
     connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
@@ -591,11 +579,11 @@ void MainWindow::closeTab(protocol::TabId tab, bool askWhenIdle)
     });
 }
 
-void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs)
+void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhenIdle)
 {
     if (tabs.size() <= 1) {
         if (!tabs.empty()) {
-            closeTab(tabs.front());
+            closeTab(tabs.front(), askWhenIdle);
         }
 
         return;
@@ -615,7 +603,7 @@ void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs)
     for (const protocol::TabId tab : tabs) {
         const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
 
-        m_daemon->request(method::kTabCloseInfo, params, [this, tab, pending](const DaemonClient::Reply& reply) {
+        m_daemon->request(method::kTabCloseInfo, params, [this, tab, pending, askWhenIdle](const DaemonClient::Reply& reply) {
             --pending->waiting;
 
             // Tabs that went away in the meantime are left out.
@@ -645,6 +633,11 @@ void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs)
                     m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(id)}});
                 }
             };
+
+            if (!askWhenIdle && pending->running.isEmpty()) {
+                close();
+                return;
+            }
 
             const QString title = QStringLiteral("Close %1 %2?").arg(count).arg(noun);
             const QString button = count == 1 ? QStringLiteral("Close Tab") : QStringLiteral("Close %1 Tabs").arg(count);

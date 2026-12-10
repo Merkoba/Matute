@@ -317,7 +317,7 @@ void TestConfig::validValuesApply()
         "unfocused-dim = 0.3\n"
         "\n"
         "[tabs]\n"
-        "confirm-close = false\n"
+        "confirm-close = true\n"
         "\n"
         "[notifications]\n"
         "desktop = false\n"
@@ -337,7 +337,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.unfocusedDim, 0.3);
     QCOMPARE(result.settings.desktopNotifications, false);
     QCOMPARE(result.settings.interfaceScale, 1.25);
-    QCOMPARE(result.settings.confirmTabClose, false);
+    QCOMPARE(result.settings.confirmTabClose, true);
     QCOMPARE(result.present.size(), std::size_t{12});
 
     // Schema order, not file order.

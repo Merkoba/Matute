@@ -65,7 +65,7 @@ struct Settings {
     };
 
     // [tabs]
-    bool confirmTabClose = true;
+    bool confirmTabClose = false;
 
     // [panes]
     double unfocusedDim = 0.12;
