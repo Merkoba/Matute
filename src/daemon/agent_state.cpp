@@ -184,6 +184,12 @@ QString sanitizeAgentText(const QString& text)
         out.append(ch);
     }
 
+    // The length cap can cut a surrogate pair in half; a lone high surrogate
+    // is not valid text (it would reach the GUI and notifications as U+FFFD).
+    if (!out.isEmpty() && out.back().isHighSurrogate()) {
+        out.chop(1);
+    }
+
     return out.trimmed();
 }
 

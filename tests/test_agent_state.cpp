@@ -185,6 +185,11 @@ void TestAgentState::sanitizeStripsControlAndBidi()
     const QString input = QStringLiteral("a\x1b[31mb\nc") + QChar(0x202E) + QStringLiteral("d");
     QCOMPARE(sanitizeAgentText(input), QStringLiteral("a [31mb cd"));
     QCOMPARE(sanitizeAgentText(QString(1000, QLatin1Char('x'))).size(), 300);
+
+    // The cap doesn't split a surrogate pair: 299 units, then an emoji (two).
+    const QString cut = sanitizeAgentText(QString(299, QLatin1Char('x')) + QStringLiteral("\U0001F600"));
+    QCOMPARE(cut.size(), 299);
+    QVERIFY(!cut.back().isHighSurrogate());
 }
 
 void TestAgentState::urgencyOrder()
