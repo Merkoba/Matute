@@ -17,6 +17,8 @@
 #include <functional>
 #include <map>
 
+#include <sys/types.h>
+
 class QLocalSocket;
 class QProcess;
 class QTimer;
@@ -48,7 +50,8 @@ public:
         // Another window attached; no retry.
         TakenOver,
 
-        // The running daemon speaks another protocol version; no retry.
+        // The running daemon speaks another protocol version (or refused to
+        // attach us); no retry. detail() has the message.
         Incompatible,
     };
     Q_ENUM(State)
@@ -56,11 +59,27 @@ public:
     // Retry delay after a failed or lost connection.
     static constexpr int kRetryMs = 1000;
 
+    // How long restartDaemon() waits for the old daemon to exit.
+    static constexpr int kRestartWaitMs = 5000;
+
     explicit DaemonClient(QObject* parent = nullptr);
     ~DaemonClient() override;
 
     // Starts connecting (and keeps retrying until attached).
     void start();
+
+    // Connects again right away, also after a takeover (the "Reconnect" and
+    // "Reattach" buttons). Does nothing while attached or incompatible.
+    void reconnect();
+
+    // Incompatible state only: stops the old daemon (SIGTERM to the process
+    // on the other end of the socket, which must be a `matuted`), waits for
+    // it to exit and starts this build's daemon. The caller confirms first:
+    // every session of the old daemon dies.
+    std::expected<void, QString> restartDaemon();
+
+    // The daemon's pid (SO_PEERCRED) of the current or last connection; 0 if unknown.
+    [[nodiscard]] pid_t daemonPid() const { return m_daemonPid; }
 
     [[nodiscard]] State state() const { return m_state; }
 
@@ -96,6 +115,12 @@ private:
     void scheduleRetry();
     void startDaemon();
 
+    // Polls until the daemon stopped by restartDaemon() is gone.
+    void checkOldDaemonGone();
+
+    // A version mismatch or an attach the daemon refused: stop retrying.
+    void setIncompatible(const QString& detail);
+
     void onConnected();
     void onSocketError();
     void onDisconnected();
@@ -111,11 +136,16 @@ private:
     QLocalSocket* m_socket;
     QProcess* m_daemonProcess;
     QTimer* m_retryTimer;
+    QTimer* m_restartTimer;
     protocol::FrameDecoder m_decoder;
     std::map<protocol::RpcId, Callback> m_pending;
     protocol::RpcId m_nextId = 1;
     State m_state = State::Disconnected;
     QString m_detail;
+    pid_t m_daemonPid = 0;
+
+    // Polls of the old daemon left before restartDaemon() gives up.
+    int m_restartPolls = 0;
 
     // The daemon was already started once for this connection attempt.
     bool m_startedDaemon = false;

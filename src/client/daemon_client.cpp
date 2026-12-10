@@ -6,9 +6,11 @@
 #include "build_info.h"
 #include "client/theme.h"
 #include "common/logging.h"
+#include "common/peer_credentials.h"
 #include "common/runtime_paths.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLocalSocket>
@@ -16,15 +18,33 @@
 #include <QStandardPaths>
 #include <QTimer>
 
+#include <cerrno>
+#include <csignal>
+
 namespace matute::client {
 
 namespace method = protocol::method;
 
 namespace {
 
+// How often restartDaemon() checks whether the old daemon exited.
+constexpr int kRestartPollMs = 100;
+
 protocol::RpcError connectionError(const QString& message)
 {
     return protocol::RpcError::make(protocol::ErrorCode::InternalError, message);
+}
+
+// The command name of a process (/proc/<pid>/comm), empty if it's gone.
+QString processName(pid_t pid)
+{
+    QFile file(QStringLiteral("/proc/%1/comm").arg(pid));
+
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+
+    return QString::fromUtf8(file.readAll()).trimmed();
 }
 
 } // namespace
@@ -34,9 +54,12 @@ DaemonClient::DaemonClient(QObject* parent)
     , m_socket(new QLocalSocket(this))
     , m_daemonProcess(new QProcess(this))
     , m_retryTimer(new QTimer(this))
+    , m_restartTimer(new QTimer(this))
 {
     m_retryTimer->setSingleShot(true);
     m_retryTimer->setInterval(kRetryMs);
+    m_restartTimer->setInterval(kRestartPollMs);
+    connect(m_restartTimer, &QTimer::timeout, this, &DaemonClient::checkOldDaemonGone);
 
     // Each retry may start the daemon again (it could have crashed).
     connect(m_retryTimer, &QTimer::timeout, this, &DaemonClient::start);
@@ -72,6 +95,73 @@ void DaemonClient::start()
 {
     m_startedDaemon = false;
     connectNow();
+}
+
+void DaemonClient::reconnect()
+{
+    if (m_state == State::Attached || m_state == State::Incompatible || m_restartTimer->isActive()) {
+        return;
+    }
+
+    // Leaving TakenOver: connectNow() refuses to run from it.
+    m_state = State::Disconnected;
+    start();
+}
+
+std::expected<void, QString> DaemonClient::restartDaemon()
+{
+    if (m_state != State::Incompatible || m_restartTimer->isActive()) {
+        return std::unexpected(QStringLiteral("there is no incompatible daemon to restart"));
+    }
+
+    if (m_daemonPid <= 0) {
+        return std::unexpected(QStringLiteral("the old daemon's process id is unknown"));
+    }
+
+    // Only ever signal a matuted (the pid could in theory have been reused).
+    const QString name = processName(m_daemonPid);
+
+    if (name != QLatin1String("matuted")) {
+        return std::unexpected(QStringLiteral("process %1 is not matuted (it is \"%2\")").arg(m_daemonPid).arg(name));
+    }
+
+    if (::kill(m_daemonPid, SIGTERM) != 0) {
+        return std::unexpected(SysError::fromErrno(QStringLiteral("kill(%1)").arg(m_daemonPid)).message());
+    }
+
+    qCInfo(lcIpc) << "stopping the incompatible daemon" << m_daemonPid;
+    m_socket->abort();
+    m_restartPolls = kRestartWaitMs / kRestartPollMs;
+    setState(State::StartingDaemon, QStringLiteral("Stopping the old daemon…"));
+    m_restartTimer->start();
+    return {};
+}
+
+void DaemonClient::checkOldDaemonGone()
+{
+    // kill(pid, 0) fails with ESRCH once the process is gone (it's not our
+    // child, so there is no zombie to reap).
+    const bool gone = ::kill(m_daemonPid, 0) != 0 && errno == ESRCH;
+
+    if (gone) {
+        m_restartTimer->stop();
+        m_daemonPid = 0;
+        start();
+        return;
+    }
+
+    if (--m_restartPolls <= 0) {
+        m_restartTimer->stop();
+        setState(State::Incompatible, QStringLiteral("The old Matute daemon (pid %1) did not exit.").arg(m_daemonPid));
+    }
+}
+
+void DaemonClient::setIncompatible(const QString& detail)
+{
+    qCWarning(lcIpc) << "incompatible daemon:" << detail;
+    m_retryTimer->stop();
+    setState(State::Incompatible, detail);
+    m_socket->abort();
 }
 
 QString DaemonClient::daemonPath()
@@ -165,6 +255,11 @@ void DaemonClient::onConnected()
 {
     setState(State::Attaching);
 
+    // Remember who we talk to, so an incompatible daemon can be restarted
+    // even if it is too old to tell us its pid.
+    const auto peer = peerCredentials(static_cast<int>(m_socket->socketDescriptor()));
+    m_daemonPid = peer ? peer->pid : 0;
+
     const QJsonObject hello{
         {QStringLiteral("protocol_version"), protocol::kProtocolVersion},
         {QStringLiteral("client"), QStringLiteral("gui")},
@@ -183,7 +278,7 @@ void DaemonClient::onConnected()
                                            .arg(QStringLiteral(MATUTE_VERSION))
                                            .arg(protocol::kProtocolVersion);
 
-                setState(State::Incompatible, detail);
+                setIncompatible(detail);
             }
 
             return;
@@ -196,9 +291,16 @@ void DaemonClient::onConnected()
         };
 
         request(method::kSessionAttach, attach, [this](const Reply& attachReply) {
+            // The daemon accepted our protocol version but not the attach
+            // (or the connection dropped meanwhile, which just retries).
             if (!attachReply) {
-                qCWarning(lcIpc) << "attach failed:" << attachReply.error().message;
-                m_socket->abort();
+                if (m_state == State::Attaching && m_socket->state() == QLocalSocket::ConnectedState) {
+                    setIncompatible(
+                        QStringLiteral("The running Matute daemon refused to attach this window (%1). It may be from another version of Matute.")
+                            .arg(attachReply.error().message)
+                    );
+                }
+
                 return;
             }
 
@@ -206,8 +308,7 @@ void DaemonClient::onConnected()
             auto layout = protocol::layoutFromJson(result.value(QLatin1String("layout")).toObject());
 
             if (!layout) {
-                qCWarning(lcIpc) << "invalid layout from the daemon:" << layout.error();
-                m_socket->abort();
+                setIncompatible(QStringLiteral("The running Matute daemon sent a layout this window can't read (%1).").arg(layout.error()));
                 return;
             }
 

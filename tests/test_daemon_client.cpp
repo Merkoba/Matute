@@ -8,6 +8,8 @@
 #include "client/daemon_client.h"
 #include "client/main_window.h"
 #include "client/terminal_view.h"
+#include "protocol/frame.h"
+#include "protocol/rpc.h"
 
 #include <QClipboard>
 #include <QDir>
@@ -15,12 +17,15 @@
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 using matute::client::DaemonClient;
 
@@ -32,6 +37,8 @@ private Q_SLOTS:
     void cleanupTestCase();
     void autostartsAndAttaches();
     void reconnectsAfterShutdown();
+    void incompatibleDaemon_data();
+    void incompatibleDaemon();
     void typingReachesShell();
     void scrollbackSelectionAndClipboard();
 
@@ -91,6 +98,82 @@ void TestDaemonClient::shutdownDaemon(DaemonClient& client)
     client.request(QStringLiteral("daemon.shutdown"), {});
 
     QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(m_socket), 10000);
+}
+
+void TestDaemonClient::incompatibleDaemon_data()
+{
+    QTest::addColumn<bool>("refuseHello");
+    QTest::newRow("version mismatch") << true;
+    QTest::newRow("attach refused") << false;
+}
+
+// A fake daemon in this process: answers hello with a version mismatch (like
+// a daemon from another release), or accepts hello but refuses session.attach.
+// The client must stop in Incompatible with a message, not retry or sit there.
+void TestDaemonClient::incompatibleDaemon()
+{
+    QFETCH(bool, refuseHello);
+    const QByteArray savedRuntime = qgetenv("MATUTE_RUNTIME_DIR");
+    QTemporaryDir runtime;
+    QVERIFY(runtime.isValid());
+    qputenv("MATUTE_RUNTIME_DIR", runtime.path().toLocal8Bit());
+    QLocalServer server;
+    QVERIFY(server.listen(runtime.filePath(QStringLiteral("matuted.sock"))));
+    matute::protocol::FrameDecoder decoder;
+    QLocalSocket* peer = nullptr;
+
+    connect(&server, &QLocalServer::newConnection, this, [&] {
+        peer = server.nextPendingConnection();
+
+        connect(peer, &QLocalSocket::readyRead, this, [&] {
+            decoder.feed(peer->readAll());
+
+            for (auto frame = decoder.next(); frame && *frame; frame = decoder.next()) {
+                auto message = matute::protocol::parseMessage((*frame)->payload);
+                QVERIFY(message);
+                const auto& request = std::get<matute::protocol::Request>(*message);
+                QByteArray reply;
+
+                if (request.method == QLatin1String("hello") && refuseHello) {
+                    reply = matute::protocol::encodeError(
+                        request.id,
+                        matute::protocol::RpcError::make(
+                            matute::protocol::ErrorCode::VersionMismatch,
+                            QStringLiteral("protocol version mismatch"),
+                            QJsonObject{{QStringLiteral("protocol_version"), 1}, {QStringLiteral("daemon_version"), QStringLiteral("0.0.9")}}
+                        )
+                    );
+                } else if (request.method == QLatin1String("hello")) {
+                    reply = matute::protocol::encodeResult(request.id, QJsonObject{});
+                } else {
+                    reply = matute::protocol::encodeError(
+                        request.id,
+                        matute::protocol::RpcError::make(matute::protocol::ErrorCode::MethodNotFound, QStringLiteral("unknown method"))
+                    );
+                }
+
+                peer->write(*matute::protocol::encodeFrame(matute::protocol::FrameKind::Json, reply));
+            }
+        });
+    });
+
+    DaemonClient client;
+    client.start();
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Incompatible, 5000);
+    QVERIFY(client.detail().contains(refuseHello ? QStringLiteral("protocol 1") : QStringLiteral("refused to attach")));
+
+    // The peer is this test process, so the pid is ours; restarting refuses
+    // to signal anything that isn't matuted.
+    QCOMPARE(client.daemonPid(), ::getpid());
+    const auto restarted = client.restartDaemon();
+    QVERIFY(!restarted);
+    QVERIFY(restarted.error().contains(QStringLiteral("not matuted")));
+
+    // No retries from Incompatible, and reconnect() doesn't leave it either.
+    client.reconnect();
+    QTest::qWait(DaemonClient::kRetryMs + 200);
+    QCOMPARE(client.state(), DaemonClient::State::Incompatible);
+    qputenv("MATUTE_RUNTIME_DIR", savedRuntime);
 }
 
 void TestDaemonClient::autostartsAndAttaches()

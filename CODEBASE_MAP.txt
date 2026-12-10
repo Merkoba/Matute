@@ -42,6 +42,7 @@ third_party/ghostty/
 src/common/   (library matute_common)
   unique_fd.h/.cpp      UniqueFd (RAII fd, move-only), Pipe, makePipe(), setNonBlocking().
   sys_error.h           SysError {what, errno}: error type for std::expected on syscalls.
+  peer_credentials.h/.cpp  peerCredentials(fd) -> {pid, uid} via SO_PEERCRED (daemon uid check, GUI daemon pid).
   logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty (matute.*), installLogging() (MATUTE_LOG, forces stderr).
   runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), ensureRuntimeDir() (0700, owner check).
 
@@ -116,7 +117,9 @@ src/client/   (library matute_client + executable matute)
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
-                        version-mismatch states.
+                        incompatible states (hello mismatch, attach refused, unreadable layout -> setIncompatible),
+                        reconnect() (retry now / reattach), daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an
+                        incompatible matuted, checkOldDaemonGone polling, then start).
   theme.h/.cpp          All UI color tokens (k*), terminal palette (kAnsiPalette, fg/bg/cursor/selection), padding, fonts,
                         terminalTheme() for session.attach.
 
@@ -144,6 +147,7 @@ tests/
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
   test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings.
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
+                        fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom.
   bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
@@ -205,7 +209,8 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
 matuted (src/daemon/main.cpp): --detach, --version, --help
 run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --test --screenshots --lint --fuzz [SECS]
   --bench
-  build(), stop_daemon(), ensure_daemon(), gui_binary() helpers; one case branch per action.
+  build(), stop_daemon(), ensure_daemon(), warn_stale_daemon() (dev daemon binary rebuilt since it started),
+  gui_binary() helpers; one case branch per action.
 
 KEYBINDINGS AND UI ACTIONS
 --------------------------
@@ -247,6 +252,7 @@ Copy: selection (ScreenModel, absolute coords) -> copySelection -> pane.selectio
 Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
 GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
   -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
+  hello -32001 / attach error / bad layout -> DaemonClient::setIncompatible (no retry) -> restartDaemon() on request.
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
 Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.

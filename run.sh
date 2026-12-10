@@ -118,6 +118,21 @@ ensure_daemon() {
     "$bin/daemon/matuted" --detach
 }
 
+# Warns when the running dev daemon is from an older build: the linker
+# replaced its binary since it started, so /proc/<pid>/exe says "(deleted)".
+# The GUI then talks to old code (or refuses it after a protocol change).
+warn_stale_daemon() {
+    local daemon
+    daemon="$(realpath "$bin/daemon/matuted" 2>/dev/null)" || return 0
+
+    for exe in /proc/[0-9]*/exe; do
+        if [[ "$(readlink "$exe" 2>/dev/null)" == "$daemon (deleted)" ]]; then
+            echo "run.sh: the dev daemon was started from an older build; use --fresh to restart it (ends the dev sessions)" >&2
+            return 0
+        fi
+    done
+}
+
 gui_binary() {
     local path="$bin/client/matute"
 
@@ -168,6 +183,7 @@ case "$action" in
     ctl)
         build "$build_dir" "$config"
         [[ $fresh -eq 1 ]] && stop_daemon
+        warn_stale_daemon
         ensure_daemon
         exec "$bin/ctl/matutectl" "${ctl_args[@]}"
         ;;
@@ -196,6 +212,7 @@ case "$action" in
     gui|gdb)
         build "$build_dir" "$config"
         [[ $fresh -eq 1 ]] && stop_daemon
+        warn_stale_daemon
         gui="$(gui_binary)"
 
         if [[ "$action" == "gdb" ]]; then
