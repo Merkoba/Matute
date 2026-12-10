@@ -343,6 +343,9 @@ void TerminalView::runAction(Action action)
     case Action::Paste:
         pasteText(QGuiApplication::clipboard()->text(QClipboard::Clipboard), false);
         break;
+    default:
+        Q_EMIT actionRequested(action);
+        break;
     }
 }
 

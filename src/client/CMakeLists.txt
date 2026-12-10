@@ -21,12 +21,20 @@ add_library(matute_client STATIC
     screen_model.h
     screenshots.cpp
     screenshots.h
+    sidebar.cpp
+    sidebar.h
+    splitter.cpp
+    splitter.h
+    terminal_area.cpp
+    terminal_area.h
     terminal_renderer.cpp
     terminal_renderer.h
     terminal_view.cpp
     terminal_view.h
     theme.cpp
     theme.h
+    window_frame.cpp
+    window_frame.h
 )
 
 target_link_libraries(matute_client PUBLIC matute_protocol Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)

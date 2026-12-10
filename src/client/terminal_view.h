@@ -52,6 +52,11 @@ public:
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
     [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
 
+Q_SIGNALS:
+    // A bound key for a window-level action (new tab, splits, ...); the
+    // view handles only Copy and Paste itself.
+    void actionRequested(matute::client::Action action);
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;

@@ -8,7 +8,7 @@ OVERVIEW
 Three binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
   matuted   (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
                           QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
-  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. (m2: one window, active tab's focused pane)
+  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. Frameless window: sidebar (tabs) + split terminals.
   matutectl (src/ctl)     CLI for humans, scripts, agent hooks; blocking calls, no event loop.
 Shared: src/protocol (framing, JSON-RPC, layout tree), src/common (fds, logging, paths).
 Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp -> session.cpp -> pane.cpp.
@@ -102,9 +102,19 @@ src/client/   (library matute_client + executable matute)
                         snapped, uses the paint engine's device DPR), appMarkImage.
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
                         (tooltip "Name  Shortcut"), TextButton (Flat/Normal/Destructive/Primary, focus ring).
-  main_window.h/.cpp    MainWindow: decorated window (frameless in m3), QSettings window/size + window/maximized, status text
-                        while not attached; shows the active tab's focused pane in one TerminalView (applyLayout); window
-                        title from pane.meta (updateTitle); OSC 52 pane.clipboard -> QClipboard.
+  main_window.h/.cpp    MainWindow: frameless; Splitter(sidebar | TerminalArea) + WindowFrame grips; runAction (window-level
+                        actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); keyPressEvent/event
+                        (bindings when no terminal has focus); QSettings window/size, window/maximized, sidebar/width,
+                        sidebar/visible; statusText per DaemonClient state; title from pane.meta (updateTitle); OSC 52
+                        pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon).
+  sidebar.h/.cpp        SidebarHeader (app mark + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
+                        double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, tab list).
+  splitter.h/.cpp       Splitter (QSplitter, kDividerGrab-wide handles painted as a 1px kBorder line on terminal bg, line at
+                        Start or Center), dragFinished signal on handle release.
+  window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
+                        maximized/fullscreen; raiseGrips().
+  terminal_area.h/.cpp  TerminalArea: the terminals right of the sidebar; applyLayout, applyUpdate (routes by pane), resendSizes,
+                        status text, viewFor, focusTerminal; forwards TerminalView::actionRequested.
   terminal_view.h/.cpp  TerminalView (QWidget): ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
                         repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
@@ -124,9 +134,10 @@ src/client/   (library matute_client + executable matute)
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
                         else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
-  key_bindings.h/.cpp   Action enum + kBindings table (Copy, Paste); actionForKey.
+  key_bindings.h/.cpp   Action enum + kBindings table (every app shortcut); actionForKey, bindingFor, shortcutText.
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
-                        -selection-1x, controls-{1,2}x (ControlsSheet: buttons, icons, card); grabWidget(widget, scale).
+                        -selection-1x, controls-{1,2}x (ControlsSheet: buttons, icons, card); window-1x, window-no-sidebar-1x,
+                        sidebar-2x (MainWindow::preview with a canned layout, fillViews); grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard), autostart
                         `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
@@ -229,12 +240,22 @@ run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ct
 KEYBINDINGS AND UI ACTIONS
 --------------------------
 Table: src/client/key_bindings.cpp kBindings (Action enum in key_bindings.h); checked first in TerminalView::keyPressEvent
-(actionForKey), then everything else goes to the daemon. TerminalView::event accepts every ShortcutOverride.
-  Ctrl+Shift+C   Action::Copy    TerminalView::runAction -> copySelection -> pane.selection_text -> CLIPBOARD
-  (mouse)        left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
-                 Shift overrides program mouse tracking; wheel scrolls history.
-  Ctrl+Shift+V   Action::Paste   TerminalView::runAction -> pasteText -> pane.input.paste
-  [m3] new tab, close pane, splits, focus moves, tab switching, sidebar, main menu.
+(actionForKey): Copy/Paste run in TerminalView::runAction, everything else -> TerminalView::actionRequested ->
+TerminalArea::actionRequested -> MainWindow::runAction. With no terminal focused, MainWindow::keyPressEvent does the same.
+TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys (no Qt shortcut takes them first).
+  Ctrl+Shift+C     Copy          TerminalView::copySelection -> pane.selection_text -> CLIPBOARD
+  Ctrl+Shift+V     Paste         TerminalView::pasteText -> pane.input.paste
+  Ctrl+Shift+T     NewTab        MainWindow::runAction -> tab.create {cwd_from_pane}; also Sidebar New Tab button
+  Ctrl+Shift+W     ClosePane     MainWindow::runAction -> pane.close
+  Ctrl+Shift+D/E   SplitRight/SplitDown   MainWindow::runAction -> pane.split; also Sidebar split buttons
+  Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::runAction
+  Ctrl+PgUp/PgDn   PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
+  Ctrl+Shift+B     ToggleSidebar MainWindow::setSidebarVisible
+  Ctrl+Shift+M     MainMenu      MainWindow::runAction
+  (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
+                   Shift overrides program mouse tracking; wheel scrolls history.
+  (mouse)          sidebar header: click = main menu, drag = move window, double-click = maximize; window edges resize;
+                   sidebar edge drag = sidebar width (180-420).
 
 KEY FLOWS
 ---------
@@ -305,4 +326,5 @@ ENV VARS AND PATHS
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
-  QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized   client/main_window.cpp
+  QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized, sidebar/width, sidebar/visible
+                  client/main_window.cpp

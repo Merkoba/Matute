@@ -5,11 +5,18 @@
 
 #include "client/controls.h"
 #include "client/icons.h"
+#include "client/main_window.h"
 #include "client/screen_model.h"
+#include "client/sidebar.h"
+#include "client/terminal_area.h"
+#include "client/terminal_view.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QPainter>
@@ -182,6 +189,86 @@ protected:
     }
 };
 
+// Logical size of the window screenshots.
+constexpr QSize kWindowSize(1100, 640);
+
+// A tab of the sample session.
+protocol::TabLayout sampleTab(protocol::TabId id, const QString& name, protocol::LayoutNode root, protocol::PaneId focused)
+{
+    return protocol::TabLayout{.id = id, .name = name, .customName = false, .focusedPane = focused, .root = std::move(root)};
+}
+
+QJsonObject sampleMeta(protocol::PaneId pane, const QString& title, const QString& cwd)
+{
+    return {
+        {QStringLiteral("pane"), static_cast<qint64>(pane)},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("cwd"), cwd},
+    };
+}
+
+// Fills every visible view with the sample screen at its own grid size.
+void fillViews(MainWindow& window, const protocol::Layout& layout)
+{
+    QCoreApplication::processEvents();
+
+    for (const protocol::TabLayout& tab : layout.tabs) {
+        for (const protocol::PaneId pane : protocol::panesInOrder(tab.root)) {
+            TerminalView* view = window.terminalArea().viewFor(pane);
+
+            if (view == nullptr || !view->isVisible()) {
+                continue;
+            }
+
+            protocol::ScreenUpdate update = sampleScreen(view->metrics().gridSize(view->size()));
+            update.pane = pane;
+            view->applyUpdate(update);
+        }
+    }
+
+    QCoreApplication::processEvents();
+}
+
+// The main window with a canned session (no daemon), at 1x: the terminal
+// views keep their own backing images at the screen's scale.
+int renderWindowScreenshots(const QString& dir)
+{
+    // Default preferences (sidebar width etc.), not the user's.
+    const QTemporaryDir settingsDir;
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, settingsDir.path());
+    int failures = 0;
+    MainWindow window;
+    window.resize(kWindowSize);
+    window.show();
+
+    const protocol::Layout layout{
+        .tabs = {
+            sampleTab(1, QStringLiteral("claude"), protocol::LayoutNode::leaf(1), 1),
+            sampleTab(2, QStringLiteral("vim README.md"), protocol::LayoutNode::leaf(2), 2),
+            sampleTab(3, QStringLiteral("htop"), protocol::LayoutNode::leaf(3), 3),
+        },
+        .activeTab = 1,
+    };
+
+    const QList<QJsonObject> panes = {
+        sampleMeta(1, QStringLiteral("claude"), QStringLiteral("/home/user/code/matute")),
+        sampleMeta(2, QStringLiteral("vim README.md"), QStringLiteral("/home/user/code/matute/docs")),
+        sampleMeta(3, QStringLiteral("htop"), QStringLiteral("/home/user")),
+    };
+
+    window.preview(layout, panes);
+    fillViews(window, layout);
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
+
+    // Sidebar hidden: the terminal takes the whole window.
+    window.setSidebarVisible(false);
+    fillViews(window, layout);
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-no-sidebar-1x.png"));
+    window.setSidebarVisible(true);
+    return failures;
+}
+
 } // namespace
 
 protocol::ScreenUpdate sampleScreen(QSize grid)
@@ -322,6 +409,7 @@ int renderScreenshots(const QString& dir)
         }
     }
 
+    failures += renderWindowScreenshots(dir);
     ControlsSheet sheet;
 
     for (const qreal scale : {1.0, 2.0}) {
