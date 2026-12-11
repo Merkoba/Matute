@@ -58,7 +58,9 @@ struct SettingSpec {
     Apply apply = Apply::Live;
 
     // The values a string setting accepts (empty: any string).
-    std::span<const QLatin1StringView> choices = {};
+    // The explicit default lets the designated initializers in schema.cpp omit it without
+    // tripping -Wmissing-field-initializers, so clang-tidy's "redundant" is a false positive.
+    std::span<const QLatin1StringView> choices = {}; // NOLINT(readability-redundant-member-init)
 
     // Reference comment, one paragraph; wrapped when the reference is written.
     QLatin1StringView doc;

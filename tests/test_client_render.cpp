@@ -316,7 +316,7 @@ void TestClientRender::boxDrawingHasNoSeams()
 
 void TestClientRender::translucentBackgroundDoesNotStack()
 {
-    const config::Settings previous = client::theme::settings();
+    const config::Settings previous = client::theme::settings(); // NOLINT(performance-unnecessary-copy-initialization): a snapshot to restore; setSettings overwrites what settings() refers to
     config::Settings animated = previous;
     animated.backgroundOpacity = 0.5;
 
