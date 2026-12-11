@@ -16,6 +16,7 @@
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTextDocument>
 #include <QToolTip>
 #include <QWindow>
 
@@ -413,7 +414,10 @@ bool TitleBar::event(QEvent* event)
                 }
             }
 
-            QToolTip::showText(help->globalPos(), lines.join(QLatin1Char('\n')), this, m_infoRect);
+            // The title and status come from programs: shown as plain text, so
+            // one that starts with a tag can't render as rich text.
+            const QString text = Qt::convertFromPlainText(lines.join(QLatin1Char('\n')), Qt::WhiteSpaceNormal);
+            QToolTip::showText(help->globalPos(), text, this, m_infoRect);
         } else {
             QToolTip::hideText();
             event->ignore();

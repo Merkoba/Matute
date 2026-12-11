@@ -15,6 +15,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
 #include <QVariantAnimation>
@@ -907,7 +908,8 @@ bool TabList::event(QEvent* event)
             QToolTip::hideText();
             event->ignore();
         } else {
-            QToolTip::showText(help->globalPos(), text, this, stateRect(rowRectAt(index)));
+            // The agent's message is untrusted: keep it from rendering as rich text.
+            QToolTip::showText(help->globalPos(), Qt::convertFromPlainText(text, Qt::WhiteSpaceNormal), this, stateRect(rowRectAt(index)));
         }
 
         return true;
