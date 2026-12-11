@@ -3,58 +3,76 @@
 
 #pragma once
 
+#include "config/keybindings.h"
+
 #include <QKeyCombination>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 #include <span>
+#include <vector>
 
 class QKeyEvent;
 
+namespace matute::config {
+struct Settings;
+}
+
 namespace matute::client {
 
-// App actions bound to keys. The table in key_bindings.cpp is the single
-// place keys are assigned (so they can become configurable later).
-enum class Action {
-    // Handled by the focused TerminalView.
-    Copy,
-    Paste,
-
-    // Handled by MainWindow (TerminalView forwards them).
-    NewTab,
-    ClosePane,
-    SplitRight,
-    SplitDown,
-    FocusLeft,
-    FocusRight,
-    FocusUp,
-    FocusDown,
-    PreviousTab,
-    NextTab,
-    ToggleSidebar,
-    ToggleFullScreen,
-    MainMenu,
-    Settings,
-};
+// The actions and their names, labels and default keys live in
+// config/keybindings.h; this is the GUI's live table of what is bound.
+using Action = config::Action;
+using config::tabNumber;
 
 struct KeyBinding {
     Action action;
     QKeyCombination keys;
-
-    // Shown in menus and tooltips.
-    QString label;
 };
 
+// Every bound key, in action order (an action may have several or none).
+// The defaults until setKeyBindings is called.
 std::span<const KeyBinding> keyBindings();
 
+// Rebuilds the table from the settings ([keybindings] over the defaults).
+// Menus and the shortcuts card read it when they open; tooltips set earlier
+// need refreshing by their owners.
+void setKeyBindings(const config::Settings& settings);
+
 // The action a key press triggers, if any. App bindings are checked before
-// anything goes to the terminal.
+// anything goes to the terminal. The pressed key matches as Qt reports it
+// ("?" for Shift+/) and, unless it is a Latin letter, also as the US
+// layout's key at that position, so bindings work on other layouts.
 std::optional<Action> actionForKey(const QKeyEvent& event);
 
-// The binding of an action (every action has exactly one).
-const KeyBinding& bindingFor(Action action);
+// The action's name in menus ("New Tab").
+QString actionLabel(Action action);
 
-// The shortcut as shown in menus and tooltips ("Ctrl+Shift+T").
+// The action's keys now (empty: unbound).
+std::vector<QKeyCombination> keysFor(Action action);
+
+// The first key as shown in menus and tooltips ("Ctrl+Shift+T"); empty when
+// the action is unbound.
 QString shortcutText(Action action);
+
+// One line of the Keyboard Shortcuts card: a description and its keys, each
+// as keycaps; several keys are alternatives. Related actions that still
+// have their default keys share a line (the four focus arrows, Alt+1…8);
+// mouse gestures have no actions.
+struct HelpRow {
+    QString label;
+    std::vector<QStringList> keys;
+    std::vector<Action> actions;
+};
+
+struct HelpSection {
+    QString title;
+    std::vector<HelpRow> rows;
+};
+
+// Every action grouped for the Keyboard Shortcuts card (each exactly once;
+// checked by test_key_map), plus the mouse gestures.
+std::vector<HelpSection> helpSections();
 
 } // namespace matute::client

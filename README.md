@@ -114,19 +114,33 @@ Zig; later builds are incremental.
 | Keys | Action |
 |------|--------|
 | Ctrl+Shift+T | New tab (in the focused pane's directory) |
+| Ctrl+Shift+Q | Close the active tab (asks first if something runs) |
+| Ctrl+Shift+R | Rename the active tab (Enter keeps it, Escape cancels, empty goes back to the automatic name) |
 | Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
+| Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Move the active tab up / down |
+| Alt+1 … Alt+8, Alt+9 | Go to that tab, Alt+9 to the last one |
 | Ctrl+Shift+D / Ctrl+Shift+E | Split right / split down (middle-click the sidebar's split buttons to split left / up) |
 | Ctrl+Shift+Arrows | Move focus to the pane in that direction |
-| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
+| Ctrl+Alt+Shift+Arrows | Move the divider next to the focused pane |
+| Ctrl+Shift+Z | Zoom the focused pane to fill its tab, or back to the split |
+| Shift+PageUp / Shift+PageDown | Scroll history by a page |
+| Ctrl+Shift+Home / Ctrl+Shift+End | Scroll to the top of history / back to the bottom |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / default font (until Matute closes) |
 | Ctrl+Shift+B | Toggle the sidebar |
 | F11 | Toggle fullscreen |
 | Ctrl+Shift+M | Main menu |
 | Ctrl+, | Settings |
+| Ctrl+Shift+? | Keyboard shortcuts (also in the main menu) |
+
+Every key here can be changed in the settings (see
+[Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card always
+shows the keys in use.
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 
 The title bar shows the focused pane's title, its full directory (`host:/path`
 inside ssh when the remote shell reports it), its position when the tab is
-split (`2/3`) and its agent status.
+split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the buttons on its right
@@ -199,6 +213,28 @@ sidebar, which also moves the window), turn it off:
 [interface]
 titlebar = false
 ```
+
+#### Keyboard shortcuts
+
+Every shortcut can be changed, removed or doubled up under `[keybindings]`;
+the Reference tab lists every action with its default key:
+
+```toml
+[keybindings]
+rename-tab = "f2"                         # a single key
+split-left = ["ctrl+alt+left", "alt+h"]   # several keys
+zoom-pane = ""                            # no key (also [])
+```
+
+Keys are modifiers (`ctrl`, `alt`, `shift`, `super`) and one key joined with
+`+`: letters, digits, `f1`…`f24`, punctuation as itself (`ctrl+=`,
+`ctrl+shift+?`), and `left`, `right`, `up`, `down`, `home`, `end`,
+`pageup`, `pagedown`, `insert`, `delete`, `backspace`, `tab`, `enter`,
+`escape`, `space`. They apply as soon as you save. The settings window
+refuses keys that would stop you typing (`shift+a`, a bare `enter`) and a
+key that another action already has; free it there first (`new-tab = ""`),
+or swap the two. Bindings also work on non-Latin layouts: Ctrl+Shift+T is
+the key where T sits on a US keyboard.
 
 #### Animated background
 

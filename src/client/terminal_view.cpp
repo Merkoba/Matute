@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace matute::client {
@@ -397,6 +398,19 @@ void TerminalView::runAction(Action action)
         break;
     case Action::Paste:
         pasteText(QGuiApplication::clipboard()->text(QClipboard::Clipboard), false);
+        break;
+    // A page keeps one row of the previous one in view.
+    case Action::ScrollPageUp:
+        scrollView(-std::max(1, m_model.rows() - 1));
+        break;
+    case Action::ScrollPageDown:
+        scrollView(std::max(1, m_model.rows() - 1));
+        break;
+    case Action::ScrollToTop:
+        scrollView(-static_cast<int>(std::min<std::uint32_t>(m_model.historyRows(), std::numeric_limits<int>::max())));
+        break;
+    case Action::ScrollToBottom:
+        returnToBottom();
         break;
     default:
         Q_EMIT actionRequested(action);

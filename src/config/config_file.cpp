@@ -129,6 +129,7 @@ public:
     void checkRoot(const toml::table& root)
     {
         QStringList tables = settingTables();
+        tables.append(QStringLiteral("keybindings"));
         tables.append(QStringLiteral("layouts"));
 
         for (auto&& [key, node] : root) {
@@ -136,6 +137,11 @@ public:
 
             if (name == QLatin1String("layouts")) {
                 checkLayouts(node);
+                continue;
+            }
+
+            if (name == QLatin1String("keybindings")) {
+                checkKeyBindings(node);
                 continue;
             }
 
@@ -179,6 +185,200 @@ public:
     }
 
 private:
+    // A key the file binds to an action, and where it is written.
+    struct BoundKey {
+        QKeyCombination key;
+        toml::source_region where;
+    };
+
+    // [keybindings]: action = "key", [ "key", ... ], or "" / [] to unbind.
+    // An action with any bad key keeps its default keys.
+    void checkKeyBindings(const toml::node& node)
+    {
+        const toml::table* table = node.as_table();
+
+        if (table == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("“keybindings” must be a table: put the keys under [keybindings]"));
+            return;
+        }
+
+        std::map<Action, std::vector<BoundKey>> bound;
+
+        for (auto&& [key, value] : *table) {
+            const QString name = fromToml(key.str());
+            const ActionSpec* spec = findAction(name);
+
+            if (spec == nullptr) {
+                unknownAction(name, key.source());
+                continue;
+            }
+
+            auto keys = checkActionKeys(*spec, value);
+
+            // The defaults written out change nothing (and the reference,
+            // which writes them all, parses to the defaults).
+            if (keys && !std::ranges::equal(*keys, defaultKeys(spec->action), {}, &BoundKey::key)) {
+                bound.insert_or_assign(spec->action, std::move(*keys));
+            }
+        }
+
+        for (const auto& [action, keys] : bound) {
+            std::vector<QKeyCombination>& out = result.settings.keyBindings[action];
+
+            for (const BoundKey& entry : keys) {
+                out.push_back(entry.key);
+            }
+        }
+
+        checkKeyConflicts(bound);
+    }
+
+    void unknownAction(const QString& name, const toml::source_region& where)
+    {
+        QStringList names;
+
+        for (const ActionSpec& spec : actionSpecs()) {
+            names.append(spec.name);
+        }
+
+        const QString guess = closestMatch(name, names);
+
+        if (!guess.isEmpty()) {
+            add(Severity::Warning, where, QStringLiteral("Unknown action “%1” in [keybindings]. Did you mean “%2”?").arg(name, guess), guess);
+        } else {
+            add(Severity::Warning, where, QStringLiteral("Unknown action “%1” in [keybindings] (the Reference lists them all)").arg(name));
+        }
+    }
+
+    // The keys of one action, or nullopt (with errors) if any is bad.
+    std::optional<std::vector<BoundKey>> checkActionKeys(const ActionSpec& spec, const toml::node& value)
+    {
+        const QString what = QStringLiteral("keybindings.") + spec.name;
+        std::vector<const toml::node*> items;
+
+        if (value.is_string()) {
+            // "" unbinds, like [].
+            if (!value.as_string()->get().empty()) {
+                items.push_back(&value);
+            }
+        } else if (const toml::array* array = value.as_array()) {
+            if (std::cmp_greater(array->size(), kMaxKeysPerAction)) {
+                add(Severity::Error, value.source(), QStringLiteral("%1 has %2 keys; %3 at most").arg(what).arg(array->size()).arg(kMaxKeysPerAction));
+                return std::nullopt;
+            }
+
+            for (const toml::node& item : *array) {
+                items.push_back(&item);
+            }
+        } else {
+            add(Severity::Error, value.source(), QStringLiteral("%1 must be a key like \"ctrl+shift+t\", a list of keys, or \"\" to unbind it").arg(what));
+            return std::nullopt;
+        }
+
+        std::vector<BoundKey> keys;
+        bool ok = true;
+
+        for (const toml::node* item : items) {
+            const auto* text = item->as_string();
+
+            if (text == nullptr || text->get().empty()) {
+                add(Severity::Error, item->source(), QStringLiteral("%1: each key must be a non-empty string like \"ctrl+shift+t\"").arg(what));
+                ok = false;
+                continue;
+            }
+
+            const auto key = parseKey(fromToml(text->get()));
+
+            if (!key) {
+                add(Severity::Error, item->source(), QStringLiteral("%1: %2").arg(what, key.error()));
+                ok = false;
+                continue;
+            }
+
+            if (const QString problem = unsuitableKey(*key); !problem.isEmpty()) {
+                add(Severity::Error, item->source(), QStringLiteral("%1: %2").arg(what, problem));
+                ok = false;
+                continue;
+            }
+
+            // Ctrl+? arrives as Ctrl+Shift+?: suggest the Shift.
+            if (const auto shifted = withNeededShift(*key)) {
+                add(
+                    Severity::Warning,
+                    item->source(),
+                    QStringLiteral("%1: %2 is typed with Shift, so this never fires; write \"%3\"").arg(what, displayKey(*key), formatKey(*shifted)),
+                    QStringLiteral("\"%1\"").arg(formatKey(*shifted))
+                );
+            }
+
+            const bool repeated = std::ranges::any_of(keys, [&key](const BoundKey& entry) {
+                return entry.key == *key;
+            });
+
+            if (repeated) {
+                add(Severity::Hint, item->source(), QStringLiteral("%1 is listed twice").arg(displayKey(*key)));
+                continue;
+            }
+
+            keys.push_back(BoundKey{.key = *key, .where = item->source()});
+        }
+
+        if (!ok) {
+            return std::nullopt;
+        }
+
+        const bool sameAsDefault = std::ranges::equal(keys, defaultKeys(spec.action), {}, &BoundKey::key);
+
+        if (sameAsDefault) {
+            add(Severity::Hint, value.source(), QStringLiteral("Same as the default; this line can be removed"));
+        }
+
+        return keys;
+    }
+
+    // A key may run one action only. Each key the file binds that another
+    // action also has (from the file or by default) is an error and is
+    // dropped from the file's action; an untouched action keeps its default.
+    void checkKeyConflicts(const std::map<Action, std::vector<BoundKey>>& bound)
+    {
+        std::map<int, std::vector<Action>> owners;
+
+        for (const ActionSpec& spec : actionSpecs()) {
+            for (const QKeyCombination key : result.settings.keysFor(spec.action)) {
+                owners[key.toCombined()].push_back(spec.action);
+            }
+        }
+
+        for (const auto& [action, keys] : bound) {
+            for (const BoundKey& entry : keys) {
+                const std::vector<Action>& sharing = owners.at(entry.key.toCombined());
+
+                if (sharing.size() < 2) {
+                    continue;
+                }
+
+                QStringList others;
+                QStringList fixes;
+
+                for (const Action other : sharing) {
+                    if (other != action) {
+                        others.append(actionSpec(other).name);
+                        fixes.append(QStringLiteral("%1 = \"\"").arg(actionSpec(other).name));
+                    }
+                }
+
+                add(
+                    Severity::Error,
+                    entry.where,
+                    QStringLiteral("keybindings.%1: %2 is also bound to %3; pick another key or unbind it there (%4)")
+                        .arg(actionSpec(action).name, displayKey(entry.key), others.join(QStringLiteral(", ")), fixes.join(QStringLiteral(", ")))
+                );
+
+                std::erase(result.settings.keyBindings[action], entry.key);
+            }
+        }
+    }
+
     // [layouts]: one sub-table per layout.
     void checkLayouts(const toml::node& node)
     {
@@ -758,7 +958,10 @@ QString newFileTemplate()
     );
 }
 
-std::expected<Insertion, QString> insertSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
+namespace {
+
+// insertSetting for any table and setting key, with the whole `key = value` line.
+std::expected<Insertion, QString> insertAssignment(const QString& text, const QString& tableKey, const QString& settingKey, const QString& assignment)
 {
     const QByteArray utf8 = text.toUtf8();
     const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
@@ -768,9 +971,8 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
     }
 
     const Lines lines(text);
-    const QString assignment = formatAssignment(spec, settings);
     const toml::table& root = parsed.table();
-    const std::string tableName = spec.table.toString().toStdString();
+    const std::string tableName = tableKey.toStdString();
     const toml::node* tableNode = root.get(tableName);
 
     // No such table yet: add it at the end.
@@ -785,8 +987,8 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
             out += QLatin1Char('\n');
         }
 
-        out += QLatin1Char('[') + spec.table + QStringLiteral("]\n");
-        const qsizetype position = out.size() + spec.key.size() + 3;
+        out += QLatin1Char('[') + tableKey + QStringLiteral("]\n");
+        const qsizetype position = out.size() + settingKey.size() + 3;
         out += assignment + QLatin1Char('\n');
         return Insertion{.text = out, .position = position, .inserted = true};
     }
@@ -794,20 +996,20 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
     const toml::table* table = tableNode->as_table();
 
     if (table == nullptr) {
-        return std::unexpected(QStringLiteral("“%1” isn't a table; fix that first.").arg(spec.table));
+        return std::unexpected(QStringLiteral("“%1” isn't a table; fix that first.").arg(tableKey));
     }
 
     const toml::source_region tableSource = table->source();
 
     // Already set: point at the value instead of adding a duplicate.
-    if (const toml::node* existing = table->get(spec.key.toString().toStdString())) {
+    if (const toml::node* existing = table->get(settingKey.toStdString())) {
         const int line = static_cast<int>(existing->source().begin.line);
         const int column = lines.column(line, static_cast<int>(existing->source().begin.column));
         return Insertion{.text = text, .position = lines.offset(line, column), .inserted = false};
     }
 
     if (table->is_inline()) {
-        return std::unexpected(QStringLiteral("[%1] is an inline table here; add %2 to it by hand.").arg(spec.table, spec.key));
+        return std::unexpected(QStringLiteral("[%1] is an inline table here; add %2 to it by hand.").arg(tableKey, settingKey));
     }
 
     // The new line goes after the table's last value (or its header). A table
@@ -816,7 +1018,7 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
     // come after the table's own values, so they don't count.
     const int headerLine = static_cast<int>(tableSource.begin.line);
     const bool hasHeader = headerLine >= 1 && headerLine <= lines.count() && lines.text(headerLine).trimmed().startsWith(QLatin1Char('['));
-    const QString ownHeader = QLatin1Char('[') + spec.table + QLatin1Char(']');
+    const QString ownHeader = QLatin1Char('[') + tableKey + QLatin1Char(']');
     int lastLine = std::max(headerLine, 1);
 
     for (auto&& [key, node] : *table) {
@@ -837,12 +1039,12 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
         }
 
         out += QLatin1Char('\n') + ownHeader + QLatin1Char('\n');
-        const qsizetype position = out.size() + spec.key.size() + 3;
+        const qsizetype position = out.size() + settingKey.size() + 3;
         out += assignment + QLatin1Char('\n');
         return Insertion{.text = out, .position = position, .inserted = true};
     }
 
-    const QString line = hasHeader ? assignment : spec.table + QLatin1Char('.') + assignment;
+    const QString line = hasHeader ? assignment : tableKey + QLatin1Char('.') + assignment;
     const qsizetype insertAt = lines.lineEnd(lastLine);
     QString out = text;
     QString inserted = line + QLatin1Char('\n');
@@ -856,6 +1058,19 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
     const qsizetype keyEnd = line.indexOf(QStringLiteral(" = ")) + 3;
     const qsizetype position = insertAt + (inserted.startsWith(QLatin1Char('\n')) ? 1 : 0) + keyEnd;
     return Insertion{.text = out, .position = position, .inserted = true};
+}
+
+} // namespace
+
+std::expected<Insertion, QString> insertSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
+{
+    return insertAssignment(text, spec.table, spec.key, formatAssignment(spec, settings));
+}
+
+std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action action)
+{
+    const ActionSpec& spec = actionSpec(action);
+    return insertAssignment(text, QStringLiteral("keybindings"), spec.name, formatKeyBinding(action, defaultKeys(action)));
 }
 
 std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings)

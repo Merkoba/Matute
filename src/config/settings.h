@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "config/keybindings.h"
 #include "config/layouts.h"
 
 #include <QLatin1StringView>
@@ -10,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -86,6 +88,15 @@ struct Settings {
     // [layouts.<id>], in file order. Not in the schema table: they are
     // named by the user and checked by config_file.cpp itself.
     std::vector<LayoutDefinition> layouts;
+
+    // [keybindings]: the keys of the actions the file sets (an empty list
+    // unbinds one); every other action keeps its default keys. Not in the
+    // schema table either: keybindings.cpp has the actions.
+    std::map<Action, std::vector<QKeyCombination>> keyBindings;
+
+    // The keys an action has with these settings: its own list, or its
+    // default.
+    [[nodiscard]] std::vector<QKeyCombination> keysFor(Action action) const;
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };

@@ -71,7 +71,14 @@ src/common/   (library matute_common)
 src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found uncached + version-checked; linked by matute_ctl, so GUI + matutectl)
   settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
                         kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
-                        LayoutDefinition, file order; not in kSpecs).
+                        LayoutDefinition, file order; not in kSpecs); keyBindings (map Action -> keys the file sets, not in
+                        kSpecs) + keysFor(action) (own list or the default).
+  keybindings.h/.cpp    Action enum (client uses it as client::Action), kActionCount, kMaxKeysPerAction, tabNumber;
+                        kActions catalogue ActionSpec {action, name "new-tab", label, defaultKey "ctrl+shift+t", doc} in
+                        reference order; actionSpecs/actionSpec/findAction; parseKey (modifiers + one key, aliases, "++",
+                        typo suggestions) / formatKey (file syntax) / displayKey + displayKeyCaps ("PgDn"); defaultKeys;
+                        unsuitableKey (keys the terminal needs); withNeededShift (Ctrl+? -> Ctrl+Shift+?);
+                        formatKeysValue/formatKeyBinding (TOML).
   layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
@@ -80,17 +87,22 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         Restart (describeApply),
                         doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
                         formatValue/formatAssignment (TOML literals), editDistance (OSA) + closestMatch (typo suggestions),
-                        buildReference(user, overridden) -> Reference {text, entries (line ranges -> spec), entryAt},
+                        buildReference(user, overridden) -> Reference {text, entries (line ranges -> spec, or action for
+                        [keybindings]), entryAt}, with [keybindings] (every action + default, "Yours:" for the user's) and
                         ending with the commented [layouts.<name>] documentation and example.
   config_file.h/.cpp    The only toml++ user (header-only, TOML_EXCEPTIONS 0). Severity Error/Warning/Hint, Diagnostic {line,
                         column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
                         diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys,
                         types, ranges, choices (closest-match fix), colors, palette, same-as-default hints; checkLayouts/checkLayout/checkShape (shape
-                        errors mapped into the string)/checkLayoutPanes/unknownLayoutKey), Lines (code point -> UTF-16 columns);
+                        errors mapped into the string)/checkLayoutPanes/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
+                        checkActionKeys (string/list/"", parse errors, unsuitable keys, missing Shift warning + fix,
+                        duplicates, same-as-default hint; a bad key keeps the default), checkKeyConflicts (a key on two
+                        actions: error, dropped from the file's action)), Lines (code point -> UTF-16 columns);
                         configDirectory/configFilePath ($MATUTE_CONFIG_DIR or XDG config + /matute/config.toml),
                         readConfigText (missing = empty, 1 MiB cap), writeConfigText (QSaveFile, mkpath, through symlinks),
                         newFileTemplate, insertSetting -> Insertion {text, position, inserted} (after the table's last value,
-                        dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump);
+                        dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump;
+                        insertAssignment does the work), insertKeyBinding (an action with its default keys);
                         setSetting (existing value replaced in place, else insertSetting; background switcher).
 
 src/protocol/ (library matute_protocol)
@@ -211,7 +223,7 @@ src/client/   (library matute_client + executable matute)
                         and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill, cwd via shortenHome elided left, x on
                         hover/active, active fill + accent bar, hover fade, bell flash), click -> activateRequested,
                         x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
-                        quickCloseRequested, double-click -> inline QLineEdit rename (Enter/Escape/focus-out),
+                        quickCloseRequested, double-click or startRename -> inline QLineEdit rename (Enter/Escape/focus-out; renameFinished),
                         filter (setFilter/applyFilter -> m_visible slots; matchesFilter: every word in name, pane titles,
                         cwds; "No matching tabs"; drag off while filtered), selection (Shift+click selectRange from
                         m_anchor/active, Ctrl+click toggleSelected, accent wash + outline, selectedTabs/clearSelection;
@@ -224,6 +236,8 @@ src/client/   (library matute_client + executable matute)
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
                         createAboutDialog (app icon, version + commit, copyright, dual license, Licenses rows with View),
                         createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
+  shortcuts.h/.cpp      createShortcutsDialog: Keyboard Shortcuts card from key_bindings helpSections() (two columns
+                        of sections, KeyCaps painted keycaps, list in a QScrollArea capped to the window height).
   overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title (+ title())/message/app icon/extra content,
                         Button {label, kind, run, cancel, accept}; focus trap (Tab cycles buttons), Escape/outside click =
                         cancel, Enter = focused button (cancel first), Ctrl+Enter = accept; dismiss(); deletes itself.
@@ -251,7 +265,8 @@ src/client/   (library matute_client + executable matute)
                         ratios that differ (re-applied once leaving children are parked), setCurrentWidget(active), updatePaneDecorations (split tabs + panes.headers: headers shown with
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
                         frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
-                        double-click -> protocol::resetRatios -> setRatios + ratiosChanged);
+                        double-click -> protocol::resetRatios -> setRatios + ratiosChanged); toggleZoom/zoomedPane/updateZoom (m_zoomed per tab,
+                        m_zoomHidden; zoomChanged); moveDivider (keyboard divider moves -> ratiosChanged);
                         applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); hasRoomToSplit
                         (both halves keep the view's minimum + header); EmptyState;
                         signals actionRequested, focusRequested (click), ratiosChanged (divider drag or reset).
@@ -292,13 +307,16 @@ src/client/   (library matute_client + executable matute)
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
                         else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
-  key_bindings.h/.cpp   Action enum + kBindings table (every app shortcut); actionForKey, bindingFor, shortcutText.
+  key_bindings.h/.cpp   Live binding table (KeyBinding {action, keys}) built from config::Settings::keysFor; setKeyBindings
+                        (MainWindow::applyUserSettings); actionForKey (Enter/Backtab normalized; non-Latin keys also matched by
+                        their US position, key_map usLayoutCodepoint); actionLabel, keysFor, shortcutText (first key, empty if
+                        unbound); helpSections() (HelpRow keys = alternatives of keycaps; groups only while at defaults).
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
                         -selection-1x, controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
                         canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
                         state, frozen animations), titlebar-{agents,narrow,remote}-2x, card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
-                        dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
+                        dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference}-1x,
                         window-settings-banner-1x; grabWidget(widget, scale).
@@ -318,7 +336,7 @@ src/client/   (library matute_client + executable matute)
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
-                        font divided by it); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
+                        font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
                         bars), toolTipStyle(), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
                         terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
@@ -328,7 +346,7 @@ src/client/   (library matute_client + executable matute)
                         list (hidden until the bar's Problems (N) toggle or a refused Save: setProblemsShown,
                         updateProblemsToggle) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
                         Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
-                        (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting, value
+                        (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting / insertKeyBinding (referenceEntryAtCursor), value
                         selected); startSearch (Ctrl+F: the shown tab's field, prefilled from a one-line selection) +
                         findInShownTab(FindStep) -> CodeEditor::findText; setUpSearchField (Escape: back to the editor, selection cleared);
                         onFileReloaded (unmodified -> reload, unsaved -> ask); closeEvent (discard confirmation overlay).
@@ -376,7 +394,8 @@ tests/
                         symlink, missing file, backup + permissions, symlinked settings, invalid JSON, changed meanwhile).
   test_config.cpp       Settings: colors, suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
                         table headers (toml++ >= 3.5.1 regression), reference
-                        (valid, = defaults, wrapped, entries, user values), insertSetting cases, path + read/write; shapes
+                        (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases, path + read/write; keybindings
+                        (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
                         (parse, errors with offsets, limits, ratios; the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
                         fields, diagnostics + fixes, too-long strings).
   test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow
@@ -402,14 +421,14 @@ tests/
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
                         selection) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
-  test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings.
+  test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings (+ tabNumber, Enter/Backtab), configuredBindings (several/none, US-position fallback, AZERTY letters), helpCoversEveryAction.
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, middle-click split up, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
+                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomDividerKeysAndTabKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom, Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
                         tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
                         middle-click idle close); newTabPicker (no layouts = single pane, picker, last choice
@@ -421,7 +440,7 @@ tests/
                         oscNotificationsAndAttach (OSC 777 from a background pane, dropped once hooked, attach-time
                         states don't notify); hooksFromTheMenu (CLAUDE_CONFIG_DIR + PATH in the temp dir: cancel,
                         install, already installed, remove via Ctrl+Enter, invalid JSON left alone); closingABusyPaneAsks (fg program -> confirmation, Escape,
-                        confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, quit all: daemon gone, no
+                        confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
                         reattachRestoresEverything (close the window, daemon + shells survive, new window: same layout,
@@ -504,23 +523,43 @@ run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ct
 
 KEYBINDINGS AND UI ACTIONS
 --------------------------
-Table: src/client/key_bindings.cpp kBindings (Action enum in key_bindings.h); checked first in TerminalView::keyPressEvent
+Actions, names and defaults: src/config/keybindings.cpp kActions; user keys: [keybindings] (config_file.cpp checkKeyBindings);
+live table: src/client/key_bindings.cpp setKeyBindings, refreshed with the settings (Sidebar::refreshShortcuts,
+AppHeader/PaneHeader::refreshShortcut for tooltips). Keys below are the defaults; checked first in TerminalView::keyPressEvent
 (actionForKey): Copy/Paste run in TerminalView::runAction, everything else -> TerminalView::actionRequested ->
 TerminalArea::actionRequested -> MainWindow::runAction. With no terminal focused, MainWindow::keyPressEvent does the same.
 TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys (no Qt shortcut takes them first).
   Ctrl+Shift+C     Copy          TerminalView::copySelection -> pane.selection_text -> CLIPBOARD
   Ctrl+Shift+V     Paste         TerminalView::pasteText -> pane.input.paste
+  Shift+PgUp/PgDn  ScrollPageUp/Down   TerminalView::runAction -> scrollView(rows - 1) (+ fetchHistory)
+  Ctrl+Shift+Home/End  ScrollToTop/Bottom   TerminalView::runAction -> scrollView(-historyRows) / returnToBottom
   Ctrl+Shift+T     NewTab        MainWindow::runAction -> tab.create {cwd_from_pane} (always a single pane); the Sidebar
                                  New Tab button goes through MainWindow::openNewTab (layout picker when layouts exist)
+  Ctrl+Shift+Q     CloseTab      MainWindow::closeTab(activeTab) (asks like the tab's x button)
+  Ctrl+Shift+R     RenameTab     MainWindow::renameActiveTab (clears a hiding filter, shows a hidden sidebar until
+                                 TabList::renameFinished) -> TabList::startRename -> renameRequested -> tab.rename
+  (unbound)        SplitLeft/SplitUp   MainWindow::splitPane(before = true), like middle-clicking the split buttons
   Ctrl+Shift+W     ClosePane     MainWindow::closePane -> (confirm) pane.close, or closeTab for the last pane
   Ctrl+Shift+D/E   SplitRight/SplitDown   MainWindow::runAction -> pane.split; also Sidebar split buttons (middle click:
                                          split left/up, MainWindow::splitPane before = true)
-  Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::moveFocus -> TerminalArea::neighbor -> pane.focus
+  Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::moveFocus (ends a zoom first) -> TerminalArea::neighbor -> pane.focus
+  Ctrl+Alt+Shift+Arrows  ResizeLeft/Right/Up/Down   TerminalArea::moveDivider (nearest split on that axis, 4 cols / 2 rows)
+                                 -> ratiosChanged -> split.set_ratios
+  Ctrl+Shift+Z     ToggleZoom    TerminalArea::toggleZoom (client-only: hides the sibling branches up to the root;
+                                 updateZoom ends it on focus change / single pane) -> zoomChanged -> MainWindow::updateTitle
+                                 (TitleInfo::zoomed); a single-pane tab flashes its row
   Ctrl+PgUp/PgDn   PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
+  Ctrl+Shift+PgUp/PgDn  MoveTabUp/Down   MainWindow::moveActiveTab -> tab.move (no wrap)
+  Alt+1..8, Alt+9  GoToTab1..8, GoToLastTab   tabNumber() -> MainWindow::goToTab -> activateTab
+  Ctrl+= / Ctrl+- / Ctrl+0  FontBigger/Smaller/Reset   MainWindow::zoomFont -> theme::setFontZoom (session-only points on
+                                 font.size, theme::terminalFontSize) -> TerminalArea::applySettings
   Ctrl+Shift+B     ToggleSidebar MainWindow::setSidebarVisible
   F11              ToggleFullScreen   MainWindow::runAction -> windowState ^ WindowFullScreen (also in the main menu)
   Ctrl+Shift+M     MainMenu      MainWindow::openMainMenu (also the sidebar header click)
   Ctrl+,           Settings      MainWindow::openSettings -> SettingsWindow (also the main menu "Settings…")
+  Ctrl+Shift+?     Shortcuts     MainWindow::showShortcuts -> shortcuts.cpp createShortcutsDialog (also the main menu
+                                 "Keyboard Shortcuts"); rows from key_bindings.cpp helpSections() (test_key_map checks
+                                 every action is listed once)
   (settings window) Ctrl+S save, Ctrl+. apply fix, Ctrl+Enter copy setting (Reference), Ctrl+F find in the shown tab,
                    Ctrl+PgUp/PgDn tabs, Ctrl+W close (QShortcuts in SettingsWindow's constructor); Ctrl+/ toggle
                    comments (CodeEditor::keyPressEvent); F3 / Shift+F3 next/previous match (Shift+Enter in a find field
@@ -648,7 +687,7 @@ WHERE TO CHANGE THINGS
   Terminal palette default src/config/settings.h Settings::palette
   Icons                    resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
   Application icon         resources/icons/app-icon.png (hicolor sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
-  Keybinding table         src/client/key_bindings.cpp kBindings
+  Keybinding defaults      src/config/keybindings.cpp kActions
   Selection word characters  src/client/screen_model.cpp isWordCharacter
   Scrollback page size     src/client/terminal_view.cpp kHistoryPage
   Unshifted-key heuristic  src/client/key_map.cpp unshiftedCodepoint / kUsLayout

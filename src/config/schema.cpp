@@ -537,6 +537,33 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         entries.push_back(entry);
     }
 
+    // Keybindings: every action with its default keys.
+    lines.append(QString());
+    lines.append(QStringLiteral("[keybindings]"));
+    lines.append(QString());
+    appendComment(
+        lines,
+        QStringLiteral("Keyboard shortcuts. Each action takes a key (\"ctrl+shift+t\"), a list of keys "
+        "([\"ctrl+shift+t\", \"f2\"]) or \"\" for none. Modifiers: ctrl, alt, shift, super. Keys: a to z, 0 to 9, "
+        "f1 to f24, punctuation as itself (\"ctrl+=\", \"ctrl+shift+?\"), left, right, up, down, home, end, pageup, "
+        "pagedown, insert, delete, backspace, tab, enter, escape, space. A bound key never reaches the terminal, so "
+        "letters, digits and Enter need ctrl, alt or super. A key can run one action only. Applies at once.")
+    );
+
+    for (const ActionSpec& action : actionSpecs()) {
+        lines.append(QString());
+        ReferenceEntry entry{.spec = nullptr, .action = action.action, .firstLine = static_cast<int>(lines.size())};
+        appendComment(lines, action.doc.isEmpty() ? action.label + QLatin1Char('.') : action.label + QStringLiteral(". ") + action.doc);
+
+        if (user != nullptr && user->keyBindings.contains(action.action)) {
+            appendComment(lines, QStringLiteral("Yours: ") + formatKeysValue(user->keyBindings.at(action.action)));
+        }
+
+        lines.append(formatKeyBinding(action.action, defaultKeys(action.action)));
+        entry.lastLine = static_cast<int>(lines.size()) - 1;
+        entries.push_back(entry);
+    }
+
     // Layouts have no defaults, so they are documented with a commented-out
     // example.
     lines.append(QString());

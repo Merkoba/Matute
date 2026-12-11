@@ -9,6 +9,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
 #include <span>
 #include <variant>
 #include <vector>
@@ -100,6 +101,10 @@ int editDistance(QStringView a, QStringView b);
 // shows their value as a comment.
 struct ReferenceEntry {
     const SettingSpec* spec = nullptr;
+
+    // A [keybindings] entry instead (spec is null). The explicit default
+    // keeps GCC's -Wmissing-field-initializers quiet when it is left out.
+    std::optional<Action> action = {}; // NOLINT(readability-redundant-member-init)
 
     // 0-based lines covered by the entry (its comment and its value).
     int firstLine = 0;

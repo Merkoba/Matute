@@ -3,6 +3,7 @@
 
 #include "client/key_bindings.h"
 #include "client/key_map.h"
+#include "config/settings.h"
 
 #include <QKeyEvent>
 #include <QSet>
@@ -25,6 +26,8 @@ private Q_SLOTS:
     void translateRightModifier();
     void translateWithoutScanCode();
     void bindings();
+    void configuredBindings();
+    void helpCoversEveryAction();
 
 private:
     // A key event as Wayland delivers it: evdev code + 8 as the scan code.
@@ -136,7 +139,8 @@ void TestKeyMap::bindings()
     const auto focusLeft = press(Qt::Key_Left, Qt::ControlModifier | Qt::ShiftModifier, 113, QString());
     QCOMPARE(actionForKey(*focusLeft), std::optional(Action::FocusLeft));
 
-    // Every action has exactly one binding, and no two bindings share keys.
+    // By default every action but split-left/up has one key, and no two
+    // bindings share keys.
     QSet<int> actions;
     QSet<int> keys;
 
@@ -147,8 +151,116 @@ void TestKeyMap::bindings()
         keys.insert(binding.keys.toCombined());
     }
 
-    QCOMPARE(actions.size(), static_cast<int>(Action::Settings) + 1);
+    QCOMPARE(actions.size(), matute::config::kActionCount - 2);
+    QVERIFY(keysFor(Action::SplitLeft).empty());
     QCOMPARE(shortcutText(Action::SplitRight), QStringLiteral("Ctrl+Shift+D"));
+    QCOMPARE(shortcutText(Action::MoveTabDown), QStringLiteral("Ctrl+Shift+PgDn"));
+    QVERIFY(shortcutText(Action::SplitUp).isEmpty());
+
+    // Alt+1..8 name their tab, Alt+9 the last one.
+    const auto altThree = press(Qt::Key_3, Qt::AltModifier, 12, QString());
+    QCOMPARE(actionForKey(*altThree), std::optional(Action::GoToTab3));
+    QCOMPARE(tabNumber(Action::GoToTab1), std::optional(1));
+    QCOMPARE(tabNumber(Action::GoToTab8), std::optional(8));
+    QCOMPARE(tabNumber(Action::GoToLastTab), std::optional(0));
+    QVERIFY(!tabNumber(Action::NewTab).has_value());
+
+    // Shift+PgUp scrolls; Ctrl+Shift+PgUp moves the tab.
+    const auto pageUp = press(Qt::Key_PageUp, Qt::ShiftModifier, 112, QString());
+    QCOMPARE(actionForKey(*pageUp), std::optional(Action::ScrollPageUp));
+    const auto moveUp = press(Qt::Key_PageUp, Qt::ControlModifier | Qt::ShiftModifier, 112, QString());
+    QCOMPARE(actionForKey(*moveUp), std::optional(Action::MoveTabUp));
+
+    // Keypad Enter matches an Enter binding; Shift+Tab (Backtab) a Tab one.
+    matute::config::Settings settings;
+    settings.keyBindings[Action::NewTab] = {QKeyCombination(Qt::ControlModifier, Qt::Key_Return)};
+    settings.keyBindings[Action::NextTab] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_Tab)};
+    setKeyBindings(settings);
+    const auto keypadEnter = press(Qt::Key_Enter, Qt::ControlModifier | Qt::KeypadModifier, 96, QString());
+    QCOMPARE(actionForKey(*keypadEnter), std::optional(Action::NewTab));
+    const auto backtab = press(Qt::Key_Backtab, Qt::ControlModifier | Qt::ShiftModifier, 15, QString());
+    QCOMPARE(actionForKey(*backtab), std::optional(Action::NextTab));
+    setKeyBindings(matute::config::Settings{});
+}
+
+void TestKeyMap::configuredBindings()
+{
+    // Several keys, none, and the defaults for the rest.
+    matute::config::Settings settings;
+    settings.keyBindings[Action::NewTab] = {QKeyCombination(Qt::NoModifier, Qt::Key_F2), QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_T)};
+    settings.keyBindings[Action::Copy] = {};
+    settings.keyBindings[Action::GoToTab1] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_1)};
+    setKeyBindings(settings);
+
+    const auto f2 = press(Qt::Key_F2, {}, 60, QString());
+    QCOMPARE(actionForKey(*f2), std::optional(Action::NewTab));
+    const auto newTab = press(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier, 20, QString());
+    QCOMPARE(actionForKey(*newTab), std::optional(Action::NewTab));
+    QCOMPARE(shortcutText(Action::NewTab), QStringLiteral("F2"));
+    const auto copy = press(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier, 46, QString());
+    QVERIFY(!actionForKey(*copy).has_value());
+    QVERIFY(shortcutText(Action::Copy).isEmpty());
+    QCOMPARE(actionForKey(*press(Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier, 47, QString())), std::optional(Action::Paste));
+
+    // Ctrl+Shift+1 arrives as "!" on a US keyboard: the key's US position matches.
+    const auto shiftedDigit = press(Qt::Key_Exclam, Qt::ControlModifier | Qt::ShiftModifier, 2, QStringLiteral("!"));
+    QCOMPARE(actionForKey(*shiftedDigit), std::optional(Action::GoToTab1));
+
+    // A Russian layout types "Е" on the T key: Ctrl+Shift+T still opens a tab.
+    const auto cyrillic = press(0x0415, Qt::ControlModifier | Qt::ShiftModifier, 20, QString());
+    QCOMPARE(actionForKey(*cyrillic), std::optional(Action::NewTab));
+
+    // A Latin letter is taken as typed (AZERTY's Z isn't matched by its US position, W).
+    settings.keyBindings[Action::ToggleZoom] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_W)};
+    settings.keyBindings[Action::ClosePane] = {};
+    setKeyBindings(settings);
+    const auto azertyZ = press(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier, 17, QString());
+    QVERIFY(!actionForKey(*azertyZ).has_value());
+
+    setKeyBindings(matute::config::Settings{});
+    QCOMPARE(actionForKey(*copy), std::optional(Action::Copy));
+}
+
+void TestKeyMap::helpCoversEveryAction()
+{
+    // The Keyboard Shortcuts card lists every action once; a row shows keys
+    // unless its action is unbound.
+    QSet<int> listed;
+
+    for (const HelpSection& section : helpSections()) {
+        QVERIFY(!section.title.isEmpty());
+        QVERIFY(!section.rows.empty());
+
+        for (const HelpRow& row : section.rows) {
+            QVERIFY(!row.label.isEmpty());
+            QVERIFY(!row.keys.empty() || (row.actions.size() == 1 && keysFor(row.actions.front()).empty()));
+
+            for (const Action action : row.actions) {
+                QVERIFY2(!listed.contains(static_cast<int>(action)), qPrintable(actionLabel(action)));
+                listed.insert(static_cast<int>(action));
+            }
+        }
+    }
+
+    QCOMPARE(listed.size(), matute::config::kActionCount);
+
+    // Grouped rows split up once one of them is rebound.
+    const auto rowCount = [] {
+        std::size_t count = 0;
+
+        for (const HelpSection& section : helpSections()) {
+            count += section.rows.size();
+        }
+
+        return count;
+    };
+
+    const std::size_t grouped = rowCount();
+    matute::config::Settings settings;
+    settings.keyBindings[Action::FocusLeft] = {QKeyCombination(Qt::AltModifier, Qt::Key_H)};
+    setKeyBindings(settings);
+    QCOMPARE(rowCount(), grouped + 3);
+    setKeyBindings(matute::config::Settings{});
 }
 
 QTEST_GUILESS_MAIN(TestKeyMap)

@@ -97,6 +97,9 @@ struct Insertion {
 
 std::expected<Insertion, QString> insertSetting(const QString& text, const SettingSpec& spec, const Settings& settings);
 
+// insertSetting for an action under [keybindings], with its default keys.
+std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action action);
+
 // The user's text with a setting set to its value in settings: an existing
 // value is replaced in place (the rest of the line, comments included,
 // stays), a missing one is added like insertSetting. For quick changes from

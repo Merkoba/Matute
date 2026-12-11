@@ -14,6 +14,7 @@ namespace matute::client {
 
 class BackgroundSwitcher;
 class HoverFader;
+class IconButton;
 class TabList;
 
 // The main menu button: app icon, "Matute" and a chevron, painted as one
@@ -37,6 +38,9 @@ public:
 
     // Shows the hover/pressed fill while the main menu is open.
     void setMenuOpen(bool open);
+
+    // Sets the tooltip again with the Main Menu key (after keybindings change).
+    void refreshShortcut();
 
 Q_SIGNALS:
     void menuRequested();
@@ -79,6 +83,9 @@ public:
     // the action row gets some room at the top instead.
     void setHeaderVisible(bool visible);
 
+    // Tooltips again with the current keys (after keybindings change).
+    void refreshShortcuts();
+
     // Puts the tab list under the filter field (it fills the rest) and
     // connects the two.
     void setTabList(TabList* list);
@@ -108,6 +115,8 @@ private:
     QBoxLayout* m_actions;
     QLineEdit* m_filter;
     QWidget* m_newTab = nullptr;
+    IconButton* m_splitRight = nullptr;
+    IconButton* m_splitDown = nullptr;
     TabList* m_list = nullptr;
     BackgroundSwitcher* m_switcher;
 };

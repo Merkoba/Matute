@@ -363,6 +363,11 @@ std::uint32_t unshiftedCodepoint(const QString& code, const QString& text)
         return text[0].toLower().unicode();
     }
 
+    return usLayoutCodepoint(code);
+}
+
+std::uint32_t usLayoutCodepoint(const QString& code)
+{
     if (code.size() == 4 && code.startsWith(QLatin1String("Key"))) {
         return code[3].toLower().unicode();
     }

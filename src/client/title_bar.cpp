@@ -279,7 +279,12 @@ void TitleBar::paintEvent(QPaintEvent* /*event*/)
     }
 
     if (m_info.paneCount > 1) {
-        const QString position = QStringLiteral("%1/%2").arg(m_info.paneIndex).arg(m_info.paneCount);
+        QString position = QStringLiteral("%1/%2").arg(m_info.paneIndex).arg(m_info.paneCount);
+
+        if (m_info.zoomed) {
+            position += QStringLiteral(" · zoomed");
+        }
+
         parts.push_back({.kind = PartKind::Pill, .text = position, .font = smallFont, .extra = kPillPadding});
     }
 
@@ -394,7 +399,12 @@ bool TitleBar::event(QEvent* event)
         const auto* help = static_cast<QHelpEvent*>(event);
 
         if (m_infoCut && m_infoRect.contains(help->pos())) {
-            const QString position = m_info.paneCount > 1 ? QStringLiteral("Pane %1 of %2").arg(m_info.paneIndex).arg(m_info.paneCount) : QString();
+            QString position = m_info.paneCount > 1 ? QStringLiteral("Pane %1 of %2").arg(m_info.paneIndex).arg(m_info.paneCount) : QString();
+
+            if (m_info.zoomed && !position.isEmpty()) {
+                position += QStringLiteral(" (zoomed)");
+            }
+
             QStringList lines;
 
             for (const QString& line : {m_info.title, m_info.location, position, m_info.agentSummary}) {

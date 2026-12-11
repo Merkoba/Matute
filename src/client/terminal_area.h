@@ -7,6 +7,7 @@
 #include "protocol/layout.h"
 #include "protocol/screen.h"
 
+#include <QPointer>
 #include <QWidget>
 
 #include <map>
@@ -105,6 +106,24 @@ public:
     // False if there is no such split.
     bool resetSplit(protocol::NodeId node);
 
+    // Ctrl+Shift+Z: the focused pane of the active split tab fills the tab
+    // (the other panes are only hidden; their programs keep their size), or
+    // the tab shows its split again. A zoom ends by itself when another pane
+    // of the tab gets the focus or the tab is down to one pane. Client-only:
+    // the daemon's layout doesn't change. False if there was nothing to do.
+    bool toggleZoom();
+
+    // The zoomed pane of a tab (0: none).
+    [[nodiscard]] protocol::PaneId zoomedPane(protocol::TabId tab) const;
+
+    // Ctrl+Alt+Shift+Arrows: moves the divider next to the focused pane a
+    // few cells in a direction. The nearest split along that axis is used,
+    // its divider after the pane (before it for the last pane); the moved
+    // shares are reported with ratiosChanged. False when there is no such
+    // divider, the tab is zoomed or the pane on the shrinking side is at its
+    // minimum size.
+    bool moveDivider(Direction direction);
+
 Q_SIGNALS:
     void actionRequested(matute::client::Action action);
 
@@ -114,8 +133,12 @@ Q_SIGNALS:
     // The user clicked a pane header's close button.
     void closeRequested(matute::protocol::PaneId pane);
 
-    // The user finished dragging a split divider, or reset it (double-click).
+    // The user finished dragging a split divider, reset it (double-click) or
+    // moved it with the keyboard.
     void ratiosChanged(matute::protocol::NodeId node, const std::vector<double>& ratios);
+
+    // A tab was zoomed or unzoomed (toggleZoom, or the zoom ended).
+    void zoomChanged();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -139,6 +162,10 @@ private:
     // Shows headers, dims unfocused panes and marks attention panes in split tabs.
     void updatePaneDecorations();
 
+    // Drops zooms that ended (see toggleZoom), shows what earlier zooms hid
+    // and hides, in each zoomed tab, every branch beside the zoomed pane's.
+    void updateZoom();
+
     DaemonClient& m_daemon;
     QStackedWidget* m_stack;
     QWidget* m_empty;
@@ -161,6 +188,10 @@ private:
 
     // The same from the previous layout (a changed child list re-applies ratios).
     std::map<protocol::NodeId, std::vector<QWidget*>> m_previousExpected;
+
+    // Zoomed pane per tab, and the widgets the zooms hid (to show again).
+    std::map<protocol::TabId, protocol::PaneId> m_zoomed;
+    std::vector<QPointer<QWidget>> m_zoomHidden;
 
     protocol::Layout m_layout;
     QString m_status;

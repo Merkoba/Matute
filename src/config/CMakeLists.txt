@@ -7,6 +7,8 @@
 add_library(matute_config STATIC
     config_file.cpp
     config_file.h
+    keybindings.cpp
+    keybindings.h
     layouts.cpp
     layouts.h
     schema.cpp

@@ -32,4 +32,9 @@ QString codeForQtKey(int key, bool keypad);
 // everything else uses the US layout's character for the code. 0 if unknown.
 std::uint32_t unshiftedCodepoint(const QString& code, const QString& text);
 
+// The character a physical key types without Shift on a US keyboard
+// ('t' for KeyT, '1' for Digit1), 0 if none. App shortcuts fall back to it
+// so they work on other layouts (Cyrillic) and with shifted symbols.
+std::uint32_t usLayoutCodepoint(const QString& code);
+
 } // namespace matute::client

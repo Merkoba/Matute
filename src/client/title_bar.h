@@ -30,6 +30,9 @@ struct TitleInfo {
     int paneIndex = 0;
     int paneCount = 0;
 
+    // The pane fills its split tab (Ctrl+Shift+Z); the pill says so.
+    bool zoomed = false;
+
     // The pane's agent status ("Claude needs your input · ..."), empty when
     // none or idle.
     protocol::AgentState agentState = protocol::AgentState::None;

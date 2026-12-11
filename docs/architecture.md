@@ -334,8 +334,23 @@ MainWindow (frameless QWidget)                        main_window.cpp
   `layout.changed`, so it never echoes back. `Ctrl+Shift+Arrows` pick the
   neighbor geometrically (the pane on that side overlapping the focused one
   the most across the movement axis).
-- `KeyBindings` (`key_bindings.cpp`): one table `{Action, QKeyCombination,
-  label}`. `TerminalView::event` accepts every `ShortcutOverride` (no Qt
+- Zoom (`Ctrl+Shift+Z`) is client-only: `TerminalArea` hides the branches
+  beside the focused pane's at every split level, so QSplitter gives it the
+  whole tab; the hidden panes keep their PTY size (hidden views never send
+  `pane.resize`). It ends when the focus moves to another pane or the tab is
+  down to one pane. `Ctrl+Alt+Shift+Arrows` move the divider next to the
+  focused pane a few cells and report the shares with `split.set_ratios`.
+- Key bindings: the actions, their file names, labels and default keys are
+  one catalogue in `config/keybindings.cpp` (QtCore only, so `matutectl
+  config check` validates `[keybindings]` too). The GUI's live table
+  (`client/key_bindings.cpp`) is rebuilt from the settings on every apply;
+  an action may have several keys or none. A pressed key matches as Qt
+  reports it and, unless it is a Latin letter, also by its US-layout
+  position (Ctrl+Shift+1 arrives as "!", Cyrillic letters), so bindings
+  work across layouts. The checker refuses keys the terminal needs (letters
+  without Ctrl/Alt/Super, bare Enter or arrows) and a key on two actions, so
+  the live table never has conflicts from a saved file. `helpSections()`
+  groups the table (plus the mouse gestures) for the Keyboard Shortcuts card. `TerminalView::event` accepts every `ShortcutOverride` (no Qt
   shortcut takes a key first) and `keyPressEvent` checks the table before
   sending anything to the daemon; Tab never moves focus.
 - `KeyMap` (`key_map.cpp`): physical key from `nativeScanCode() - 8` (evdev)

@@ -11,11 +11,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -65,6 +67,13 @@ private Q_SLOTS:
     void shapeRatiosShareTheRest();
     void layoutsParseInFileOrder();
     void layoutDiagnostics();
+
+    // Keybindings
+    void actionCatalogue();
+    void keyParsing();
+    void keyBindingsApply();
+    void keyBindingDiagnostics();
+    void insertKeyBindingUsesDefault();
 
     // Files.
     void pathHonorsConfigDir();
@@ -656,24 +665,229 @@ void TestConfig::everySpecIsInTheReference()
 {
     const Reference reference = buildReference();
     const QStringList lines = reference.text.split(QLatin1Char('\n'));
-    QCOMPARE(reference.entries.size(), settingSpecs().size());
+    QCOMPARE(reference.entries.size(), settingSpecs().size() + actionSpecs().size());
 
     for (const ReferenceEntry& entry : reference.entries) {
         QVERIFY(entry.firstLine <= entry.lastLine);
         QVERIFY(lines.at(entry.firstLine).startsWith(QLatin1Char('#')));
 
-        // The value's first line is "key = ..." for this spec.
+        // Either a setting or an action, never both.
+        QCOMPARE(entry.spec == nullptr, entry.action.has_value());
+        const QString key = entry.spec != nullptr ? QString(entry.spec->key) : QString(actionSpec(*entry.action).name);
+
+        // The value's first line is "key = ..." for this entry.
         const QStringList covered = lines.mid(entry.firstLine, entry.lastLine - entry.firstLine + 1);
 
-        const bool hasValue = std::ranges::any_of(covered, [&entry](const QString& line) {
-            return line.startsWith(entry.spec->key + QStringLiteral(" = "));
+        const bool hasValue = std::ranges::any_of(covered, [&key](const QString& line) {
+            return line.startsWith(key + QStringLiteral(" = "));
         });
 
-        QVERIFY2(hasValue, qPrintable(entry.spec->name()));
+        QVERIFY2(hasValue, qPrintable(key));
         QCOMPARE(reference.entryAt(entry.lastLine), &entry);
     }
 
     QVERIFY(reference.entryAt(0) == nullptr);
+}
+
+void TestConfig::actionCatalogue()
+{
+    // Every action once, each name unique, every default a usable key, and
+    // no two defaults the same.
+    QSet<int> actions;
+    QSet<QString> names;
+    QSet<int> keys;
+
+    for (const ActionSpec& spec : actionSpecs()) {
+        QVERIFY(!actions.contains(static_cast<int>(spec.action)));
+        QVERIFY(!names.contains(spec.name));
+        actions.insert(static_cast<int>(spec.action));
+        names.insert(spec.name);
+        QCOMPARE(&actionSpec(spec.action), &spec);
+        QCOMPARE(findAction(QString(spec.name)), &spec);
+
+        if (spec.defaultKey.isEmpty()) {
+            continue;
+        }
+
+        const auto key = parseKey(QString(spec.defaultKey));
+        QVERIFY2(key.has_value(), qPrintable(spec.name));
+        QVERIFY2(unsuitableKey(*key).isEmpty(), qPrintable(spec.name));
+        QVERIFY2(!withNeededShift(*key).has_value(), qPrintable(spec.name));
+        QCOMPARE(formatKey(*key), QString(spec.defaultKey));
+        QVERIFY2(!keys.contains(key->toCombined()), qPrintable(spec.name));
+        keys.insert(key->toCombined());
+    }
+
+    QCOMPARE(actions.size(), kActionCount);
+    QVERIFY(findAction(u"nope") == nullptr);
+}
+
+void TestConfig::keyParsing()
+{
+    const auto parsed = [](const char* text) {
+        return parseKey(QString::fromLatin1(text));
+    };
+
+    const QKeyCombination ctrlShiftT(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_T);
+    QCOMPARE(*parsed("ctrl+shift+t"), ctrlShiftT);
+    QCOMPARE(*parsed(" Shift + CTRL + T "), ctrlShiftT);
+    QCOMPARE(*parsed("control+shift+t"), ctrlShiftT);
+    QCOMPARE(parsed("super+x")->keyboardModifiers(), Qt::KeyboardModifiers(Qt::MetaModifier));
+    QCOMPARE(parsed("meta+x")->keyboardModifiers(), Qt::KeyboardModifiers(Qt::MetaModifier));
+    QVERIFY(parsed("super+meta+x").error().contains(QStringLiteral("twice")));
+    QCOMPARE(*parsed("f11"), QKeyCombination(Qt::NoModifier, Qt::Key_F11));
+    QCOMPARE(*parsed("F24"), QKeyCombination(Qt::NoModifier, Qt::Key_F24));
+    QCOMPARE(*parsed("shift+pgup"), QKeyCombination(Qt::ShiftModifier, Qt::Key_PageUp));
+    QCOMPARE(*parsed("ctrl+="), QKeyCombination(Qt::ControlModifier, Qt::Key_Equal));
+    QCOMPARE(*parsed("ctrl+shift+?"), QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_Question));
+    QCOMPARE(*parsed("ctrl++"), QKeyCombination(Qt::ControlModifier, Qt::Key_Plus));
+    QCOMPARE(*parsed("ctrl+plus"), QKeyCombination(Qt::ControlModifier, Qt::Key_Plus));
+    QCOMPARE(*parsed("alt+enter"), QKeyCombination(Qt::AltModifier, Qt::Key_Return));
+    QCOMPARE(*parsed("alt+return"), QKeyCombination(Qt::AltModifier, Qt::Key_Return));
+
+    // Written back in one spelling; shown with names from menus.
+    QCOMPARE(formatKey(*parsed("Shift+Ctrl+PgDn")), QStringLiteral("ctrl+shift+pagedown"));
+    QCOMPARE(formatKey(*parsed("ctrl++")), QStringLiteral("ctrl+plus"));
+    QCOMPARE(displayKey(*parsed("ctrl+alt+shift+super+pagedown")), QStringLiteral("Ctrl+Alt+Shift+Super+PgDn"));
+    QCOMPARE(displayKeyCaps(*parsed("ctrl+shift+t")), (QStringList{QStringLiteral("Ctrl"), QStringLiteral("Shift"), QStringLiteral("T")}));
+
+    // Mistakes say what is wrong, with a guess for a typo.
+    QVERIFY(parsed("ctlr+t").error().contains(QStringLiteral("did you mean “ctrl”")));
+    QVERIFY(parsed("ctrl+shift+pagdown").error().contains(QStringLiteral("did you mean “pagedown”")));
+    QVERIFY(parsed("ctrl+").error().contains(QStringLiteral("no key")));
+    QVERIFY(parsed("ctrl+shift").error().contains(QStringLiteral("only modifiers")));
+    QVERIFY(parsed("t+ctrl").error().contains(QStringLiteral("goes last")));
+    QVERIFY(parsed("ctrl+ctrl+t").error().contains(QStringLiteral("twice")));
+    QVERIFY(parsed("ctrl++t").error().contains(QStringLiteral("empty part")));
+    QVERIFY(!parsed("f25").has_value());
+    QVERIFY(!parsed("f0").has_value());
+    QVERIFY(!parsed("ctrl+é").has_value());
+    QVERIFY(!parsed("").has_value());
+
+    // Keys the terminal needs can't be shortcuts on their own.
+    QVERIFY(!unsuitableKey(*parsed("a")).isEmpty());
+    QVERIFY(!unsuitableKey(*parsed("shift+a")).isEmpty());
+    QVERIFY(!unsuitableKey(*parsed("space")).isEmpty());
+    QVERIFY(!unsuitableKey(*parsed("enter")).isEmpty());
+    QVERIFY(!unsuitableKey(*parsed("left")).isEmpty());
+    QVERIFY(unsuitableKey(*parsed("shift+left")).isEmpty());
+    QVERIFY(unsuitableKey(*parsed("f2")).isEmpty());
+    QVERIFY(unsuitableKey(*parsed("alt+a")).isEmpty());
+    QVERIFY(unsuitableKey(*parsed("super+enter")).isEmpty());
+
+    // "?" is typed with Shift on a US keyboard.
+    QCOMPARE(withNeededShift(*parsed("ctrl+?")), std::optional(*parsed("ctrl+shift+?")));
+    QVERIFY(!withNeededShift(*parsed("ctrl+/")).has_value());
+}
+
+void TestConfig::keyBindingsApply()
+{
+    const ParseResult result = parseSettings(QStringLiteral(
+        "[keybindings]\n"
+        "new-tab = \"f2\"\n"
+        "split-left = [\"ctrl+alt+left\", \"ctrl+alt+h\"]\n"
+        "copy = \"\"\n"
+        "paste = []\n"
+    ));
+
+    QCOMPARE(result.count(Severity::Error), 0);
+    QCOMPARE(result.count(Severity::Warning), 0);
+    QCOMPARE(result.settings.keysFor(Action::NewTab), std::vector{QKeyCombination(Qt::NoModifier, Qt::Key_F2)});
+    QCOMPARE(result.settings.keysFor(Action::SplitLeft).size(), std::size_t{2});
+    QVERIFY(result.settings.keysFor(Action::Copy).empty());
+    QVERIFY(result.settings.keysFor(Action::Paste).empty());
+    QCOMPARE(result.settings.keysFor(Action::SplitRight), defaultKeys(Action::SplitRight));
+
+    // The default written out changes nothing, with a hint.
+    const ParseResult same = parseSettings(QStringLiteral("[keybindings]\nnew-tab = \"Ctrl+Shift+T\"\n"));
+    QCOMPARE(same.count(Severity::Hint), 1);
+    QVERIFY(same.settings == Settings{});
+
+    // A key listed twice is a hint and counts once.
+    const ParseResult twice = parseSettings(QStringLiteral("[keybindings]\nsplit-up = [\"f3\", \"F3\"]\n"));
+    QCOMPARE(twice.count(Severity::Hint), 1);
+    QCOMPARE(twice.settings.keysFor(Action::SplitUp).size(), std::size_t{1});
+}
+
+void TestConfig::keyBindingDiagnostics()
+{
+    // An unknown action: a warning with an in-place fix.
+    const ParseResult typo = parseSettings(QStringLiteral("[keybindings]\nnew-tba = \"f2\"\n"));
+    QCOMPARE(typo.count(Severity::Warning), 1);
+    QCOMPARE(typo.diagnostics.front().replacement, QStringLiteral("new-tab"));
+    QCOMPARE(typo.diagnostics.front().line, 2);
+    QCOMPARE(typo.diagnostics.front().column, 1);
+
+    // A bad key: an error on the string; the action keeps its default.
+    const ParseResult bad = parseSettings(QStringLiteral("[keybindings]\nnew-tab = [\"f2\", \"ctrl+shift+tt\"]\n"));
+    QCOMPARE(bad.count(Severity::Error), 1);
+    QCOMPARE(bad.diagnostics.front().column, 18);
+    QCOMPARE(bad.settings.keysFor(Action::NewTab), defaultKeys(Action::NewTab));
+
+    // Wrong types and sizes.
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\nnew-tab = 5\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\nnew-tab = [5]\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\nnew-tab = [\"\"]\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("keybindings = 1\n")).hasErrors());
+    QString many = QStringLiteral("[keybindings]\nsplit-up = [");
+
+    for (int i = 1; i <= kMaxKeysPerAction + 1; ++i) {
+        many += QStringLiteral("\"f%1\", ").arg(i);
+    }
+
+    QVERIFY(parseSettings(many + QStringLiteral("]\n")).hasErrors());
+
+    // Keys the terminal needs.
+    const ParseResult letter = parseSettings(QStringLiteral("[keybindings]\nnew-tab = \"shift+t\"\n"));
+    QVERIFY(letter.hasErrors());
+    QVERIFY(letter.diagnostics.front().message.contains(QStringLiteral("types text")));
+
+    // A Shift symbol without Shift never fires: a warning with the fix.
+    const ParseResult shift = parseSettings(QStringLiteral("[keybindings]\nshortcuts = \"ctrl+?\"\n"));
+    QCOMPARE(shift.count(Severity::Warning), 1);
+    QCOMPARE(shift.diagnostics.front().replacement, QStringLiteral("\"ctrl+shift+?\""));
+
+    // A key another action has by default: an error, and the default stays
+    // with its action.
+    const ParseResult taken = parseSettings(QStringLiteral("[keybindings]\nsplit-left = \"ctrl+shift+t\"\n"));
+    QCOMPARE(taken.count(Severity::Error), 1);
+    QVERIFY(taken.diagnostics.front().message.contains(QStringLiteral("new-tab = \"\"")));
+    QVERIFY(taken.settings.keysFor(Action::SplitLeft).empty());
+    QCOMPARE(taken.settings.keysFor(Action::NewTab), defaultKeys(Action::NewTab));
+
+    // ... which is fine once that action lets it go (a swap works too).
+    const ParseResult freed = parseSettings(QStringLiteral("[keybindings]\nsplit-left = \"ctrl+shift+t\"\nnew-tab = \"\"\n"));
+    QVERIFY(!freed.hasErrors());
+
+    const ParseResult swapped = parseSettings(QStringLiteral("[keybindings]\nsplit-right = \"ctrl+shift+e\"\nsplit-down = \"ctrl+shift+d\"\n"));
+    QVERIFY(!swapped.hasErrors());
+    QCOMPARE(swapped.settings.keysFor(Action::SplitRight), std::vector{QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_E)});
+
+    // Two actions of the file on one key: both are errors and lose it.
+    const ParseResult both = parseSettings(QStringLiteral("[keybindings]\nsplit-left = \"f2\"\nsplit-up = \"f2\"\n"));
+    QCOMPARE(both.count(Severity::Error), 2);
+    QVERIFY(both.settings.keysFor(Action::SplitLeft).empty());
+    QVERIFY(both.settings.keysFor(Action::SplitUp).empty());
+}
+
+void TestConfig::insertKeyBindingUsesDefault()
+{
+    const auto empty = insertKeyBinding(QString(), Action::ToggleZoom);
+    QVERIFY(empty);
+    QCOMPARE(empty->text, QStringLiteral("[keybindings]\nzoom-pane = \"ctrl+shift+z\"\n"));
+    QCOMPARE(empty->text.mid(empty->position, 14), QStringLiteral("\"ctrl+shift+z\""));
+
+    const auto unbound = insertKeyBinding(QStringLiteral("[keybindings]\nnew-tab = \"f2\"\n"), Action::SplitUp);
+    QVERIFY(unbound);
+    QCOMPARE(unbound->text, QStringLiteral("[keybindings]\nnew-tab = \"f2\"\nsplit-up = \"\"\n"));
+
+    const auto existing = insertKeyBinding(QStringLiteral("[keybindings]\nnew-tab = \"f2\"\n"), Action::NewTab);
+    QVERIFY(existing && !existing->inserted);
+
+    // The reference notes the user's keys.
+    Settings mine;
+    mine.keyBindings[Action::NewTab] = {QKeyCombination(Qt::NoModifier, Qt::Key_F2)};
+    QVERIFY(buildReference(&mine).text.contains(QStringLiteral("# Yours: \"f2\"")));
 }
 
 void TestConfig::insertCreatesTable()

@@ -3,141 +3,257 @@
 
 #include "client/key_bindings.h"
 
+#include "client/key_map.h"
+#include "config/settings.h"
+
 #include <QKeyEvent>
 
-#include <QKeySequence>
-
 #include <algorithm>
-#include <array>
 
 namespace matute::client {
 
 namespace {
 
-constexpr auto kCtrlShift = Qt::ControlModifier | Qt::ShiftModifier;
+// Evdev codes come in QKeyEvent::nativeScanCode() offset by 8 (XKB).
+constexpr std::uint32_t kXkbOffset = 8;
 
-// Every app shortcut. Keys listed here never reach the terminal.
-const std::array kBindings = {
-    // Clipboard
-    KeyBinding{
-        .action = Action::Copy,
-        .keys = QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_C),
-        .label = QStringLiteral("Copy"),
-    },
-    KeyBinding{
-        .action = Action::Paste,
-        .keys = QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_V),
-        .label = QStringLiteral("Paste"),
-    },
-    // Tabs
-    KeyBinding{
-        .action = Action::NewTab,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_T),
-        .label = QStringLiteral("New Tab"),
-    },
-    KeyBinding{
-        .action = Action::PreviousTab,
-        .keys = QKeyCombination(Qt::ControlModifier, Qt::Key_PageUp),
-        .label = QStringLiteral("Previous Tab"),
-    },
-    KeyBinding{
-        .action = Action::NextTab,
-        .keys = QKeyCombination(Qt::ControlModifier, Qt::Key_PageDown),
-        .label = QStringLiteral("Next Tab"),
-    },
-    // Panes and splits
-    KeyBinding{
-        .action = Action::ClosePane,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_W),
-        .label = QStringLiteral("Close Pane"),
-    },
-    KeyBinding{
-        .action = Action::SplitRight,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_D),
-        .label = QStringLiteral("Split Right"),
-    },
-    KeyBinding{
-        .action = Action::SplitDown,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_E),
-        .label = QStringLiteral("Split Down"),
-    },
-    KeyBinding{
-        .action = Action::FocusLeft,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_Left),
-        .label = QStringLiteral("Focus Pane Left"),
-    },
-    KeyBinding{
-        .action = Action::FocusRight,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_Right),
-        .label = QStringLiteral("Focus Pane Right"),
-    },
-    KeyBinding{
-        .action = Action::FocusUp,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_Up),
-        .label = QStringLiteral("Focus Pane Up"),
-    },
-    KeyBinding{
-        .action = Action::FocusDown,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_Down),
-        .label = QStringLiteral("Focus Pane Down"),
-    },
-    // Window
-    KeyBinding{
-        .action = Action::ToggleSidebar,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_B),
-        .label = QStringLiteral("Toggle Sidebar"),
-    },
-    KeyBinding{
-        .action = Action::ToggleFullScreen,
-        .keys = QKeyCombination(Qt::NoModifier, Qt::Key_F11),
-        .label = QStringLiteral("Toggle Fullscreen"),
-    },
-    KeyBinding{
-        .action = Action::MainMenu,
-        .keys = QKeyCombination(kCtrlShift, Qt::Key_M),
-        .label = QStringLiteral("Main Menu"),
-    },
-    KeyBinding{
-        .action = Action::Settings,
-        .keys = QKeyCombination(Qt::ControlModifier, Qt::Key_Comma),
-        .label = QStringLiteral("Settings"),
-    },
-};
+std::vector<KeyBinding> buildTable(const config::Settings& settings)
+{
+    std::vector<KeyBinding> table;
+
+    for (int index = 0; index < config::kActionCount; ++index) {
+        const auto action = static_cast<Action>(index);
+
+        for (const QKeyCombination key : settings.keysFor(action)) {
+            table.push_back(KeyBinding{.action = action, .keys = key});
+        }
+    }
+
+    return table;
+}
+
+std::vector<KeyBinding>& table()
+{
+    static std::vector<KeyBinding> bindings = buildTable(config::Settings{});
+    return bindings;
+}
+
+// Keypad Enter and Shift+Tab (Backtab) match the plain keys' bindings.
+Qt::Key normalizedKey(int key)
+{
+    switch (key) {
+    case Qt::Key_Enter:
+        return Qt::Key_Return;
+    case Qt::Key_Backtab:
+        return Qt::Key_Tab;
+    default:
+        return static_cast<Qt::Key>(key);
+    }
+}
+
+// The US layout's key at the pressed key's position, if it types a
+// printable character there ('T' for the key that types 'е' in Russian).
+std::optional<Qt::Key> usLayoutKey(const QKeyEvent& event)
+{
+    const std::uint32_t scanCode = event.nativeScanCode();
+    QString code = scanCode > kXkbOffset ? codeForEvdev(scanCode - kXkbOffset) : QString();
+
+    if (code.isEmpty()) {
+        code = codeForQtKey(event.key(), event.modifiers().testFlag(Qt::KeypadModifier));
+    }
+
+    const std::uint32_t character = usLayoutCodepoint(code);
+
+    if (character <= 0x20 || character >= 0x7F) {
+        return std::nullopt;
+    }
+
+    return static_cast<Qt::Key>(QChar(static_cast<char16_t>(character)).toUpper().unicode());
+}
+
+// A help row for one action.
+HelpRow row(Action action)
+{
+    HelpRow out{.label = actionLabel(action), .keys = {}, .actions = {action}};
+
+    for (const QKeyCombination key : keysFor(action)) {
+        out.keys.push_back(config::displayKeyCaps(key));
+    }
+
+    return out;
+}
+
+// One help row for related actions while they all have their default keys:
+// the first one's caps with `key` as the last cap. Otherwise a row each.
+void addGroup(std::vector<HelpRow>& rows, const QString& label, const std::vector<Action>& actions, const QString& key)
+{
+    const bool defaults = std::ranges::all_of(actions, [](Action action) {
+        const std::vector<QKeyCombination> keys = keysFor(action);
+        return !keys.empty() && keys == config::defaultKeys(action);
+    });
+
+    if (!defaults) {
+        for (const Action action : actions) {
+            rows.push_back(row(action));
+        }
+
+        return;
+    }
+
+    QStringList caps = config::displayKeyCaps(keysFor(actions.front()).front());
+    caps.back() = key;
+    rows.push_back(HelpRow{.label = label, .keys = {caps}, .actions = actions});
+}
+
+// A mouse gesture (no action); each entry of `ways` is one way to do it.
+HelpRow gesture(const QString& label, std::vector<QStringList> ways)
+{
+    return HelpRow{.label = label, .keys = std::move(ways), .actions = {}};
+}
 
 } // namespace
 
 std::span<const KeyBinding> keyBindings()
 {
-    return kBindings;
+    return table();
 }
 
-const KeyBinding& bindingFor(Action action)
+void setKeyBindings(const config::Settings& settings)
 {
-    const auto* found = std::ranges::find(kBindings, action, &KeyBinding::action);
-
-    // The table covers every action (checked by test_key_map).
-    Q_ASSERT(found != kBindings.end());
-    return found != kBindings.end() ? *found : kBindings.front();
-}
-
-QString shortcutText(Action action)
-{
-    return QKeySequence(bindingFor(action).keys).toString(QKeySequence::NativeText);
+    table() = buildTable(settings);
 }
 
 std::optional<Action> actionForKey(const QKeyEvent& event)
 {
     // Keypad and group-switch state don't distinguish bindings.
     const Qt::KeyboardModifiers relevant = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
-    const QKeyCombination pressed(event.modifiers() & relevant, static_cast<Qt::Key>(event.key()));
+    const Qt::KeyboardModifiers modifiers = event.modifiers() & relevant;
+    const Qt::Key key = normalizedKey(event.key());
 
-    for (const KeyBinding& binding : kBindings) {
-        if (binding.keys == pressed) {
+    // A Latin letter is already the key the user means; elsewhere the US
+    // position is a second chance (Ctrl+Shift+1 arrives as "!").
+    std::optional<Qt::Key> fallback;
+
+    if (key < Qt::Key_A || key > Qt::Key_Z) {
+        fallback = usLayoutKey(event);
+    }
+
+    for (const KeyBinding& binding : table()) {
+        if (binding.keys == QKeyCombination(modifiers, key)) {
             return binding.action;
         }
     }
 
+    if (fallback && *fallback != key) {
+        for (const KeyBinding& binding : table()) {
+            if (binding.keys == QKeyCombination(modifiers, *fallback)) {
+                return binding.action;
+            }
+        }
+    }
+
     return std::nullopt;
+}
+
+QString actionLabel(Action action)
+{
+    return config::actionSpec(action).label;
+}
+
+std::vector<QKeyCombination> keysFor(Action action)
+{
+    std::vector<QKeyCombination> keys;
+
+    for (const KeyBinding& binding : table()) {
+        if (binding.action == action) {
+            keys.push_back(binding.keys);
+        }
+    }
+
+    return keys;
+}
+
+QString shortcutText(Action action)
+{
+    const std::vector<QKeyCombination> keys = keysFor(action);
+    return keys.empty() ? QString() : config::displayKey(keys.front());
+}
+
+std::vector<HelpSection> helpSections()
+{
+    std::vector<HelpRow> tabs = {
+        row(Action::NewTab),
+        row(Action::CloseTab),
+        row(Action::RenameTab),
+        row(Action::PreviousTab),
+        row(Action::NextTab),
+        row(Action::MoveTabUp),
+        row(Action::MoveTabDown),
+    };
+
+    addGroup(
+        tabs,
+        QStringLiteral("Go to Tab 1–8"),
+        {Action::GoToTab1, Action::GoToTab2, Action::GoToTab3, Action::GoToTab4, Action::GoToTab5, Action::GoToTab6, Action::GoToTab7, Action::GoToTab8},
+        QStringLiteral("1…8")
+    );
+
+    tabs.push_back(row(Action::GoToLastTab));
+
+    std::vector<HelpRow> panes = {
+        row(Action::SplitRight),
+        row(Action::SplitDown),
+        row(Action::SplitLeft),
+        row(Action::SplitUp),
+        row(Action::ClosePane),
+    };
+
+    addGroup(panes, QStringLiteral("Focus Pane"), {Action::FocusLeft, Action::FocusRight, Action::FocusUp, Action::FocusDown}, QStringLiteral("Arrows"));
+    addGroup(panes, QStringLiteral("Move Divider"), {Action::ResizeLeft, Action::ResizeRight, Action::ResizeUp, Action::ResizeDown}, QStringLiteral("Arrows"));
+    panes.push_back(row(Action::ToggleZoom));
+
+    return {
+        HelpSection{.title = QStringLiteral("Tabs"), .rows = std::move(tabs)},
+        HelpSection{.title = QStringLiteral("Panes"), .rows = std::move(panes)},
+        HelpSection{
+            .title = QStringLiteral("Window"),
+            .rows = {
+                row(Action::ToggleSidebar),
+                row(Action::ToggleFullScreen),
+                row(Action::MainMenu),
+                row(Action::Settings),
+                row(Action::Shortcuts),
+            },
+        },
+        HelpSection{
+            .title = QStringLiteral("Terminal"),
+            .rows = {
+                row(Action::Copy),
+                row(Action::Paste),
+                row(Action::ScrollPageUp),
+                row(Action::ScrollPageDown),
+                row(Action::ScrollToTop),
+                row(Action::ScrollToBottom),
+                row(Action::FontBigger),
+                row(Action::FontSmaller),
+                row(Action::FontReset),
+            },
+        },
+        HelpSection{
+            .title = QStringLiteral("Mouse"),
+            .rows = {
+                gesture(QStringLiteral("Select word / line"), {{QStringLiteral("Double-click")}, {QStringLiteral("Triple-click")}}),
+                gesture(QStringLiteral("Select a rectangle"), {{QStringLiteral("Alt"), QStringLiteral("Drag")}}),
+                gesture(QStringLiteral("Select over a mouse app"), {{QStringLiteral("Shift"), QStringLiteral("Drag")}}),
+                gesture(QStringLiteral("Paste the selection"), {{QStringLiteral("Middle-click")}}),
+                gesture(QStringLiteral("Reset a split"), {{QStringLiteral("Double-click divider")}}),
+                gesture(QStringLiteral("Split left / up"), {{QStringLiteral("Middle-click split button")}}),
+                gesture(QStringLiteral("Rename a tab"), {{QStringLiteral("Double-click tab")}}),
+                gesture(QStringLiteral("Close a tab"), {{QStringLiteral("Middle-click tab")}}),
+                gesture(QStringLiteral("Select tabs"), {{QStringLiteral("Ctrl/Shift"), QStringLiteral("Click")}}),
+            },
+        },
+    };
 }
 
 } // namespace matute::client

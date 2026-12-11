@@ -47,4 +47,10 @@ QString formatColor(Rgba color)
     return QStringLiteral("#%1%2").arg(rgb, 6, 16, QLatin1Char('0')).arg(alpha, 2, 16, QLatin1Char('0'));
 }
 
+std::vector<QKeyCombination> Settings::keysFor(Action action) const
+{
+    const auto found = keyBindings.find(action);
+    return found != keyBindings.end() ? found->second : defaultKeys(action);
+}
+
 } // namespace matute::config

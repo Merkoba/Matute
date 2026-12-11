@@ -41,10 +41,16 @@ AppHeader::AppHeader(bool compact, QWidget* parent)
 {
     setFixedHeight(compact ? theme::kTitleBarHeight : theme::kSidebarHeaderHeight);
     setAttribute(Qt::WA_Hover);
-    setToolTip(QStringLiteral("Main Menu  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcutText(Action::MainMenu)));
+    refreshShortcut();
 }
 
 AppHeader::~AppHeader() = default;
+
+void AppHeader::refreshShortcut()
+{
+    const QString shortcut = shortcutText(Action::MainMenu);
+    setToolTip(shortcut.isEmpty() ? QStringLiteral("Main Menu") : QStringLiteral("Main Menu  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcut));
+}
 
 QRect AppHeader::buttonRect() const
 {
@@ -173,13 +179,13 @@ Sidebar::Sidebar(QWidget* parent)
     newTab->setIcon(Icon::Plus);
     newTab->setTextAlignment(Qt::AlignLeft);
     newTab->setFixedHeight(theme::kActionRowHeight);
-    newTab->setToolTip(QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcutText(Action::NewTab)));
     newTab->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_newTab = newTab;
     auto* splitRight = new IconButton(Icon::SplitRight, this);
-    splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
+    m_splitRight = splitRight;
     auto* splitDown = new IconButton(Icon::SplitDown, this);
-    splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
+    m_splitDown = splitDown;
+    refreshShortcuts();
     actions->addWidget(newTab);
     actions->addWidget(splitRight);
     actions->addWidget(splitDown);
@@ -226,6 +232,16 @@ void Sidebar::setHeaderVisible(bool visible)
 {
     m_header->setVisible(visible);
     m_actions->setContentsMargins(theme::kSidebarPadding - 2, visible ? 4 : theme::kSidebarPadding, theme::kSidebarPadding - 2, 10);
+}
+
+void Sidebar::refreshShortcuts()
+{
+    m_header->refreshShortcut();
+    const QString muted = theme::color(theme::kTextMuted).name();
+    const QString newTab = shortcutText(Action::NewTab);
+    m_newTab->setToolTip(newTab.isEmpty() ? QStringLiteral("New Tab") : QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(muted, newTab));
+    m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
+    m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
 }
 
 void Sidebar::setTabList(TabList* list)

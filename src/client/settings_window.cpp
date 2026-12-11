@@ -784,34 +784,47 @@ void SettingsWindow::refreshReference()
     updateCopyButton();
 }
 
-const config::SettingSpec* SettingsWindow::referenceSpecAtCursor() const
+const config::ReferenceEntry* SettingsWindow::referenceEntryAtCursor() const
 {
-    const config::ReferenceEntry* entry = m_generated.entryAt(m_reference->textCursor().blockNumber());
-    return entry != nullptr ? entry->spec : nullptr;
+    return m_generated.entryAt(m_reference->textCursor().blockNumber());
 }
+
+namespace {
+
+// "font.size" or "keybindings.new-tab".
+QString entryName(const config::ReferenceEntry& entry)
+{
+    return entry.spec != nullptr ? entry.spec->name() : QStringLiteral("keybindings.") + config::actionSpec(*entry.action).name;
+}
+
+} // namespace
 
 void SettingsWindow::updateCopyButton()
 {
-    const config::SettingSpec* spec = referenceSpecAtCursor();
-    m_copy->setEnabled(spec != nullptr);
+    const config::ReferenceEntry* entry = referenceEntryAtCursor();
+    m_copy->setEnabled(entry != nullptr);
 
-    if (spec == nullptr) {
+    if (entry == nullptr) {
         m_referenceStatus->setText(QStringLiteral("Put the cursor on a setting to copy it."));
         return;
     }
 
-    m_referenceStatus->setText(QStringLiteral("%1 · %2").arg(spec->name(), config::describeApply(spec->apply)));
+    // Keybindings apply at once.
+    const config::Apply apply = entry->spec != nullptr ? entry->spec->apply : config::Apply::Live;
+    m_referenceStatus->setText(QStringLiteral("%1 · %2").arg(entryName(*entry), config::describeApply(apply)));
 }
 
 bool SettingsWindow::copyCurrentSetting()
 {
-    const config::SettingSpec* spec = referenceSpecAtCursor();
+    const config::ReferenceEntry* entry = referenceEntryAtCursor();
 
-    if (spec == nullptr) {
+    if (entry == nullptr) {
         return false;
     }
 
-    const auto insertion = config::insertSetting(m_editor->toPlainText(), *spec, config::Settings{});
+    const QString name = entryName(*entry);
+    const QString text = m_editor->toPlainText();
+    const auto insertion = entry->spec != nullptr ? config::insertSetting(text, *entry->spec, config::Settings{}) : config::insertKeyBinding(text, *entry->action);
 
     if (!insertion) {
         m_referenceStatus->setText(insertion.error());
@@ -841,8 +854,8 @@ bool SettingsWindow::copyCurrentSetting()
     m_editor->centerCursor();
     revalidate();
 
-    m_message = insertion->inserted ? QStringLiteral("Added %1 with its default value. Change it, then Save.").arg(spec->name())
-                                    : QStringLiteral("%1 is already in your file; here it is.").arg(spec->name());
+    m_message = insertion->inserted ? QStringLiteral("Added %1 with its default value. Change it, then Save.").arg(name)
+                                    : QStringLiteral("%1 is already in your file; here it is.").arg(name);
 
     m_messageColor = theme::kTextMuted;
     updateStatus();

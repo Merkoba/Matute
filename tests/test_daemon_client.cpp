@@ -10,14 +10,17 @@
 #include "client/main_window.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
+#include "client/key_bindings.h"
 #include "client/pane_frame.h"
 #include "client/popup_menu.h"
+#include "client/settings_store.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
+#include "client/title_bar.h"
 #include "config/config_file.h"
 #include "ctl/hook_setup.h"
 #include "protocol/frame.h"
@@ -212,6 +215,8 @@ private Q_SLOTS:
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
     void splitRefusedWithoutRoom();
+    void zoomDividerKeysAndTabKeys();
+    void renameTabAndRebindKeys();
     void paneHeaders();
     void sidebarDoubleClicks();
     void tabFilterAndSelection();
@@ -270,6 +275,10 @@ void TestDaemonClient::initTestCase()
     // matutectl in $PATH (this binary has no sibling).
     qputenv("CLAUDE_CONFIG_DIR", m_dir.filePath(QStringLiteral("claude")).toLocal8Bit());
     qputenv("PATH", QFileInfo(QStringLiteral(MATUTECTL_PATH)).absolutePath().toLocal8Bit() + ':' + qgetenv("PATH"));
+
+    // The user's own config.toml (keybindings, ...) must not leak in; tests
+    // that save settings write them here.
+    qputenv("MATUTE_CONFIG_DIR", m_dir.filePath(QStringLiteral("matute-config")).toLocal8Bit());
 
     // MainWindow reads (and on close writes) QSettings: keep them in the temp dir.
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_dir.filePath(QStringLiteral("config")));
@@ -712,6 +721,174 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(above) == nullptr, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(std::abs((area.frameFor(first)->width() / static_cast<double>(splitter->width())) - 0.3) < 0.02, 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// The keyboard-only pane and tab actions: moving a divider, zooming a pane
+// (and the zoom ending when the focus moves), going to and moving tabs,
+// closing the active tab and the session font zoom.
+void TestDaemonClient::zoomDividerKeysAndTabKeys()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    matute::client::TerminalView* firstView = waitForFocusedView(window);
+    QVERIFY(firstView != nullptr);
+    const auto& layout = window.currentLayout();
+    auto& area = window.terminalArea();
+    const PaneId first = area.focusedPane();
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId right = area.focusedPane();
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(right) != nullptr && area.viewFor(right)->isVisible(), 5000);
+
+    // The right pane is the last child: its divider is the one before it,
+    // and Left grows it (the daemon gets the new shares).
+    window.runAction(Action::ResizeLeft);
+    QTRY_VERIFY_WITH_TIMEOUT(activeRoot().ratios.at(0) < 0.49, 5000);
+
+    // Up/Down have no vertical split to move here.
+    QVERIFY(!area.moveDivider(matute::client::TerminalArea::Direction::Up));
+
+    // Zoom: the left pane hides, the right one fills the tab without a header
+    // or dimming, the title bar says so; the daemon's layout is untouched.
+    window.runAction(Action::ToggleZoom);
+    QCOMPARE(area.zoomedPane(layout.activeTab), right);
+    QTRY_VERIFY_WITH_TIMEOUT(!area.frameFor(first)->isVisible(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(right)->width() >= area.width() - 2, 5000);
+    QVERIFY(!area.frameFor(right)->header()->isVisible());
+    QVERIFY(window.titleBar().info().zoomed);
+    QCOMPARE(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2});
+    QVERIFY(!area.moveDivider(matute::client::TerminalArea::Direction::Left));
+
+    // Toggling again shows the split with its shares.
+    window.runAction(Action::ToggleZoom);
+    QCOMPARE(area.zoomedPane(layout.activeTab), PaneId{0});
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(first)->isVisible(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(right)->width() < area.width() * 0.6, 5000);
+
+    // Moving the focus out of a zoomed pane ends the zoom.
+    window.runAction(Action::ToggleZoom);
+    window.runAction(Action::FocusLeft);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+    QCOMPARE(area.zoomedPane(layout.activeTab), PaneId{0});
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(right)->isVisible(), 5000);
+    QVERIFY(!window.titleBar().info().zoomed);
+
+    // Tabs: Alt+9 is the last tab, Alt+1 the first; Ctrl+Shift+PgDn moves
+    // the active tab down; Alt+N past the end does nothing.
+    const TabId firstTab = layout.activeTab;
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    window.runAction(Action::GoToTab1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, firstTab, 5000);
+    window.runAction(Action::GoToLastTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
+    window.runAction(Action::GoToTab1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, firstTab, 5000);
+    window.runAction(Action::MoveTabUp);
+    window.runAction(Action::MoveTabDown);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.at(1).id, firstTab, 5000);
+    window.runAction(Action::GoToTab8);
+    QTest::qWait(200);
+    QCOMPARE(layout.activeTab, firstTab);
+
+    // A tab with one pane has nothing to zoom.
+    window.runAction(Action::GoToLastTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
+    QVERIFY(!area.toggleZoom());
+
+    // Ctrl+Shift+Q closes the active (idle) tab without asking.
+    setConfirmTabClose(false);
+    const TabId closing = layout.activeTab;
+    window.runAction(Action::CloseTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QVERIFY(std::ranges::find(layout.tabs, closing, &matute::protocol::TabLayout::id) == layout.tabs.end());
+
+    // Font zoom: bigger cells, then back to font.size.
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    const int cellHeight = view->metrics().cellHeight;
+    window.runAction(Action::FontBigger);
+    window.runAction(Action::FontBigger);
+    QCOMPARE(matute::client::theme::fontZoom(), 2);
+    QVERIFY(view->metrics().cellHeight > cellHeight);
+    window.runAction(Action::FontReset);
+    QCOMPARE(matute::client::theme::fontZoom(), 0);
+    QCOMPARE(view->metrics().cellHeight, cellHeight);
+    shutdownDaemon(window.daemon());
+}
+
+// Ctrl+Shift+R renames the active tab in the sidebar, showing it for the
+// edit when hidden (and hiding it again) and clearing a filter that hides
+// the tab; [keybindings] saved in the settings apply at once, tooltips too.
+void TestDaemonClient::renameTabAndRebindKeys()
+{
+    using matute::client::Action;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
+    auto* editor = tabs.findChild<QLineEdit*>();
+    QVERIFY(editor != nullptr);
+
+    // Hidden sidebar: shown for the edit, hidden again after Enter.
+    window.setSidebarVisible(false);
+    QTest::keyClick(view, Qt::Key_R, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(window.sidebarVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(editor->isVisible() && editor->hasFocus(), 5000);
+    editor->setText(QStringLiteral("named"));
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().name, QStringLiteral("named"), 5000);
+    QVERIFY(!window.sidebarVisible());
+
+    // A filter hiding the tab is cleared; a visible sidebar stays.
+    window.setSidebarVisible(true);
+    window.sidebar().filterField()->setText(QStringLiteral("zzz"));
+    QVERIFY(tabs.rowRect(layout.activeTab).isNull());
+    window.runAction(Action::RenameTab);
+    QVERIFY(window.sidebar().filterField()->text().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(editor->isVisible(), 5000);
+    QTest::keyClick(editor, Qt::Key_Escape);
+    QVERIFY(!editor->isVisible());
+    QVERIFY(window.sidebarVisible());
+    QCOMPARE(layout.tabs.front().name, QStringLiteral("named"));
+
+    // Rebinding through the settings file applies at once.
+    QVERIFY(window.settingsStore().save(QStringLiteral("[keybindings]\nrename-tab = \"f2\"\nnew-tab = \"\"\n")));
+    QTRY_COMPARE_WITH_TIMEOUT(matute::client::shortcutText(Action::RenameTab), QStringLiteral("F2"), 5000);
+    QVERIFY(matute::client::shortcutText(Action::NewTab).isEmpty());
+    QVERIFY(!window.sidebar().newTabButton()->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
+    view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QTest::keyClick(view, Qt::Key_F2);
+    QTRY_VERIFY_WITH_TIMEOUT(editor->isVisible(), 5000);
+    QTest::keyClick(editor, Qt::Key_Escape);
+    QTest::keyClick(view, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::qWait(300);
+    QCOMPARE(layout.tabs.size(), std::size_t{1});
+
+    // Back to the defaults.
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_COMPARE_WITH_TIMEOUT(matute::client::shortcutText(Action::NewTab), QStringLiteral("Ctrl+Shift+T"), 5000);
+    QVERIFY(window.sidebar().newTabButton()->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
     shutdownDaemon(window.daemon());
 }
 
@@ -1422,6 +1599,15 @@ void TestDaemonClient::mainMenuAboutAndQuitAll()
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Close"))->hasFocus(), 5000);
     QTest::keyClick(window.overlay()->button(QStringLiteral("Close")), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+
+    // Ctrl+Shift+? opens the Keyboard Shortcuts card; Escape closes it.
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QTest::keyClick(view, Qt::Key_Question, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QCOMPARE(window.overlay()->title(), QStringLiteral("Keyboard Shortcuts"));
+    QTest::keyClick(window.overlay(), Qt::Key_Escape);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
 
     window.confirmQuitAll();

@@ -1138,6 +1138,8 @@ void TabList::finishRename(bool commit)
         }
     }
 
+    Q_EMIT renameFinished();
+
     // Typing goes back to the terminal.
     Q_EMIT activateRequested(m_layout.activeTab);
 }

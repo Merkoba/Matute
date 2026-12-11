@@ -41,6 +41,8 @@ add_library(matute_client STATIC
     settings_store.h
     settings_window.cpp
     settings_window.h
+    shortcuts.cpp
+    shortcuts.h
     sidebar.cpp
     sidebar.h
     splitter.cpp

@@ -121,8 +121,20 @@ double terminalBackgroundAlpha();
 double interfaceScale();
 void setInterfaceScale(double scale);
 
+// The font size range (font.size's limits in config/schema.cpp).
+inline constexpr double kMinFontSize = 4;
+inline constexpr double kMaxFontSize = 96;
+
+// Points added to font.size for this session only (Ctrl+= / Ctrl+- /
+// Ctrl+0); never saved.
+int fontZoom();
+void setFontZoom(int points);
+
+// font.size plus the session zoom, within the font size range.
+double terminalFontSize();
+
 // Terminal font: the font.family setting if installed, else fontconfig's
-// monospace, at font.size points.
+// monospace, at terminalFontSize() points.
 QFont terminalFont();
 
 // UI font: "Inter" if installed, else the system sans-serif, at a pixel size.

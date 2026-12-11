@@ -14,6 +14,7 @@
 #include "client/popup_menu.h"
 #include "client/settings_store.h"
 #include "client/settings_window.h"
+#include "client/shortcuts.h"
 #include "client/tab_list.h"
 #include "client/screen_model.h"
 #include "client/sidebar.h"
@@ -408,6 +409,10 @@ int renderWindowScreenshots(const QString& dir)
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-about-1x.png"));
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-about-2x.png"));
+    show(createShortcutsDialog(&window));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-shortcuts-1x.png"));
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-shortcuts-2x.png"));
     show(createLicenseViewer(&window, thirdPartyComponents().front(), show));
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));

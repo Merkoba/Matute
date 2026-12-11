@@ -25,6 +25,10 @@ namespace {
 
 constexpr int kEmptyMarkSize = 56;
 
+// How far one Ctrl+Alt+Shift+Arrow press moves a divider, in cells.
+constexpr int kDividerStepCols = 4;
+constexpr int kDividerStepRows = 2;
+
 // The empty state (every tab closed; the window stays open): app icon,
 // "Matute" and a New Tab button with its shortcut.
 class EmptyState : public QWidget {
@@ -132,6 +136,173 @@ bool TerminalArea::resetSplit(protocol::NodeId node)
     }
 
     return false;
+}
+
+bool TerminalArea::toggleZoom()
+{
+    const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+
+    if (active == m_layout.tabs.end() || active->root.isLeaf()) {
+        return false;
+    }
+
+    if (m_zoomed.contains(active->id)) {
+        m_zoomed.erase(active->id);
+    } else {
+        m_zoomed[active->id] = active->focusedPane;
+    }
+
+    updateZoom();
+    updatePaneDecorations();
+    focusTerminal();
+    Q_EMIT zoomChanged();
+    return true;
+}
+
+protocol::PaneId TerminalArea::zoomedPane(protocol::TabId tab) const
+{
+    const auto found = m_zoomed.find(tab);
+    return found == m_zoomed.end() ? 0 : found->second;
+}
+
+void TerminalArea::updateZoom()
+{
+    // A zoom ends when its pane loses the focus or the tab isn't split anymore.
+    const auto ended = std::erase_if(m_zoomed, [this](const auto& entry) {
+        const auto tab = std::ranges::find(m_layout.tabs, entry.first, &protocol::TabLayout::id);
+        return tab == m_layout.tabs.end() || tab->root.isLeaf() || tab->focusedPane != entry.second;
+    });
+
+    // Show what the zooms hid. Widgets parked or reparented since then (by
+    // applyLayout) stay as they are; their splitters get their shares back.
+    std::set<Splitter*> shown;
+
+    for (const QPointer<QWidget>& widget : m_zoomHidden) {
+        auto* splitter = widget == nullptr ? nullptr : qobject_cast<Splitter*>(widget->parentWidget());
+
+        if (splitter != nullptr) {
+            widget->show();
+            shown.insert(splitter);
+        }
+    }
+
+    m_zoomHidden.clear();
+
+    for (Splitter* splitter : shown) {
+        splitter->applyRatios();
+    }
+
+    // Hide every branch beside the one holding the zoomed pane, at each
+    // level up to the tab's root; QSplitter gives the rest all the space and
+    // hides the handles next to hidden children.
+    for (const auto& [tab, pane] : m_zoomed) {
+        QWidget* branch = frameFor(pane);
+
+        while (branch != nullptr) {
+            auto* splitter = qobject_cast<Splitter*>(branch->parentWidget());
+
+            if (splitter == nullptr) {
+                break;
+            }
+
+            for (int i = 0; i < splitter->count(); ++i) {
+                QWidget* child = splitter->widget(i);
+
+                if (child != branch && !child->isHidden()) {
+                    child->hide();
+                    m_zoomHidden.emplace_back(child);
+                }
+            }
+
+            branch = splitter;
+        }
+    }
+
+    if (ended > 0) {
+        Q_EMIT zoomChanged();
+    }
+}
+
+bool TerminalArea::moveDivider(Direction direction)
+{
+    PaneFrame* frame = frameFor(focusedPane());
+
+    if (frame == nullptr || !frame->isVisible() || m_zoomed.contains(m_layout.activeTab)) {
+        return false;
+    }
+
+    const bool horizontal = direction == Direction::Left || direction == Direction::Right;
+    const Qt::Orientation orientation = horizontal ? Qt::Horizontal : Qt::Vertical;
+
+    // The nearest split along the axis that holds the pane.
+    QWidget* branch = frame;
+    Splitter* splitter = nullptr;
+
+    while (branch != nullptr) {
+        splitter = qobject_cast<Splitter*>(branch->parentWidget());
+
+        if (splitter == nullptr || splitter->orientation() == orientation) {
+            break;
+        }
+
+        branch = splitter;
+    }
+
+    if (splitter == nullptr || splitter->count() < 2) {
+        return false;
+    }
+
+    // The divider after the branch, or before it for the last child; it lies
+    // between children `before` and `before + 1`.
+    const int index = splitter->indexOf(branch);
+    const int before = index < splitter->count() - 1 ? index : index - 1;
+    const auto first = static_cast<qsizetype>(before);
+    const auto second = first + 1;
+
+    // A few cells per press, in logical pixels.
+    const CellMetrics& metrics = frame->view()->metrics();
+    const qreal cell = horizontal ? metrics.cellWidth : metrics.cellHeight;
+    const int step = std::max(1, static_cast<int>(std::lround((horizontal ? kDividerStepCols : kDividerStepRows) * cell / metrics.dpr)));
+    const bool forward = direction == Direction::Right || direction == Direction::Down;
+    QList<int> sizes = splitter->sizes();
+    const int shrinking = forward ? static_cast<int>(second) : static_cast<int>(first);
+    const QSize minimum = splitter->widget(shrinking)->minimumSizeHint().expandedTo(splitter->widget(shrinking)->minimumSize());
+    const int room = sizes.at(shrinking) - (horizontal ? minimum.width() : minimum.height());
+    const int moved = std::min(step, room);
+
+    if (moved <= 0) {
+        return false;
+    }
+
+    sizes[first] += forward ? moved : -moved;
+    sizes[second] += forward ? -moved : moved;
+    int total = 0;
+
+    for (const int size : sizes) {
+        total += size;
+    }
+
+    if (total <= 0) {
+        return false;
+    }
+
+    std::vector<double> ratios;
+    ratios.reserve(static_cast<std::size_t>(sizes.size()));
+
+    for (const int size : sizes) {
+        ratios.push_back(static_cast<double>(size) / total);
+    }
+
+    splitter->setRatios(std::move(ratios));
+
+    for (const auto& [node, split] : m_splits) {
+        if (split == splitter) {
+            Q_EMIT ratiosChanged(node, splitter->ratios());
+            break;
+        }
+    }
+
+    return true;
 }
 
 QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
@@ -262,6 +433,7 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
         m_stack->setCurrentWidget(active->second);
     }
 
+    updateZoom();
     updatePaneDecorations();
     updateVisibility();
 }
@@ -324,7 +496,9 @@ void TerminalArea::updatePaneDecorations()
 
     for (const protocol::TabLayout& tab : m_layout.tabs) {
         const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab.root);
-        const bool split = panes.size() > 1;
+
+        // A zoomed tab looks like a single pane.
+        const bool split = panes.size() > 1 && !m_zoomed.contains(tab.id);
 
         for (const protocol::PaneId pane : panes) {
             PaneFrame* frame = frameFor(pane);
@@ -357,6 +531,7 @@ void TerminalArea::applySettings()
 
     for (const auto& [pane, frame] : m_frames) {
         frame->view()->applySettings();
+        frame->header()->refreshShortcut();
     }
 
     // panes.headers: show or hide the headers, and the stacked dividers

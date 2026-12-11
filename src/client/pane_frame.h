@@ -38,6 +38,9 @@ public:
     // The focused pane's header reads brighter.
     void setFocused(bool focused);
 
+    // The close button's tooltip again with the current Close Pane key.
+    void refreshShortcut();
+
     [[nodiscard]] const QString& title() const { return m_title; }
     [[nodiscard]] IconButton* closeButton() const { return m_close; }
 

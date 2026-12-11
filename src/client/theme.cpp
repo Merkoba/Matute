@@ -3,6 +3,8 @@
 
 #include "client/theme.h"
 
+#include <algorithm>
+
 namespace matute::client::theme {
 
 namespace {
@@ -17,6 +19,12 @@ double& startupScale()
 {
     static double scale = 1.0;
     return scale;
+}
+
+int& zoomPoints()
+{
+    static int points = 0;
+    return points;
 }
 
 protocol::Rgb toRgb(QRgb color)
@@ -60,6 +68,21 @@ double terminalBackgroundAlpha()
     return backgroundAnimated() ? settings().backgroundOpacity : 1.0;
 }
 
+int fontZoom()
+{
+    return zoomPoints();
+}
+
+void setFontZoom(int points)
+{
+    zoomPoints() = points;
+}
+
+double terminalFontSize()
+{
+    return std::clamp(current().fontSize + zoomPoints(), kMinFontSize, kMaxFontSize);
+}
+
 QFont terminalFont()
 {
     QFont font;
@@ -72,7 +95,7 @@ QFont terminalFont()
     font.setFamilies(families);
     font.setStyleHint(QFont::Monospace, QFont::PreferDefault);
     font.setFixedPitch(true);
-    font.setPointSizeF(current().fontSize / startupScale());
+    font.setPointSizeF(terminalFontSize() / startupScale());
 
     // Cell metrics come from whole-pixel advances; kerning would only shift
     // glyphs inside their cells.

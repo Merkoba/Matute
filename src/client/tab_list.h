@@ -137,6 +137,10 @@ Q_SIGNALS:
     // (which comes back through setFilter).
     void filterResetRequested();
     void renameRequested(protocol::TabId tab, const QString& name);
+
+    // The inline editor closed (committed or cancelled), before the focus
+    // goes back to the terminal.
+    void renameFinished();
     void moveRequested(protocol::TabId tab, int index);
     void splitRequested(protocol::TabId tab, bool right);
 

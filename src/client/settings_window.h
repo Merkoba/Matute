@@ -143,7 +143,7 @@ private:
     // editor's selection if it is on one line.
     void startSearch();
 
-    [[nodiscard]] const config::SettingSpec* referenceSpecAtCursor() const;
+    [[nodiscard]] const config::ReferenceEntry* referenceEntryAtCursor() const;
 
     SettingsStore& m_store;
     QTabBar* m_tabs;

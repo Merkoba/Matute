@@ -10,6 +10,7 @@
 #include "client/popup_menu.h"
 #include "client/settings_store.h"
 #include "client/settings_window.h"
+#include "client/shortcuts.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/terminal_area.h"
@@ -31,6 +32,8 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QLayout>
+#include <QLineEdit>
 #include <QStringList>
 #include <QTimer>
 #include <QKeyEvent>
@@ -39,6 +42,7 @@
 #include <algorithm>
 #include <memory>
 #include <set>
+#include <utility>
 
 namespace matute::client {
 
@@ -208,6 +212,13 @@ MainWindow::MainWindow(QWidget* parent)
         m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});
     });
 
+    connect(m_tabs, &TabList::renameFinished, this, [this] {
+        if (m_hideSidebarAfterRename) {
+            m_hideSidebarAfterRename = false;
+            setSidebarVisible(false);
+        }
+    });
+
     connect(m_tabs, &TabList::moveRequested, this, [this](protocol::TabId tab, int index) {
         m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("index"), index}});
     });
@@ -220,6 +231,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_area, &TerminalArea::actionRequested, this, &MainWindow::runAction);
     connect(m_area, &TerminalArea::closeRequested, this, &MainWindow::closePane);
+    connect(m_area, &TerminalArea::zoomChanged, this, &MainWindow::updateTitle);
 
     connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
         m_daemon->request(method::kPaneFocus, paneParams(pane));
@@ -290,6 +302,9 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
 {
     m_settingsApplied = true;
     theme::setSettings(settings);
+    setKeyBindings(settings);
+    m_sidebar->refreshShortcuts();
+    m_titleBar->menuButton()->refreshShortcut();
     m_area->applySettings();
     m_sidebar->backgroundSwitcher()->refresh();
     updateTitleBar();
@@ -804,20 +819,93 @@ void MainWindow::runAction(Action action)
     case Action::FocusDown:
         moveFocus(TerminalArea::Direction::Down);
         break;
+    case Action::ResizeLeft:
+        m_area->moveDivider(TerminalArea::Direction::Left);
+        break;
+    case Action::ResizeRight:
+        m_area->moveDivider(TerminalArea::Direction::Right);
+        break;
+    case Action::ResizeUp:
+        m_area->moveDivider(TerminalArea::Direction::Up);
+        break;
+    case Action::ResizeDown:
+        m_area->moveDivider(TerminalArea::Direction::Down);
+        break;
+    case Action::ToggleZoom:
+        // A tab with one pane has nothing to zoom: the tab row flashes.
+        if (!m_area->toggleZoom() && m_layout.activeTab != 0) {
+            m_tabs->flashBell(m_layout.activeTab);
+        }
+
+        break;
+    case Action::CloseTab:
+        if (m_layout.activeTab != 0) {
+            closeTab(m_layout.activeTab, theme::settings().confirmTabClose);
+        }
+
+        break;
+    case Action::RenameTab:
+        renameActiveTab();
+        break;
+    case Action::SplitLeft:
+        splitPane(pane, true, true);
+        break;
+    case Action::SplitUp:
+        splitPane(pane, false, true);
+        break;
+    case Action::MoveTabUp:
+        moveActiveTab(-1);
+        break;
+    case Action::MoveTabDown:
+        moveActiveTab(1);
+        break;
+    case Action::GoToTab1:
+    case Action::GoToTab2:
+    case Action::GoToTab3:
+    case Action::GoToTab4:
+    case Action::GoToTab5:
+    case Action::GoToTab6:
+    case Action::GoToTab7:
+    case Action::GoToTab8:
+    case Action::GoToLastTab:
+        goToTab(tabNumber(action).value_or(0));
+        break;
+    case Action::FontBigger:
+        zoomFont(1);
+        break;
+    case Action::FontSmaller:
+        zoomFont(-1);
+        break;
+    case Action::FontReset:
+        zoomFont(0);
+        break;
     case Action::MainMenu:
         openMainMenu();
         break;
     case Action::Settings:
         openSettings();
         break;
+    case Action::Shortcuts:
+        showShortcuts();
+        break;
     case Action::Copy:
     case Action::Paste:
+    case Action::ScrollPageUp:
+    case Action::ScrollPageDown:
+    case Action::ScrollToTop:
+    case Action::ScrollToBottom:
         break;
     }
 }
 
 void MainWindow::moveFocus(TerminalArea::Direction direction)
 {
+    // Moving out of a zoomed pane shows the split again first (the other
+    // panes need their geometry to be found).
+    if (m_area->zoomedPane(m_layout.activeTab) != 0) {
+        m_area->toggleZoom();
+    }
+
     if (const auto pane = m_area->neighbor(direction)) {
         m_daemon->request(method::kPaneFocus, paneParams(*pane));
     }
@@ -836,6 +924,74 @@ void MainWindow::cycleTab(int step)
     const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
     const std::ptrdiff_t next = (((index + step) % count) + count) % count;
     m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tabs.at(static_cast<std::size_t>(next)).id)}});
+}
+
+void MainWindow::goToTab(int number)
+{
+    const auto& tabs = m_layout.tabs;
+
+    if (tabs.empty() || std::cmp_greater(number, tabs.size())) {
+        return;
+    }
+
+    const protocol::TabLayout& tab = number == 0 ? tabs.back() : tabs.at(static_cast<std::size_t>(number - 1));
+    activateTab(tab.id);
+}
+
+void MainWindow::moveActiveTab(int step)
+{
+    const auto& tabs = m_layout.tabs;
+    const auto current = std::ranges::find(tabs, m_layout.activeTab, &protocol::TabLayout::id);
+
+    if (current == tabs.end()) {
+        return;
+    }
+
+    const std::ptrdiff_t index = std::distance(tabs.begin(), current) + step;
+
+    if (index < 0 || index >= static_cast<std::ptrdiff_t>(tabs.size())) {
+        return;
+    }
+
+    m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(current->id)}, {QStringLiteral("index"), static_cast<qint64>(index)}});
+}
+
+void MainWindow::renameActiveTab()
+{
+    const protocol::TabId tab = m_layout.activeTab;
+
+    if (tab == 0) {
+        return;
+    }
+
+    if (!m_tabs->filter().isEmpty()) {
+        m_sidebar->filterField()->clear();
+    }
+
+    if (!sidebarVisible()) {
+        m_hideSidebarAfterRename = true;
+        setSidebarVisible(true);
+
+        // Lay the sidebar out now, so the editor lands on the tab's row.
+        m_sidebar->layout()->activate();
+    }
+
+    m_tabs->startRename(tab);
+}
+
+void MainWindow::zoomFont(int step)
+{
+    const int zoom = step == 0 ? 0 : theme::fontZoom() + step;
+
+    // The zoom stops where the size would leave the font size range.
+    const double size = theme::settings().fontSize + zoom;
+
+    if (zoom == theme::fontZoom() || size < theme::kMinFontSize || size > theme::kMaxFontSize) {
+        return;
+    }
+
+    theme::setFontZoom(zoom);
+    m_area->applySettings();
 }
 
 void MainWindow::openMainMenu(bool animate)
@@ -867,6 +1023,7 @@ void MainWindow::openMainMenu(bool animate)
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
         item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
         item(QStringLiteral("Settings…"), Action::Settings),
+        item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
         MenuItem{
             .label = QStringLiteral("Install Claude Code Hooks…"),
@@ -1183,6 +1340,11 @@ void MainWindow::showAbout()
     };
 
     showOverlay(createAboutDialog(this, show));
+}
+
+void MainWindow::showShortcuts(bool animate)
+{
+    showOverlay(createShortcutsDialog(this), animate);
 }
 
 void MainWindow::confirmQuitAll()
@@ -1534,7 +1696,9 @@ void MainWindow::updateTitle()
         index = at == panes.end() ? 0 : static_cast<int>(at - panes.begin()) + 1;
     }
 
-    m_titleBar->setInfo(makeTitleInfo(found->second, index, count));
+    TitleInfo info = makeTitleInfo(found->second, index, count);
+    info.zoomed = m_area->zoomedPane(m_layout.activeTab) == pane;
+    m_titleBar->setInfo(info);
 }
 
 void MainWindow::updateTitleBar()

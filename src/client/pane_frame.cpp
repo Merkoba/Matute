@@ -35,11 +35,16 @@ PaneHeader::PaneHeader(QWidget* parent)
     setFocusPolicy(Qt::NoFocus);
     setFixedHeight(theme::kPaneHeaderHeight);
     m_close->setFixedSize(kCloseSize, kCloseSize);
-    m_close->setAction(QStringLiteral("Close Pane"), shortcutText(Action::ClosePane));
+    refreshShortcut();
     connect(m_close, &QAbstractButton::clicked, this, &PaneHeader::closeClicked);
 }
 
 PaneHeader::~PaneHeader() = default;
+
+void PaneHeader::refreshShortcut()
+{
+    m_close->setAction(QStringLiteral("Close Pane"), shortcutText(Action::ClosePane));
+}
 
 void PaneHeader::setLabels(const QString& title, const QString& cwd)
 {
