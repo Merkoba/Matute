@@ -59,8 +59,8 @@ private:
 // window so the terminals stay visible while settings change live. Two tabs:
 //
 //   My Settings  the user's config.toml as text. It is checked as you type
-//                (problems underlined and listed below, with fixes for
-//                typos); Ctrl+/ comments lines in and out. Save refuses a file with errors; with warnings
+//                (problems underlined; the list below, with fixes for typos,
+//                opens from the bar's Problems button or a refused Save); Ctrl+/ comments lines in and out. Save refuses a file with errors; with warnings
 //                (unknown settings) the first Save explains and a second
 //                one saves anyway. Saving applies the settings at once.
 //   Reference    every setting with its documentation and default,
@@ -106,6 +106,9 @@ public:
     [[nodiscard]] QLineEdit& fileSearch() const { return *m_fileSearch; }
     [[nodiscard]] QLineEdit& referenceSearch() const { return *m_search; }
     [[nodiscard]] QListWidget& problemList() const { return *m_problems; }
+
+    // Shows or hides the problem list (the bar's Problems button).
+    void setProblemsShown(bool shown);
     [[nodiscard]] QString statusText() const;
     [[nodiscard]] bool isReferenceShown() const;
     [[nodiscard]] bool hasUnsavedChanges() const;
@@ -125,6 +128,7 @@ private:
 
     // The problem list and status line after a check.
     void updateProblems();
+    void updateProblemsToggle();
     void updateStatus();
     void updateFixButton();
     void updateCopyButton();
@@ -148,6 +152,7 @@ private:
     CodeEditor* m_editor;
     QLineEdit* m_fileSearch;
     QListWidget* m_problems;
+    TextButton* m_problemsToggle;
     QLabel* m_status;
     TextButton* m_fix;
     TextButton* m_reload;
@@ -164,6 +169,9 @@ private:
 
     // The generated reference shown, with its line -> setting entries.
     config::Reference m_generated;
+
+    // The problem list is open (closed by default; it only shows on request).
+    bool m_problemsShown = false;
 
     // Save was pressed once with warnings; the next press saves anyway.
     bool m_confirmWarnings = false;

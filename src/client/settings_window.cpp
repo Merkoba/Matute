@@ -150,6 +150,7 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     , m_editor(new CodeEditor())
     , m_fileSearch(new QLineEdit())
     , m_problems(new QListWidget())
+    , m_problemsToggle(new TextButton(QString(), TextButton::Kind::Flat))
     , m_status(makeLabel(theme::kTextMuted))
     , m_fix(new TextButton(QString(), TextButton::Kind::Normal))
     , m_reload(new TextButton(QStringLiteral("Reload from Disk"), TextButton::Kind::Normal))
@@ -203,6 +204,7 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     fileLayout->setSpacing(0);
     fileLayout->addWidget(m_editor, 1);
     m_problems->setFixedHeight(kProblemListHeight);
+    m_problems->hide();
     m_problems->setFont(theme::uiFont(theme::kUiTextPx));
     m_problems->setFocusPolicy(Qt::ClickFocus);
     m_problems->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -367,6 +369,8 @@ void SettingsWindow::buildFileBar(QWidget* bar)
     open->setToolTip(QStringLiteral("Open config.toml in your default editor for .toml files"));
     m_fix->hide();
     m_reload->hide();
+    m_problemsToggle->hide();
+    m_problemsToggle->setToolTip(QStringLiteral("Show or hide the list of problems"));
     m_save->setToolTip(QStringLiteral("Save and apply  Ctrl+S"));
 
     // Long messages wrap instead of widening the window (the bar fits two lines).
@@ -379,6 +383,7 @@ void SettingsWindow::buildFileBar(QWidget* bar)
     layout->addWidget(m_fileSearch);
     layout->addSpacing(4);
     layout->addWidget(m_status, 1);
+    layout->addWidget(m_problemsToggle);
     layout->addWidget(m_fix);
     layout->addWidget(m_reload);
     layout->addWidget(open);
@@ -391,6 +396,10 @@ void SettingsWindow::buildFileBar(QWidget* bar)
 
     connect(m_fix, &TextButton::clicked, this, [this] {
         applyFix();
+    });
+
+    connect(m_problemsToggle, &TextButton::clicked, this, [this] {
+        setProblemsShown(!m_problemsShown);
     });
 
     connect(m_reload, &TextButton::clicked, this, [this] {
@@ -550,7 +559,23 @@ void SettingsWindow::updateProblems()
         m_problems->addItem(item);
     }
 
-    m_problems->setVisible(!diagnostics.empty());
+    updateProblemsToggle();
+}
+
+void SettingsWindow::setProblemsShown(bool shown)
+{
+    m_problemsShown = shown;
+    updateProblemsToggle();
+}
+
+// The list shows only when asked for and non-empty; the button (with the
+// count) only when there is something to list.
+void SettingsWindow::updateProblemsToggle()
+{
+    const int count = m_problems->count();
+    m_problems->setVisible(m_problemsShown && count > 0);
+    m_problemsToggle->setVisible(count > 0);
+    m_problemsToggle->setText(m_problemsShown ? QStringLiteral("Hide Problems") : QStringLiteral("Problems (%1)").arg(count));
 }
 
 void SettingsWindow::setStatus(const QString& text, QRgb color)
@@ -686,6 +711,7 @@ bool SettingsWindow::save()
         m_editor->goTo(first.line, first.column);
         m_message = QStringLiteral("Not saved: fix the %1 first (underlined in red).").arg(plural(errors, QStringLiteral("error")));
         m_messageColor = theme::kDanger;
+        setProblemsShown(true);
         updateStatus();
         return false;
     }
@@ -699,6 +725,7 @@ bool SettingsWindow::save()
                         .arg(plural(warnings, QStringLiteral("warning")));
 
         m_messageColor = theme::kStateAttention;
+        setProblemsShown(true);
         updateStatus();
         return false;
     }

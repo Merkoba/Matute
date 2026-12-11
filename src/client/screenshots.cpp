@@ -383,8 +383,9 @@ int renderWindowScreenshots(const QString& dir)
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
-    // The settings window on a file with a typo and a bad color, its
-    // reference tab, and the banner the main window shows for such a file.
+    // The settings window on a file with a typo and a bad color (problem
+    // list closed, then open), its reference tab, and the banner the main
+    // window shows for such a file.
     {
         const QTemporaryDir configDir;
         const QString path = configDir.filePath(QStringLiteral("config.toml"));
@@ -417,6 +418,10 @@ int renderWindowScreenshots(const QString& dir)
         settings.showFile(5, 1);
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-file-1x.png"));
+        settings.setProblemsShown(true);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-problems-1x.png"));
+        settings.setProblemsShown(false);
         settings.showReference();
         settings.referenceView().setTextCursor(settings.referenceView().document()->find(QStringLiteral("size = ")));
         settings.referenceView().centerCursor();

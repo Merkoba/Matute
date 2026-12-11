@@ -301,7 +301,8 @@ src/client/   (library matute_client + executable matute)
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
                         lastResult/rejected/readError/text.
   settings_window.h/.cpp  SettingsWindow (top-level, Ctrl+, / menu): QTabBar My Settings | Reference; CodeEditor + problem
-                        list + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
+                        list (hidden until the bar's Problems (N) toggle or a refused Save: setProblemsShown,
+                        updateProblemsToggle) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
                         Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
                         (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting, value
                         selected); startSearch (Ctrl+F: the shown tab's field, prefilled from a one-line selection) +

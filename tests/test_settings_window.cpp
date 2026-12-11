@@ -129,6 +129,11 @@ void TestSettingsWindow::saveRefusesErrors()
     SettingsWindow window(store);
     window.fileEditor().setPlainText(QStringLiteral("[font]\nsize = 14\n[colors]\ncursor = \"blue\"\n"));
     QVERIFY(window.hasUnsavedChanges());
+
+    // The problem list stays closed until asked for (or a refused Save).
+    window.revalidate();
+    QVERIFY(!window.problemList().isVisibleTo(&window));
+
     QVERIFY(!window.save());
     QVERIFY(window.statusText().contains(QStringLiteral("fix the 1 error")));
     QCOMPARE(read(), QStringLiteral("[font]\nsize = 14\n"));
