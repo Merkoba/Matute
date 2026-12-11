@@ -450,6 +450,12 @@ case "$action" in
         build "$build_dir" "$config"
         [[ $fresh -eq 1 ]] && stop_daemon
         warn_stale_daemon
+
+        # Start the daemon here rather than letting the GUI spawn it: the GUI
+        # runs inside the devShell, and a daemon it starts (and so every pane
+        # shell) would inherit IN_NIX_SHELL, its PATH, and the rest.
+        ensure_daemon
+
         gui="$(gui_binary)"
 
         if [[ "$action" == "gdb" ]]; then

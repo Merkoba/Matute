@@ -455,7 +455,7 @@ matuted (src/daemon/main.cpp): --detach, --version, --help
 run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --build --test [NAME] --screenshots --lint (changed since main) --lint-all --fuzz [SECS]
   --bench
   build(), stop_daemon() (matutectl shutdown, then SIGTERM to a matuted serving the dev runtime dir, e.g. an older
-  protocol), ensure_daemon(), warn_stale_daemon() (dev daemon binary rebuilt since it started),
+  protocol), ensure_daemon() (also run before the GUI so the GUI never spawns the daemon with the devShell env), warn_stale_daemon() (dev daemon binary rebuilt since it started),
   gui_binary() helpers; one case branch per action.
 
 KEYBINDINGS AND UI ACTIONS
