@@ -65,6 +65,9 @@ public:
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
     [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
 
+    // The grid last sent with pane.resize (empty until the first one).
+    [[nodiscard]] QSize sentGrid() const { return m_sentGrid; }
+
 Q_SIGNALS:
     // A bound key for a window-level action (new tab, splits, ...); the
     // view handles only Copy and Paste itself.

@@ -1477,6 +1477,29 @@ void TestDaemonClient::restartsARealOldDaemon()
     qputenv("MATUTE_RUNTIME_DIR", savedRuntime);
 }
 
+namespace {
+
+// Checks that a pane in a tab never shown in this window keeps the daemon's
+// grid: its view still has the minimum size, so neither the attach nor a
+// settings change may send that as the pane's grid. Hidden panes aren't
+// streamed, so the view's model can't show the daemon's grid; check what the
+// view sent instead. Shown, it sends its real grid, `cols` wide. Leaves the
+// first tab active. Callers check QTest::currentTestFailed() afterwards.
+void verifyHiddenTabKeepsGrid(matute::client::MainWindow& window, matute::protocol::PaneId hidden, std::uint16_t cols)
+{
+    const auto& area = window.terminalArea();
+    QVERIFY(!area.viewFor(hidden)->isVisible());
+    window.terminalArea().applySettings();
+    QTest::qWait(500);
+    QVERIFY(area.viewFor(hidden)->sentGrid().isEmpty());
+    window.runAction(matute::client::Action::PreviousTab);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(hidden)->isVisible(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(area.viewFor(hidden)->model().cols(), cols, 10000);
+    QCOMPARE(area.viewFor(hidden)->sentGrid().width(), int{cols});
+}
+
+} // namespace
+
 // Closing the window detaches: the daemon and every shell keep running. A
 // new window rebuilds the same tabs, names, split tree, ratios, active tab
 // and focused pane, and the panes still show what they printed before.
@@ -1568,12 +1591,12 @@ void TestDaemonClient::reattachRestoresEverything()
     // The shell kept running while detached: its output is still there.
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*area.viewFor(marked)).contains(QStringLiteral("got:before-detach")), 10000);
 
-    // The first tab was never shown in this window, so its view still has
-    // the minimum size: neither the attach nor a settings change may send
-    // that as the pane's grid.
-    QVERIFY(!area.viewFor(hidden)->isVisible());
-    window.terminalArea().applySettings();
-    QTest::qWait(500);
-    QCOMPARE(area.viewFor(hidden)->model().cols(), hiddenCols);
+    // The first tab was never shown in this window.
+    verifyHiddenTabKeepsGrid(window, hidden, hiddenCols);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
     shutdownDaemon(window.daemon());
 }
