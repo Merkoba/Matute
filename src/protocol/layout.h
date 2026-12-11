@@ -27,6 +27,11 @@ struct LayoutNode {
     // Non-zero for leaves.
     PaneId pane = 0;
 
+    // Leaves only: the pane this one was split from (0 if none), so closing
+    // either gives its whole share to the other. Daemon-side bookkeeping, not
+    // part of the JSON.
+    PaneId splitFrom = 0;
+
     // Split fields (unused for leaves).
     NodeId id = 0;
     Orientation orientation = Orientation::Horizontal;
@@ -34,9 +39,11 @@ struct LayoutNode {
     std::vector<double> ratios;
 
     // The shares a layout template gave the split, what a double-click on
-    // its divider goes back to. Empty (equal shares) for splits made by
-    // splitting a pane, and cleared once the children change, since the
-    // template's shares no longer fit them.
+    // its divider goes back to; one entry per child. Empty (equal shares)
+    // for splits made by splitting a pane. A pane added to the split later
+    // gets a 0 entry and a closed child takes its entry with it, so closing
+    // the added panes again restores the template's shares. Cleared once no
+    // template share is left.
     std::vector<double> defaultRatios;
 
     [[nodiscard]] bool isLeaf() const { return pane != 0; }
@@ -120,6 +127,8 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object);
 // `before` is set. If target's parent already splits in the requested
 // orientation the new pane becomes a sibling sharing target's space;
 // otherwise target is replaced by a new split (id newSplitId) holding both.
+// A sibling added to a split with defaultRatios gets a 0 (added) entry.
+// The new leaf's splitFrom is set to target.
 // Returns false if target is not in the tree.
 bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orientation, NodeId newSplitId, bool before = false);
 
@@ -131,8 +140,10 @@ enum class RemoveResult {
     Empty,
 };
 
-// Removes a pane, gives its space to its siblings proportionally and
-// normalizes the tree.
+// Removes a pane and normalizes the tree. Its space goes back to the sibling
+// it was split from (or one split off it), restoring the sizes from before
+// the split; otherwise to all siblings proportionally. Its defaultRatios
+// entry is dropped, the siblings keep theirs.
 RemoveResult removePane(LayoutNode& root, PaneId pane);
 
 // Restores the invariants listed on LayoutNode.
@@ -143,8 +154,9 @@ void normalize(LayoutNode& node);
 bool setRatios(LayoutNode& root, NodeId node, std::vector<double> ratios);
 
 // The ratios the split `node` resets to (double-click on its divider): its
-// defaultRatios while they match its children, else equal shares. Nullopt
-// if there is no such split.
+// defaultRatios while they match its children, else equal shares. Panes added
+// after the template (0 entries) get 1/n each and the template's panes share
+// the rest in their template proportions. Nullopt if there is no such split.
 [[nodiscard]] std::optional<std::vector<double>> resetRatios(const LayoutNode& root, NodeId node);
 
 } // namespace matute::protocol

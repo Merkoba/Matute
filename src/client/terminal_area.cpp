@@ -234,8 +234,12 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
 
     // A splitter keeps only the children it should hold now; others wait in
     // the parking widget (they were placed elsewhere or are about to be deleted).
+    // buildNode set the ratios while those children were still in, when the
+    // counts didn't match and nothing was applied; apply them now, or QSplitter
+    // would hand the freed space out by its own rules.
     for (const auto& [id, children] : m_expected) {
         Splitter* splitter = m_splits.at(id);
+        bool parked = false;
 
         for (int i = splitter->count() - 1; i >= 0; --i) {
             QWidget* child = splitter->widget(i);
@@ -243,7 +247,12 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
             if (std::ranges::find(children, child) == children.end()) {
                 child->hide();
                 child->setParent(m_parking);
+                parked = true;
             }
+        }
+
+        if (parked) {
+            splitter->applyRatios();
         }
     }
 

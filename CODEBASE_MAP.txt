@@ -98,8 +98,8 @@ src/protocol/ (library matute_protocol)
   rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
   messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
-  layout.h/.cpp         LayoutNode (n-ary split tree), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
-                        setRatios/resetRatios (defaultRatios: template shares, cleared when children change; else equal)/
+  layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
+                        setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
                         containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
                         bounds the daemon must stay inside) (pure, unit-tested); LayoutTemplate (tab.create "layout":
                         split tree without ids, pane cwd/command/focus) + toJson/layoutTemplateFromJson (kMaxTemplatePanes,
@@ -147,7 +147,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
 
 src/client/   (library matute_client + executable matute)
-  main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet), MATUTE_CONFIG_DIR
+  main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet, TipGuard), MATUTE_CONFIG_DIR
                         -> QSettings path, configuredScale (interface.scale -> QT_SCALE_FACTOR around the QApplication
                         constructor, then restored; theme::setInterfaceScale), MainWindow (start() loads config.toml).
   render_icons.cpp      Build tool matute_render_icons (not installed): app-icon.png -> build/<cfg>/hicolor/NxN/apps PNGs.
@@ -156,7 +156,9 @@ src/client/   (library matute_client + executable matute)
                         snapped, uses the paint engine's device DPR).
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
                         (tooltip "Name  Shortcut" + optional hint line, middleClicked), TipAbove (watched widgets' tooltips centered above them, own
-                        QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TextButton
+                        QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TipGuard (app event
+                        filter, main.cpp: every Qt::ToolTip window input-transparent, kept clear below the cursor or
+                        flipped above it at the window's bottom, so Wayland tips don't land on the pointer), TextButton
                         (Flat/Normal/Destructive/Primary, focus ring).
   title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader(compact) menu button, centered title
                         (setTitle from MainWindow::updateTitle, elided between the sides, muted when inactive),
@@ -230,7 +232,7 @@ src/client/   (library matute_client + executable matute)
                         refreshDividers (TerminalArea::applySettings) keep the width in step): DividerHandles
                         (kBorder) + an invisible GrabStrip per visible handle (kDividerGrab / kPaneDividerGrab wide, forwards mouse
                         events to the handle) so nested lines meet; setRatios/ratios kept on resize
-                        (applyRatios), updated on splitterMoved; dragFinished on handle release; handleDoubleClicked(index)
+                        (public applyRatios: no-op while the child count differs), updated on splitterMoved; dragFinished on handle release; handleDoubleClicked(index)
                         (MainWindow: sidebar divider -> default width); handleAbove(widget)
                         (divider on top of a pane); forwardMouseEvent(handle, event) (also used by PaneHeader).
   window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
@@ -242,7 +244,7 @@ src/client/   (library matute_client + executable matute)
                         closeClicked).
   terminal_area.h/.cpp  TerminalArea: applySettings (updateBackground + every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
                         reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
-                        ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs + panes.headers: headers shown with
+                        ratios that differ (re-applied once leaving children are parked), setCurrentWidget(active), updatePaneDecorations (split tabs + panes.headers: headers shown with
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
                         frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
                         double-click -> protocol::resetRatios -> setRatios + ratiosChanged);
@@ -360,7 +362,7 @@ tests/
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
-  test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios, reset ratios (default_ratios), JSON validation, LayoutTemplate round trip + rejects.
+  test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback (+ hooked interrupt recovery), prompt start, sanitizing.

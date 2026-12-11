@@ -47,6 +47,11 @@ public:
     void setRatios(std::vector<double> ratios);
     [[nodiscard]] const std::vector<double>& ratios() const { return m_ratios; }
 
+    // Sizes the children from the stored ratios; does nothing while the
+    // child count doesn't match them (TerminalArea calls it again once the
+    // children that left are parked).
+    void applyRatios();
+
     // The handle of the divider right on top of `widget`: the nearest
     // vertical Splitter ancestor in which the branch holding `widget` is not
     // the first child. Null when nothing lies above it (top of its tab).
@@ -65,8 +70,6 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    void applyRatios();
-
     // The handle width for this kind in `orientation`.
     [[nodiscard]] int dividerWidth(Qt::Orientation orientation) const;
 

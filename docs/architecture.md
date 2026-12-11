@@ -441,6 +441,14 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   through `TipAbove`, which shows them centered above the button: a
   `QToolTip` placed under the cursor at the window's bottom edge runs past
   it, and the Wayland compositor then moves it far from the control.
+- `TipGuard`, an application-wide event filter, watches every tooltip
+  window as it shows (`QToolTip`'s and `TipAbove`'s). On Wayland a tooltip
+  is an xdg_popup and Qt's screen-edge check works in window-relative
+  coordinates, so a tip near the bottom of the work area got slid up over
+  the pointer; the pointer then "left" into it and `QToolTip` hid it at
+  once. The guard makes tooltip windows transparent for input, moves a tip
+  that starts too close below the cursor clear of the cursor image, and
+  flips one that would run past its window's bottom to above the cursor.
 - `WindowFrame` puts eight invisible grips (edges and corners, 6px) over the
   window that call `startSystemResize(edges)`; they are hidden while
   maximized or fullscreen and stay above overlays.

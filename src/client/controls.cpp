@@ -5,14 +5,17 @@
 
 #include "client/theme.h"
 
+#include <QCursor>
 #include <QEnterEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QVariantAnimation>
+#include <QWindow>
 
 #include <algorithm>
+#include <cmath>
 
 namespace matute::client {
 
@@ -27,6 +30,14 @@ constexpr qreal kHoverLighten = 0.12;
 
 // Pressed buttons darken their fill slightly.
 constexpr qreal kPressedDarken = 0.15;
+
+// How far below the pointer's hotspot a tooltip starts, in compositor pixels
+// (a common cursor size; QToolTip uses the theme's cursor size, which is
+// often a too small default under Wayland).
+constexpr int kCursorClearance = 24;
+
+// Gap between the pointer's hotspot and a tooltip flipped above it.
+constexpr int kAboveCursorGap = 6;
 
 // Draws the 1px accent focus ring inside a button's rounded rectangle.
 void paintFocusRing(QPainter& painter, const QRectF& rect)
@@ -168,6 +179,62 @@ bool TipAbove::eventFilter(QObject* watched, QEvent* event)
         break;
     default:
         break;
+    }
+
+    return QObject::eventFilter(watched, event);
+}
+
+TipGuard::TipGuard(QObject* parent)
+    : QObject(parent)
+{
+}
+
+TipGuard::~TipGuard() = default;
+
+bool TipGuard::eventFilter(QObject* watched, QEvent* event)
+{
+    // Only Show: a Move can also be the compositor's own placement, and
+    // correcting that could fight it. A tip QToolTip moves while visible
+    // (reused for another spot) keeps Qt's position, still input-transparent.
+    if (event->type() != QEvent::Show) {
+        return QObject::eventFilter(watched, event);
+    }
+
+    auto* tip = qobject_cast<QWidget*>(watched);
+
+    if (tip == nullptr || !tip->isWindow() || tip->windowType() != Qt::ToolTip) {
+        return QObject::eventFilter(watched, event);
+    }
+
+    // Show arrives before the native window is mapped, so both the flag and
+    // the move below apply to the popup the compositor first sees. Setting it
+    // on the QWindow (not the widget) doesn't recreate anything.
+    if (QWindow* handle = tip->windowHandle(); handle != nullptr && !handle->flags().testFlag(Qt::WindowTransparentForInput)) {
+        handle->setFlag(Qt::WindowTransparentForInput);
+    }
+
+    const QPoint cursor = QCursor::pos();
+    const QRect rect = tip->geometry();
+
+    // A tip already above the pointer (TipAbove's, or QToolTip's own flip)
+    // can't cover it.
+    if (rect.bottom() < cursor.y()) {
+        return QObject::eventFilter(watched, event);
+    }
+
+    // interface.scale enlarges Qt's units but not the cursor.
+    const int clearance = static_cast<int>(std::ceil(kCursorClearance / theme::interfaceScale()));
+    int top = std::max(rect.top(), cursor.y() + clearance);
+    const QWidget* window = tip->parentWidget() != nullptr ? tip->parentWidget()->window() : nullptr;
+
+    // Past the window's bottom it would likely be past the work area too,
+    // where the compositor slides it back up over the pointer.
+    if (window != nullptr && top + rect.height() > window->mapToGlobal(QPoint(0, window->height())).y()) {
+        top = cursor.y() - kAboveCursorGap - rect.height();
+    }
+
+    if (top != rect.top()) {
+        tip->move(rect.left(), top);
     }
 
     return QObject::eventFilter(watched, event);

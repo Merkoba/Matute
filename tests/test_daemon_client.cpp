@@ -683,6 +683,12 @@ void TestDaemonClient::splitsFocusAndRatios()
     // pane goes above the focused one, which keeps its view.
     window.runAction(Action::FocusLeft);
     QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+
+    // Uneven root shares first, to see them come back when the split closes.
+    splitter->setRatios({0.3, 0.7});
+    Q_EMIT splitter->dragFinished();
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.3) < 1e-6, 5000);
+
     QAbstractButton* splitDownButton = nullptr;
 
     for (auto* button : window.sidebar().findChildren<matute::client::IconButton*>()) {
@@ -699,6 +705,13 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(above) != nullptr && area.viewFor(above)->isVisible(), 5000);
     QVERIFY(area.viewFor(above)->mapTo(&window, QPoint()).y() < firstView->mapTo(&window, QPoint()).y());
     QCOMPARE(area.viewFor(first), firstView);
+
+    // Closing it collapses the nested split back into the root, which must
+    // size its children from the ratios at once, not by QSplitter's rules.
+    window.runAction(Action::ClosePane);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(above) == nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs((area.frameFor(first)->width() / static_cast<double>(splitter->width())) - 0.3) < 0.02, 5000);
     shutdownDaemon(window.daemon());
 }
 

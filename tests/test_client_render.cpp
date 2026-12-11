@@ -3,13 +3,18 @@
 
 // The GUI's screen model and renderer, without a daemon.
 
+#include "client/controls.h"
 #include "client/screen_model.h"
 #include "client/screenshots.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
 
+#include <QApplication>
+#include <QCursor>
+#include <QLabel>
 #include <QPainter>
 #include <QTest>
+#include <QWindow>
 
 #include <cstdlib>
 
@@ -33,6 +38,7 @@ private Q_SLOTS:
     void boxDrawingHasNoSeams();
     void translucentBackgroundDoesNotStack();
     void sampleScreenIsValid();
+    void tipGuardKeepsTipsOffThePointer();
 
 private:
     static protocol::ScreenUpdate update(std::uint16_t cols, std::uint16_t rows, std::uint32_t history, bool full);
@@ -362,6 +368,41 @@ void TestClientRender::sampleScreenIsValid()
     QVERIFY(protocol::ScreenUpdate::fromJson(sample.toJson()).has_value());
     const auto small = client::sampleScreen(QSize(20, 4));
     QVERIFY(protocol::ScreenUpdate::fromJson(small.toJson()).has_value());
+}
+
+void TestClientRender::tipGuardKeepsTipsOffThePointer()
+{
+    QWidget window;
+    window.resize(400, 300);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    client::TipGuard guard;
+    QApplication::instance()->installEventFilter(&guard);
+    const QPoint origin = window.mapToGlobal(QPoint(0, 0));
+    QLabel tip(QStringLiteral("Split Right"), &window, Qt::ToolTip);
+    tip.adjustSize();
+
+    // Where QToolTip puts it with a too small cursor size: pushed down clear
+    // of the cursor, and the pointer can't enter it.
+    QCursor::setPos(origin + QPoint(50, 50));
+    tip.move(origin + QPoint(52, 52));
+    tip.show();
+    QVERIFY(tip.windowHandle()->flags().testFlag(Qt::WindowTransparentForInput));
+    QCOMPARE(tip.y(), origin.y() + 50 + 24);
+    QCOMPARE(tip.x(), origin.x() + 52);
+    tip.hide();
+
+    // No room below inside the window: flipped above the pointer.
+    QCursor::setPos(origin + QPoint(50, 290));
+    tip.move(origin + QPoint(52, 292));
+    tip.show();
+    QCOMPARE(tip.geometry().bottom(), origin.y() + 290 - 7);
+    tip.hide();
+
+    // Already above the pointer (TipAbove's placement): left alone.
+    tip.move(origin + QPoint(20, 100));
+    tip.show();
+    QCOMPARE(tip.pos(), origin + QPoint(20, 100));
 }
 
 QTEST_MAIN(TestClientRender)

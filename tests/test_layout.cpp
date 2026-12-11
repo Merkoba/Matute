@@ -24,8 +24,11 @@ private Q_SLOTS:
     void removeCollapsesSingleChild();
     void removeMergesSameOrientation();
     void removeRedistributesRatios();
+    void removeGivesShareBackToOrigin();
     void setRatiosValidates();
     void resetRatiosUseDefaultsWhileTheyFit();
+    void defaultRatiosSurviveAddedPanes();
+    void normalizeMergesDefaultRatios();
     void jsonRoundTrip();
     void jsonRejectsBadInput_data();
     void jsonRejectsBadInput();
@@ -244,13 +247,51 @@ void TestLayout::removeMergesSameOrientation()
 
 void TestLayout::removeRedistributesRatios()
 {
-    LayoutNode root = LayoutNode::leaf(1);
-    splitPane(root, 1, 2, Orientation::Horizontal, 100);
-    splitPane(root, 2, 3, Orientation::Horizontal, 101);
-
-    // Ratios are now 0.5, 0.25, 0.25.
+    // Panes not split from each other (a template's) share the space out.
+    LayoutNode root;
+    root.id = 100;
+    root.orientation = Orientation::Horizontal;
+    root.children = {LayoutNode::leaf(1), LayoutNode::leaf(2), LayoutNode::leaf(3)};
+    root.ratios = {0.5, 0.25, 0.25};
     QCOMPARE(removePane(root, 1), RemoveResult::Removed);
     QVERIFY(near(root.ratios[0], 0.5) && near(root.ratios[1], 0.5));
+}
+
+void TestLayout::removeGivesShareBackToOrigin()
+{
+    // "editor:80 / rest": split up from the editor, close it: back to 80/20.
+    LayoutNode root;
+    root.id = 100;
+    root.orientation = Orientation::Vertical;
+    root.children = {LayoutNode::leaf(1), LayoutNode::leaf(2)};
+    root.ratios = {0.8, 0.2};
+    QVERIFY(splitPane(root, 1, 3, Orientation::Vertical, 101, true));
+    QVERIFY(near(root.ratios[0], 0.4) && near(root.ratios[1], 0.4) && near(root.ratios[2], 0.2));
+    QCOMPARE(removePane(root, 3), RemoveResult::Removed);
+    QVERIFY(near(root.ratios[0], 0.8) && near(root.ratios[1], 0.2));
+
+    // Closing the original instead: the pane split off it takes its space.
+    QVERIFY(splitPane(root, 1, 4, Orientation::Vertical, 102));
+    QCOMPARE(removePane(root, 1), RemoveResult::Removed);
+    QCOMPARE(panesInOrder(root), (std::vector<PaneId>{4, 2}));
+    QVERIFY(near(root.ratios[0], 0.8) && near(root.ratios[1], 0.2));
+    QCOMPARE(root.children[0].splitFrom, PaneId{0});
+
+    // A chain 4 -> 5 -> 6 closed in reverse order restores each step.
+    QVERIFY(splitPane(root, 4, 5, Orientation::Vertical, 103));
+    QVERIFY(splitPane(root, 5, 6, Orientation::Vertical, 104));
+    QCOMPARE(removePane(root, 6), RemoveResult::Removed);
+    QVERIFY(near(root.ratios[0], 0.4) && near(root.ratios[1], 0.4) && near(root.ratios[2], 0.2));
+    QCOMPARE(removePane(root, 5), RemoveResult::Removed);
+    QVERIFY(near(root.ratios[0], 0.8) && near(root.ratios[1], 0.2));
+
+    // The origin since split the other way: its child split gets the share.
+    QVERIFY(splitPane(root, 4, 7, Orientation::Vertical, 105));
+    QVERIFY(splitPane(root, 4, 8, Orientation::Horizontal, 106));
+    QCOMPARE(removePane(root, 7), RemoveResult::Removed);
+    QCOMPARE(root.children.size(), std::size_t{2});
+    QVERIFY(!root.children[0].isLeaf());
+    QVERIFY(near(root.ratios[0], 0.8) && near(root.ratios[1], 0.2));
 }
 
 void TestLayout::setRatiosValidates()
@@ -285,17 +326,79 @@ void TestLayout::resetRatiosUseDefaultsWhileTheyFit()
     QCOMPARE(parsed->defaultRatios, (std::vector<double>{0.7, 0.3}));
     QCOMPARE(resetRatios(*parsed, 100), (std::vector<double>{0.7, 0.3}));
 
-    // ...until its children change: then equal shares.
-    QVERIFY(splitPane(root, 2, 3, Orientation::Horizontal, 101));
-    QVERIFY(root.defaultRatios.empty());
-    QCOMPARE(resetRatios(root, 100)->size(), std::size_t{3});
-    QVERIFY(near(resetRatios(root, 100)->front(), 1.0 / 3.0));
-    QVERIFY(!toJson(root).contains(QStringLiteral("default_ratios")));
+    // Unusable defaults are dropped, never rejected: negative or all zero.
+    QJsonObject json = toJson(root);
+    json.insert(QStringLiteral("default_ratios"), QJsonArray{0.5, -1.0});
+    QVERIFY(layoutNodeFromJson(json)->defaultRatios.empty());
+    json.insert(QStringLiteral("default_ratios"), QJsonArray{0.0, 0.0});
+    QVERIFY(layoutNodeFromJson(json)->defaultRatios.empty());
+}
 
-    // Removing a pane clears them too.
-    root.defaultRatios = {0.5, 0.25, 0.25};
+void TestLayout::defaultRatiosSurviveAddedPanes()
+{
+    // "editor:80 / rest": a stacked template split.
+    LayoutNode root = LayoutNode::leaf(1);
+    splitPane(root, 1, 2, Orientation::Vertical, 100);
+    root.defaultRatios = {0.8, 0.2};
+
+    // Splitting up from the editor adds a sibling marked as added (0).
+    QVERIFY(splitPane(root, 1, 3, Orientation::Vertical, 101, true));
+    QCOMPARE(root.defaultRatios, (std::vector<double>{0.0, 0.8, 0.2}));
+
+    // The added pane gets 1/n, the template's panes share the rest.
+    const auto mixed = *resetRatios(root, 100);
+    QVERIFY(near(mixed[0], 1.0 / 3.0));
+    QVERIFY(near(mixed[1], 0.8 * 2.0 / 3.0));
+    QVERIFY(near(mixed[2], 0.2 * 2.0 / 3.0));
+
+    // The 0 survives JSON.
+    auto parsed = layoutNodeFromJson(toJson(root));
+
+    if (!parsed) {
+        QFAIL(qPrintable(parsed.error()));
+    }
+
+    QCOMPARE(parsed->defaultRatios, (std::vector<double>{0.0, 0.8, 0.2}));
+
+    // Closing it again restores the template's shares.
     QCOMPARE(removePane(root, 3), RemoveResult::Removed);
+    QCOMPARE(root.defaultRatios, (std::vector<double>{0.8, 0.2}));
+    QCOMPARE(resetRatios(root, 100), (std::vector<double>{0.8, 0.2}));
+
+    // Closing a template pane instead keeps the other's share (rescaled).
+    QVERIFY(splitPane(root, 2, 4, Orientation::Vertical, 102));
+    QCOMPARE(removePane(root, 1), RemoveResult::Removed);
+    QCOMPARE(root.defaultRatios, (std::vector<double>{1.0, 0.0}));
+    QCOMPARE(resetRatios(root, 100), (std::vector<double>{0.5, 0.5}));
+
+    // Once only added panes are left, the defaults are gone.
+    QVERIFY(splitPane(root, 4, 5, Orientation::Vertical, 103));
+    QCOMPARE(removePane(root, 2), RemoveResult::Removed);
     QVERIFY(root.defaultRatios.empty());
+}
+
+void TestLayout::normalizeMergesDefaultRatios()
+{
+    // A same-orientation child split folded into its parent splits the
+    // parent's default share by its own defaults.
+    LayoutNode inner;
+    inner.id = 101;
+    inner.orientation = Orientation::Horizontal;
+    inner.children = {LayoutNode::leaf(2), LayoutNode::leaf(3)};
+    inner.ratios = {0.5, 0.5};
+    inner.defaultRatios = {0.25, 0.75};
+    LayoutNode root;
+    root.id = 100;
+    root.orientation = Orientation::Horizontal;
+    root.children = {LayoutNode::leaf(1), inner};
+    root.ratios = {0.5, 0.5};
+    root.defaultRatios = {0.6, 0.4};
+    normalize(root);
+    QCOMPARE(root.children.size(), std::size_t{3});
+    QCOMPARE(root.defaultRatios.size(), std::size_t{3});
+    QVERIFY(near(root.defaultRatios[0], 0.6));
+    QVERIFY(near(root.defaultRatios[1], 0.1));
+    QVERIFY(near(root.defaultRatios[2], 0.3));
 }
 
 void TestLayout::jsonRoundTrip()

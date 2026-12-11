@@ -156,13 +156,20 @@ Node = {"type": "pane", "pane": 12}
         "children": [Node, ...],   // >= 2
         "ratios": [0.5, 0.5],      // same length, sums to 1
         "default_ratios": [0.6, 0.4]}  // optional: the shares a layout
-                                   // template gave it; dropped once the
-                                   // children change
+                                   // template gave it; 0 marks a child
+                                   // added later
 ```
 
-A double-click on a divider sends `split.set_ratios` with `default_ratios`,
-or equal shares when the split has none. Clients ignore a `default_ratios`
-that doesn't match the children.
+`default_ratios` has one entry per child. A pane split into the split later
+gets a 0 entry, and a closed child takes its entry with it, so closing the
+added panes restores the template's shares. It is dropped once no positive
+entry is left.
+
+A double-click on a divider sends `split.set_ratios` with `default_ratios`:
+each 0 (added) child gets 1/n and the template's children share the rest in
+their template proportions. A split without them resets to equal shares.
+Clients ignore a `default_ratios` that doesn't match the children, has a
+negative entry, or has no positive one.
 
 `horizontal` means children side by side (split right), `vertical` means
 stacked (split down).

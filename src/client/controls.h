@@ -108,6 +108,27 @@ private:
     QLabel* m_label;
 };
 
+// Keeps every tooltip window (QToolTip's and TipAbove's) off the pointer.
+// On Wayland a tooltip is an xdg_popup, and Qt's "global" positions are
+// relative to the window, so QToolTip's screen-edge check doesn't catch a tip
+// that runs past the bottom of the work area; the compositor then slides it
+// up over the cursor. The pointer enters the tip, the window under it gets a
+// Leave, and QToolTip hides the tip right away. Installed on the application,
+// this makes tooltip windows transparent for input (so the pointer can never
+// leave into one), keeps a tip below the cursor clear of the cursor image,
+// and flips one that would run past its window's bottom to above the cursor.
+class TipGuard : public QObject {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(TipGuard)
+
+public:
+    explicit TipGuard(QObject* parent = nullptr);
+    ~TipGuard() override;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+};
+
 // A button with a label and an optional leading icon.
 class TextButton : public QAbstractButton {
     Q_OBJECT
