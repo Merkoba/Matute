@@ -154,11 +154,97 @@ stop_daemon() {
     fi
 }
 
+# Reconstructs the environment from before `nix develop` when run.sh was
+# started from a shell that was already inside the devShell (so nothing was
+# saved): asks nix which variables the devShell sets and takes them back out.
+# Writes it to build/outer-env-derived and points MATUTE_DEV_OUTER_ENV at it;
+# on failure leaves MATUTE_DEV_OUTER_ENV unset (panes then get the devShell).
+derive_outer_env() {
+    local out="$repo/build/outer-env-derived"
+    local dev_json="$repo/build/devshell-env.json"
+
+    if ! nix print-dev-env --json "$repo" > "$dev_json" 2>/dev/null; then
+        echo "run.sh: couldn't query the devShell (nix print-dev-env); panes will inherit it" >&2
+        return 0
+    fi
+
+    # Rules, mirroring what nix develop does on entry:
+    # - PATH and XDG_DATA_DIRS are the devShell's value followed by the outer
+    #   one, so the devShell's entries are stripped.
+    # - QT_PLUGIN_PATH gets the shellHook's entries, stripped the same way.
+    # - Every other variable the devShell exports is dropped, except the few
+    #   nix develop keeps from outside (HOME, TERM, ...) when they differ from
+    #   the devShell's value. TMPDIR and friends point at nix develop's own
+    #   temp dir, so they're dropped too.
+    python3 -c '
+import json, os, re, sys
+
+with open(sys.argv[1]) as file:
+    dev = json.load(file)["variables"]
+
+env = dict(os.environ)
+kept = {"HOME", "SHELL", "TERM", "TZ"}
+
+# Removes every occurrence of the run of entries in `added` from the
+# colon-separated list `name`. Usually a prefix, but something outside nix
+# develop may have prepended entries of its own after entering it.
+def strip_run(name, added):
+    if name not in env or not added:
+        return
+
+    entries = env[name].split(":")
+    drop = added.split(":")
+    index = 0
+
+    while index + len(drop) <= len(entries):
+        if entries[index:index + len(drop)] == drop:
+            del entries[index:index + len(drop)]
+        else:
+            index += 1
+
+    if entries:
+        env[name] = ":".join(entries)
+    else:
+        del env[name]
+
+for name in ("PATH", "XDG_DATA_DIRS"):
+    strip_run(name, dev.get(name, {}).get("value", ""))
+
+hook = dev.get("shellHook", {}).get("value", "")
+match = re.search(r"export QT_PLUGIN_PATH=\"([^\"$]*)", hook)
+
+if match:
+    strip_run("QT_PLUGIN_PATH", match.group(1))
+
+for name, var in dev.items():
+    if var.get("type") != "exported" or name in ("PATH", "XDG_DATA_DIRS"):
+        continue
+
+    if name in kept and env.get(name) != var.get("value"):
+        continue
+
+    env.pop(name, None)
+
+for name in ("MATUTE_DEV_OUTER_ENV", "IN_NIX_SHELL", "NIX_GCROOT", "name"):
+    env.pop(name, None)
+
+with open(sys.argv[2], "wb") as file:
+    for name, value in env.items():
+        file.write(os.fsencode(name) + b"=" + os.fsencode(value) + b"\0")
+' "$dev_json" "$out" || return 0
+
+    export MATUTE_DEV_OUTER_ENV="$out"
+}
+
 # Runs a command with the environment run.sh was started from (saved before
-# entering the devShell) plus the dev variables, so the daemon's panes don't
-# inherit the devShell. Falls back to the current environment when run.sh was
-# started from inside the devShell already.
+# entering the devShell, or derived when run.sh started inside it) plus the dev
+# variables, so the daemon's panes don't inherit the devShell. Falls back to
+# the current environment when neither is available.
 with_outer_env() {
+    if [[ -z "${MATUTE_DEV_OUTER_ENV:-}" && -n "${IN_NIX_SHELL:-}" ]]; then
+        derive_outer_env
+    fi
+
     if [[ -z "${MATUTE_DEV_OUTER_ENV:-}" || ! -f "$MATUTE_DEV_OUTER_ENV" ]]; then
         "$@"
         return

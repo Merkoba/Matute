@@ -625,6 +625,8 @@ ENV VARS AND PATHS
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
   MATUTE_DEV_OUTER_ENV run.sh only: build/outer-env, the env saved before `nix develop`; the dev daemon
                        starts with it so panes don't inherit the devShell        run.sh with_outer_env
+                       (started inside the devShell already: build/outer-env-derived, the current env
+                       minus what `nix print-dev-env` says the devShell sets)    run.sh derive_outer_env
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
   Settings ~/.config/matute/config.toml (only what the user changed; reference generated, never written there)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
