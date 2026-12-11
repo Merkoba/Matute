@@ -130,12 +130,23 @@ std::optional<Action> actionForKey(const QKeyEvent& event)
     const Qt::KeyboardModifiers modifiers = event.modifiers() & relevant;
     const Qt::Key key = normalizedKey(event.key());
 
-    // A Latin letter is already the key the user means; elsewhere the US
-    // position is a second chance (Ctrl+Shift+1 arrives as "!").
+    // A Latin letter is already the key the user means. Otherwise the US
+    // position is a second chance, but only where the typed key can't be
+    // what was meant: a non-ASCII character (Cyrillic, "ß"), a symbol typed
+    // with Shift (Ctrl+Shift+1 arrives as "!"), or the digit row (AZERTY's
+    // Alt+1 types "&"). Unshifted ASCII punctuation is taken as typed, or
+    // Dvorak's Ctrl+[ (Esc in a terminal, on the US "-" key) would shrink
+    // the font.
     std::optional<Qt::Key> fallback;
 
     if (key < Qt::Key_A || key > Qt::Key_Z) {
-        fallback = usLayoutKey(event);
+        const auto position = usLayoutKey(event);
+        const bool asciiKey = key > Qt::Key_Space && key < 0x7F;
+        const bool digitRow = position && *position >= Qt::Key_0 && *position <= Qt::Key_9;
+
+        if (!asciiKey || modifiers.testFlag(Qt::ShiftModifier) || digitRow) {
+            fallback = position;
+        }
     }
 
     for (const KeyBinding& binding : table()) {

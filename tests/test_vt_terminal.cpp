@@ -4,6 +4,7 @@
 #include "daemon/pane.h"
 #include "daemon/vt_terminal.h"
 
+#include <QHostInfo>
 #include <QTest>
 
 #include <algorithm>
@@ -211,6 +212,21 @@ void TestVtTerminal::osc7Decoding()
     QVERIFY(!decodeOsc7Remote(QStringLiteral("file://localhost/home/user")).has_value());
     QVERIFY(!decodeOsc7Remote(QStringLiteral("/bare/path")).has_value());
     QVERIFY(!decodeOsc7Remote(QStringLiteral("http://elsewhere.example/x")).has_value());
+
+    // This machine's name with or without a domain is still local: shells
+    // differ on short and qualified hostnames.
+    const QString local = QHostInfo::localHostName();
+
+    if (!local.isEmpty()) {
+        const QString qualified = QStringLiteral("file://%1.example.lan/home/user").arg(local);
+        const QString shortName = QStringLiteral("file://%1/home/user").arg(local.section(QLatin1Char('.'), 0, 0));
+        QVERIFY(!decodeOsc7Remote(qualified).has_value());
+        QCOMPARE(decodeOsc7Path(qualified), QStringLiteral("/home/user"));
+        QVERIFY(!decodeOsc7Remote(shortName).has_value());
+
+        // A longer name that only starts with ours is another machine.
+        QVERIFY(decodeOsc7Remote(QStringLiteral("file://%1x.example/home").arg(local)).has_value());
+    }
 }
 
 QString TestVtTerminal::lineText(const matute::protocol::Line& line)

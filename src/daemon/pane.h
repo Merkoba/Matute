@@ -154,6 +154,8 @@ private:
 
 // Decodes an OSC 7 value ("file://host/path", percent-encoded) to a local path.
 // Returns empty for other hosts or malformed values. Bare paths pass through.
+// The host is local when empty, localhost, or this machine's name with or
+// without a domain ("box" and "box.lan" both match a machine named either).
 QString decodeOsc7Path(const QString& raw);
 
 // The host and path of an OSC 7 value that names another machine (the shell

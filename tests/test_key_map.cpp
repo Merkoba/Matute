@@ -210,6 +210,15 @@ void TestKeyMap::configuredBindings()
     const auto cyrillic = press(0x0415, Qt::ControlModifier | Qt::ShiftModifier, 20, QString());
     QCOMPARE(actionForKey(*cyrillic), std::optional(Action::NewTab));
 
+    // Dvorak's Ctrl+[ (Esc) sits on the US "-" key: it stays a terminal key
+    // instead of matching Ctrl+- (Smaller Font).
+    const auto dvorakBracket = press(Qt::Key_BracketLeft, Qt::ControlModifier, 12, QStringLiteral("\x1b"));
+    QVERIFY(!actionForKey(*dvorakBracket).has_value());
+
+    // AZERTY's digit row types "&" without Shift: Alt+& is still Alt+1.
+    const auto azertyOne = press(Qt::Key_Ampersand, Qt::AltModifier, 2, QStringLiteral("&"));
+    QCOMPARE(actionForKey(*azertyOne), std::optional(Action::GoToTab1));
+
     // A Latin letter is taken as typed (AZERTY's Z isn't matched by its US position, W).
     settings.keyBindings[Action::ToggleZoom] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_W)};
     settings.keyBindings[Action::ClosePane] = {};

@@ -69,10 +69,28 @@ Osc7Location parseOsc7(const QString& raw)
     return {.host = url.host(), .path = path};
 }
 
-// Whether an OSC 7 host names this machine (empty, localhost or our hostname).
+// Whether an OSC 7 host names this machine: empty, localhost or our
+// hostname. Shells differ on short and qualified names ($HOSTNAME may be
+// "box" while `hostname -f` says "box.lan"), so a host matches when one of
+// the two is the other plus a domain; otherwise a local shell would show
+// as remote.
 bool isLocalHost(const QString& host)
 {
-    return host.isEmpty() || host == QLatin1String("localhost") || host.compare(QHostInfo::localHostName(), Qt::CaseInsensitive) == 0;
+    if (host.isEmpty() || host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) {
+        return true;
+    }
+
+    const QString local = QHostInfo::localHostName();
+
+    if (local.isEmpty()) {
+        return false;
+    }
+
+    const auto qualifies = [](const QString& longer, const QString& shorter) {
+        return longer.size() > shorter.size() && longer.startsWith(shorter, Qt::CaseInsensitive) && longer.at(shorter.size()) == QLatin1Char('.');
+    };
+
+    return host.compare(local, Qt::CaseInsensitive) == 0 || qualifies(host, local) || qualifies(local, host);
 }
 
 } // namespace

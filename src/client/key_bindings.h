@@ -42,8 +42,10 @@ void setKeyBindings(const config::Settings& settings);
 
 // The action a key press triggers, if any. App bindings are checked before
 // anything goes to the terminal. The pressed key matches as Qt reports it
-// ("?" for Shift+/) and, unless it is a Latin letter, also as the US
-// layout's key at that position, so bindings work on other layouts.
+// ("?" for Shift+/) and, when it is a non-ASCII character, a symbol typed
+// with Shift or on the digit row, also as the US layout's key at that
+// position, so bindings work on other layouts (Latin letters and unshifted
+// ASCII punctuation are taken as typed).
 std::optional<Action> actionForKey(const QKeyEvent& event);
 
 // The action's name in menus ("New Tab").
