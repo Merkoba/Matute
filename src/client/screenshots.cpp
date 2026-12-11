@@ -27,6 +27,7 @@
 #include <QCursor>
 #include <QGuiApplication>
 #include <QDir>
+#include <QLabel>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QHBoxLayout>
@@ -198,6 +199,14 @@ protected:
 
         for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::ChevronLeft, Icon::ChevronRight, Icon::Check, Icon::SplitRight, Icon::SplitDown}) {
             paintIcon(painter, QRectF(x, 80, 24, 24), icon, theme::kIconSize, theme::color(theme::kText));
+            x += 36;
+        }
+
+        // The window buttons, under the wordmark.
+        x = 16;
+
+        for (const Icon icon : {Icon::Minimize, Icon::Maximize, Icon::Restore}) {
+            paintIcon(painter, QRectF(x, 168, 24, 24), icon, theme::kIconSize, theme::color(theme::kText));
             x += 36;
         }
 
@@ -498,6 +507,9 @@ int renderWindowScreenshots(const QString& dir)
         BackgroundSwitcher& switcher = *window.sidebar().backgroundSwitcher();
         switcher.refresh();
         failures += saveImage(grabWidget(switcher, 2.0), dir + QStringLiteral("/sidebar-background-switcher-2x.png"));
+        switcher.tips().showFor(switcher.previousButton());
+        failures += saveImage(grabWidget(switcher.tips().label(), 2.0), dir + QStringLiteral("/tooltip-above-2x.png"));
+        switcher.tips().label().hide();
         switcher.openMenu(false);
         failures += saveImage(grabWidget(*switcher.menu(), 2.0), dir + QStringLiteral("/menu-background-2x.png"));
         switcher.menu()->close();

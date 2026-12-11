@@ -65,6 +65,8 @@ inline constexpr int kSidebarWidth = 232;
 inline constexpr int kSidebarMinWidth = 180;
 inline constexpr int kSidebarMaxWidth = 420;
 inline constexpr int kSidebarHeaderHeight = 52;
+inline constexpr int kTitleBarHeight = 40;
+inline constexpr int kWindowButtonWidth = 46;
 inline constexpr int kSidebarPadding = 10;
 inline constexpr int kActionRowHeight = 32;
 inline constexpr int kTabRowHeight = 40;
@@ -124,6 +126,10 @@ QFont uiFont(int pixelSize, QFont::Weight weight = QFont::Normal);
 // Application style sheet: only what QSS does more simply than painting
 // (tooltips, scroll bars). Everything else is custom painted.
 QString applicationStyleSheet();
+
+// The tooltip look as QSS declarations (no selector), shared by QToolTip and
+// TipAbove's label.
+QString toolTipStyle();
 
 // The terminal colors sent to the daemon with session.attach.
 protocol::TerminalTheme terminalTheme();

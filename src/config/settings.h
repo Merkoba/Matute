@@ -25,6 +25,7 @@ using Rgba = std::uint32_t;
 struct Settings {
     // [interface]
     double interfaceScale = 1.0;
+    bool titleBar = true;
 
     // [font]
     QString fontFamily = QStringLiteral("JetBrains Mono");

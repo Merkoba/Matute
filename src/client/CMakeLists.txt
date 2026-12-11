@@ -55,6 +55,8 @@ add_library(matute_client STATIC
     terminal_view.h
     theme.cpp
     theme.h
+    title_bar.cpp
+    title_bar.h
     window_frame.cpp
     window_frame.h
 )
@@ -68,7 +70,10 @@ set(MATUTE_ICONS
     chevron-down.svg
     chevron-left.svg
     chevron-right.svg
+    maximize.svg
+    minimize.svg
     plus.svg
+    restore.svg
     split-down.svg
     split-right.svg
     x.svg

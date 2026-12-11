@@ -9,9 +9,11 @@
 #include "client/settings_window.h"
 #include "client/sidebar.h"
 #include "client/theme.h"
+#include "client/title_bar.h"
 #include "config/config_file.h"
 
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QSignalSpy>
@@ -45,6 +47,8 @@ private Q_SLOTS:
     void outsideChangeReloadsOrAsks();
     void mainWindowAppliesAndShowsBanner();
     void backgroundSwitcherWritesTheFile();
+    void switcherTooltipsGoAbove();
+    void titleBarFollowsTheSetting();
 
 private:
     void write(const QString& text) const;
@@ -445,6 +449,72 @@ void TestSettingsWindow::backgroundSwitcherWritesTheFile()
         window.setBackgroundAnimation(QStringLiteral("off"));
         QVERIFY(!theme::backgroundAnimated());
         QVERIFY(read().contains(QStringLiteral("animation = \"off\"")));
+    }
+
+    theme::setSettings(config::Settings{});
+    qputenv("MATUTE_CONFIG_DIR", saved);
+}
+
+void TestSettingsWindow::switcherTooltipsGoAbove()
+{
+    const QByteArray saved = qgetenv("MATUTE_CONFIG_DIR");
+    qputenv("MATUTE_CONFIG_DIR", m_dir->path().toLocal8Bit());
+
+    {
+        MainWindow window;
+        window.resize(900, 600);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        BackgroundSwitcher& switcher = *window.sidebar().backgroundSwitcher();
+        QWidget* previous = switcher.previousButton();
+
+        // A tooltip event shows ours (not QToolTip's) above the button,
+        // inside the window horizontally.
+        QHelpEvent help(QEvent::ToolTip, QPoint(4, 4), previous->mapToGlobal(QPoint(4, 4)));
+        QCoreApplication::sendEvent(previous, &help);
+        const QLabel& tip = switcher.tips().label();
+        QVERIFY(tip.isVisible());
+        QCOMPARE(tip.text(), QStringLiteral("Previous Background"));
+        QVERIFY(tip.geometry().bottom() < previous->mapToGlobal(QPoint(0, 0)).y());
+        QVERIFY(tip.geometry().left() >= window.mapToGlobal(QPoint(0, 0)).x());
+
+        // Leaving the button hides it.
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(previous, &leave);
+        QVERIFY(!tip.isVisible());
+    }
+
+    qputenv("MATUTE_CONFIG_DIR", saved);
+}
+
+void TestSettingsWindow::titleBarFollowsTheSetting()
+{
+    const QByteArray saved = qgetenv("MATUTE_CONFIG_DIR");
+    qputenv("MATUTE_CONFIG_DIR", m_dir->path().toLocal8Bit());
+    write(QStringLiteral("[font]\nsize = 12\n"));
+
+    {
+        MainWindow window;
+        window.settingsStore().load();
+
+        // On by default: the title bar has the menu, the sidebar header is gone.
+        QVERIFY(window.titleBar().isVisibleTo(&window));
+        QVERIFY(!window.sidebar().header()->isVisibleTo(&window));
+
+        // Off: the menu goes back to the top of the sidebar.
+        write(QStringLiteral("[interface]\ntitlebar = false\n"));
+        QTRY_VERIFY(!theme::settings().titleBar);
+        QVERIFY(!window.titleBar().isVisibleTo(&window));
+        QVERIFY(window.sidebar().header()->isVisibleTo(&window));
+
+        // Fullscreen hides the title bar even when it is on.
+        write(QStringLiteral("[interface]\ntitlebar = true\n"));
+        QTRY_VERIFY(theme::settings().titleBar);
+        QVERIFY(window.titleBar().isVisibleTo(&window));
+        window.setWindowState(Qt::WindowFullScreen);
+        QVERIFY(!window.titleBar().isVisibleTo(&window));
+        window.setWindowState(Qt::WindowNoState);
+        QVERIFY(window.titleBar().isVisibleTo(&window));
     }
 
     theme::setSettings(config::Settings{});

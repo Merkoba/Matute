@@ -18,6 +18,7 @@
 #include <QPainter>
 #include <QWindow>
 
+#include <cmath>
 #include <memory>
 
 namespace matute::client {
@@ -26,33 +27,51 @@ namespace {
 
 constexpr int kMarkSize = 22;
 constexpr int kHeaderInset = 6;
+
+// The menu button's vertical inset inside the title bar.
+constexpr int kCompactInset = 6;
 constexpr int kActionGap = 4;
 
 } // namespace
 
-SidebarHeader::SidebarHeader(QWidget* parent)
+AppHeader::AppHeader(bool compact, QWidget* parent)
     : QWidget(parent)
     , m_hover(new HoverFader(this))
+    , m_compact(compact)
 {
-    setFixedHeight(theme::kSidebarHeaderHeight);
+    setFixedHeight(compact ? theme::kTitleBarHeight : theme::kSidebarHeaderHeight);
     setAttribute(Qt::WA_Hover);
     setToolTip(QStringLiteral("Main Menu  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcutText(Action::MainMenu)));
 }
 
-SidebarHeader::~SidebarHeader() = default;
+AppHeader::~AppHeader() = default;
 
-QRect SidebarHeader::buttonRect() const
+QRect AppHeader::buttonRect() const
 {
+    // The sidebar's tall header sits the button a little low, closer to the
+    // action row; the title bar centers it.
+    if (m_compact) {
+        return rect().adjusted(kHeaderInset, kCompactInset, -kHeaderInset, -kCompactInset);
+    }
+
     return rect().adjusted(kHeaderInset, kHeaderInset + 2, -kHeaderInset, -kHeaderInset + 2);
 }
 
-void SidebarHeader::setMenuOpen(bool open)
+QSize AppHeader::sizeHint() const
+{
+    // Icon, wordmark and chevron with the paddings paintEvent uses.
+    const QFont font = theme::uiFont(theme::kUiTitlePx, QFont::DemiBold);
+    const qreal content = 8 + kMarkSize + 10 + QFontMetricsF(font).horizontalAdvance(QStringLiteral("Matute")) + 6 + theme::kIconSize + 10;
+    return {(2 * kHeaderInset) + static_cast<int>(std::ceil(content)), height()};
+}
+
+void AppHeader::setMenuOpen(bool open)
 {
     m_menuOpen = open;
     update();
 }
 
-void SidebarHeader::paintEvent(QPaintEvent* /*event*/)
+void AppHeader::paintEvent(QPaintEvent* /*event*/)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -77,19 +96,19 @@ void SidebarHeader::paintEvent(QPaintEvent* /*event*/)
     paintIcon(painter, QRectF(chevronLeft, button.top() + 1, theme::kIconSize, button.height()), Icon::ChevronDown, theme::kIconSize - 2, chevron);
 }
 
-void SidebarHeader::enterEvent(QEnterEvent* event)
+void AppHeader::enterEvent(QEnterEvent* event)
 {
     m_hover->setHovered(true);
     QWidget::enterEvent(event);
 }
 
-void SidebarHeader::leaveEvent(QEvent* event)
+void AppHeader::leaveEvent(QEvent* event)
 {
     m_hover->setHovered(false);
     QWidget::leaveEvent(event);
 }
 
-void SidebarHeader::mousePressEvent(QMouseEvent* event)
+void AppHeader::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
         m_pressed = true;
@@ -97,7 +116,7 @@ void SidebarHeader::mousePressEvent(QMouseEvent* event)
     }
 }
 
-void SidebarHeader::mouseMoveEvent(QMouseEvent* event)
+void AppHeader::mouseMoveEvent(QMouseEvent* event)
 {
     // Past the drag threshold the press becomes a window move; the compositor
     // takes the pointer from here, so no release reaches us.
@@ -110,7 +129,7 @@ void SidebarHeader::mouseMoveEvent(QMouseEvent* event)
     }
 }
 
-void SidebarHeader::mouseReleaseEvent(QMouseEvent* event)
+void AppHeader::mouseReleaseEvent(QMouseEvent* event)
 {
     if (m_pressed && event->button() == Qt::LeftButton && buttonRect().contains(event->position().toPoint())) {
         Q_EMIT menuRequested();
@@ -119,7 +138,7 @@ void SidebarHeader::mouseReleaseEvent(QMouseEvent* event)
     m_pressed = false;
 }
 
-void SidebarHeader::mouseDoubleClickEvent(QMouseEvent* event)
+void AppHeader::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() != Qt::LeftButton) {
         return;
@@ -134,7 +153,7 @@ void SidebarHeader::mouseDoubleClickEvent(QMouseEvent* event)
 
 Sidebar::Sidebar(QWidget* parent)
     : QWidget(parent)
-    , m_header(new SidebarHeader(this))
+    , m_header(new AppHeader(false, this))
     , m_filter(new QLineEdit(this))
     , m_switcher(new BackgroundSwitcher(this))
 {
@@ -147,6 +166,7 @@ Sidebar::Sidebar(QWidget* parent)
 
     // Action row: New Tab fills the width, the two split buttons are square.
     auto* actions = new QHBoxLayout();
+    m_actions = actions;
     actions->setContentsMargins(theme::kSidebarPadding - 2, 4, theme::kSidebarPadding - 2, 10);
     actions->setSpacing(kActionGap);
     auto* newTab = new TextButton(QStringLiteral("New Tab"), TextButton::Kind::Flat, this);
@@ -199,6 +219,12 @@ Sidebar::Sidebar(QWidget* parent)
 }
 
 Sidebar::~Sidebar() = default;
+
+void Sidebar::setHeaderVisible(bool visible)
+{
+    m_header->setVisible(visible);
+    m_actions->setContentsMargins(theme::kSidebarPadding - 2, visible ? 4 : theme::kSidebarPadding, theme::kSidebarPadding - 2, 10);
+}
 
 void Sidebar::setTabList(TabList* list)
 {

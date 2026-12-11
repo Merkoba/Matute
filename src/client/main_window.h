@@ -18,6 +18,7 @@
 
 namespace matute::client {
 
+class AppHeader;
 class Notifier;
 
 // The matutectl written into hook commands: next to this executable (as
@@ -32,6 +33,7 @@ class SettingsWindow;
 class Sidebar;
 class Splitter;
 class TabList;
+class TitleBar;
 class WindowFrame;
 
 // The top-level, frameless window: the sidebar (header = drag handle and
@@ -121,6 +123,7 @@ public:
     [[nodiscard]] DaemonClient& daemon() const { return *m_daemon; }
     [[nodiscard]] TerminalArea& terminalArea() const { return *m_area; }
     [[nodiscard]] Sidebar& sidebar() const { return *m_sidebar; }
+    [[nodiscard]] TitleBar& titleBar() const { return *m_titleBar; }
     [[nodiscard]] TabList& tabList() const { return *m_tabs; }
     [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
@@ -138,6 +141,7 @@ protected:
     void closeEvent(QCloseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     bool event(QEvent* event) override;
+    void changeEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -164,8 +168,16 @@ private:
     // "Restart Daemon…" on the incompatible card: asks, then restarts.
     void confirmRestartDaemon();
 
-    // Window title from the focused pane's title (OSC 0/2 or its program).
+    // Window title (and the title bar's) from the focused pane's title
+    // (OSC 0/2 or its program).
     void updateTitle();
+
+    // Title bar shown with interface.titlebar unless fullscreen; the
+    // sidebar header carries the menu when the setting is off.
+    void updateTitleBar();
+
+    // The visible main menu button (title bar or sidebar), or null.
+    [[nodiscard]] AppHeader* menuButton() const;
 
     // Focuses the nearest pane in a direction (Ctrl+Shift+Arrows).
     void moveFocus(TerminalArea::Direction direction);
@@ -223,6 +235,7 @@ private:
     void paneInfoChanged();
 
     DaemonClient* m_daemon;
+    TitleBar* m_titleBar;
     Splitter* m_splitter;
     Sidebar* m_sidebar;
     TabList* m_tabs;

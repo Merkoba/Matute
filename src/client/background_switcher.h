@@ -10,6 +10,7 @@ namespace matute::client {
 
 class IconButton;
 class PopupMenu;
+class TipAbove;
 class PresetButton;
 
 // The quick background switcher at the bottom of the sidebar: ‹ [swatch
@@ -35,6 +36,12 @@ public:
 
     [[nodiscard]] PopupMenu* menu() const { return m_menu; }
 
+    // Shows the buttons' tooltips above them (they sit at the window's bottom).
+    [[nodiscard]] TipAbove& tips() const { return *m_tips; }
+
+    // The previous-preset arrow (the tooltip screenshot hovers it).
+    [[nodiscard]] QWidget* previousButton() const;
+
     // "Drift" for "drift", "Off" for "off".
     [[nodiscard]] static QString title(const QString& animation);
 
@@ -53,6 +60,7 @@ private:
     PresetButton* m_preset;
     IconButton* m_next;
     PopupMenu* m_menu;
+    TipAbove* m_tips;
 };
 
 } // namespace matute::client

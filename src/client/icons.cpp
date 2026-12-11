@@ -34,6 +34,12 @@ QString resourcePath(Icon icon)
         return QStringLiteral(":/icons/split-right.svg");
     case Icon::SplitDown:
         return QStringLiteral(":/icons/split-down.svg");
+    case Icon::Minimize:
+        return QStringLiteral(":/icons/minimize.svg");
+    case Icon::Maximize:
+        return QStringLiteral(":/icons/maximize.svg");
+    case Icon::Restore:
+        return QStringLiteral(":/icons/restore.svg");
     case Icon::AppIcon:
         return QStringLiteral(":/app/app-icon.png");
     }

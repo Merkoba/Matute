@@ -124,8 +124,9 @@ Zig; later builds are incremental.
 | Ctrl+, | Settings |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 
-Mouse: drag the sidebar header to move the window (double-click maximizes,
-click opens the menu), the window edges to resize it, the sidebar's edge or
+Mouse: drag the title bar to move the window (double-click maximizes; the
+**Matute** button on its left opens the menu, the buttons on its right
+minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider, or the header of the
 pane below it, evens that split out again,
@@ -160,7 +161,8 @@ that improve in later versions. **Settings…** in the main menu (Ctrl+,)
 opens a window with two tabs:
 
 - **My Settings**: your file as text. It is checked as you type: problems
-  are underlined and listed below the editor, and a misspelled setting or
+  are underlined, **Problems (N)** in the bottom bar lists them (the list
+  also opens when Save is refused), and a misspelled setting or
   table gets a suggestion (`szie` → “Did you mean size?”) that one click (or
   Ctrl+.) applies. Ctrl+/ comments or uncomments the selected lines, and
   Ctrl+F finds text in whichever tab is shown (Enter or F3 for the next
@@ -173,7 +175,7 @@ opens a window with two tabs:
   on a setting and press **Copy to My Settings** (Ctrl+Enter) to add it to
   your file under the right table.
 
-![The settings window: My Settings with a hint below the editor](img/settings.png)
+![The settings window: My Settings with its problem list open](img/settings.png)
 
 To make the whole interface bigger (sidebar, menus, dialogs), set a zoom:
 
@@ -184,6 +186,14 @@ scale = 1.25
 
 It takes effect the next time the window opens (closing the window keeps
 your sessions running); terminal text keeps its `font.size`.
+
+To drop the title bar (the menu button then goes back to the top of the
+sidebar, which also moves the window), turn it off:
+
+```toml
+[interface]
+titlebar = false
+```
 
 #### Animated background
 

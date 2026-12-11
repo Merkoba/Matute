@@ -6,9 +6,12 @@
 #include "client/theme.h"
 
 #include <QEnterEvent>
+#include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
 #include <QVariantAnimation>
+
+#include <algorithm>
 
 namespace matute::client {
 
@@ -100,6 +103,73 @@ void paintCard(QPainter& painter, const QRectF& rect)
     painter.setBrush(theme::color(theme::kBgCard));
     painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), theme::kRadiusCard, theme::kRadiusCard);
     painter.restore();
+}
+
+TipAbove::TipAbove(QWidget* parent)
+    : QObject(parent)
+    , m_label(new QLabel(parent, Qt::ToolTip | Qt::FramelessWindowHint))
+{
+    // Transparent outside the rounded border, like QToolTip.
+    m_label->setAttribute(Qt::WA_StyledBackground);
+    m_label->setAttribute(Qt::WA_ShowWithoutActivating);
+    m_label->setStyleSheet(QStringLiteral("QLabel { %1 }").arg(theme::toolTipStyle()));
+    m_label->hide();
+}
+
+TipAbove::~TipAbove() = default;
+
+void TipAbove::watch(QWidget* widget)
+{
+    widget->installEventFilter(this);
+}
+
+void TipAbove::showFor(QWidget* widget)
+{
+    const QString text = widget->toolTip();
+
+    if (text.isEmpty()) {
+        m_label->hide();
+        return;
+    }
+
+    m_label->setText(text);
+    m_label->adjustSize();
+
+    // Centered over the widget with a small gap, kept inside the window
+    // horizontally (the switcher's arrows sit near its left edge).
+    constexpr int kGap = 6;
+    constexpr int kEdge = 4;
+    const QWidget* top = widget->window();
+    QPoint position = widget->mapTo(top, QPoint((widget->width() - m_label->width()) / 2, -m_label->height() - kGap));
+    position.setX(std::clamp(position.x(), kEdge, std::max(kEdge, top->width() - m_label->width() - kEdge)));
+    m_label->move(top->mapToGlobal(position));
+    m_label->show();
+}
+
+bool TipAbove::eventFilter(QObject* watched, QEvent* event)
+{
+    auto* widget = qobject_cast<QWidget*>(watched);
+
+    if (widget == nullptr) {
+        return QObject::eventFilter(watched, event);
+    }
+
+    switch (event->type()) {
+    case QEvent::ToolTip:
+        // Ours instead of QToolTip's.
+        showFor(widget);
+        return true;
+    case QEvent::Leave:
+    case QEvent::MouseButtonPress:
+    case QEvent::Hide:
+    case QEvent::WindowDeactivate:
+        m_label->hide();
+        break;
+    default:
+        break;
+    }
+
+    return QObject::eventFilter(watched, event);
 }
 
 IconButton::IconButton(Icon icon, QWidget* parent)

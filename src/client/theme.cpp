@@ -91,23 +91,24 @@ QFont uiFont(int pixelSize, QFont::Weight weight)
     return font;
 }
 
+QString toolTipStyle()
+{
+    return QStringLiteral("background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 4px 8px; font-size: %4px;")
+        .arg(color(kBgCard).name(), color(kText).name(), color(kBorder).name())
+        .arg(kUiSmallPx + 1);
+}
+
 QString applicationStyleSheet()
 {
-    const auto name = [](QRgb rgba) {
-        return color(rgba).name(QColor::HexRgb);
-    };
-
     // Thin scroll bars (license viewer): a rounded muted handle, no arrows.
     return QStringLiteral(
-               "QToolTip { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 4px 8px; font-size: %4px; }"
+               "QToolTip { %1 }"
                "QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }"
-               "QScrollBar::handle:vertical { background: %5; border-radius: 3px; min-height: 24px; }"
+               "QScrollBar::handle:vertical { background: %2; border-radius: 3px; min-height: 24px; }"
                "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
                "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
     )
-        .arg(name(kBgCard), name(kText), name(kBorder))
-        .arg(kUiSmallPx + 1)
-        .arg(name(kBorder));
+        .arg(toolTipStyle(), color(kBorder).name());
 }
 
 protocol::TerminalTheme terminalTheme()

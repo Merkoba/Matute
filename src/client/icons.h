@@ -20,6 +20,9 @@ enum class Icon {
     Check,
     SplitRight,
     SplitDown,
+    Minimize,
+    Maximize,
+    Restore,
 
     // The full-color app icon (the window icon PNG), as in the launcher. Keeps
     // its own colors; the others are tinted.

@@ -155,8 +155,17 @@ src/client/   (library matute_client + executable matute)
                         QPixmapCache), paintIcon (device-pixel
                         snapped, uses the paint engine's device DPR).
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
-                        (tooltip "Name  Shortcut"), TextButton (Flat/Normal/Destructive/Primary, focus ring).
-  main_window.h/.cpp    MainWindow: frameless; Splitter(sidebar | TerminalArea) + WindowFrame grips; runAction (window-level
+                        (tooltip "Name  Shortcut"), TipAbove (watched widgets' tooltips centered above them, own
+                        QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TextButton
+                        (Flat/Normal/Destructive/Primary, focus ring).
+  title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader(compact) menu button, centered title
+                        (setTitle from MainWindow::updateTitle, elided between the sides, muted when inactive),
+                        WindowButton minimize / maximize-restore / close (danger hover); empty area drag ->
+                        startSystemMove, double-click -> toggle maximize; window event filter (WindowStateChange icon,
+                        ActivationChange repaint).
+  main_window.h/.cpp    MainWindow: frameless; TitleBar over Splitter(sidebar | TerminalArea) + WindowFrame grips;
+                        updateTitleBar (interface.titlebar and not fullscreen; changeEvent; sidebar header otherwise),
+                        menuButton() (title bar's or sidebar's AppHeader, the main menu's anchor); runAction (window-level
                         actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); TabList requests ->
                         activateTab/closeTab/tab.rename/tab.move/splitPane; m_panes (PaneInfo per pane, from pane.meta);
                         pane.bell -> TabList::flashBell(tabOf(pane)); closeTab (tab.close_info -> confirmation; askWhenIdle
@@ -185,8 +194,9 @@ src/client/   (library matute_client + executable matute)
                         setBackgroundAnimation (config::setSetting on the file text -> SettingsStore::save);
                         desktopNotifications setting gates notifyAgentChange/notifyFromPane; free matutectlPath() (sibling as invoked, build tree,
                         $PATH). matute_client links matute_ctl.
-  sidebar.h/.cpp        SidebarHeader (app icon + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
-                        double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, filter field
+  sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
+                        startSystemMove, double-click -> toggle maximize); Sidebar (header (setHeaderVisible: off while
+                        the title bar has the menu), action row New Tab/Split Right/Split Down, filter field
                         (filterField: textChanged -> TabList::setFilter, Enter -> finishFilter(true), Escape clears or
                         finishFilter(false), filterResetRequested -> clear), tab list, BackgroundSwitcher at the bottom);
                         newTabButton() (picker anchor), backgroundSwitcher().
@@ -239,7 +249,8 @@ src/client/   (library matute_client + executable matute)
                         hidden behind a status text) while background.animation is on; background() accessor.
   background_switcher.h/.cpp  BackgroundSwitcher (bottom of the sidebar): ‹ [swatch Name] ›, IconButtons step presets
                         (wrapping, from "off" to the first/last), PresetButton opens a PopupMenu upward (Off + presets,
-                        current ✓); animationRequested -> MainWindow::setBackgroundAnimation; refresh(); kSwatches colors.
+                        current ✓); animationRequested -> MainWindow::setBackgroundAnimation; refresh(); kSwatches colors;
+                        tips() (TipAbove on the three buttons), previousButton().
   background_view.h/.cpp  BackgroundView (QOpenGLWidget): animated background presets (kPresets: plasma, drift, ink,
                         stars, kaleido, horizon; GLSL 1.20/ES 1.00 fragment shaders over kPresetPrelude:
                         hue, hash, noise, fbm), feedback between two half-resolution
@@ -276,8 +287,9 @@ src/client/   (library matute_client + executable matute)
                         state, frozen animations), card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, menu-background-2x, window-no-sidebar-1x,
-                        window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x; grabWidget(widget, scale).
+                        sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
+                        window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference}-1x,
+                        window-settings-banner-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,
                         paneNotification), autostart
@@ -295,7 +307,7 @@ src/client/   (library matute_client + executable matute)
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
                         font divided by it); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
-                        bars), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
+                        bars), toolTipStyle(), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
                         terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
@@ -358,7 +370,9 @@ tests/
   test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
-                        a missing file, outside change reload vs unsaved edits); MainWindow applies settings + banner.
+                        a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
+                        applies settings + banner; switcher tooltips above the buttons; title bar follows
+                        interface.titlebar and fullscreen.
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;

@@ -30,6 +30,14 @@ const std::array kSpecs = {
         .doc = "Zoom for the whole window: sidebar, tabs, menus, dialogs and the settings window. "
                "1.25 makes everything a quarter bigger. Terminal text keeps its font.size."_L1,
     },
+    SettingSpec{
+        .table = "interface"_L1,
+        .key = "titlebar"_L1,
+        .field = &Settings::titleBar,
+        .doc = "Show the title bar across the top of the window: the main menu, the focused pane's title, and the "
+               "minimize, maximize and close buttons. false moves the menu back to the top of the sidebar, which then "
+               "also moves the window when dragged."_L1,
+    },
     // [font]
     SettingSpec{
         .table = "font"_L1,

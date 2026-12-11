@@ -10,6 +10,7 @@
 
 #include <optional>
 
+class QLabel;
 class QPainter;
 class QVariantAnimation;
 
@@ -68,6 +69,35 @@ protected:
 private:
     Icon m_icon;
     HoverFader* m_hover;
+};
+
+// Shows the tooltips of the widgets it watches centered just above them
+// instead of at the cursor. For controls at the bottom of the window: there a
+// tooltip placed under the cursor runs past the window's edge, and the
+// Wayland compositor moves it somewhere far from the control. Same look as
+// QToolTip; it hides when the pointer leaves or presses.
+class TipAbove : public QObject {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(TipAbove)
+
+public:
+    // parent: owns the tip (and is its transient parent).
+    explicit TipAbove(QWidget* parent);
+    ~TipAbove() override;
+
+    void watch(QWidget* widget);
+
+    // The tip label (tests and screenshots); hidden unless showing.
+    [[nodiscard]] QLabel& label() const { return *m_label; }
+
+    // Shows widget's tooltip above it now (what a hover does after Qt's delay).
+    void showFor(QWidget* widget);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    QLabel* m_label;
 };
 
 // A button with a label and an optional leading icon.

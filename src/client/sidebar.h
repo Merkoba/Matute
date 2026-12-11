@@ -6,6 +6,7 @@
 #include <QPoint>
 #include <QWidget>
 
+class QBoxLayout;
 class QLineEdit;
 class QWidget;
 
@@ -15,20 +16,24 @@ class BackgroundSwitcher;
 class HoverFader;
 class TabList;
 
-// The sidebar header: app icon, "Matute" and a chevron, painted as one
+// The main menu button: app icon, "Matute" and a chevron, painted as one
 // button. Clicking opens the main menu; dragging moves the window
-// (QWindow::startSystemMove, the only drag handle of the frameless window);
-// double-clicking toggles maximize.
-class SidebarHeader : public QWidget {
+// (QWindow::startSystemMove); double-clicking toggles maximize. It sits at
+// the left of the title bar (compact) or, with interface.titlebar off, at
+// the top of the sidebar, where it is the window's only drag handle.
+class AppHeader : public QWidget {
     Q_OBJECT
-    Q_DISABLE_COPY_MOVE(SidebarHeader)
+    Q_DISABLE_COPY_MOVE(AppHeader)
 
 public:
-    explicit SidebarHeader(QWidget* parent = nullptr);
-    ~SidebarHeader() override;
+    // compact: the title bar's shorter size, as wide as its content.
+    explicit AppHeader(bool compact, QWidget* parent = nullptr);
+    ~AppHeader() override;
 
     // The rounded button area (the menu opens below it).
     [[nodiscard]] QRect buttonRect() const;
+
+    [[nodiscard]] QSize sizeHint() const override;
 
     // Shows the hover/pressed fill while the main menu is open.
     void setMenuOpen(bool open);
@@ -47,6 +52,7 @@ protected:
 
 private:
     HoverFader* m_hover;
+    bool m_compact;
     bool m_menuOpen = false;
 
     // A press that may become a click (menu) or a drag (window move).
@@ -54,7 +60,7 @@ private:
     QPoint m_pressPosition;
 };
 
-// The left sidebar: header, the action row (New Tab, Split Right, Split
+// The left sidebar: header (unless the title bar has the menu), the action row (New Tab, Split Right, Split
 // Down), the tab filter field, the tab list and, at the bottom, the
 // background switcher, on bg.sidebar. Typing in the
 // field filters the list; Enter goes to the first match, Escape clears the
@@ -67,7 +73,11 @@ public:
     explicit Sidebar(QWidget* parent = nullptr);
     ~Sidebar() override;
 
-    [[nodiscard]] SidebarHeader* header() const { return m_header; }
+    [[nodiscard]] AppHeader* header() const { return m_header; }
+
+    // Shows or hides the header (hidden while the title bar has the menu);
+    // the action row gets some room at the top instead.
+    void setHeaderVisible(bool visible);
 
     // Puts the tab list under the filter field (it fills the rest) and
     // connects the two.
@@ -90,7 +100,8 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    SidebarHeader* m_header;
+    AppHeader* m_header;
+    QBoxLayout* m_actions;
     QLineEdit* m_filter;
     QWidget* m_newTab = nullptr;
     TabList* m_list = nullptr;

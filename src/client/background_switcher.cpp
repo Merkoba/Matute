@@ -160,6 +160,7 @@ BackgroundSwitcher::BackgroundSwitcher(QWidget* parent)
     , m_preset(new PresetButton(this))
     , m_next(new IconButton(Icon::ChevronRight, this))
     , m_menu(new PopupMenu(this))
+    , m_tips(new TipAbove(this))
 {
     setFixedHeight(kSwitcherHeight);
     m_previous->setAction(QStringLiteral("Previous Background"));
@@ -172,6 +173,11 @@ BackgroundSwitcher::BackgroundSwitcher(QWidget* parent)
     layout->addWidget(m_previous);
     layout->addWidget(m_preset, 1);
     layout->addWidget(m_next);
+
+    // At the bottom of the window, tooltips go above the buttons.
+    m_tips->watch(m_previous);
+    m_tips->watch(m_preset);
+    m_tips->watch(m_next);
 
     connect(m_previous, &QAbstractButton::clicked, this, [this] {
         step(-1);
@@ -191,6 +197,11 @@ BackgroundSwitcher::BackgroundSwitcher(QWidget* parent)
 }
 
 BackgroundSwitcher::~BackgroundSwitcher() = default;
+
+QWidget* BackgroundSwitcher::previousButton() const
+{
+    return m_previous;
+}
 
 QString BackgroundSwitcher::title(const QString& animation)
 {

@@ -275,9 +275,13 @@ See `docs/protocol.md`.
 
 ```
 MainWindow (frameless QWidget)                        main_window.cpp
+ ├─ TitleBar (interface.titlebar; hidden in fullscreen)  title_bar.cpp
+ │   ├─ AppHeader, compact (app icon + "Matute" + chevron → main menu)
+ │   ├─ focused pane's title (centered)
+ │   └─ minimize | maximize/restore | close
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
  │   ├─ Sidebar                                       sidebar.cpp
- │   │   ├─ SidebarHeader (app icon + "Matute" + chevron → main menu; drag handle)
+ │   │   ├─ AppHeader (only with interface.titlebar = false; drag handle)
  │   │   ├─ action row: New Tab | Split Right | Split Down (TextButton, IconButton)
  │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
@@ -413,12 +417,21 @@ MainWindow (frameless QWidget)                        main_window.cpp
 
 As specified in the prompt's "UI design". Highlights of the mechanics:
 
-- Frameless `QWidget` (`Qt::FramelessWindowHint`). The sidebar header
-  starts `windowHandle()->startSystemMove()` once a press moves past the
-  drag distance; a click opens the main menu; a double-click toggles
-  maximize. Because the first click of a double-click already opened the
+- Frameless `QWidget` (`Qt::FramelessWindowHint`) with our own title bar
+  (`TitleBar`, on unless `interface.titlebar = false`, hidden while
+  fullscreen): the menu button on the left, the focused pane's title in the
+  middle, minimize / maximize / close on the right. Its empty part and the
+  menu button start `windowHandle()->startSystemMove()` once a press moves
+  past the drag distance; a double-click toggles maximize; a click on the
+  menu button opens the main menu. With the title bar off, the same menu
+  button (`AppHeader`) sits at the top of the sidebar and is the only drag
+  handle. Because the first click of a double-click already opened the
   menu, the menu passes a second press on the header (within the
   double-click interval) back as "maximize" (`PopupMenu::setDoubleClickZone`).
+- Tooltips of the sidebar's bottom row (the background switcher) go
+  through `TipAbove`, which shows them centered above the button: a
+  `QToolTip` placed under the cursor at the window's bottom edge runs past
+  it, and the Wayland compositor then moves it far from the control.
 - `WindowFrame` puts eight invisible grips (edges and corners, 6px) over the
   window that call `startSystemResize(edges)`; they are hidden while
   maximized or fullscreen and stay above overlays.

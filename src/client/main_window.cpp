@@ -15,6 +15,7 @@
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
+#include "client/title_bar.h"
 #include "client/window_frame.h"
 #include "common/logging.h"
 #include "ctl/hook_setup.h"
@@ -85,6 +86,7 @@ QJsonObject paneParams(protocol::PaneId pane)
 MainWindow::MainWindow(QWidget* parent)
     : QWidget(parent)
     , m_daemon(new DaemonClient(this))
+    , m_titleBar(new TitleBar(this))
     , m_splitter(new Splitter(Qt::Horizontal, this))
     , m_sidebar(new Sidebar(m_splitter))
     , m_tabs(new TabList(m_sidebar))
@@ -97,9 +99,11 @@ MainWindow::MainWindow(QWidget* parent)
     setWindowFlag(Qt::FramelessWindowHint);
     setWindowTitle(QStringLiteral("Matute"));
     setFocusPolicy(Qt::StrongFocus);
-    auto* layout = new QHBoxLayout(this);
+    auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_splitter);
+    layout->setSpacing(0);
+    layout->addWidget(m_titleBar);
+    layout->addWidget(m_splitter, 1);
     m_sidebar->setTabList(m_tabs);
     m_splitter->addWidget(m_sidebar);
     m_splitter->addWidget(m_area);
@@ -158,13 +162,18 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
 
-    connect(m_sidebar->header(), &SidebarHeader::menuRequested, this, [this] {
-        openMainMenu();
-    });
+    for (AppHeader* header : {m_sidebar->header(), m_titleBar->menuButton()}) {
+        connect(header, &AppHeader::menuRequested, this, [this] {
+            openMainMenu();
+        });
+    }
 
     connect(m_menu, &PopupMenu::closed, this, [this] {
         m_sidebar->header()->setMenuOpen(false);
+        m_titleBar->menuButton()->setMenuOpen(false);
     });
+
+    updateTitleBar();
 
     // The second click of a double-click on the header (the first opened
     // the menu) maximizes, as a double-click on the header always does.
@@ -275,6 +284,7 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     theme::setSettings(settings);
     m_area->applySettings();
     m_sidebar->backgroundSwitcher()->refresh();
+    updateTitleBar();
 
     // An older daemon doesn't know session.configure; its panes keep the
     // colors, shell and scrollback from the attach.
@@ -882,9 +892,8 @@ void MainWindow::openMainMenu(bool animate)
     };
 
     m_menu->setItems(std::move(items));
-    SidebarHeader* header = m_sidebar->header();
 
-    if (sidebarVisible()) {
+    if (AppHeader* header = menuButton()) {
         const QRect button = header->buttonRect();
         m_menu->setDoubleClickZone(QRect(header->mapToGlobal(button.topLeft()), button.size()));
         header->setMenuOpen(true);
@@ -969,7 +978,8 @@ void MainWindow::openNewTab(bool animate)
     if (sidebarVisible()) {
         m_menu->popup(button->mapToGlobal(QPoint(0, button->height() + 4)), animate);
     } else {
-        m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
+        // Top-left of the terminals, under the title bar if shown.
+        m_menu->popup(m_area->mapToGlobal(QPoint(8, 8)), animate);
     }
 
     m_menu->setCurrentItem(current);
@@ -1247,6 +1257,16 @@ bool MainWindow::event(QEvent* event)
     return QWidget::event(event);
 }
 
+void MainWindow::changeEvent(QEvent* event)
+{
+    // Fullscreen hides the title bar; leaving it brings it back.
+    if (event->type() == QEvent::WindowStateChange) {
+        updateTitleBar();
+    }
+
+    QWidget::changeEvent(event);
+}
+
 QString MainWindow::statusText() const
 {
     if (m_preview) {
@@ -1473,6 +1493,27 @@ void MainWindow::updateTitle()
     const auto found = m_panes.find(m_area->focusedPane());
     const QString title = found == m_panes.end() ? QString() : found->second.title;
     setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
+    m_titleBar->setTitle(title);
+}
+
+void MainWindow::updateTitleBar()
+{
+    const bool enabled = theme::settings().titleBar;
+    m_titleBar->setVisible(enabled && !isFullScreen());
+    m_sidebar->setHeaderVisible(!enabled);
+}
+
+AppHeader* MainWindow::menuButton() const
+{
+    if (!m_titleBar->isHidden()) {
+        return m_titleBar->menuButton();
+    }
+
+    if (sidebarVisible() && !m_sidebar->header()->isHidden()) {
+        return m_sidebar->header();
+    }
+
+    return nullptr;
 }
 
 } // namespace matute::client

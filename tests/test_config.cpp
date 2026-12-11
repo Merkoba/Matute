@@ -382,6 +382,7 @@ void TestConfig::validValuesApply()
         "\n"
         "[interface]\n"
         "scale = 1.25\n"
+        "titlebar = false\n"
     ));
 
     QVERIFY2(result.diagnostics.empty(), qPrintable(result.diagnostics.empty() ? QString() : result.diagnostics.front().message));
@@ -392,6 +393,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.background, Rgba{0xFF000000});
     QCOMPARE(result.settings.selection, Rgba{0x40FFFFFF});
     QCOMPARE(result.settings.cursorBlink, false);
+    QCOMPARE(result.settings.titleBar, false);
     QCOMPARE(result.settings.unfocusedDim, 0.3);
     QCOMPARE(result.settings.desktopNotifications, false);
     QCOMPARE(result.settings.interfaceScale, 1.25);
