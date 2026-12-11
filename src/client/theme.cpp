@@ -50,6 +50,16 @@ void setInterfaceScale(double scale)
     startupScale() = scale > 0 ? scale : 1.0;
 }
 
+bool backgroundAnimated()
+{
+    return settings().backgroundAnimation != QLatin1StringView("off");
+}
+
+double terminalBackgroundAlpha()
+{
+    return backgroundAnimated() ? settings().backgroundOpacity : 1.0;
+}
+
 QFont terminalFont()
 {
     QFont font;

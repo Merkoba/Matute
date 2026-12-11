@@ -8,7 +8,10 @@
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
 
+#include <QPainter>
 #include <QTest>
+
+#include <cstdlib>
 
 using namespace matute;
 using client::ScreenModel;
@@ -28,6 +31,7 @@ private Q_SLOTS:
     void rectangleSelection();
     void metricsAreWholeDevicePixels();
     void boxDrawingHasNoSeams();
+    void translucentBackgroundDoesNotStack();
     void sampleScreenIsValid();
 
 private:
@@ -308,6 +312,47 @@ void TestClientRender::boxDrawingHasNoSeams()
             }
         }
     }
+}
+
+void TestClientRender::translucentBackgroundDoesNotStack()
+{
+    const config::Settings previous = client::theme::settings();
+    config::Settings animated = previous;
+    animated.backgroundOpacity = 0.5;
+
+    // Without an animation the opacity setting doesn't apply.
+    client::theme::setSettings(animated);
+    QCOMPARE(client::theme::terminalBackgroundAlpha(), 1.0);
+    QCOMPARE(qAlpha(TerminalRenderer(client::theme::terminalFont()).renderScreen(ScreenModel(), QSize(40, 40), true).pixel(1, 1)), 255);
+
+    animated.backgroundAnimation = QStringLiteral("drift");
+    client::theme::setSettings(animated);
+    TerminalRenderer renderer(client::theme::terminalFont());
+    const auto& m = renderer.metrics();
+    auto screen = update(4, 2, 0, true);
+    screen.lines = {line(0, QStringLiteral("    "))};
+    screen.cursor.visible = false;
+    ScreenModel model;
+    model.apply(screen);
+    const QSize logical((2 * m.padding) + (4 * m.cellWidth), (2 * m.padding) + (2 * m.cellHeight));
+    QImage image(logical, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+
+    // Rows repaint over themselves many times; the alpha must stay put.
+    {
+        QPainter painter(&image);
+        renderer.paintPadding(painter, logical, model.colors());
+
+        for (int i = 0; i < 5; ++i) {
+            renderer.paintRow(painter, 0, model.rowAt(0), model.cols(), model.colors());
+        }
+    }
+
+    const int padAlpha = qAlpha(image.pixel(0, 0));
+    const int rowAlpha = qAlpha(image.pixel(m.padding + 1, m.padding + 1));
+    client::theme::setSettings(previous);
+    QVERIFY2(std::abs(padAlpha - 128) <= 1, qPrintable(QString::number(padAlpha)));
+    QVERIFY2(std::abs(rowAlpha - 128) <= 1, qPrintable(QString::number(rowAlpha)));
 }
 
 void TestClientRender::sampleScreenIsValid()

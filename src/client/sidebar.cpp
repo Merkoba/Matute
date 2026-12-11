@@ -3,6 +3,7 @@
 
 #include "client/sidebar.h"
 
+#include "client/background_switcher.h"
 #include "client/controls.h"
 #include "client/key_bindings.h"
 #include "client/tab_list.h"
@@ -135,6 +136,7 @@ Sidebar::Sidebar(QWidget* parent)
     : QWidget(parent)
     , m_header(new SidebarHeader(this))
     , m_filter(new QLineEdit(this))
+    , m_switcher(new BackgroundSwitcher(this))
 {
     setMinimumWidth(theme::kSidebarMinWidth);
     setMaximumWidth(theme::kSidebarMaxWidth);
@@ -189,6 +191,7 @@ Sidebar::Sidebar(QWidget* parent)
     filterRow->addWidget(m_filter);
     layout->addLayout(filterRow);
     layout->addStretch(1);
+    layout->addWidget(m_switcher);
 
     connect(newTab, &QAbstractButton::clicked, this, &Sidebar::newTabClicked);
     connect(splitRight, &QAbstractButton::clicked, this, &Sidebar::splitRightClicked);
@@ -201,10 +204,11 @@ void Sidebar::setTabList(TabList* list)
 {
     auto* box = qobject_cast<QVBoxLayout*>(layout());
 
-    // Replace the stretch that holds the place of the list (a taken layout
-    // item belongs to the caller).
-    const std::unique_ptr<QLayoutItem> stretch(box->takeAt(box->count() - 1));
-    box->addWidget(list, 1);
+    // Replace the stretch that holds the place of the list, above the
+    // background switcher (a taken layout item belongs to the caller).
+    const int index = box->count() - 2;
+    const std::unique_ptr<QLayoutItem> stretch(box->takeAt(index));
+    box->insertWidget(index, list, 1);
     m_list = list;
     connect(m_filter, &QLineEdit::textChanged, list, &TabList::setFilter);
     connect(list, &TabList::filterResetRequested, m_filter, &QLineEdit::clear);

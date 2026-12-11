@@ -19,6 +19,7 @@ class QStackedWidget;
 
 namespace matute::client {
 
+class BackgroundView;
 class DaemonClient;
 class PaneFrame;
 class Splitter;
@@ -33,7 +34,8 @@ class TerminalView;
 // close button) shows while its tab is split; unfocused panes of a split tab
 // are dimmed. Shows
 // the empty state when there are no tabs, or a status text instead of the
-// terminals.
+// terminals. With background.animation on, one BackgroundView sits under
+// the stack, shared by every tab, and the terminals are translucent over it.
 class TerminalArea : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TerminalArea)
@@ -79,6 +81,9 @@ public:
     // The frame (header + view) of a pane, if any.
     [[nodiscard]] PaneFrame* frameFor(protocol::PaneId pane) const;
 
+    // The animated background, while background.animation is on.
+    [[nodiscard]] BackgroundView* background() const { return m_background; }
+
     // The split widget of a layout node, if any (tests, screenshots).
     [[nodiscard]] Splitter* splitterFor(protocol::NodeId node) const;
 
@@ -108,6 +113,7 @@ Q_SIGNALS:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     // Returns the widget for a node, creating or reusing views and
@@ -121,12 +127,19 @@ private:
 
     void updateVisibility();
 
+    // Creates or removes the animated background for background.animation.
+    void updateBackground();
+
     // Shows headers, dims unfocused panes and marks attention panes in split tabs.
     void updatePaneDecorations();
 
     DaemonClient& m_daemon;
     QStackedWidget* m_stack;
     QWidget* m_empty;
+
+    // Only while background.animation is on (a GL widget switches the
+    // window to GPU composition, so it isn't created otherwise).
+    BackgroundView* m_background = nullptr;
 
     // Holds widgets taken out of a splitter until they are placed again or deleted.
     QWidget* m_parking;

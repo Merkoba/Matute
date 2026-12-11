@@ -96,6 +96,11 @@ public:
     // The settings window (one; raised if open), at a 1-based line of the
     // user's file if given.
     void openSettings(int line = 0, int column = 1);
+
+    // Sets background.animation in the user's file (the sidebar switcher):
+    // the value is replaced in place or added, saved, and applied like any
+    // other change. A file with errors refuses the save (the banner says why).
+    void setBackgroundAnimation(const QString& animation);
     [[nodiscard]] SettingsWindow* settingsWindow() const;
     [[nodiscard]] SettingsStore& settingsStore() const { return *m_settings; }
     [[nodiscard]] SettingsBanner& settingsBanner() const { return *m_settingsBanner; }

@@ -38,6 +38,7 @@ private Q_SLOTS:
     void keyInTheWrongTable();
     void keyOutsideAnyTable();
     void wrongTypesAndRanges();
+    void choicesAreChecked();
     void paletteChecks();
     void sameAsDefaultIsAHint();
     void errorsKeepOtherValidValues();
@@ -56,6 +57,7 @@ private Q_SLOTS:
     void insertFindsExistingValue();
     void insertWithoutTrailingNewline();
     void insertRefusesBrokenOrInlineTables();
+    void setReplacesOrInserts();
 
     // Layouts.
     void shapeParses();
@@ -116,6 +118,34 @@ void TestConfig::editDistanceAndSuggestions()
     const QStringList terminal{QStringLiteral("padding"), QStringLiteral("scrollback-lines"), QStringLiteral("shell")};
     QCOMPARE(closestMatch(u"scrollback_lines", terminal), QStringLiteral("scrollback-lines"));
     QCOMPARE(closestMatch(u"scrollback", terminal), QStringLiteral("scrollback-lines"));
+}
+
+void TestConfig::setReplacesOrInserts()
+{
+    const SettingSpec* spec = findSetting(u"background", u"animation");
+    QVERIFY(spec != nullptr);
+    Settings settings;
+    settings.backgroundAnimation = QStringLiteral("plasma");
+
+    // In place: the comment after the value and the other lines stay.
+    const auto replaced = setSetting(QStringLiteral("[background]\nanimation = \"drift\"  # nice\nspeed = 2\n"), *spec, settings);
+    QVERIFY(replaced.has_value());
+    QCOMPARE(*replaced, QStringLiteral("[background]\nanimation = \"plasma\"  # nice\nspeed = 2\n"));
+
+    // A dotted key at the top level is replaced the same way.
+    const auto dotted = setSetting(QStringLiteral("background.animation = 'ink'\n"), *spec, settings);
+    QVERIFY(dotted.has_value());
+    QCOMPARE(*dotted, QStringLiteral("background.animation = \"plasma\"\n"));
+
+    // Missing: added under its table (created at the end).
+    const auto inserted = setSetting(QStringLiteral("[font]\nsize = 12\n"), *spec, settings);
+    QVERIFY(inserted.has_value());
+    QCOMPARE(*inserted, QStringLiteral("[font]\nsize = 12\n\n[background]\nanimation = \"plasma\"\n"));
+    QVERIFY(!parseSettings(*inserted).hasErrors());
+    QCOMPARE(parseSettings(*inserted).settings.backgroundAnimation, QStringLiteral("plasma"));
+
+    // A file that doesn't parse is left alone.
+    QVERIFY(!setSetting(QStringLiteral("[background\n"), *spec, settings).has_value());
 }
 
 void TestConfig::shapeParses()
@@ -509,6 +539,31 @@ void TestConfig::wrongTypesAndRanges()
 
     // Settings that need a restart say so in the reference.
     QVERIFY(buildReference().text.contains(QStringLiteral("Applies after restarting Matute.")));
+}
+
+void TestConfig::choicesAreChecked()
+{
+    const ParseResult good = parseSettings(QStringLiteral("[background]\nanimation = \"drift\"\nopacity = 0.5\n"));
+    QVERIFY(!good.hasErrors());
+    QCOMPARE(good.settings.backgroundAnimation, QStringLiteral("drift"));
+
+    // A near miss suggests the value as a quick fix.
+    const ParseResult typo = parseSettings(QStringLiteral("[background]\nanimation = \"plasm\"\n"));
+    QCOMPARE(typo.count(Severity::Error), 1);
+    const Diagnostic* error = findDiagnostic(typo, Severity::Error, 2);
+    QVERIFY(error != nullptr);
+    QVERIFY(error->message.contains(QStringLiteral("one of \"off\", \"plasma\", \"drift\", ")));
+    QCOMPARE(error->replacement, QStringLiteral("\"plasma\""));
+    QCOMPARE(typo.settings.backgroundAnimation, QStringLiteral("off"));
+
+    // Something unrelated just lists the choices; case matters.
+    const ParseResult unknown = parseSettings(QStringLiteral("[background]\nanimation = \"fireworks\"\n"));
+    QCOMPARE(unknown.count(Severity::Error), 1);
+    QVERIFY(unknown.diagnostics.front().replacement.isEmpty());
+    QVERIFY(parseSettings(QStringLiteral("[background]\nanimation = \"Drift\"\n")).hasErrors());
+
+    // The reference documents the choices.
+    QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"plasma\", \"drift\", ")));
 }
 
 void TestConfig::paletteChecks()

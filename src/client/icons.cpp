@@ -24,6 +24,10 @@ QString resourcePath(Icon icon)
         return QStringLiteral(":/icons/x.svg");
     case Icon::ChevronDown:
         return QStringLiteral(":/icons/chevron-down.svg");
+    case Icon::ChevronLeft:
+        return QStringLiteral(":/icons/chevron-left.svg");
+    case Icon::ChevronRight:
+        return QStringLiteral(":/icons/chevron-right.svg");
     case Icon::Check:
         return QStringLiteral(":/icons/check.svg");
     case Icon::SplitRight:

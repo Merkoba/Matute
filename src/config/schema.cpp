@@ -139,6 +139,49 @@ const std::array kSpecs = {
         .doc = "Desktop notifications when an agent in a pane you can't see finishes or needs "
                "input, and for notifications programs send (OSC 9 and 777)."_L1,
     },
+    // [background]
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "animation"_L1,
+        .field = &Settings::backgroundAnimation,
+        .choices = kBackgroundAnimations,
+        .doc = "An animated background behind every tab, seen through the terminals (drawn with "
+               "OpenGL). \"off\" keeps the plain, opaque terminal background."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "opacity"_L1,
+        .field = &Settings::backgroundOpacity,
+        .minimum = 0,
+        .maximum = 1,
+        .doc = "How opaque the terminals' default background is over the animation: 1 hides it, "
+               "lower values let more of it through. Colored cell backgrounds stay opaque."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "speed"_L1,
+        .field = &Settings::backgroundSpeed,
+        .minimum = 0,
+        .maximum = 5,
+        .doc = "How fast the animation moves: 0.5 is half speed, 0 holds it still."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "brightness"_L1,
+        .field = &Settings::backgroundBrightness,
+        .minimum = 0,
+        .maximum = 2,
+        .doc = "Brightness of the animation: lower keeps text easier to read."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "pause-unfocused"_L1,
+        .field = &Settings::backgroundPauseUnfocused,
+        .doc = "Hold the animation still while the Matute window isn't focused, to save power. "
+               "false keeps it moving while you work in another window beside it. It always "
+               "stops while the window is minimized or hidden."_L1,
+    },
+
 };
 
 // Lowercase with '_' read as '-', so "Scrollback_Lines" matches exactly.
@@ -283,7 +326,17 @@ QString describeType(const SettingSpec& spec)
             } else if constexpr (std::is_same_v<T, double>) {
                 return QStringLiteral("a number ") + bounds();
             } else if constexpr (std::is_same_v<T, QString>) {
-                return QStringLiteral("a string");
+                if (spec.choices.empty()) {
+                    return QStringLiteral("a string");
+                }
+
+                QStringList quotedChoices;
+
+                for (const QLatin1StringView choice : spec.choices) {
+                    quotedChoices.append(QStringLiteral("\"%1\"").arg(choice));
+                }
+
+                return QStringLiteral("one of ") + quotedChoices.join(QStringLiteral(", "));
             } else if constexpr (std::is_same_v<T, Rgba>) {
                 return QStringLiteral("a color (\"#rrggbb\" or \"#rrggbbaa\")");
             } else {

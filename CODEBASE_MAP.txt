@@ -17,7 +17,7 @@ Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp 
 FILE INDEX
 ----------
 Root
-  CMakeLists.txt        Project (VERSION 1.0.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
+  CMakeLists.txt        Project (VERSION 1.1.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
                         matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), -O1 for fuzz builds,
                         version.h (configure_file), build_info target,
                         systemd unit install. src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
@@ -50,7 +50,7 @@ resources/
                         simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit, tomlplusplus-mit; gpl-3.0.txt is an
                         alias of LICENSE.
                         Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
-  icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down, check,
+  icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down/left/right, check,
                         split-right, split-down.
                         Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
   icons/app-icon.png    Application icon, 1024 px source (README logo). Scaled to the hicolor PNGs at build time; the
@@ -70,13 +70,13 @@ src/common/   (library matute_common)
 
 src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found uncached + version-checked; linked by matute_ctl, so GUI + matutectl)
   settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
-                        Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
+                        kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
                         LayoutDefinition, file order; not in kSpecs).
   layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
                         {command, cwd}, LayoutDefinition {id, shapeText, shape, name, cwd, focus, panes}, expandHome.
-  schema.h/.cpp         SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, Apply Live/NewPanes/
+  schema.h/.cpp         SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, choices (strings), Apply Live/NewPanes/
                         Restart (describeApply),
                         doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
                         formatValue/formatAssignment (TOML literals), editDistance (OSA) + closestMatch (typo suggestions),
@@ -85,12 +85,13 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
   config_file.h/.cpp    The only toml++ user (header-only, TOML_EXCEPTIONS 0). Severity Error/Warning/Hint, Diagnostic {line,
                         column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
                         diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys,
-                        types, ranges, colors, palette, same-as-default hints; checkLayouts/checkLayout/checkShape (shape
+                        types, ranges, choices (closest-match fix), colors, palette, same-as-default hints; checkLayouts/checkLayout/checkShape (shape
                         errors mapped into the string)/checkLayoutPanes/unknownLayoutKey), Lines (code point -> UTF-16 columns);
                         configDirectory/configFilePath ($MATUTE_CONFIG_DIR or XDG config + /matute/config.toml),
                         readConfigText (missing = empty, 1 MiB cap), writeConfigText (QSaveFile, mkpath, through symlinks),
                         newFileTemplate, insertSetting -> Insertion {text, position, inserted} (after the table's last value,
-                        dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump).
+                        dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump);
+                        setSetting (existing value replaced in place, else insertSetting; background switcher).
 
 src/protocol/ (library matute_protocol)
   frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
@@ -181,12 +182,14 @@ src/client/   (library matute_client + executable matute)
                         card; wrappablePath, describeChangesShort); settings: m_settings (SettingsStore), applyUserSettings
                         (theme::setSettings -> TerminalArea::applySettings -> session.configure), updateSettingsBanner,
                         openSettings(line, column) (one SettingsWindow, WA_DeleteOnClose), eventFilter (banner position);
+                        setBackgroundAnimation (config::setSetting on the file text -> SettingsStore::save);
                         desktopNotifications setting gates notifyAgentChange/notifyFromPane; free matutectlPath() (sibling as invoked, build tree,
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        SidebarHeader (app icon + wordmark + chevron; click -> menuRequested, drag -> startSystemMove,
                         double-click -> toggle maximize); Sidebar (header, action row New Tab/Split Right/Split Down, filter field
                         (filterField: textChanged -> TabList::setFilter, Enter -> finishFilter(true), Escape clears or
-                        finishFilter(false), filterResetRequested -> clear), tab list); newTabButton() (picker anchor).
+                        finishFilter(false), filterResetRequested -> clear), tab list, BackgroundSwitcher at the bottom);
+                        newTabButton() (picker anchor), backgroundSwitcher().
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         tooltip agentSummary; m_stateTimer runs via updateAnimation only while working/needs_input
                         and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill, cwd via shortenHome elided left, x on
@@ -224,7 +227,7 @@ src/client/   (library matute_client + executable matute)
                         MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, double-click forwarded to
                         that divider (-> TerminalArea::resetSplit), SplitVCursor on enter when there is one, IconButton X ->
                         closeClicked).
-  terminal_area.h/.cpp  TerminalArea: applySettings (every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
+  terminal_area.h/.cpp  TerminalArea: applySettings (updateBackground + every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
                         reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
                         ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs: headers shown with
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
@@ -232,6 +235,17 @@ src/client/   (library matute_client + executable matute)
                         double-click -> protocol::resetRatios -> setRatios + ratiosChanged);
                         applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); EmptyState;
                         signals actionRequested, focusRequested (click), ratiosChanged (divider drag or reset).
+                        updateBackground: one BackgroundView under the stack (resizeEvent keeps it full size,
+                        hidden behind a status text) while background.animation is on; background() accessor.
+  background_switcher.h/.cpp  BackgroundSwitcher (bottom of the sidebar): ‹ [swatch Name] ›, IconButtons step presets
+                        (wrapping, from "off" to the first/last), PresetButton opens a PopupMenu upward (Off + presets,
+                        current ✓); animationRequested -> MainWindow::setBackgroundAnimation; refresh(); kSwatches colors.
+  background_view.h/.cpp  BackgroundView (QOpenGLWidget): animated background presets (kPresets: plasma, drift, ink,
+                        stars, kaleido, horizon; GLSL 1.20/ES 1.00 fragment shaders over kPresetPrelude:
+                        hue, hash, noise, fbm), feedback between two half-resolution
+                        FBOs (RGBA16F on desktop GL 3+), display pass (brightness, dither); 30 fps timer while visible
+                        (updateRunning), tick skips steps while the window isn't exposed (or unfocused, with pause-unfocused); applySettings (animation, speed, brightness),
+                        advance(frames) (screenshots); falls back to the plain background if GL fails.
   terminal_view.h/.cpp  TerminalView (QWidget): applySettings (new renderer: font, padding; repaint, blink, resize),
                         setDimmed (panes.unfocused-dim overlay), setAttention (paintAttention: 2px
                         kStateAttention line on top, not dimmed), clickedToFocus (MouseFocusReason only),
@@ -243,7 +257,8 @@ src/client/   (library matute_client + executable matute)
                         (click count, Alt = rectangle, drag autoscroll, PRIMARY on release), middle-click paste, wheel ->
                         history (scrollView, fetchHistory: pane.read_rows pages of kHistoryPage) or arrows (alt screen + 1007);
                         copySelection -> pane.selection_text -> clipboard.
-  terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): paintRow (backgrounds, QRawFont glyph
+  terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): fillDefaultBackground
+                        (theme::terminalBackgroundAlpha, Source composition), paintRow (backgrounds, QRawFont glyph
                         runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
                         paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
   box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
@@ -261,7 +276,8 @@ src/client/   (library matute_client + executable matute)
                         state, frozen animations), card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, window-no-sidebar-1x, window-empty-1x; grabWidget(widget, scale).
+                        sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, menu-background-2x, window-no-sidebar-1x,
+                        window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,
                         paneNotification), autostart
@@ -279,7 +295,8 @@ src/client/   (library matute_client + executable matute)
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
                         font divided by it); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
-                        bars), terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
+                        bars), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
+                        terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
                         lastResult/rejected/readError/text.

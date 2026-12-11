@@ -57,7 +57,9 @@ public:
 
     [[nodiscard]] const CellMetrics& metrics() const { return m_metrics; }
 
-    // Fills the padding frame around a grid of cols x rows cells.
+    // Fills the padding frame around a grid of cols x rows cells. The default
+    // background replaces what was there (it may be translucent, see
+    // theme::terminalBackgroundAlpha), so repainting never stacks alpha.
     void paintPadding(QPainter& painter, QSize logicalSize, const protocol::ScreenColors& colors) const;
 
     // Paints screen row y: background, text and decorations. A null row is blank.
@@ -85,6 +87,12 @@ private:
 
     [[nodiscard]] const FontVariant& variant(const protocol::Style& style) const;
 
+    // The default background at the alpha this renderer was built with.
+    [[nodiscard]] QColor defaultBackground(const protocol::ScreenColors& colors) const;
+
+    // Fills a rectangle with the default background, replacing its pixels.
+    void fillDefaultBackground(QPainter& painter, const QRectF& rect, const protocol::ScreenColors& colors) const;
+
     // Draws one run's text in color.
     void paintText(QPainter& painter, int y, const protocol::Run& run, const FontVariant& font, const QColor& color) const;
 
@@ -92,6 +100,9 @@ private:
 
     std::array<FontVariant, 4> m_fonts;
     CellMetrics m_metrics;
+
+    // theme::terminalBackgroundAlpha() when the renderer was built.
+    qreal m_backgroundAlpha = 1;
 };
 
 } // namespace matute::client

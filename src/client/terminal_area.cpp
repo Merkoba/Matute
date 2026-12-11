@@ -3,6 +3,7 @@
 
 #include "client/terminal_area.h"
 
+#include "client/background_view.h"
 #include "client/controls.h"
 #include "client/pane_frame.h"
 #include "client/splitter.h"
@@ -340,11 +341,35 @@ void TerminalArea::applyUpdate(const protocol::ScreenUpdate& update) const
 
 void TerminalArea::applySettings()
 {
+    updateBackground();
+
     for (const auto& [pane, frame] : m_frames) {
         frame->view()->applySettings();
     }
 
     update();
+}
+
+void TerminalArea::updateBackground()
+{
+    if (!theme::backgroundAnimated()) {
+        if (m_background != nullptr) {
+            m_background->hide();
+            m_background->deleteLater();
+            m_background = nullptr;
+        }
+
+        return;
+    }
+
+    if (m_background == nullptr) {
+        m_background = new BackgroundView(this);
+        m_background->setGeometry(rect());
+        m_background->lower();
+        updateVisibility();
+    }
+
+    m_background->applySettings();
 }
 
 void TerminalArea::resendSizes()
@@ -466,7 +491,22 @@ void TerminalArea::updateVisibility()
     const bool showTerminals = m_status.isEmpty() && !m_layout.tabs.empty();
     m_stack->setVisible(showTerminals);
     m_empty->setVisible(m_status.isEmpty() && m_layout.tabs.empty());
+
+    // Behind the terminals and the empty state, not behind a status text.
+    if (m_background != nullptr) {
+        m_background->setVisible(m_status.isEmpty());
+    }
+
     update();
+}
+
+void TerminalArea::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+
+    if (m_background != nullptr) {
+        m_background->setGeometry(rect());
+    }
 }
 
 void TerminalArea::paintEvent(QPaintEvent* /*event*/)

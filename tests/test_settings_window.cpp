@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
+#include "client/background_switcher.h"
 #include "client/code_editor.h"
+#include "client/controls.h"
 #include "client/main_window.h"
 #include "client/settings_store.h"
 #include "client/settings_window.h"
+#include "client/sidebar.h"
 #include "client/theme.h"
 #include "config/config_file.h"
 
@@ -41,6 +44,7 @@ private Q_SLOTS:
     void restartSettingsAreNamedOnSave();
     void outsideChangeReloadsOrAsks();
     void mainWindowAppliesAndShowsBanner();
+    void backgroundSwitcherWritesTheFile();
 
 private:
     void write(const QString& text) const;
@@ -400,6 +404,45 @@ void TestSettingsWindow::mainWindowAppliesAndShowsBanner()
         window.settingsWindow()->close();
     }
 
+    qputenv("MATUTE_CONFIG_DIR", saved);
+}
+
+void TestSettingsWindow::backgroundSwitcherWritesTheFile()
+{
+    const QByteArray saved = qgetenv("MATUTE_CONFIG_DIR");
+    qputenv("MATUTE_CONFIG_DIR", m_dir->path().toLocal8Bit());
+    write(QStringLiteral("[font]\nsize = 17  # big\n"));
+
+    {
+        MainWindow window;
+        window.settingsStore().load();
+        BackgroundSwitcher& switcher = *window.sidebar().backgroundSwitcher();
+        const QList<IconButton*> arrows = switcher.findChildren<IconButton*>();
+        QCOMPARE(arrows.size(), 2);
+
+        // From "off", next starts at the first preset; the setting is added
+        // to the file, the rest of it kept.
+        QTest::mouseClick(arrows.at(1), Qt::LeftButton);
+        QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("plasma"));
+        QCOMPARE(read(), QStringLiteral("[font]\nsize = 17  # big\n\n[background]\nanimation = \"plasma\"\n"));
+
+        // Then it's replaced in place.
+        QTest::mouseClick(arrows.at(1), Qt::LeftButton);
+        QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("drift"));
+        QVERIFY(read().endsWith(QStringLiteral("[background]\nanimation = \"drift\"\n")));
+
+        // Previous wraps around past the first preset to the last.
+        QTest::mouseClick(arrows.at(0), Qt::LeftButton);
+        QTest::mouseClick(arrows.at(0), Qt::LeftButton);
+        QCOMPARE(theme::settings().backgroundAnimation, QString(config::kBackgroundAnimations.back()));
+
+        // The menu's Off turns it off.
+        window.setBackgroundAnimation(QStringLiteral("off"));
+        QVERIFY(!theme::backgroundAnimated());
+        QVERIFY(read().contains(QStringLiteral("animation = \"off\"")));
+    }
+
+    theme::setSettings(config::Settings{});
     qputenv("MATUTE_CONFIG_DIR", saved);
 }
 

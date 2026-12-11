@@ -95,7 +95,7 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     , m_resizeTimer(new QTimer(this))
     , m_blinkTimer(new QTimer(this))
 {
-    setAttribute(Qt::WA_OpaquePaintEvent);
+    setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
     setMinimumSize(80, 40);
@@ -178,6 +178,9 @@ void TerminalView::applySettings()
 {
     m_renderer = TerminalRenderer(theme::terminalFont());
     m_renderer.setDevicePixelRatio(devicePixelRatio());
+
+    // A translucent background (animation behind) needs what's below painted first.
+    setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     markAllDirty();
     updateBlink();
     scheduleResize();
@@ -785,7 +788,9 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
 
     if (!m_model.ready()) {
         QPainter painter(this);
-        painter.fillRect(rect(), theme::color(theme::settings().background));
+        QColor background = theme::color(theme::settings().background);
+        background.setAlphaF(static_cast<float>(theme::terminalBackgroundAlpha()));
+        painter.fillRect(rect(), background);
 
         if (m_dimmed) {
             painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::settings().unfocusedDim)));

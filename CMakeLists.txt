@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 # The application version is defined here and nowhere else.
-project(matute VERSION 1.0.0 LANGUAGES C CXX)
+project(matute VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,7 +39,7 @@ if(MATUTE_BUILD_FUZZERS)
 endif()
 
 if(MATUTE_BUILD_GUI)
-    find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Widgets Svg DBus)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Widgets OpenGL OpenGLWidgets Svg DBus)
 endif()
 
 if(MATUTE_BUILD_TESTS)

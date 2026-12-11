@@ -4,6 +4,7 @@
 #include "client/main_window.h"
 
 #include "client/about.h"
+#include "client/background_switcher.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
@@ -155,6 +156,8 @@ MainWindow::MainWindow(QWidget* parent)
         runAction(Action::SplitDown);
     });
 
+    connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
+
     connect(m_sidebar->header(), &SidebarHeader::menuRequested, this, [this] {
         openMainMenu();
     });
@@ -271,6 +274,7 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     m_settingsApplied = true;
     theme::setSettings(settings);
     m_area->applySettings();
+    m_sidebar->backgroundSwitcher()->refresh();
 
     // An older daemon doesn't know session.configure; its panes keep the
     // colors, shell and scrollback from the attach.
@@ -280,6 +284,29 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
                 qCWarning(lcUi) << "session.configure failed:" << reply.error().message;
             }
         });
+    }
+}
+
+void MainWindow::setBackgroundAnimation(const QString& animation)
+{
+    const config::SettingSpec* spec = config::findSetting(u"background", u"animation");
+
+    if (spec == nullptr || animation == theme::settings().backgroundAnimation) {
+        return;
+    }
+
+    config::Settings settings = m_settings->settings();
+    settings.backgroundAnimation = animation;
+    const QString base = m_settings->text().isEmpty() ? config::newFileTemplate() : m_settings->text();
+    const auto text = config::setSetting(base, *spec, settings);
+
+    if (!text) {
+        qCWarning(lcUi) << "background switcher:" << text.error();
+        return;
+    }
+
+    if (auto saved = m_settings->save(*text); !saved) {
+        qCWarning(lcUi) << "background switcher: can't save the settings:" << saved.error();
     }
 }
 

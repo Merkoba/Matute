@@ -50,7 +50,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.0.0:
+Version 1.1.0:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
@@ -63,6 +63,8 @@ Version 1.0.0:
 4. ✅ Agent status: `matutectl notify` and Claude Code hooks (install and
    remove from the CLI or the menu), tab badges, the needs-input pane line,
    desktop notifications with click-to-raise
+5. ✅ Animated backgrounds: OpenGL presets behind translucent terminals,
+   one animation shared by every tab, quick switcher in the sidebar
 
 ## Requirements
 
@@ -182,6 +184,25 @@ scale = 1.25
 
 It takes effect the next time the window opens (closing the window keeps
 your sessions running); terminal text keeps its `font.size`.
+
+#### Animated background
+
+An animated background can run behind every tab, seen through the
+terminals. Pick one with the switcher at the bottom of the sidebar: the
+arrows step through the animations, the name opens a list (with Off). It
+is saved to your settings like any other value:
+
+```toml
+[background]
+animation = "drift"       # off (default), plasma, drift, ink, stars, kaleido, horizon
+opacity = 0.7             # the terminals' background over it: lower shows more
+speed = 1.0
+brightness = 0.7
+pause-unfocused = false   # true holds it still while the window isn't focused
+```
+
+It is drawn with OpenGL and stops while the window is minimized.
+Colored cell backgrounds (status bars, selections) stay opaque.
 
 #### Layouts
 

@@ -15,6 +15,8 @@ enum class Icon {
     Plus,
     X,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     Check,
     SplitRight,
     SplitDown,

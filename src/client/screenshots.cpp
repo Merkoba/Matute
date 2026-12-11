@@ -4,6 +4,8 @@
 #include "client/screenshots.h"
 
 #include "client/about.h"
+#include "client/background_switcher.h"
+#include "client/background_view.h"
 #include "client/code_editor.h"
 #include "client/controls.h"
 #include "client/icons.h"
@@ -23,6 +25,7 @@
 
 #include <QCoreApplication>
 #include <QCursor>
+#include <QGuiApplication>
 #include <QDir>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -193,7 +196,7 @@ protected:
         paintCard(painter, QRectF(280, 72, 260, 112));
         int x = 16;
 
-        for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::Check, Icon::SplitRight, Icon::SplitDown}) {
+        for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::ChevronLeft, Icon::ChevronRight, Icon::Check, Icon::SplitRight, Icon::SplitDown}) {
             paintIcon(painter, QRectF(x, 80, 24, 24), icon, theme::kIconSize, theme::color(theme::kText));
             x += 36;
         }
@@ -436,7 +439,7 @@ int renderWindowScreenshots(const QString& dir)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 1.0.0, protocol 3).");
+                                                "Matute (version 1.1.0, protocol 3).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
@@ -479,6 +482,24 @@ int renderWindowScreenshots(const QString& dir)
         theme::setSettings(previous);
     }
 
+    // The sidebar's background switcher on "drift", and its menu. Only the
+    // theme changes: the terminals (and the GL background) stay as they are.
+    {
+        // A copy on purpose: theme::settings() is the global this replaces below.
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
+        config::Settings drift = previous;
+        drift.backgroundAnimation = QStringLiteral("drift");
+        theme::setSettings(drift);
+        BackgroundSwitcher& switcher = *window.sidebar().backgroundSwitcher();
+        switcher.refresh();
+        failures += saveImage(grabWidget(switcher, 2.0), dir + QStringLiteral("/sidebar-background-switcher-2x.png"));
+        switcher.openMenu(false);
+        failures += saveImage(grabWidget(*switcher.menu(), 2.0), dir + QStringLiteral("/menu-background-2x.png"));
+        switcher.menu()->close();
+        theme::setSettings(previous);
+        switcher.refresh();
+    }
+
     // Cancel the rename from above (Escape), then a Shift+click range from
     // the active tab down to tab 3.
     TabList& tabs = window.tabList();
@@ -506,6 +527,42 @@ int renderWindowScreenshots(const QString& dir)
     fillViews(window, layout);
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-no-sidebar-1x.png"));
     window.setSidebarVisible(true);
+
+    // The animated backgrounds behind translucent terminals, a few seconds
+    // in (the feedback presets need history). Last before the empty state:
+    // the GL widget switches the window to GPU composition for good. The
+    // offscreen platform has no usable OpenGL (GLX aborts), so these only
+    // render on a real one (QT_QPA_PLATFORM=wayland).
+    if (QGuiApplication::platformName() == QLatin1StringView("offscreen")) {
+        qInfo().noquote() << "screenshots: skipping window-background-*: no OpenGL on the offscreen platform";
+    } else {
+        // A copy on purpose: theme::settings() is the global this replaces below.
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
+
+        for (const QLatin1StringView preset : config::kBackgroundAnimations) {
+            if (preset == QLatin1StringView("off")) {
+                continue;
+            }
+
+            config::Settings animated = previous;
+            animated.backgroundAnimation = preset;
+            theme::setSettings(animated);
+            window.terminalArea().applySettings();
+            window.sidebar().backgroundSwitcher()->refresh();
+            fillViews(window, layout);
+
+            if (BackgroundView* background = window.terminalArea().background()) {
+                background->advance(240);
+            }
+
+            failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/window-background-%2-1x.png").arg(dir, preset));
+        }
+
+        theme::setSettings(previous);
+        window.terminalArea().applySettings();
+        window.sidebar().backgroundSwitcher()->refresh();
+        fillViews(window, layout);
+    }
 
     // Every tab closed: the empty state.
     window.preview(protocol::Layout{}, {});

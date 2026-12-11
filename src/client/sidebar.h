@@ -11,6 +11,7 @@ class QWidget;
 
 namespace matute::client {
 
+class BackgroundSwitcher;
 class HoverFader;
 class TabList;
 
@@ -54,7 +55,8 @@ private:
 };
 
 // The left sidebar: header, the action row (New Tab, Split Right, Split
-// Down), the tab filter field and the tab list, on bg.sidebar. Typing in the
+// Down), the tab filter field, the tab list and, at the bottom, the
+// background switcher, on bg.sidebar. Typing in the
 // field filters the list; Enter goes to the first match, Escape clears the
 // field (or, when already empty, gives the terminal the focus back).
 class Sidebar : public QWidget {
@@ -76,6 +78,8 @@ public:
     // The New Tab button (the layout picker opens below it).
     [[nodiscard]] QWidget* newTabButton() const { return m_newTab; }
 
+    [[nodiscard]] BackgroundSwitcher* backgroundSwitcher() const { return m_switcher; }
+
 Q_SIGNALS:
     void newTabClicked();
     void splitRightClicked();
@@ -90,6 +94,7 @@ private:
     QLineEdit* m_filter;
     QWidget* m_newTab = nullptr;
     TabList* m_list = nullptr;
+    BackgroundSwitcher* m_switcher;
 };
 
 } // namespace matute::client

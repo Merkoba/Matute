@@ -100,6 +100,7 @@ QRectF CellMetrics::cellRect(int x, int y, int width) const
 }
 
 TerminalRenderer::TerminalRenderer(const QFont& font)
+    : m_backgroundAlpha(theme::terminalBackgroundAlpha())
 {
     const QFont base = withPixelSize(font);
 
@@ -144,15 +145,32 @@ const TerminalRenderer::FontVariant& TerminalRenderer::variant(const protocol::S
     return m_fonts.at(index);
 }
 
+QColor TerminalRenderer::defaultBackground(const protocol::ScreenColors& colors) const
+{
+    QColor color = toColor(colors.background);
+    color.setAlphaF(static_cast<float>(m_backgroundAlpha));
+    return color;
+}
+
+void TerminalRenderer::fillDefaultBackground(QPainter& painter, const QRectF& rect, const protocol::ScreenColors& colors) const
+{
+    // Source, not SourceOver: a translucent fill over the row's old pixels
+    // would blend with them and get more opaque on every repaint.
+    const QPainter::CompositionMode mode = painter.compositionMode();
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.fillRect(rect, defaultBackground(colors));
+    painter.setCompositionMode(mode);
+}
+
 void TerminalRenderer::paintPadding(QPainter& painter, QSize logicalSize, const protocol::ScreenColors& colors) const
 {
     // The whole area: rows paint over the grid part afterwards.
-    painter.fillRect(QRectF(QPointF(0, 0), logicalSize), toColor(colors.background));
+    fillDefaultBackground(painter, QRectF(QPointF(0, 0), logicalSize), colors);
 }
 
 void TerminalRenderer::paintRow(QPainter& painter, int y, const Row* row, int cols, const protocol::ScreenColors& colors) const
 {
-    painter.fillRect(m_metrics.cellRect(0, y, cols), toColor(colors.background));
+    fillDefaultBackground(painter, m_metrics.cellRect(0, y, cols), colors);
 
     if (row == nullptr) {
         return;

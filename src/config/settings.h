@@ -5,6 +5,7 @@
 
 #include "config/layouts.h"
 
+#include <QLatin1StringView>
 #include <QString>
 
 #include <array>
@@ -73,11 +74,30 @@ struct Settings {
     // [notifications]
     bool desktopNotifications = true;
 
+    // [background]
+    QString backgroundAnimation = QStringLiteral("off");
+    double backgroundOpacity = 0.7;
+    double backgroundSpeed = 1.0;
+    double backgroundBrightness = 0.7;
+    bool backgroundPauseUnfocused = false;
+
     // [layouts.<id>], in file order. Not in the schema table: they are
     // named by the user and checked by config_file.cpp itself.
     std::vector<LayoutDefinition> layouts;
 
     friend bool operator==(const Settings&, const Settings&) = default;
+};
+
+// The background.animation values: "off", then the animated presets the GUI
+// draws behind the terminals (client/background_view.cpp has one shader per name).
+inline constexpr std::array kBackgroundAnimations = {
+    QLatin1StringView("off"),
+    QLatin1StringView("plasma"),
+    QLatin1StringView("drift"),
+    QLatin1StringView("ink"),
+    QLatin1StringView("stars"),
+    QLatin1StringView("kaleido"),
+    QLatin1StringView("horizon"),
 };
 
 // "#rrggbb" or "#rrggbbaa" (case-insensitive) to a color; nullopt otherwise.

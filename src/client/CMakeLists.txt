@@ -5,6 +5,10 @@
 add_library(matute_client STATIC
     about.cpp
     about.h
+    background_switcher.cpp
+    background_switcher.h
+    background_view.cpp
+    background_view.h
     box_drawing.cpp
     box_drawing.h
     code_editor.cpp
@@ -55,13 +59,15 @@ add_library(matute_client STATIC
     window_frame.h
 )
 
-target_link_libraries(matute_client PUBLIC matute_ctl matute_protocol Qt6::Core Qt6::DBus Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Svg)
+target_link_libraries(matute_client PUBLIC matute_ctl matute_protocol Qt6::Core Qt6::DBus Qt6::Gui Qt6::Widgets Qt6::Network Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
 matute_target_defaults(matute_client)
 
 # Icons (and later license texts) compiled into the binary, under :/icons/...
 set(MATUTE_ICONS
     check.svg
     chevron-down.svg
+    chevron-left.svg
+    chevron-right.svg
     plus.svg
     split-down.svg
     split-right.svg

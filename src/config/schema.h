@@ -57,6 +57,9 @@ struct SettingSpec {
 
     Apply apply = Apply::Live;
 
+    // The values a string setting accepts (empty: any string).
+    std::span<const QLatin1StringView> choices = {};
+
     // Reference comment, one paragraph; wrapped when the reference is written.
     QLatin1StringView doc;
 

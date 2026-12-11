@@ -20,7 +20,7 @@ engine. This document is the design; `docs/protocol.md` is the wire protocol.
 | Binary      | Links                          | Owns                                                              |
 |-------------|--------------------------------|-------------------------------------------------------------------|
 | `matuted`   | QtCore, QtNetwork, libghostty-vt (static) | PTYs, children, terminal state, layout, agent state     |
-| `matute`    | QtCore, QtGui, QtWidgets, QtNetwork, QtSvg, QtDBus, toml++ (header-only) | Rendering, input translation, user settings (`config.toml`), client preferences |
+| `matute`    | QtCore, QtGui, QtWidgets, QtOpenGL, QtOpenGLWidgets, QtNetwork, QtSvg, QtDBus, toml++ (header-only) | Rendering, input translation, user settings (`config.toml`), client preferences |
 | `matutectl` | QtCore, QtNetwork, toml++ (header-only) | Nothing; short blocking requests (and `config check`)        |
 
 The daemon is the single source of truth. The GUI is a view that can go away
@@ -349,6 +349,27 @@ MainWindow (frameless QWidget)                        main_window.cpp
   drift between font advance and cell width). Other text is drawn cell by
   cell with `drawText`, so Qt/fontconfig fallback handles CJK, emoji and
   symbols. Wide cells span two columns.
+- **Animated background** (`background.animation`, off by default): one
+  `BackgroundView` (`QOpenGLWidget`) under `TerminalArea`'s tab stack, so
+  every tab and split shares a single running animation. Each preset is a
+  GLSL fragment shader (the subset GLSL 1.20 and ES 1.00 share) that renders
+  the next frame into one of two half-resolution framebuffers from the
+  other, which gives Milkdrop-style feedback trails; a second pass scales it
+  up with the brightness. It steps at 30 fps while the window is exposed, focused
+  or not unless `background.pause-unfocused` (checked on each timer tick;
+  window events don't reliably reach child widgets).
+  The terminals then paint their default background at `background.opacity`
+  (the row fill uses `CompositionMode_Source`, so repaints never stack alpha)
+  and drop `WA_OpaquePaintEvent`; Qt punches a transparent hole for the GL
+  widget in the backing store and composites the window on the GPU. The GL
+  widget only exists while an animation is on, so the default stays on the
+  plain raster path. The offscreen platform has no usable OpenGL, so
+  `--screenshots` renders the `window-background-*` shots only on a real
+  platform (`QT_QPA_PLATFORM=wayland`). The sidebar's `BackgroundSwitcher`
+  changes `background.animation` by editing the user's file
+  (`config::setSetting`: the value replaced in place, comments kept) and
+  saving it through `SettingsStore`, so the file stays the one source of
+  truth and the change applies like any other.
 - Box drawing (U+2500–U+257F) and block elements (U+2580–U+259F) are drawn
   procedurally (`box_drawing.cpp`): lines per direction and weight from a
   table generated from the Unicode names, arcs, dashes, diagonals, eighths,

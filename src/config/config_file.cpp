@@ -552,7 +552,33 @@ private:
                 return false;
             }
 
-            out = fromToml(value->get());
+            const QString text = fromToml(value->get());
+
+            // A setting with choices takes only those (exact case).
+            const bool allowed = spec.choices.empty() || std::ranges::any_of(spec.choices, [&](QLatin1StringView choice) {
+                return text == choice;
+            });
+
+            if (!allowed) {
+                QStringList choices;
+
+                for (const QLatin1StringView choice : spec.choices) {
+                    choices.append(choice);
+                }
+
+                const QString guess = closestMatch(text, choices);
+
+                if (guess.isEmpty()) {
+                    invalid(spec, node, QStringLiteral("not “%1”").arg(text));
+                } else {
+                    const QString message = QStringLiteral("%1 must be %2 (did you mean “%3”?)").arg(spec.name(), describeType(spec), guess);
+                    add(Severity::Error, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
+                }
+
+                return false;
+            }
+
+            out = text;
         } else if constexpr (std::is_same_v<T, Rgba>) {
             const auto parsed = color(spec, node);
 
@@ -830,6 +856,40 @@ std::expected<Insertion, QString> insertSetting(const QString& text, const Setti
     const qsizetype keyEnd = line.indexOf(QStringLiteral(" = ")) + 3;
     const qsizetype position = insertAt + (inserted.startsWith(QLatin1Char('\n')) ? 1 : 0) + keyEnd;
     return Insertion{.text = out, .position = position, .inserted = true};
+}
+
+std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
+{
+    const QByteArray utf8 = text.toUtf8();
+    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+
+    if (!parsed) {
+        return std::unexpected(QStringLiteral("Fix the syntax error in the settings file first."));
+    }
+
+    const toml::table* table = parsed.table().get_as<toml::table>(spec.table.toString().toStdString());
+    const toml::node* existing = table != nullptr ? table->get(spec.key.toString().toStdString()) : nullptr;
+
+    if (existing == nullptr) {
+        auto insertion = insertSetting(text, spec, settings);
+
+        if (!insertion) {
+            return std::unexpected(insertion.error());
+        }
+
+        return std::move(insertion->text);
+    }
+
+    // The value's span (toml++ ends are one past the last character).
+    const Lines lines(text);
+    const toml::source_region& where = existing->source();
+    const int firstLine = static_cast<int>(where.begin.line);
+    const int lastLine = static_cast<int>(where.end.line);
+    const qsizetype begin = lines.offset(firstLine, lines.column(firstLine, static_cast<int>(where.begin.column)));
+    const qsizetype end = lines.offset(lastLine, lines.column(lastLine, static_cast<int>(where.end.column)));
+    QString out = text;
+    out.replace(begin, end - begin, formatValue(spec, settings));
+    return out;
 }
 
 } // namespace matute::config

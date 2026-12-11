@@ -100,6 +100,14 @@ inline constexpr int kIconSize = 16;
 const config::Settings& settings();
 void setSettings(const config::Settings& settings);
 
+// An animated background is drawn behind the terminals (background.animation
+// isn't "off").
+bool backgroundAnimated();
+
+// Alpha of the terminals' default background: background.opacity while an
+// animation shows through it, else 1 (opaque).
+double terminalBackgroundAlpha();
+
 // The interface.scale this process started with (main.cpp, as
 // QT_SCALE_FACTOR). Terminal fonts are divided by it so font.size stays the
 // on-screen size whatever the zoom.
