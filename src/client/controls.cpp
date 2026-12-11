@@ -233,8 +233,10 @@ bool TipGuard::eventFilter(QObject* watched, QEvent* event)
         top = cursor.y() - kAboveCursorGap - rect.height();
     }
 
+    // By the offset: move() places the frame and geometry() is the client
+    // area, which differ when the platform gives the tip a frame.
     if (top != rect.top()) {
-        tip->move(rect.left(), top);
+        tip->move(tip->pos() + QPoint(0, top - rect.top()));
     }
 
     return QObject::eventFilter(watched, event);

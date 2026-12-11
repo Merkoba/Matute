@@ -214,8 +214,10 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
+    void middleClickSplitsUp();
     void splitRefusedWithoutRoom();
-    void zoomDividerKeysAndTabKeys();
+    void zoomAndDividerKeys();
+    void tabKeysAndFontZoom();
     void renameTabAndRebindKeys();
     void paneHeaders();
     void sidebarDoubleClicks();
@@ -687,11 +689,40 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
     QCOMPARE(area.viewFor(first), firstView);
+    shutdownDaemon(window.daemon());
+}
 
-    // Middle-clicking the sidebar's Split Down button splits up: the new
-    // pane goes above the focused one, which keeps its view.
+// Middle-clicking the sidebar's Split Down button splits up: the new pane
+// goes above the focused one, which keeps its view; closing it gives the
+// root split its shares back at once.
+void TestDaemonClient::middleClickSplitsUp()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    matute::client::TerminalView* firstView = waitForFocusedView(window);
+    QVERIFY(firstView != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+    const PaneId first = area.focusedPane();
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    // A right split to put the new pane's split inside, focus back on the left.
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId right = area.focusedPane();
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(right) != nullptr && area.viewFor(right)->isVisible(), 5000);
     window.runAction(Action::FocusLeft);
     QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+    matute::client::Splitter* splitter = area.splitterFor(activeRoot().id);
+    QVERIFY(splitter != nullptr);
 
     // Uneven root shares first, to see them come back when the split closes.
     splitter->setRatios({0.3, 0.7});
@@ -724,14 +755,12 @@ void TestDaemonClient::splitsFocusAndRatios()
     shutdownDaemon(window.daemon());
 }
 
-// The keyboard-only pane and tab actions: moving a divider, zooming a pane
-// (and the zoom ending when the focus moves), going to and moving tabs,
-// closing the active tab and the session font zoom.
-void TestDaemonClient::zoomDividerKeysAndTabKeys()
+// The keyboard-only pane actions: moving a divider and zooming a pane (and
+// the zoom ending when the focus moves).
+void TestDaemonClient::zoomAndDividerKeys()
 {
     using matute::client::Action;
     using matute::protocol::PaneId;
-    using matute::protocol::TabId;
 
     matute::client::MainWindow window;
     window.resize(1000, 600);
@@ -784,9 +813,26 @@ void TestDaemonClient::zoomDividerKeysAndTabKeys()
     QCOMPARE(area.zoomedPane(layout.activeTab), PaneId{0});
     QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(right)->isVisible(), 5000);
     QVERIFY(!window.titleBar().info().zoomed);
+    shutdownDaemon(window.daemon());
+}
 
-    // Tabs: Alt+9 is the last tab, Alt+1 the first; Ctrl+Shift+PgDn moves
-    // the active tab down; Alt+N past the end does nothing.
+// The keyboard-only tab actions: going to and moving tabs, closing the active
+// tab, and the session font zoom.
+void TestDaemonClient::tabKeysAndFontZoom()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    auto& area = window.terminalArea();
+
+    // Alt+9 is the last tab, Alt+1 the first; Ctrl+Shift+PgDn moves the
+    // active tab down; Alt+N past the end does nothing.
     const TabId firstTab = layout.activeTab;
     window.runAction(Action::NewTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
@@ -1018,7 +1064,7 @@ void TestDaemonClient::paneHeaders()
     // headers and makes it a visible double line instead; true brings both back.
     QCOMPARE(splitter->handleWidth(), 0);
     QVERIFY(splitter->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
-    const matute::config::Settings previous = matute::client::theme::settings();
+    const matute::config::Settings previous = matute::client::theme::settings(); // NOLINT(performance-unnecessary-copy-initialization): a snapshot to restore; setSettings overwrites what settings() refers to
     matute::config::Settings noHeaders = previous;
     noHeaders.paneHeaders = false;
     matute::client::theme::setSettings(noHeaders);

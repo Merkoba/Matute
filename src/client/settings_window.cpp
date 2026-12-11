@@ -794,7 +794,11 @@ namespace {
 // "font.size" or "keybindings.new-tab".
 QString entryName(const config::ReferenceEntry& entry)
 {
-    return entry.spec != nullptr ? entry.spec->name() : QStringLiteral("keybindings.") + config::actionSpec(*entry.action).name;
+    if (entry.spec != nullptr) {
+        return entry.spec->name();
+    }
+
+    return entry.action ? QStringLiteral("keybindings.") + config::actionSpec(*entry.action).name : QString();
 }
 
 } // namespace
@@ -818,13 +822,14 @@ bool SettingsWindow::copyCurrentSetting()
 {
     const config::ReferenceEntry* entry = referenceEntryAtCursor();
 
-    if (entry == nullptr) {
+    // Every entry is a setting or a keybinding; checked so neither is assumed.
+    if (entry == nullptr || (entry->spec == nullptr && !entry->action)) {
         return false;
     }
 
     const QString name = entryName(*entry);
     const QString text = m_editor->toPlainText();
-    const auto insertion = entry->spec != nullptr ? config::insertSetting(text, *entry->spec, config::Settings{}) : config::insertKeyBinding(text, *entry->action);
+    const auto insertion = entry->action ? config::insertKeyBinding(text, *entry->action) : config::insertSetting(text, *entry->spec, config::Settings{});
 
     if (!insertion) {
         m_referenceStatus->setText(insertion.error());

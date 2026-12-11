@@ -27,7 +27,7 @@ using Action = config::Action;
 using config::tabNumber;
 
 struct KeyBinding {
-    Action action;
+    Action action{};
     QKeyCombination keys;
 };
 

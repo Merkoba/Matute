@@ -18,6 +18,7 @@ class TestKeyMap : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
+    void cleanup();
     void evdevCodes();
     void qtKeyFallback();
     void unshifted();
@@ -37,6 +38,13 @@ private:
 std::unique_ptr<QKeyEvent> TestKeyMap::press(int key, Qt::KeyboardModifiers modifiers, std::uint32_t evdev, const QString& text)
 {
     return std::make_unique<QKeyEvent>(QEvent::KeyPress, key, modifiers, evdev == 0 ? 0 : evdev + 8, 0, 0, text);
+}
+
+void TestKeyMap::cleanup()
+{
+    // Back to the default bindings after each test, so a failure partway
+    // through one that rebinds keys doesn't leak into the next.
+    setKeyBindings(matute::config::Settings{});
 }
 
 void TestKeyMap::evdevCodes()
@@ -215,9 +223,10 @@ void TestKeyMap::configuredBindings()
     const auto dvorakBracket = press(Qt::Key_BracketLeft, Qt::ControlModifier, 12, QStringLiteral("\x1b"));
     QVERIFY(!actionForKey(*dvorakBracket).has_value());
 
-    // AZERTY's digit row types "&" without Shift: Alt+& is still Alt+1.
-    const auto azertyOne = press(Qt::Key_Ampersand, Qt::AltModifier, 2, QStringLiteral("&"));
-    QCOMPARE(actionForKey(*azertyOne), std::optional(Action::GoToTab1));
+    // AZERTY's digit row types ASCII without Shift ('"' on the 3 key): Alt+"
+    // is still Alt+3. (Tab 3, since Go to Tab 1 is rebound above.)
+    const auto azertyThree = press(Qt::Key_QuoteDbl, Qt::AltModifier, 4, QStringLiteral("\""));
+    QCOMPARE(actionForKey(*azertyThree), std::optional(Action::GoToTab3));
 
     // A Latin letter is taken as typed (AZERTY's Z isn't matched by its US position, W).
     settings.keyBindings[Action::ToggleZoom] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_W)};

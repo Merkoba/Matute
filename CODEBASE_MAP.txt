@@ -435,8 +435,8 @@ tests/
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
-                        splitsFocusAndRatios (split right/down, middle-click split up, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomDividerKeysAndTabKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom, Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
+                        splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
+                        round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
                         tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
                         middle-click idle close); newTabPicker (no layouts = single pane, picker, last choice

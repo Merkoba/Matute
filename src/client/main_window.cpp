@@ -747,7 +747,13 @@ void MainWindow::closePane(protocol::PaneId pane)
 
 void MainWindow::splitPane(protocol::PaneId pane, bool right, bool before)
 {
-    const QString direction = right ? (before ? QStringLiteral("left") : QStringLiteral("right")) : (before ? QStringLiteral("up") : QStringLiteral("down"));
+    QString direction;
+
+    if (right) {
+        direction = before ? QStringLiteral("left") : QStringLiteral("right");
+    } else {
+        direction = before ? QStringLiteral("up") : QStringLiteral("down");
+    }
 
     if (pane == 0) {
         qCDebug(lcUi) << "split" << direction << "ignored: no focused pane";
@@ -950,7 +956,7 @@ void MainWindow::moveActiveTab(int step)
 
     const std::ptrdiff_t index = std::distance(tabs.begin(), current) + step;
 
-    if (index < 0 || index >= static_cast<std::ptrdiff_t>(tabs.size())) {
+    if (index < 0 || std::cmp_greater_equal(index, tabs.size())) {
         return;
     }
 
@@ -1682,23 +1688,24 @@ void MainWindow::updateTitle()
     const QString title = found == m_panes.end() ? QString() : found->second.title;
     setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
 
-    if (found == m_panes.end()) {
+    const protocol::TabLayout* tab = findTab(tabOf(pane));
+
+    if (tab == nullptr) {
         m_titleBar->setInfo({});
         return;
     }
 
     // The pane's position among its tab's panes, in layout order.
-    int index = 0;
-    int count = 0;
+    const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab->root);
+    const auto at = std::ranges::find(panes, pane);
+    const auto count = static_cast<int>(panes.size());
+    const int index = at == panes.end() ? 0 : static_cast<int>(at - panes.begin()) + 1;
 
-    if (const protocol::TabLayout* tab = findTab(tabOf(pane))) {
-        const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab->root);
-        const auto at = std::ranges::find(panes, pane);
-        count = static_cast<int>(panes.size());
-        index = at == panes.end() ? 0 : static_cast<int>(at - panes.begin()) + 1;
-    }
-
-    TitleInfo info = makeTitleInfo(found->second, index, count);
+    // A new pane has no meta until its shell sets a title or directory (a
+    // plain shell never does); its position and zoom still show.
+    const PaneInfo none;
+    const PaneInfo& meta = found == m_panes.end() ? none : found->second;
+    TitleInfo info = makeTitleInfo(meta, index, count);
     info.zoomed = m_area->zoomedPane(m_layout.activeTab) == pane;
     m_titleBar->setInfo(info);
 }

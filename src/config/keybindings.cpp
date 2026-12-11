@@ -208,7 +208,7 @@ constexpr std::array kActions = {
 struct NamedKey {
     QLatin1StringView name;
     QLatin1StringView display;
-    Qt::Key key;
+    Qt::Key key{};
 };
 
 constexpr std::array kNamedKeys = {
@@ -253,7 +253,7 @@ constexpr QLatin1StringView kUsShift = "`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<
 
 struct Modifier {
     QLatin1StringView name;
-    Qt::KeyboardModifier modifier;
+    Qt::KeyboardModifier modifier{};
 };
 
 // In the order keys are written and shown.
@@ -359,7 +359,7 @@ QString keyName(Qt::Key key, bool display)
     }
 
     if (key > 0x20 && key < 0x7F) {
-        return QString(QChar(static_cast<char16_t>(key)));
+        return {QChar(static_cast<char16_t>(key))};
     }
 
     return QStringLiteral("0x%1").arg(static_cast<int>(key), 0, 16);

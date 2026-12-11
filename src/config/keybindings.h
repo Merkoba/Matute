@@ -84,7 +84,7 @@ inline constexpr int kMaxKeysPerAction = 8;
 std::optional<int> tabNumber(Action action);
 
 struct ActionSpec {
-    Action action;
+    Action action{};
 
     // The key in [keybindings] ("new-tab").
     QLatin1StringView name;

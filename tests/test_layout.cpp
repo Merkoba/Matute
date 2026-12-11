@@ -420,6 +420,9 @@ void TestLayout::jsonRoundTrip()
         QFAIL(qPrintable(parsed.error()));
     }
 
+    // splitFrom is daemon-side bookkeeping, left out of the JSON on purpose.
+    layout.tabs[0].root.children[1].splitFrom = 0;
+
     QCOMPARE(*parsed, layout);
 }
 

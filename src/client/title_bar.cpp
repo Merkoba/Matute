@@ -397,9 +397,9 @@ bool TitleBar::event(QEvent* event)
 {
     // When the info had to be cut, hovering it shows all of it.
     if (event->type() == QEvent::ToolTip) {
-        const auto* help = static_cast<QHelpEvent*>(event);
+        const auto* help = dynamic_cast<QHelpEvent*>(event);
 
-        if (m_infoCut && m_infoRect.contains(help->pos())) {
+        if (help != nullptr && m_infoCut && m_infoRect.contains(help->pos())) {
             QString position = m_info.paneCount > 1 ? QStringLiteral("Pane %1 of %2").arg(m_info.paneIndex).arg(m_info.paneCount) : QString();
 
             if (m_info.zoomed && !position.isEmpty()) {
