@@ -351,7 +351,8 @@ void TerminalArea::applySettings()
     }
 
     // panes.headers: show or hide the headers, and the stacked dividers
-    // under them go between 0px and a double line.
+    // under them go between 0px and a double line. Dividers also repaint
+    // their gap for the new background color and opacity.
     for (const auto& [node, splitter] : m_splits) {
         splitter->refreshDividers();
     }

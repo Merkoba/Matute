@@ -827,6 +827,7 @@ void TestDaemonClient::paneHeaders()
     // The divider under a header is 0px. panes.headers = false hides the
     // headers and makes it a visible double line instead; true brings both back.
     QCOMPARE(splitter->handleWidth(), 0);
+    QVERIFY(splitter->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
     const matute::config::Settings previous = matute::client::theme::settings();
     matute::config::Settings noHeaders = previous;
     noHeaders.paneHeaders = false;
@@ -835,6 +836,7 @@ void TestDaemonClient::paneHeaders()
     QVERIFY(!area.frameFor(bottom)->header()->isVisible());
     QVERIFY(!area.frameFor(right)->header()->isVisible());
     QCOMPARE(splitter->handleWidth(), matute::client::theme::kPaneDividerWidth);
+    QVERIFY(!splitter->handle(1)->testAttribute(Qt::WA_TransparentForMouseEvents));
     matute::client::theme::setSettings(previous);
     window.terminalArea().applySettings();
     QVERIFY(area.frameFor(bottom)->header()->isVisible());

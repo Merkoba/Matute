@@ -312,10 +312,13 @@ MainWindow (frameless QWidget)                        main_window.cpp
 - Split dividers are `QSplitterHandle`s painted as border lines so the lines
   of nested splits meet. Side-by-side panes get a double line
   (`kPaneDividerWidth`, two 1px lines) that is easy to grab; stacked panes
-  get a 0px divider, since the pane header below drags it (a double line
-  too when `panes.headers` is off; the sidebar's edge stays a 1px line). Each visible handle owns an invisible grab strip
-  (`kPaneDividerGrab` / `kDividerGrab` wide) laid over the neighbors'
-  padding, that forwards the mouse to the handle.
+  get a 0px divider that ignores the mouse, since the pane header below
+  drags it (a double line too when `panes.headers` is off). The sidebar's
+  edge stays a 1px line. A double line's gap is filled with the terminal
+  background at the panes' own opacity, so an animated background shows
+  through it as it does through the terminals. Each visible handle owns an
+  invisible grab strip (`kPaneDividerGrab` / `kDividerGrab` wide) laid over
+  the neighbors' padding, that forwards the mouse to the handle.
 - Pane headers: in a split tab each pane gets a `kPaneHeaderHeight` bar with
   its title (from `pane.meta`, "Terminal" if none), its shortened cwd and a
   ✕ button that goes through `MainWindow::closePane` (same confirmation as

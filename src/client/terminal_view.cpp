@@ -765,7 +765,11 @@ void TerminalView::ensureImage()
         scheduleResize();
     }
 
-    const QSize deviceSize(static_cast<int>(std::lround(width() * dpr)), static_cast<int>(std::lround(height() * dpr)));
+    // Rounded up: at a fractional scale the widget can end partway into a
+    // device pixel, and an image rounded down would leave that last row or
+    // column unpainted (the animated background flashes through it while a
+    // split is resized). The excess past the widget is clipped.
+    const QSize deviceSize(static_cast<int>(std::ceil(width() * dpr)), static_cast<int>(std::ceil(height() * dpr)));
 
     if (m_image.size() != deviceSize || m_image.devicePixelRatio() != dpr) {
         m_image = QImage(deviceSize, QImage::Format_ARGB32_Premultiplied);
@@ -780,7 +784,9 @@ void TerminalView::renderDirtyRows()
     QPainter painter(&m_image);
 
     if (m_allDirty) {
-        m_renderer.paintPadding(painter, size(), m_model.colors());
+        // One logical pixel more than the widget, so the fill reaches the
+        // image's rounded-up last device row and column (ensureImage).
+        m_renderer.paintPadding(painter, size() + QSize(1, 1), m_model.colors());
         m_dirtyRows.assign(static_cast<std::size_t>(rows), true);
         m_allDirty = false;
     }

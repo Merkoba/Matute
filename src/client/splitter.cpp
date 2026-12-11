@@ -62,6 +62,12 @@ public:
     // divider under pane headers gets no strip: the headers drag it.
     void placeStrip()
     {
+        // Qt keeps an invisible 4px grab area around a handle of 1px or less,
+        // over the pane above and the header below. At 0px the header is the
+        // only handle, so the area lets clicks through to them; the header's
+        // forwarded drags (forwardMouseEvent) are sent directly and still arrive.
+        setAttribute(Qt::WA_TransparentForMouseEvents, !visibleLine());
+
         if (!visibleLine()) {
             m_strip->hide();
             return;
@@ -93,6 +99,13 @@ protected:
             painter.fillRect(rect(), color);
             return;
         }
+
+        // The gap gets the panes' own background, as translucent as theirs
+        // over an animated background, so it doesn't show the animation
+        // brighter than the terminals around it.
+        QColor gap = theme::color(theme::settings().background);
+        gap.setAlphaF(static_cast<float>(theme::terminalBackgroundAlpha()));
+        painter.fillRect(rect(), gap);
 
         if (orientation() == Qt::Horizontal) {
             painter.fillRect(QRect(0, 0, 1, height()), color);
@@ -193,15 +206,10 @@ void Splitter::setSplitOrientation(Qt::Orientation orientation)
 
 void Splitter::refreshDividers()
 {
-    const int width = dividerWidth(orientation());
+    setHandleWidth(dividerWidth(orientation()));
 
-    if (width == handleWidth()) {
-        return;
-    }
-
-    setHandleWidth(width);
-
-    // The strips follow the handles' new geometry (or hide for 0px ones).
+    // The strips follow the handles' new geometry (or hide for 0px ones), and
+    // the handles repaint (the gap follows the background settings).
     for (int i = 1; i < count(); ++i) {
         if (auto* divider = dynamic_cast<DividerHandle*>(handle(i))) {
             divider->placeStrip();

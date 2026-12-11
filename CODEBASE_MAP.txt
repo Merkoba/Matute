@@ -403,7 +403,7 @@ tests/
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, middle-click split up, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider, panes.headers off -> hidden + double line);
+                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
                         tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
                         middle-click idle close); newTabPicker (no layouts = single pane, picker, last choice

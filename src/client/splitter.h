@@ -37,7 +37,8 @@ public:
     // setOrientation plus the handle width that goes with it for this kind.
     void setSplitOrientation(Qt::Orientation orientation);
 
-    // Applies the handle width again after panes.headers changed.
+    // Applies the handle width again and repaints the handles, after
+    // panes.headers or the background settings changed.
     void refreshDividers();
 
     // Pane splits: the children's shares of the space (sum 1). Once set they
