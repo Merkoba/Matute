@@ -720,13 +720,35 @@ void MainWindow::closePane(protocol::PaneId pane)
 
 void MainWindow::splitPane(protocol::PaneId pane, bool right)
 {
+    const QString direction = right ? QStringLiteral("right") : QStringLiteral("down");
+
     if (pane == 0) {
+        qCDebug(lcUi) << "split" << direction << "ignored: no focused pane";
         return;
     }
 
+    // Too small to halve: refuse rather than let the panes' minimum sizes
+    // squeeze the sidebar (sliding its buttons from under the pointer) or
+    // overflow the window. The tab row flashes so the refusal is visible.
+    if (!m_area->hasRoomToSplit(pane, right)) {
+        qCDebug(lcUi) << "split" << direction << "of pane" << pane << "refused: no room";
+
+        if (const protocol::TabId tab = tabOf(pane)) {
+            m_tabs->flashBell(tab);
+        }
+
+        return;
+    }
+
+    qCDebug(lcUi) << "split" << direction << "of pane" << pane;
     QJsonObject params = paneParams(pane);
-    params.insert(QStringLiteral("direction"), right ? QStringLiteral("right") : QStringLiteral("down"));
-    m_daemon->request(method::kPaneSplit, params);
+    params.insert(QStringLiteral("direction"), direction);
+
+    m_daemon->request(method::kPaneSplit, params, [direction, pane](const DaemonClient::Reply& reply) {
+        if (!reply) {
+            qCWarning(lcUi) << "split" << direction << "of pane" << pane << "failed:" << reply.error().message;
+        }
+    });
 }
 
 void MainWindow::runAction(Action action)
@@ -1257,16 +1279,6 @@ bool MainWindow::event(QEvent* event)
     return QWidget::event(event);
 }
 
-void MainWindow::changeEvent(QEvent* event)
-{
-    // Fullscreen hides the title bar; leaving it brings it back.
-    if (event->type() == QEvent::WindowStateChange) {
-        updateTitleBar();
-    }
-
-    QWidget::changeEvent(event);
-}
-
 QString MainWindow::statusText() const
 {
     if (m_preview) {
@@ -1499,7 +1511,7 @@ void MainWindow::updateTitle()
 void MainWindow::updateTitleBar()
 {
     const bool enabled = theme::settings().titleBar;
-    m_titleBar->setVisible(enabled && !isFullScreen());
+    m_titleBar->setVisible(enabled);
     m_sidebar->setHeaderVisible(!enabled);
 }
 

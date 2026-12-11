@@ -507,12 +507,12 @@ void TestSettingsWindow::titleBarFollowsTheSetting()
         QVERIFY(!window.titleBar().isVisibleTo(&window));
         QVERIFY(window.sidebar().header()->isVisibleTo(&window));
 
-        // Fullscreen hides the title bar even when it is on.
+        // Fullscreen keeps the title bar.
         write(QStringLiteral("[interface]\ntitlebar = true\n"));
         QTRY_VERIFY(theme::settings().titleBar);
         QVERIFY(window.titleBar().isVisibleTo(&window));
         window.setWindowState(Qt::WindowFullScreen);
-        QVERIFY(!window.titleBar().isVisibleTo(&window));
+        QVERIFY(window.titleBar().isVisibleTo(&window));
         window.setWindowState(Qt::WindowNoState);
         QVERIFY(window.titleBar().isVisibleTo(&window));
     }

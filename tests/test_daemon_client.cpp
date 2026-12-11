@@ -210,6 +210,7 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void splitsFocusAndRatios();
+    void splitRefusedWithoutRoom();
     void paneHeaders();
     void sidebarDoubleClicks();
     void tabFilterAndSelection();
@@ -676,6 +677,43 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
     QCOMPARE(area.viewFor(first), firstView);
+    shutdownDaemon(window.daemon());
+}
+
+// Splitting right until a pane can't be halved: the next split is refused
+// (no request, the tab row flashes) and the sidebar keeps its width instead
+// of being squeezed by the panes' minimum sizes.
+void TestDaemonClient::splitRefusedWithoutRoom()
+{
+    using matute::client::Action;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+    const int sidebarWidth = window.sidebar().width();
+
+    const auto paneCount = [&layout] {
+        return matute::protocol::panesInOrder(std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root).size();
+    };
+
+    // Each split halves the focused (newest) pane, so this ends well before the limit.
+    for (int i = 0; i < 16 && area.hasRoomToSplit(area.focusedPane(), true); ++i) {
+        const std::size_t before = paneCount();
+        window.runAction(Action::SplitRight);
+        QTRY_COMPARE_WITH_TIMEOUT(paneCount(), before + 1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(area.focusedPane()) != nullptr && area.viewFor(area.focusedPane())->isVisible(), 5000);
+    }
+
+    QVERIFY(!area.hasRoomToSplit(area.focusedPane(), true));
+    const std::size_t panes = paneCount();
+    window.runAction(Action::SplitRight);
+    QTest::qWait(300);
+    QCOMPARE(paneCount(), panes);
+    QCOMPARE(window.sidebar().width(), sidebarWidth);
     shutdownDaemon(window.daemon());
 }
 

@@ -275,7 +275,7 @@ See `docs/protocol.md`.
 
 ```
 MainWindow (frameless QWidget)                        main_window.cpp
- ├─ TitleBar (interface.titlebar; hidden in fullscreen)  title_bar.cpp
+ ├─ TitleBar (interface.titlebar)                     title_bar.cpp
  │   ├─ AppHeader, compact (app icon + "Matute" + chevron → main menu)
  │   ├─ focused pane's title (centered)
  │   └─ minimize | maximize/restore | close
@@ -418,7 +418,7 @@ MainWindow (frameless QWidget)                        main_window.cpp
 As specified in the prompt's "UI design". Highlights of the mechanics:
 
 - Frameless `QWidget` (`Qt::FramelessWindowHint`) with our own title bar
-  (`TitleBar`, on unless `interface.titlebar = false`, hidden while
+  (`TitleBar`, on unless `interface.titlebar = false`, kept in
   fullscreen): the menu button on the left, the focused pane's title in the
   middle, minimize / maximize / close on the right. Its empty part and the
   menu button start `windowHandle()->startSystemMove()` once a press moves

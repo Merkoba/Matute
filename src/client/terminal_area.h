@@ -91,6 +91,12 @@ public:
     // one, by on-screen geometry; nullopt at the edge.
     [[nodiscard]] std::optional<protocol::PaneId> neighbor(Direction direction) const;
 
+    // True if splitting a pane (right: side by side, else stacked) leaves
+    // both halves at least their minimum size. Past that the split tree's
+    // minimum would squeeze the sidebar or overflow the window. A pane not
+    // on screen (another tab) can't be measured and counts as having room.
+    [[nodiscard]] bool hasRoomToSplit(protocol::PaneId pane, bool right) const;
+
     // Gives keyboard focus to the focused pane's view.
     void focusTerminal() const;
 

@@ -81,6 +81,7 @@ TerminalArea::TerminalArea(DaemonClient& daemon, QWidget* parent)
 {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
     layout->addWidget(m_stack);
     layout->addWidget(m_empty);
     m_stack->hide();
@@ -410,6 +411,25 @@ Splitter* TerminalArea::splitterFor(protocol::NodeId node) const
     return found == m_splits.end() ? nullptr : found->second;
 }
 
+bool TerminalArea::hasRoomToSplit(protocol::PaneId pane, bool right) const
+{
+    const PaneFrame* frame = frameFor(pane);
+
+    if (frame == nullptr || !frame->isVisible()) {
+        return true;
+    }
+
+    // The new pane takes half of this pane's space, and once the tab is
+    // split every pane has a header above its terminal.
+    const QSize minimum = frame->view()->minimumSize();
+
+    if (right) {
+        return frame->width() >= (2 * minimum.width()) + theme::kDividerWidth;
+    }
+
+    return frame->height() >= (2 * (minimum.height() + theme::kPaneHeaderHeight)) + theme::kDividerWidth;
+}
+
 std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) const
 {
     const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
@@ -489,8 +509,22 @@ void TerminalArea::focusTerminal() const
 void TerminalArea::updateVisibility()
 {
     const bool showTerminals = m_status.isEmpty() && !m_layout.tabs.empty();
+    const bool showEmpty = m_status.isEmpty() && m_layout.tabs.empty();
+
+    // Hide before showing: for a moment with both visible the layout splits
+    // the height between them, the views get a shorter grid and send it as
+    // pane.resize, and a full-screen program (nano) re-scrolls on that brief
+    // shrink, so a reattach would come back with its view moved.
+    if (!showTerminals) {
+        m_stack->hide();
+    }
+
+    if (!showEmpty) {
+        m_empty->hide();
+    }
+
     m_stack->setVisible(showTerminals);
-    m_empty->setVisible(m_status.isEmpty() && m_layout.tabs.empty());
+    m_empty->setVisible(showEmpty);
 
     // Behind the terminals and the empty state, not behind a status text.
     if (m_background != nullptr) {

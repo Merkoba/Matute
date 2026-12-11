@@ -164,7 +164,7 @@ src/client/   (library matute_client + executable matute)
                         startSystemMove, double-click -> toggle maximize; window event filter (WindowStateChange icon,
                         ActivationChange repaint).
   main_window.h/.cpp    MainWindow: frameless; TitleBar over Splitter(sidebar | TerminalArea) + WindowFrame grips;
-                        updateTitleBar (interface.titlebar and not fullscreen; changeEvent; sidebar header otherwise),
+                        updateTitleBar (interface.titlebar, kept in fullscreen; sidebar header otherwise),
                         menuButton() (title bar's or sidebar's AppHeader, the main menu's anchor); runAction (window-level
                         actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); TabList requests ->
                         activateTab/closeTab/tab.rename/tab.move/splitPane; m_panes (PaneInfo per pane, from pane.meta);
@@ -243,7 +243,8 @@ src/client/   (library matute_client + executable matute)
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
                         frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
                         double-click -> protocol::resetRatios -> setRatios + ratiosChanged);
-                        applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); EmptyState;
+                        applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); hasRoomToSplit
+                        (both halves keep the view's minimum + header); EmptyState;
                         signals actionRequested, focusRequested (click), ratiosChanged (divider drag or reset).
                         updateBackground: one BackgroundView under the stack (resizeEvent keeps it full size,
                         hidden behind a status text) while background.animation is on; background() accessor.
@@ -372,7 +373,7 @@ tests/
                         comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
                         applies settings + banner; switcher tooltips above the buttons; title bar follows
-                        interface.titlebar and fullscreen.
+                        interface.titlebar (kept in fullscreen).
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
@@ -397,7 +398,7 @@ tests/
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); paneHeaders (only while split, label, press focuses, x closes, resize cursor);
+                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); paneHeaders (only while split, label, press focuses, x closes, resize cursor);
                         sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
                         tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
                         middle-click idle close); newTabPicker (no layouts = single pane, picker, last choice
@@ -590,7 +591,8 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
   middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Enter -> finishFilter(true) -> first match
   activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
-Split: Ctrl+Shift+D/E / sidebar buttons / tab menu -> MainWindow::splitPane -> pane.split -> Session::splitPane (new pane
+Split: Ctrl+Shift+D/E / sidebar buttons / tab menu -> MainWindow::splitPane (logs to matute.ui; TerminalArea::hasRoomToSplit
+  false -> refused, tab row flashBell) -> pane.split -> Session::splitPane (new pane
   focused) -> layout.changed -> MainWindow::applyLayout -> TerminalArea::applyLayout (buildNode: views reused by pane id,
   splitters by node id) -> new view sends pane.resize -> full screen.update.
 New tab (GUI): Ctrl+Shift+T / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.
