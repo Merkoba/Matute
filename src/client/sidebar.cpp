@@ -177,9 +177,9 @@ Sidebar::Sidebar(QWidget* parent)
     newTab->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_newTab = newTab;
     auto* splitRight = new IconButton(Icon::SplitRight, this);
-    splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight));
+    splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
     auto* splitDown = new IconButton(Icon::SplitDown, this);
-    splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown));
+    splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
     actions->addWidget(newTab);
     actions->addWidget(splitRight);
     actions->addWidget(splitDown);
@@ -216,6 +216,8 @@ Sidebar::Sidebar(QWidget* parent)
     connect(newTab, &QAbstractButton::clicked, this, &Sidebar::newTabClicked);
     connect(splitRight, &QAbstractButton::clicked, this, &Sidebar::splitRightClicked);
     connect(splitDown, &QAbstractButton::clicked, this, &Sidebar::splitDownClicked);
+    connect(splitRight, &IconButton::middleClicked, this, &Sidebar::splitLeftClicked);
+    connect(splitDown, &IconButton::middleClicked, this, &Sidebar::splitUpClicked);
 }
 
 Sidebar::~Sidebar() = default;

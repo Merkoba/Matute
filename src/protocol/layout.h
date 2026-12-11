@@ -116,11 +116,12 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object);
 // Panes in depth-first, left-to-right / top-to-bottom order.
 [[nodiscard]] std::vector<PaneId> panesInOrder(const LayoutNode& root);
 
-// Inserts newPane next to target (after it). If target's parent already splits
-// in the requested orientation the new pane becomes a sibling sharing target's
-// space; otherwise target is replaced by a new split (id newSplitId) holding
-// both. Returns false if target is not in the tree.
-bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orientation, NodeId newSplitId);
+// Inserts newPane next to target: after it, or before it (left / above) when
+// `before` is set. If target's parent already splits in the requested
+// orientation the new pane becomes a sibling sharing target's space;
+// otherwise target is replaced by a new split (id newSplitId) holding both.
+// Returns false if target is not in the tree.
+bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orientation, NodeId newSplitId, bool before = false);
 
 enum class RemoveResult {
     NotFound,

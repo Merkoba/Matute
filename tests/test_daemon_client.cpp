@@ -5,6 +5,7 @@
 // screen update, requests, reconnecting after the daemon goes away, and
 // typing into a MainWindow (keys and IME commits) until the shell echoes it.
 
+#include "client/controls.h"
 #include "client/daemon_client.h"
 #include "client/main_window.h"
 #include "client/notifier.h"
@@ -677,6 +678,27 @@ void TestDaemonClient::splitsFocusAndRatios()
     QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{2}, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(bottom) == nullptr, 5000);
     QCOMPARE(area.viewFor(first), firstView);
+
+    // Middle-clicking the sidebar's Split Down button splits up: the new
+    // pane goes above the focused one, which keeps its view.
+    window.runAction(Action::FocusLeft);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), first, 5000);
+    QAbstractButton* splitDownButton = nullptr;
+
+    for (auto* button : window.sidebar().findChildren<matute::client::IconButton*>()) {
+        if (button->accessibleName() == QLatin1String("Split Down")) {
+            splitDownButton = button;
+        }
+    }
+
+    QVERIFY(splitDownButton != nullptr);
+    QTest::mouseClick(splitDownButton, Qt::MiddleButton);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()).size(), std::size_t{3}, 10000);
+    const PaneId above = area.focusedPane();
+    QCOMPARE(matute::protocol::panesInOrder(activeRoot()).front(), above);
+    QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(above) != nullptr && area.viewFor(above)->isVisible(), 5000);
+    QVERIFY(area.viewFor(above)->mapTo(&window, QPoint()).y() < firstView->mapTo(&window, QPoint()).y());
+    QCOMPARE(area.viewFor(first), firstView);
     shutdownDaemon(window.daemon());
 }
 
@@ -801,6 +823,22 @@ void TestDaemonClient::paneHeaders()
     QTest::mouseDClick(header, Qt::LeftButton, {}, QPoint(30, 10));
     QTRY_VERIFY_WITH_TIMEOUT(std::abs(activeRoot().ratios.at(0) - 0.5) < 1e-6, 5000);
     QVERIFY(std::abs(splitter->ratios().at(0) - 0.5) < 1e-6);
+
+    // The divider under a header is 0px. panes.headers = false hides the
+    // headers and makes it a visible double line instead; true brings both back.
+    QCOMPARE(splitter->handleWidth(), 0);
+    const matute::config::Settings previous = matute::client::theme::settings();
+    matute::config::Settings noHeaders = previous;
+    noHeaders.paneHeaders = false;
+    matute::client::theme::setSettings(noHeaders);
+    window.terminalArea().applySettings();
+    QVERIFY(!area.frameFor(bottom)->header()->isVisible());
+    QVERIFY(!area.frameFor(right)->header()->isVisible());
+    QCOMPARE(splitter->handleWidth(), matute::client::theme::kPaneDividerWidth);
+    matute::client::theme::setSettings(previous);
+    window.terminalArea().applySettings();
+    QVERIFY(area.frameFor(bottom)->header()->isVisible());
+    QCOMPARE(splitter->handleWidth(), 0);
     shutdownDaemon(window.daemon());
 }
 

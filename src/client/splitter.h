@@ -11,17 +11,34 @@ class QMouseEvent;
 
 namespace matute::client {
 
-// A QSplitter with 1px handles painted as a border line, so lines of
-// nested splits meet exactly. Each handle gets an invisible grab strip
-// (theme::kDividerGrab wide, centered on the line, laid over the
-// neighbors' padding) that forwards the drag to it.
+// A QSplitter whose handles are painted as border lines, so lines of nested
+// splits meet exactly. A Plain splitter (the sidebar's edge) has 1px lines.
+// A Panes splitter has a double line (theme::kPaneDividerWidth) between
+// panes; between stacked panes it has none (0px) while pane headers are
+// shown (panes.headers), since the headers drag it (Splitter::handleAbove). Each visible
+// handle gets an invisible grab strip (theme::kDividerGrab or
+// kPaneDividerGrab wide, centered on the handle, laid over the neighbors'
+// padding) that forwards the drag to it.
 class Splitter : public QSplitter {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(Splitter)
 
 public:
-    explicit Splitter(Qt::Orientation orientation, QWidget* parent = nullptr);
+    enum class Kind {
+        Plain,
+        Panes,
+    };
+
+    explicit Splitter(Qt::Orientation orientation, QWidget* parent = nullptr, Kind kind = Kind::Plain);
     ~Splitter() override;
+
+    [[nodiscard]] Kind kind() const { return m_kind; }
+
+    // setOrientation plus the handle width that goes with it for this kind.
+    void setSplitOrientation(Qt::Orientation orientation);
+
+    // Applies the handle width again after panes.headers changed.
+    void refreshDividers();
 
     // Pane splits: the children's shares of the space (sum 1). Once set they
     // are kept on every resize (QSplitter alone would hand extra space out by
@@ -49,6 +66,10 @@ protected:
 private:
     void applyRatios();
 
+    // The handle width for this kind in `orientation`.
+    [[nodiscard]] int dividerWidth(Qt::Orientation orientation) const;
+
+    Kind m_kind;
     std::vector<double> m_ratios;
 };
 

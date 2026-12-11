@@ -18,6 +18,7 @@ private Q_SLOTS:
     void splitSameOrientationAddsSibling();
     void splitOtherOrientationNests();
     void splitMissingPaneFails();
+    void splitBeforeGoesFirst();
     void withinLimitsMatchesTheParser();
     void removeLastPaneEmptiesTree();
     void removeCollapsesSingleChild();
@@ -149,6 +150,27 @@ void TestLayout::splitOtherOrientationNests()
     QCOMPARE(nested.id, 101U);
     QCOMPARE(nested.orientation, Orientation::Vertical);
     QCOMPARE(panesInOrder(nested), (std::vector<PaneId>{2, 3}));
+}
+
+// before = true: the new pane lands left of / above the target, both when
+// a new split is made and when it joins a split of the same orientation.
+void TestLayout::splitBeforeGoesFirst()
+{
+    LayoutNode root = LayoutNode::leaf(1);
+    QVERIFY(splitPane(root, 1, 2, Orientation::Vertical, 100, true));
+    QCOMPARE(root.orientation, Orientation::Vertical);
+    QCOMPARE(panesInOrder(root), (std::vector<PaneId>{2, 1}));
+    QVERIFY(near(root.ratios[0], 0.5) && near(root.ratios[1], 0.5));
+
+    QVERIFY(splitPane(root, 1, 3, Orientation::Vertical, 101, true));
+    QCOMPARE(root.children.size(), 3U);
+    QCOMPARE(panesInOrder(root), (std::vector<PaneId>{2, 3, 1}));
+    QVERIFY(near(root.ratios[0], 0.5) && near(root.ratios[1], 0.25) && near(root.ratios[2], 0.25));
+
+    QVERIFY(splitPane(root, 2, 4, Orientation::Horizontal, 102, true));
+    const LayoutNode& nested = root.children[0];
+    QCOMPARE(nested.id, 102U);
+    QCOMPARE(panesInOrder(nested), (std::vector<PaneId>{4, 2}));
 }
 
 void TestLayout::splitMissingPaneFails()

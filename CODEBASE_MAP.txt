@@ -17,7 +17,7 @@ Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp 
 FILE INDEX
 ----------
 Root
-  CMakeLists.txt        Project (VERSION 1.1.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
+  CMakeLists.txt        Project (VERSION 1.2.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
                         matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), -O1 for fuzz builds,
                         version.h (configure_file), build_info target,
                         systemd unit install. src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
@@ -155,7 +155,7 @@ src/client/   (library matute_client + executable matute)
                         QPixmapCache), paintIcon (device-pixel
                         snapped, uses the paint engine's device DPR).
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
-                        (tooltip "Name  Shortcut"), TipAbove (watched widgets' tooltips centered above them, own
+                        (tooltip "Name  Shortcut" + optional hint line, middleClicked), TipAbove (watched widgets' tooltips centered above them, own
                         QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TextButton
                         (Flat/Normal/Destructive/Primary, focus ring).
   title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader(compact) menu button, centered title
@@ -196,7 +196,7 @@ src/client/   (library matute_client + executable matute)
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
                         startSystemMove, double-click -> toggle maximize); Sidebar (header (setHeaderVisible: off while
-                        the title bar has the menu), action row New Tab/Split Right/Split Down, filter field
+                        the title bar has the menu), action row New Tab/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
                         (filterField: textChanged -> TabList::setFilter, Enter -> finishFilter(true), Escape clears or
                         finishFilter(false), filterResetRequested -> clear), tab list, BackgroundSwitcher at the bottom);
                         newTabButton() (picker anchor), backgroundSwitcher().
@@ -225,8 +225,11 @@ src/client/   (library matute_client + executable matute)
                         separator}; card + shadow, fade + 4px slide, hover/arrow keys/Enter/Escape, runs the action
                         after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open); setCurrentItem
                         (preselect after popup).
-  splitter.h/.cpp       Splitter (QSplitter): 1px DividerHandles (kBorder) + an invisible GrabStrip per handle (kDividerGrab
-                        wide, forwards mouse events to the handle) so nested lines meet; setRatios/ratios kept on resize
+  splitter.h/.cpp       Splitter (QSplitter, Kind Plain = sidebar edge 1px line / Panes = double line kPaneDividerWidth side by
+                        side, 0px stacked while panes.headers (the pane header drags it), else double too; setSplitOrientation /
+                        refreshDividers (TerminalArea::applySettings) keep the width in step): DividerHandles
+                        (kBorder) + an invisible GrabStrip per visible handle (kDividerGrab / kPaneDividerGrab wide, forwards mouse
+                        events to the handle) so nested lines meet; setRatios/ratios kept on resize
                         (applyRatios), updated on splitterMoved; dragFinished on handle release; handleDoubleClicked(index)
                         (MainWindow: sidebar divider -> default width); handleAbove(widget)
                         (divider on top of a pane); forwardMouseEvent(handle, event) (also used by PaneHeader).
@@ -239,7 +242,7 @@ src/client/   (library matute_client + executable matute)
                         closeClicked).
   terminal_area.h/.cpp  TerminalArea: applySettings (updateBackground + every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
                         reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
-                        ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs: headers shown with
+                        ratios that differ, setCurrentWidget(active), updatePaneDecorations (split tabs + panes.headers: headers shown with
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
                         frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
                         double-click -> protocol::resetRatios -> setRatios + ratiosChanged);
@@ -357,7 +360,7 @@ tests/
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
-  test_layout.cpp       Split tree ops, normalization, ratios, reset ratios (default_ratios), JSON validation, LayoutTemplate round trip + rejects.
+  test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios, reset ratios (default_ratios), JSON validation, LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback (+ hooked interrupt recovery), prompt start, sanitizing.
@@ -399,8 +402,8 @@ tests/
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
-                        splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); paneHeaders (only while split, label, press focuses, x closes, resize cursor);
+                        splitsFocusAndRatios (split right/down, middle-click split up, view reuse, dimming, focus moves, click focus, ratios
+                        round trip, close pane collapses); splitRefusedWithoutRoom (refused split, sidebar width kept); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
                         tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
                         middle-click idle close); newTabPicker (no layouts = single pane, picker, last choice
@@ -504,7 +507,8 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   Ctrl+Shift+T     NewTab        MainWindow::runAction -> tab.create {cwd_from_pane} (always a single pane); the Sidebar
                                  New Tab button goes through MainWindow::openNewTab (layout picker when layouts exist)
   Ctrl+Shift+W     ClosePane     MainWindow::closePane -> (confirm) pane.close, or closeTab for the last pane
-  Ctrl+Shift+D/E   SplitRight/SplitDown   MainWindow::runAction -> pane.split; also Sidebar split buttons
+  Ctrl+Shift+D/E   SplitRight/SplitDown   MainWindow::runAction -> pane.split; also Sidebar split buttons (middle click:
+                                         split left/up, MainWindow::splitPane before = true)
   Ctrl+Shift+Arrows  FocusLeft/Right/Up/Down   MainWindow::moveFocus -> TerminalArea::neighbor -> pane.focus
   Ctrl+PgUp/PgDn   PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
   Ctrl+Shift+B     ToggleSidebar MainWindow::setSidebarVisible
@@ -594,8 +598,9 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
   middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Enter -> finishFilter(true) -> first match
   activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
-Split: Ctrl+Shift+D/E / sidebar buttons / tab menu -> MainWindow::splitPane (logs to matute.ui; TerminalArea::hasRoomToSplit
-  false -> refused, tab row flashBell) -> pane.split -> Session::splitPane (new pane
+Split: Ctrl+Shift+D/E / sidebar buttons (middle click: left/up) / tab menu -> MainWindow::splitPane (logs to matute.ui;
+  TerminalArea::hasRoomToSplit false -> refused, tab row flashBell) -> pane.split (right/down/left/up) -> Session::splitPane
+  -> protocol::splitPane (before: new pane first) (new pane
   focused) -> layout.changed -> MainWindow::applyLayout -> TerminalArea::applyLayout (buildNode: views reused by pane id,
   splitters by node id) -> new view sends pane.resize -> full screen.update.
 New tab (GUI): Ctrl+Shift+T / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.

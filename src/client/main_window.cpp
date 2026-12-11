@@ -160,6 +160,14 @@ MainWindow::MainWindow(QWidget* parent)
         runAction(Action::SplitDown);
     });
 
+    connect(m_sidebar, &Sidebar::splitLeftClicked, this, [this] {
+        splitPane(m_area->focusedPane(), true, true);
+    });
+
+    connect(m_sidebar, &Sidebar::splitUpClicked, this, [this] {
+        splitPane(m_area->focusedPane(), false, true);
+    });
+
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
 
     for (AppHeader* header : {m_sidebar->header(), m_titleBar->menuButton()}) {
@@ -718,9 +726,9 @@ void MainWindow::closePane(protocol::PaneId pane)
     });
 }
 
-void MainWindow::splitPane(protocol::PaneId pane, bool right)
+void MainWindow::splitPane(protocol::PaneId pane, bool right, bool before)
 {
-    const QString direction = right ? QStringLiteral("right") : QStringLiteral("down");
+    const QString direction = right ? (before ? QStringLiteral("left") : QStringLiteral("right")) : (before ? QStringLiteral("up") : QStringLiteral("down"));
 
     if (pane == 0) {
         qCDebug(lcUi) << "split" << direction << "ignored: no focused pane";

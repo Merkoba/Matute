@@ -193,7 +193,7 @@ std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
     return split;
 }
 
-std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId paneId, protocol::Orientation orientation)
+std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId paneId, protocol::Orientation orientation, bool before)
 {
     Pane* source = pane(paneId);
     Tab* tab = findTabOfPane(paneId);
@@ -206,7 +206,7 @@ std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId pa
     // layout parser rejects (too deep or too wide) would leave it unable to
     // show the session at all.
     protocol::LayoutNode trial = tab->root;
-    protocol::splitPane(trial, paneId, m_nextId, orientation, m_nextId);
+    protocol::splitPane(trial, paneId, m_nextId, orientation, m_nextId, before);
 
     if (!protocol::withinLimits(trial)) {
         return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("the tab has too many splits")));
@@ -222,7 +222,7 @@ std::expected<protocol::PaneId, RpcError> Session::splitPane(protocol::PaneId pa
     // spawnPane() doesn't touch m_tabs, but re-find the tab to keep this obviously safe.
     tab = findTab(tabId);
     const protocol::PaneId newPane = (*created)->id();
-    protocol::splitPane(tab->root, paneId, newPane, orientation, m_nextId++);
+    protocol::splitPane(tab->root, paneId, newPane, orientation, m_nextId++, before);
     tab->focusedPane = newPane;
     Q_EMIT layoutChanged();
     return newPane;

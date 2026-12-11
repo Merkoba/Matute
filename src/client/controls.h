@@ -56,19 +56,27 @@ public:
     IconButton(Icon icon, QWidget* parent = nullptr);
     ~IconButton() override;
 
-    // Tooltip text: "Split Right  Ctrl+Shift+D".
-    void setAction(const QString& name, const QString& shortcut = {});
+    // Tooltip text: "Split Right  Ctrl+Shift+D", plus an optional muted
+    // second line (`hint`, e.g. what a middle click does).
+    void setAction(const QString& name, const QString& shortcut = {}, const QString& hint = {});
 
     [[nodiscard]] QSize sizeHint() const override;
+
+Q_SIGNALS:
+    // A middle-button press and release, both on the button.
+    void middleClicked();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     Icon m_icon;
     HoverFader* m_hover;
+    bool m_middlePressed = false;
 };
 
 // Shows the tooltips of the widgets it watches centered just above them

@@ -139,6 +139,14 @@ const std::array kSpecs = {
         .maximum = 0.9,
         .doc = "How much the unfocused panes of a split tab are darkened: 0 turns it off."_L1,
     },
+    SettingSpec{
+        .table = "panes"_L1,
+        .key = "headers"_L1,
+        .field = &Settings::paneHeaders,
+        .doc = "Show a bar over each pane of a split tab with its title, directory and a close button. It also "
+               "drags the divider above it, so stacked panes need no visible divider. false hides the bars and "
+               "puts a double line between stacked panes instead."_L1,
+    },
     // [notifications]
     SettingSpec{
         .table = "notifications"_L1,

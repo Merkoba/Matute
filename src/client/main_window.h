@@ -202,7 +202,9 @@ private:
     // pane asks only if a program other than the shell runs in it.
     void closePane(protocol::PaneId pane);
 
-    void splitPane(protocol::PaneId pane, bool right);
+    // Splits pane side by side (right) or stacked; `before` puts the new pane
+    // left of / above it instead of right / below.
+    void splitPane(protocol::PaneId pane, bool right, bool before = false);
 
     // The tab holding a pane (0 if none).
     [[nodiscard]] protocol::TabId tabOf(protocol::PaneId pane) const;

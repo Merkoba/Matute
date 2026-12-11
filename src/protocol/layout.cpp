@@ -347,15 +347,15 @@ std::vector<PaneId> panesInOrder(const LayoutNode& root)
     return panes;
 }
 
-bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orientation, NodeId newSplitId)
+bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orientation, NodeId newSplitId, bool before)
 {
-    // Wraps a leaf into a new two-child split.
+    // Wraps a leaf into a new two-child split, the new pane on the requested side.
     const auto makeSplit = [&](LayoutNode leafNode) {
         LayoutNode split;
         split.id = newSplitId;
         split.orientation = orientation;
         split.children.push_back(std::move(leafNode));
-        split.children.push_back(LayoutNode::leaf(newPane));
+        split.children.insert(before ? split.children.begin() : split.children.end(), LayoutNode::leaf(newPane));
         split.ratios = {0.5, 0.5};
         return split;
     };
@@ -380,7 +380,7 @@ bool splitPane(LayoutNode& root, PaneId target, PaneId newPane, Orientation orie
         // Same direction: share the target's space with a new sibling.
         const double half = parent->ratios[index] / 2.0;
         parent->ratios[index] = half;
-        const auto offset = static_cast<std::ptrdiff_t>(index + 1);
+        const auto offset = static_cast<std::ptrdiff_t>(before ? index : index + 1);
         parent->children.insert(parent->children.begin() + offset, LayoutNode::leaf(newPane));
         parent->ratios.insert(parent->ratios.begin() + offset, half);
         parent->defaultRatios.clear();

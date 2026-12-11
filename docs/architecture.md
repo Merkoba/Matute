@@ -309,9 +309,13 @@ MainWindow (frameless QWidget)                        main_window.cpp
   deleted. A splitter keeps the daemon's ratios across resizes (QSplitter
   alone hands extra space out by stretch factors) and re-applies them when
   its children change; a finished divider drag sends `split.set_ratios`.
-- Split dividers are 1px `QSplitterHandle`s so the lines of nested splits
-  meet; each handle owns an invisible grab strip, `kDividerGrab` wide and
-  laid over the neighbors' padding, that forwards the mouse to the handle.
+- Split dividers are `QSplitterHandle`s painted as border lines so the lines
+  of nested splits meet. Side-by-side panes get a double line
+  (`kPaneDividerWidth`, two 1px lines) that is easy to grab; stacked panes
+  get a 0px divider, since the pane header below drags it (a double line
+  too when `panes.headers` is off; the sidebar's edge stays a 1px line). Each visible handle owns an invisible grab strip
+  (`kPaneDividerGrab` / `kDividerGrab` wide) laid over the neighbors'
+  padding, that forwards the mouse to the handle.
 - Pane headers: in a split tab each pane gets a `kPaneHeaderHeight` bar with
   its title (from `pane.meta`, "Terminal" if none), its shortened cwd and a
   ✕ button that goes through `MainWindow::closePane` (same confirmation as
@@ -319,7 +323,9 @@ MainWindow (frameless QWidget)                        main_window.cpp
   dragging it up or down (past the drag distance) moves the divider right
   above the pane (`Splitter::handleAbove`), by replaying the press and the
   moves to that handle, so a plain click never sends `split.set_ratios`.
-  A tab with one pane has no header, so it loses no height.
+  A tab with one pane has no header, so it loses no height. With
+  `panes.headers = false` no pane has one, and the stacked dividers become
+  double lines like the side-by-side ones (`Splitter::refreshDividers`).
 - Focus: the daemon's focused pane is the truth. Clicking a view (a
   `MouseFocusReason` focus-in) sends `pane.focus`; keyboard focus follows
   `layout.changed`, so it never echoes back. `Ctrl+Shift+Arrows` pick the

@@ -50,7 +50,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.1.0:
+Version 1.2.0:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
@@ -115,7 +115,7 @@ Zig; later builds are incremental.
 |------|--------|
 | Ctrl+Shift+T | New tab (in the focused pane's directory) |
 | Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
-| Ctrl+Shift+D / Ctrl+Shift+E | Split right / split down |
+| Ctrl+Shift+D / Ctrl+Shift+E | Split right / split down (middle-click the sidebar's split buttons to split left / up) |
 | Ctrl+Shift+Arrows | Move focus to the pane in that direction |
 | Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
 | Ctrl+Shift+B | Toggle the sidebar |
@@ -142,7 +142,8 @@ confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Enter
 jumps to the first match, Escape clears it, and clicking a tab resets it. Clicking a pane focuses it. In a split tab every pane has a
 slim header with its title and a ✕ that closes that pane; dragging a header
-up or down moves the divider above it.
+up or down moves the divider above it (`headers = false` under `[panes]`
+hides them, and stacked panes then get a divider line to drag instead).
 
 Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use

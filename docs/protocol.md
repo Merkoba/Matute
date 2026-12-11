@@ -72,8 +72,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 3, "client": "gui" | "ctl", "client_version": "1.1.0"}
-result: {"protocol_version": 3, "daemon_version": "1.1.0", "pid": 12345}
+params: {"protocol_version": 3, "client": "gui" | "ctl", "client_version": "1.2.0"}
+result: {"protocol_version": 3, "daemon_version": "1.2.0", "pid": 12345}
 ```
 
 On mismatch the daemon answers error `-32001` with
@@ -182,7 +182,7 @@ Direction: **C→D** client (GUI) to daemon, **T→D** matutectl to daemon,
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
 | `tab.move`        | `{"tab": id, "index": n}`                                     | `{}`                   |
 | `tab.activate`    | `{"tab": id}`                                                 | `{}`                   |
-| `pane.split`      | `{"pane": id, "direction": "right" | "down"}`                 | `{"pane": new id}`     |
+| `pane.split`      | `{"pane": id, "direction": "right" | "down" | "left" | "up"}` (left/up: new pane before this one) | `{"pane": new id}` |
 | `pane.close`      | `{"pane": id}` (SIGHUP its process group)                      | `{}`                   |
 | `pane.focus`      | `{"pane": id}` (sets the tab's focused pane; acknowledges `done`, §6) | `{}`           |
 | `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
@@ -467,7 +467,7 @@ matcher group per event above, appended to any existing groups:
         "hooks": [
           {
             "type": "command",
-            "command": "'/nix/store/...-matute-1.1.0/bin/matutectl' notify --agent claude --claude-hook",
+            "command": "'/nix/store/...-matute-1.2.0/bin/matutectl' notify --agent claude --claude-hook",
             "timeout": 5
           }
         ]

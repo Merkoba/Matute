@@ -144,7 +144,7 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
     const Qt::Orientation orientation = node.orientation == protocol::Orientation::Horizontal ? Qt::Horizontal : Qt::Vertical;
 
     if (splitter == nullptr) {
-        splitter = new Splitter(orientation, m_parking);
+        splitter = new Splitter(orientation, m_parking, Splitter::Kind::Panes);
         const protocol::NodeId id = node.id;
         Splitter* created = splitter;
 
@@ -157,7 +157,7 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
         });
     }
 
-    splitter->setOrientation(orientation);
+    splitter->setSplitOrientation(orientation);
     std::vector<QWidget*> children;
     children.reserve(node.children.size());
 
@@ -311,6 +311,8 @@ void TerminalArea::setPaneLabels(std::map<protocol::PaneId, std::pair<QString, Q
 
 void TerminalArea::updatePaneDecorations()
 {
+    const bool headers = theme::settings().paneHeaders;
+
     for (const protocol::TabLayout& tab : m_layout.tabs) {
         const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab.root);
         const bool split = panes.size() > 1;
@@ -326,7 +328,7 @@ void TerminalArea::updatePaneDecorations()
             const bool hasTitle = label != m_labels.end() && !label->second.first.isEmpty();
             frame->header()->setLabels(hasTitle ? label->second.first : QStringLiteral("Terminal"), label != m_labels.end() ? label->second.second : QString());
             frame->header()->setFocused(pane == tab.focusedPane);
-            frame->header()->setVisible(split);
+            frame->header()->setVisible(split && headers);
             frame->view()->setDimmed(split && pane != tab.focusedPane);
             frame->view()->setAttention(split && m_attention.contains(pane));
         }
@@ -348,6 +350,13 @@ void TerminalArea::applySettings()
         frame->view()->applySettings();
     }
 
+    // panes.headers: show or hide the headers, and the stacked dividers
+    // under them go between 0px and a double line.
+    for (const auto& [node, splitter] : m_splits) {
+        splitter->refreshDividers();
+    }
+
+    updatePaneDecorations();
     update();
 }
 
@@ -420,14 +429,19 @@ bool TerminalArea::hasRoomToSplit(protocol::PaneId pane, bool right) const
     }
 
     // The new pane takes half of this pane's space, and once the tab is
-    // split every pane has a header above its terminal.
+    // split every pane has a header above its terminal (panes.headers), or
+    // else a double-line divider between the stacked panes.
     const QSize minimum = frame->view()->minimumSize();
 
     if (right) {
-        return frame->width() >= (2 * minimum.width()) + theme::kDividerWidth;
+        return frame->width() >= (2 * minimum.width()) + theme::kPaneDividerWidth;
     }
 
-    return frame->height() >= (2 * (minimum.height() + theme::kPaneHeaderHeight)) + theme::kDividerWidth;
+    if (theme::settings().paneHeaders) {
+        return frame->height() >= 2 * (minimum.height() + theme::kPaneHeaderHeight);
+    }
+
+    return frame->height() >= (2 * minimum.height()) + theme::kPaneDividerWidth;
 }
 
 std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) const
@@ -444,7 +458,7 @@ std::optional<protocol::PaneId> TerminalArea::neighbor(Direction direction) cons
     // most across the movement axis, then the nearest. Frames, not views:
     // a header between two stacked views would widen the gap.
     const QRect origin(from->mapTo(this, QPoint(0, 0)), from->size());
-    const int slack = 2 * (theme::kDividerGrab + 1);
+    const int slack = 2 * (theme::kPaneDividerGrab + 1);
     std::optional<protocol::PaneId> best;
     int bestOverlap = -1;
     int bestDistance = std::numeric_limits<int>::max();

@@ -71,6 +71,7 @@ struct Settings {
 
     // [panes]
     double unfocusedDim = 0.12;
+    bool paneHeaders = true;
 
     // [notifications]
     bool desktopNotifications = true;

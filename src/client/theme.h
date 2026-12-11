@@ -71,9 +71,14 @@ inline constexpr int kSidebarPadding = 10;
 inline constexpr int kActionRowHeight = 32;
 inline constexpr int kTabRowHeight = 40;
 
-// Splits: visible divider width and the wider invisible grab area.
+// Dividers: the sidebar's edge is a 1px line; panes side by side get a
+// double line (two 1px lines, kPaneDividerWidth apart edge to edge), easy to
+// grab. Stacked panes get none (0px): the pane header below is the handle.
+// Each visible divider has a wider invisible grab area.
 inline constexpr int kDividerWidth = 1;
 inline constexpr int kDividerGrab = 6;
+inline constexpr int kPaneDividerWidth = 4;
+inline constexpr int kPaneDividerGrab = 10;
 
 // The bar over each pane of a split tab (title + close button).
 inline constexpr int kPaneHeaderHeight = 24;

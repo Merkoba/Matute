@@ -58,11 +58,49 @@ public:
     DividerHandle(DividerHandle&&) = delete;
     DividerHandle& operator=(DividerHandle&&) = delete;
 
+    // Centers the strip on the line and keeps it above the panes. The 0px
+    // divider under pane headers gets no strip: the headers drag it.
+    void placeStrip()
+    {
+        if (!visibleLine()) {
+            m_strip->hide();
+            return;
+        }
+
+        const int grab = m_splitter->kind() == Splitter::Kind::Panes ? theme::kPaneDividerGrab : theme::kDividerGrab;
+        const int grow = (grab - width()) / 2;
+        const int growVertical = (grab - height()) / 2;
+        const QRect area = orientation() == Qt::Horizontal ? geometry().adjusted(-grow, 0, grow, 0) : geometry().adjusted(0, -growVertical, 0, growVertical);
+        m_strip->setGeometry(area);
+        m_strip->setVisible(isVisible());
+        m_strip->raise();
+    }
+
 protected:
+    // Plain: one line filling the handle. Panes: a line along each long
+    // edge, the gap left unpainted so the background shows through (nothing
+    // at all when the handle is the 0px one under a pane header).
     void paintEvent(QPaintEvent* /*event*/) override
     {
+        if (!visibleLine()) {
+            return;
+        }
+
         QPainter painter(this);
-        painter.fillRect(rect(), theme::color(theme::kBorder));
+        const QColor color = theme::color(theme::kBorder);
+
+        if (m_splitter->kind() == Splitter::Kind::Plain) {
+            painter.fillRect(rect(), color);
+            return;
+        }
+
+        if (orientation() == Qt::Horizontal) {
+            painter.fillRect(QRect(0, 0, 1, height()), color);
+            painter.fillRect(QRect(width() - 1, 0, 1, height()), color);
+        } else {
+            painter.fillRect(QRect(0, 0, width(), 1), color);
+            painter.fillRect(QRect(0, height() - 1, width(), 1), color);
+        }
     }
 
     void mouseReleaseEvent(QMouseEvent* event) override
@@ -107,16 +145,8 @@ protected:
     }
 
 private:
-    // Centers the strip on the line and keeps it above the panes.
-    void placeStrip()
-    {
-        const int grow = (theme::kDividerGrab - width()) / 2;
-        const int growVertical = (theme::kDividerGrab - height()) / 2;
-        const QRect area = orientation() == Qt::Horizontal ? geometry().adjusted(-grow, 0, grow, 0) : geometry().adjusted(0, -growVertical, 0, growVertical);
-        m_strip->setGeometry(area);
-        m_strip->setVisible(isVisible());
-        m_strip->raise();
-    }
+    // False for the 0px divider between stacked panes with headers.
+    [[nodiscard]] bool visibleLine() const { return m_splitter->handleWidth() > 0; }
 
     Splitter* m_splitter;
     QPointer<GrabStrip> m_strip;
@@ -124,10 +154,11 @@ private:
 
 } // namespace
 
-Splitter::Splitter(Qt::Orientation orientation, QWidget* parent)
+Splitter::Splitter(Qt::Orientation orientation, QWidget* parent, Kind kind)
     : QSplitter(orientation, parent)
+    , m_kind(kind)
 {
-    setHandleWidth(theme::kDividerWidth);
+    setHandleWidth(dividerWidth(orientation));
     setChildrenCollapsible(false);
     setOpaqueResize(true);
 
@@ -152,6 +183,41 @@ Splitter::Splitter(Qt::Orientation orientation, QWidget* parent)
             m_ratios.at(i) = current.at(static_cast<qsizetype>(i)) / total;
         }
     });
+}
+
+void Splitter::setSplitOrientation(Qt::Orientation orientation)
+{
+    setOrientation(orientation);
+    refreshDividers();
+}
+
+void Splitter::refreshDividers()
+{
+    const int width = dividerWidth(orientation());
+
+    if (width == handleWidth()) {
+        return;
+    }
+
+    setHandleWidth(width);
+
+    // The strips follow the handles' new geometry (or hide for 0px ones).
+    for (int i = 1; i < count(); ++i) {
+        if (auto* divider = dynamic_cast<DividerHandle*>(handle(i))) {
+            divider->placeStrip();
+            divider->update();
+        }
+    }
+}
+
+int Splitter::dividerWidth(Qt::Orientation orientation) const
+{
+    if (m_kind == Kind::Plain) {
+        return theme::kDividerWidth;
+    }
+
+    const bool underHeaders = orientation == Qt::Vertical && theme::settings().paneHeaders;
+    return underHeaders ? 0 : theme::kPaneDividerWidth;
 }
 
 QSplitterHandle* Splitter::handleAbove(QWidget* widget)

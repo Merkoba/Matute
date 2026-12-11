@@ -47,7 +47,8 @@ public:
     );
 
     // Splits a pane; the new pane starts in the same directory and gets focus.
-    std::expected<protocol::PaneId, protocol::RpcError> splitPane(protocol::PaneId pane, protocol::Orientation orientation);
+    // `before` puts it left of / above the pane instead of right / below.
+    std::expected<protocol::PaneId, protocol::RpcError> splitPane(protocol::PaneId pane, protocol::Orientation orientation, bool before = false);
 
     // Kills a pane (SIGHUP to its process group) and removes it from the layout.
     std::expected<void, protocol::RpcError> closePane(protocol::PaneId pane);

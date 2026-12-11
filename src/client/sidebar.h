@@ -95,6 +95,10 @@ Q_SIGNALS:
     void splitRightClicked();
     void splitDownClicked();
 
+    // Middle clicks on the split buttons: the new pane goes left / above.
+    void splitLeftClicked();
+    void splitUpClicked();
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;

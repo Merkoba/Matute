@@ -9,6 +9,10 @@
 #include "config/config_file.h"
 
 #include <QApplication>
+// TEMP tooltip diagnostic (remove before commit)
+#include <QDateTime>
+#include <QFile>
+#include <QTextStream>
 #include <QCommandLineParser>
 #include <QIcon>
 #include <QSettings>
@@ -68,6 +72,57 @@ int main(int argc, char* argv[])
     }
 
     QApplication app(argc, argv);
+
+    // TEMP tooltip diagnostic (remove before commit): logs the events that
+    // make QToolTip hide, app-wide, to $MATUTE_DEBUG_TOOLTIPS.
+    struct TipSpy : QObject {
+        QFile file;
+        bool eventFilter(QObject* o, QEvent* e) override
+        {
+            switch (e->type()) {
+            case QEvent::Enter:
+            case QEvent::Leave:
+            case QEvent::FocusIn:
+            case QEvent::FocusOut:
+            case QEvent::WindowActivate:
+            case QEvent::WindowDeactivate:
+            case QEvent::ToolTip:
+            case QEvent::Show:
+            case QEvent::Hide:
+            case QEvent::MouseButtonPress:
+            case QEvent::Wheel:
+            case QEvent::Close: {
+                if ((e->type() == QEvent::Show || e->type() == QEvent::Hide) && !o->isWidgetType()) {
+                    break;
+                }
+
+                if ((e->type() == QEvent::Show || e->type() == QEvent::Hide) && !(static_cast<QWidget*>(o)->windowType() & Qt::Window)) {
+                    break;
+                }
+
+                QTextStream(&file) << QDateTime::currentDateTime().toString(QStringLiteral("hh:mm:ss.zzz")) << ' ' << e->type() << ' '
+                                   << o->metaObject()->className() << ' ' << o->objectName() << '\n';
+                file.flush();
+                break;
+            }
+            default:
+                break;
+            }
+
+            return false;
+        }
+    };
+
+    TipSpy tipSpy;
+
+    if (const QByteArray path = qgetenv("MATUTE_DEBUG_TOOLTIPS"); !path.isEmpty()) {
+        tipSpy.file.setFileName(QString::fromLocal8Bit(path));
+        if (!tipSpy.file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            return 1;
+        }
+
+        app.installEventFilter(&tipSpy);
+    }
 
     if (inheritedScale.isNull()) {
         qunsetenv("QT_SCALE_FACTOR");

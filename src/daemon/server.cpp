@@ -711,15 +711,17 @@ Server::Result Server::handlePaneSplit(const QJsonObject& params)
         return std::unexpected(invalidParams(pane.error()));
     }
 
-    protocol::Orientation orientation = protocol::Orientation::Horizontal;
+    // right/down put the new pane after this one, left/up before it.
+    const bool vertical = direction == QLatin1String("down") || direction == QLatin1String("up");
+    const bool before = direction == QLatin1String("left") || direction == QLatin1String("up");
 
-    if (direction == QLatin1String("down")) {
-        orientation = protocol::Orientation::Vertical;
-    } else if (direction != QLatin1String("right")) {
-        return std::unexpected(invalidParams(QStringLiteral("'direction' must be \"right\" or \"down\"")));
+    if (!vertical && !before && direction != QLatin1String("right")) {
+        return std::unexpected(invalidParams(QStringLiteral("'direction' must be \"right\", \"down\", \"left\" or \"up\"")));
     }
 
-    return m_session.splitPane(*pane, orientation).transform([](protocol::PaneId created) {
+    const protocol::Orientation orientation = vertical ? protocol::Orientation::Vertical : protocol::Orientation::Horizontal;
+
+    return m_session.splitPane(*pane, orientation, before).transform([](protocol::PaneId created) {
         return QJsonValue(QJsonObject{{QStringLiteral("pane"), static_cast<qint64>(created)}});
     });
 }

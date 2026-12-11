@@ -7,6 +7,7 @@
 
 #include <QEnterEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QVariantAnimation>
@@ -184,10 +185,17 @@ IconButton::IconButton(Icon icon, QWidget* parent)
 
 IconButton::~IconButton() = default;
 
-void IconButton::setAction(const QString& name, const QString& shortcut)
+void IconButton::setAction(const QString& name, const QString& shortcut, const QString& hint)
 {
+    const QString muted = theme::color(theme::kTextMuted).name();
+    QString tip = shortcut.isEmpty() ? name : QStringLiteral("%1  <span style='color:%2'>%3</span>").arg(name, muted, shortcut);
+
+    if (!hint.isEmpty()) {
+        tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(muted, hint);
+    }
+
     setAccessibleName(name);
-    setToolTip(shortcut.isEmpty() ? name : QStringLiteral("%1  <span style='color:%2'>%3</span>").arg(name, theme::color(theme::kTextMuted).name(), shortcut));
+    setToolTip(tip);
 }
 
 QSize IconButton::sizeHint() const
@@ -224,6 +232,36 @@ void IconButton::leaveEvent(QEvent* event)
 {
     m_hover->setHovered(false);
     QAbstractButton::leaveEvent(event);
+}
+
+// QAbstractButton only clicks on the left button; a middle click is tracked
+// here and reported separately (middleClicked).
+void IconButton::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::MiddleButton) {
+        m_middlePressed = true;
+        event->accept();
+        return;
+    }
+
+    QAbstractButton::mousePressEvent(event);
+}
+
+void IconButton::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::MiddleButton) {
+        const bool clicked = m_middlePressed && rect().contains(event->position().toPoint());
+        m_middlePressed = false;
+        event->accept();
+
+        if (clicked) {
+            Q_EMIT middleClicked();
+        }
+
+        return;
+    }
+
+    QAbstractButton::mouseReleaseEvent(event);
 }
 
 TextButton::TextButton(const QString& text, Kind kind, QWidget* parent)
