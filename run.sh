@@ -27,8 +27,13 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Re-enter through the devShell unless we're already inside it.
+# Re-enter through the devShell unless we're already inside it. The outer
+# environment is saved first so the dev daemon (and so every pane shell) can
+# start without the devShell's variables (IN_NIX_SHELL, its PATH, ...).
 if [[ -z "${MATUTE_GHOSTTY_SRC:-}" ]]; then
+    mkdir -p "$repo/build"
+    env -0 > "$repo/build/outer-env"
+    export MATUTE_DEV_OUTER_ENV="$repo/build/outer-env"
     exec nix develop "$repo" --command "$repo/run.sh" "$@"
 fi
 
@@ -149,10 +154,32 @@ stop_daemon() {
     fi
 }
 
+# Runs a command with the environment run.sh was started from (saved before
+# entering the devShell) plus the dev variables, so the daemon's panes don't
+# inherit the devShell. Falls back to the current environment when run.sh was
+# started from inside the devShell already.
+with_outer_env() {
+    if [[ -z "${MATUTE_DEV_OUTER_ENV:-}" || ! -f "$MATUTE_DEV_OUTER_ENV" ]]; then
+        "$@"
+        return
+    fi
+
+    local outer=()
+    mapfile -d '' outer < "$MATUTE_DEV_OUTER_ENV"
+
+    env -i "${outer[@]}" \
+        MATUTE_RUNTIME_DIR="$MATUTE_RUNTIME_DIR" \
+        ${MATUTE_LOG_FILE:+MATUTE_LOG_FILE="$MATUTE_LOG_FILE"} \
+        LSAN_OPTIONS="$LSAN_OPTIONS" \
+        UBSAN_OPTIONS="$UBSAN_OPTIONS" \
+        ASAN_OPTIONS="$ASAN_OPTIONS" \
+        "$@"
+}
+
 # Starts the dev daemon in the background unless one is running already
 # (matuted --detach returns immediately in that case).
 ensure_daemon() {
-    "$bin/daemon/matuted" --detach
+    with_outer_env "$bin/daemon/matuted" --detach
 }
 
 # Warns when the running dev daemon is from an older build: the linker
@@ -316,7 +343,7 @@ case "$action" in
         build "$build_dir" "$config"
         [[ $fresh -eq 1 ]] && stop_daemon
         unset MATUTE_LOG_FILE
-        exec "$bin/daemon/matuted"
+        with_outer_env "$bin/daemon/matuted"
         ;;
 
     gdb-daemon)
