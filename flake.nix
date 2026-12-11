@@ -24,119 +24,138 @@
 
   outputs = { self, nixpkgs, ghostty-vt-src, ghostty-vt-deps }:
     let
-      system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
-      qt = pkgs.qt6;
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (perSystem nixpkgs.legacyPackages.${system}));
 
-      # libghostty-vt 1.0.x requires Zig 0.17.x.
-      zig = pkgs.zig_0_17;
+      # Everything that depends on the target system: the package and the devShell.
+      perSystem = pkgs:
+        let
+          qt = pkgs.qt6;
 
-      qtLibs = [ qt.qtbase qt.qtsvg qt.qtwayland ];
+          # libghostty-vt 1.0.x requires Zig 0.17.x.
+          zig = pkgs.zig_0_17;
 
-      # nixpkgs still ships toml++ 3.4.0, whose table-header parser hands a
-      # bad first key character (`[!`, `[` + newline) to parse_key(), which
-      # asserts in Debug and is a __builtin_assume (UB) in Release. 3.5.1
-      # rejects it with a parse error. Drop this once nixpkgs has >= 3.5.1.
-      # Matute only uses the headers, so tests and examples are skipped, and
-      # nixpkgs' 3.4.0-only examples patch is dropped.
-      tomlplusplus = pkgs.tomlplusplus.overrideAttrs (_: {
-        version = "3.5.1";
+          qtLibs = [ qt.qtbase qt.qtsvg qt.qtwayland ];
 
-        src = pkgs.fetchFromGitHub {
-          owner = "marzer";
-          repo = "tomlplusplus";
-          tag = "v3.5.1";
-          hash = "sha256-I10kkBxE5h052ZN2MfZVguk23XCxO/vQCeDkEXAcpto=";
+          # nixpkgs still ships toml++ 3.4.0, whose table-header parser hands a
+          # bad first key character (`[!`, `[` + newline) to parse_key(), which
+          # asserts in Debug and is a __builtin_assume (UB) in Release. 3.5.1
+          # rejects it with a parse error. Drop this once nixpkgs has >= 3.5.1.
+          # Matute only uses the headers, so tests and examples are skipped, and
+          # nixpkgs' 3.4.0-only examples patch is dropped.
+          tomlplusplus = pkgs.tomlplusplus.overrideAttrs (_: {
+            version = "3.5.1";
+
+            src = pkgs.fetchFromGitHub {
+              owner = "marzer";
+              repo = "tomlplusplus";
+              tag = "v3.5.1";
+              hash = "sha256-I10kkBxE5h052ZN2MfZVguk23XCxO/vQCeDkEXAcpto=";
+            };
+
+            patches = [ ];
+            mesonFlags = [ "-Dbuild_tests=false" "-Dbuild_examples=false" ];
+            doCheck = false;
+          });
+
+          buildCommit = if self ? shortRev then self.shortRev else "dirty";
+
+          matute = pkgs.stdenv.mkDerivation {
+            pname = "matute";
+            version = "1.2.0";
+            src = pkgs.lib.cleanSource ./.;
+
+            nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config zig qt.wrapQtAppsHook ];
+            buildInputs = qtLibs ++ [ tomlplusplus ];
+
+            # Zig's own setup hook would try to run `zig build`; we drive it from CMake.
+            dontUseZigBuild = true;
+            dontUseZigCheck = true;
+            dontUseZigInstall = true;
+
+            cmakeFlags = [
+              "-DCMAKE_BUILD_TYPE=Release"
+              "-DMATUTE_GHOSTTY_SRC=${ghostty-vt-src}"
+              "-DMATUTE_GHOSTTY_DEPS=${ghostty-vt-deps}"
+              "-DMATUTE_BUILD_COMMIT=${buildCommit}"
+              "-DMATUTE_BUILD_TESTS=OFF"
+              # Packages may run on any CPU of the platform (and binary caches
+              # share them), so never compile libghostty-vt for the build host's.
+              "-DMATUTE_GHOSTTY_CPU=baseline"
+            ];
+
+            # Zig needs a writable, empty global cache inside the sandbox.
+            preConfigure = ''
+              export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+              export ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-local-cache
+            '';
+
+            meta = {
+              description = "Terminal environment for working with coding agents";
+              license = pkgs.lib.licenses.gpl3Only;
+              platforms = systems;
+              mainProgram = "matute";
+            };
+          };
+        in
+        {
+          package = matute;
+
+          apps = {
+            default = {
+              type = "app";
+              program = "${matute}/bin/matute";
+            };
+
+            # Same as ./run.sh from a checkout: incremental debug build + dev daemon.
+            dev = {
+              type = "app";
+              program = toString (pkgs.writeShellScript "matute-dev" ''
+                exec ./run.sh "$@"
+              '');
+            };
+          };
+
+          devShell = pkgs.mkShell {
+            packages = qtLibs ++ [
+              tomlplusplus
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.pkg-config
+              zig
+              pkgs.gdb
+              pkgs.clang-tools
+              pkgs.llvmPackages.clang
+              pkgs.llvmPackages.compiler-rt
+              pkgs.python3
+            ];
+
+            MATUTE_GHOSTTY_SRC = "${ghostty-vt-src}";
+            MATUTE_GHOSTTY_DEPS = "${ghostty-vt-deps}";
+
+            # The cc wrapper's fortify hardening silently adds -O2 to every
+            # compile, turning the Debug (ASan/UBSan) build into an optimized one:
+            # 2-3x slower to compile and worse to debug. ASan already catches
+            # what fortify would in dev builds; the package keeps fortify.
+            hardeningDisable = [ "fortify" "fortify3" ];
+
+            # Make the Wayland platform plugin, SVG image plugin etc. visible to
+            # unwrapped dev binaries.
+            shellHook = ''
+              export QT_PLUGIN_PATH="${pkgs.lib.makeSearchPath qt.qtbase.qtPluginPrefix qtLibs}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+            '';
+          };
         };
-
-        patches = [ ];
-        mesonFlags = [ "-Dbuild_tests=false" "-Dbuild_examples=false" ];
-        doCheck = false;
-      });
-
-      buildCommit = if self ? shortRev then self.shortRev else "dirty";
-
-      matute = pkgs.stdenv.mkDerivation {
-        pname = "matute";
-        version = "1.2.0";
-        src = pkgs.lib.cleanSource ./.;
-
-        nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config zig qt.wrapQtAppsHook ];
-        buildInputs = qtLibs ++ [ tomlplusplus ];
-
-        # Zig's own setup hook would try to run `zig build`; we drive it from CMake.
-        dontUseZigBuild = true;
-        dontUseZigCheck = true;
-        dontUseZigInstall = true;
-
-        cmakeFlags = [
-          "-DCMAKE_BUILD_TYPE=Release"
-          "-DMATUTE_GHOSTTY_SRC=${ghostty-vt-src}"
-          "-DMATUTE_GHOSTTY_DEPS=${ghostty-vt-deps}"
-          "-DMATUTE_BUILD_COMMIT=${buildCommit}"
-          "-DMATUTE_BUILD_TESTS=OFF"
-        ];
-
-        # Zig needs a writable, empty global cache inside the sandbox.
-        preConfigure = ''
-          export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
-          export ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-local-cache
-        '';
-
-        meta = {
-          description = "Terminal environment for working with coding agents";
-          license = pkgs.lib.licenses.gpl3Only;
-          platforms = [ "x86_64-linux" ];
-          mainProgram = "matute";
-        };
-      };
     in
     {
-      packages.${system}.default = matute;
+      packages = forAllSystems (p: { default = p.package; });
+      apps = forAllSystems (p: p.apps);
+      devShells = forAllSystems (p: { default = p.devShell; });
 
-      apps.${system} = {
-        default = {
-          type = "app";
-          program = "${matute}/bin/matute";
-        };
-
-        # Same as ./run.sh from a checkout: incremental debug build + dev daemon.
-        dev = {
-          type = "app";
-          program = toString (pkgs.writeShellScript "matute-dev" ''
-            exec ./run.sh "$@"
-          '');
-        };
-      };
-
-      devShells.${system}.default = pkgs.mkShell {
-        packages = qtLibs ++ [
-          tomlplusplus
-          pkgs.cmake
-          pkgs.ninja
-          pkgs.pkg-config
-          zig
-          pkgs.gdb
-          pkgs.clang-tools
-          pkgs.llvmPackages.clang
-          pkgs.llvmPackages.compiler-rt
-          pkgs.python3
-        ];
-
-        MATUTE_GHOSTTY_SRC = "${ghostty-vt-src}";
-        MATUTE_GHOSTTY_DEPS = "${ghostty-vt-deps}";
-
-        # The cc wrapper's fortify hardening silently adds -O2 to every
-        # compile, turning the Debug (ASan/UBSan) build into an optimized one:
-        # 2-3x slower to compile and worse to debug. ASan already catches
-        # what fortify would in dev builds; the package keeps fortify.
-        hardeningDisable = [ "fortify" "fortify3" ];
-
-        # Make the Wayland platform plugin, SVG image plugin etc. visible to
-        # unwrapped dev binaries.
-        shellHook = ''
-          export QT_PLUGIN_PATH="${pkgs.lib.makeSearchPath qt.qtbase.qtPluginPrefix qtLibs}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
-        '';
+      # For NixOS / home-manager configs: `nixpkgs.overlays = [ matute.overlays.default ];`
+      # then `pkgs.matute`.
+      overlays.default = final: prev: {
+        matute = self.packages.${prev.stdenv.hostPlatform.system}.default;
       };
     };
 }

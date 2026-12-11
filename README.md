@@ -66,16 +66,126 @@ Version 1.2.0:
 5. ✅ Animated backgrounds: OpenGL presets behind translucent terminals,
    one animation shared by every tab, quick switcher in the sidebar
 
-## Requirements
+## Install
 
-NixOS (or any Linux with Nix flakes). Everything else comes from the flake:
-CMake, Ninja, Qt 6.12, Zig 0.17 (for libghostty-vt), GDB, clang-tools.
+Matute runs on Linux under Wayland, on x86_64 and aarch64.
 
-Pinned versions: **libghostty-vt 1.0.2** (release tag `vt-1.0.2`, source and
-dependency tarballs from `release.files.ghostty.org`, see `flake.nix`), which
-requires **Zig 0.17.x**.
+### Any Linux with Nix
+
+With [Nix](https://nixos.org/download/) and flakes enabled:
+
+```
+nix run github:Merkoba/Matute                 # try it without installing
+nix profile install github:Merkoba/Matute     # install it for your user
+```
+
+### NixOS
+
+Add the flake as an input and the package to your system (or home-manager)
+packages:
+
+```nix
+# flake.nix
+{
+  inputs.matute.url = "github:Merkoba/Matute";
+
+  outputs = { nixpkgs, matute, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        ({ pkgs, ... }: {
+          environment.systemPackages = [ matute.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+        })
+      ];
+    };
+  };
+}
+```
+
+There is also an overlay: add `matute.overlays.default` to `nixpkgs.overlays`
+and use `pkgs.matute`. Matute's flake follows nixpkgs-unstable (it needs
+Zig 0.17); setting `inputs.matute.inputs.nixpkgs.follows = "nixpkgs"` only
+works if your nixpkgs is recent enough to have `zig_0_17`.
+
+### Arch Linux
+
+[`dist/arch/PKGBUILD`](dist/arch/PKGBUILD) builds `matute-git`, the latest
+commit on `main` from GitHub (not your local checkout):
+
+```
+git clone https://github.com/Merkoba/Matute.git
+cd Matute/dist/arch
+makepkg -si
+```
+
+It fetches the pinned Zig 0.17, libghostty-vt and toml++ sources itself, so
+you don't need Zig installed.
+
+### Other distributions (from source)
+
+You need:
+
+- CMake 3.28+, Ninja (optional) and a C++23 compiler (GCC 14 or newer)
+- Qt 6.8+ development files: Core, Network, Gui, Widgets, OpenGL,
+  OpenGLWidgets, Svg, DBus, and the Qt Wayland platform plugin
+- Zig **0.17.x** (it builds libghostty-vt). Distributions rarely ship this
+  exact version: get it from [ziglang.org/download](https://ziglang.org/download/)
+  and pass `-DZIG_EXECUTABLE=/path/to/zig` if it isn't on `PATH`
+
+The build was only tested on NixOS and with the Arch PKGBUILD, so these
+package lists are best guesses. Please open an issue if one is wrong:
+
+```
+# Fedora 41+
+sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland
+# Debian 13, Ubuntu 25.04+
+sudo apt install cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-wayland libgl-dev
+```
+
+Then:
+
+```
+git clone https://github.com/Merkoba/Matute.git
+cd Matute
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMATUTE_BUILD_TESTS=OFF -DMATUTE_WERROR=OFF
+cmake --build build
+sudo cmake --install build     # into /usr/local; -DCMAKE_INSTALL_PREFIX=... to change
+```
+
+The configure step downloads the pinned libghostty-vt 1.0.2 sources into
+`build/_deps` and checks their SHA256. It also downloads toml++ 3.5.1 if your
+system doesn't have toml++ 3.5.1 or newer, since most distributions still
+ship 3.4.0. Options for packagers:
+
+- To build offline, point `MATUTE_GHOSTTY_SRC` and `MATUTE_GHOSTTY_DEPS` at
+  the unpacked libghostty-vt tarballs, and add toml++'s `include/` to
+  `CMAKE_INCLUDE_PATH`, as the PKGBUILD does.
+- Pass `-DMATUTE_GHOSTTY_CPU=baseline` so the build doesn't use CPU features
+  only the build machine has.
+- `MATUTE_WERROR=OFF` keeps a newer compiler's new warnings from failing the
+  build. Development builds leave it on.
+
+### What gets installed
+
+The binaries `matute`, `matuted` and `matutectl`, the desktop entry
+`share/applications/com.merkoba.Matute.desktop`, the app icon in
+`share/icons/hicolor` (PNGs from 16 to 512 px), and a systemd user unit in
+`lib/systemd/user`. The GUI starts the daemon on demand, so the unit is
+optional:
+
+```
+systemctl --user enable --now matuted.service
+```
+
+Stopping the daemon (or the unit) ends every terminal session.
 
 ## Build and run (development)
+
+Development needs only Nix with flakes. Everything else comes from the
+flake's devShell: CMake, Ninja, Qt 6.12, Zig 0.17 (for libghostty-vt), GDB
+and clang-tools. Pinned versions: **libghostty-vt 1.0.2** (release tag
+`vt-1.0.2`, source and dependency tarballs from `release.files.ghostty.org`,
+see `flake.nix`), which requires **Zig 0.17.x**.
 
 `./run.sh` works from a plain shell: it enters `nix develop` by itself,
 builds incrementally with CMake + Ninja (Debug by default, with
@@ -332,26 +442,13 @@ MATUTE_PANE_ID=1 ./run.sh --ctl notify --state needs_input --agent claude   # ba
 ### Nix
 
 ```
-nix build              # package output (Release, wrapped so Qt finds its plugins)
+nix build              # package output in result/ (Release, wrapped so Qt finds its plugins)
 nix run .              # start the GUI from the package build
 nix run .#dev          # same as ./run.sh (run it from the repository root)
 nix develop            # shell with every build dependency
 ```
 
-## Install
-
-`nix build` produces `result/bin/{matute,matuted,matutectl}`, the desktop
-entry `share/applications/com.merkoba.Matute.desktop` with the app icon in
-`share/icons/hicolor` (PNGs from 16 to 512 px), and a systemd user
-unit. The GUI starts the daemon on demand; the unit is optional:
-
-```
-systemctl --user enable --now matuted.service
-```
-
-Stopping the daemon (or the unit) ends every terminal session.
-
-### Claude Code hooks
+## Claude Code hooks
 
 Matute shows what each agent is doing in the sidebar: a spinner while it
 works, a pulsing amber dot when it needs your input (and an amber line on

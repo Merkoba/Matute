@@ -68,8 +68,15 @@ public:
         // forwarded drags (forwardMouseEvent) are sent directly and still arrive.
         setAttribute(Qt::WA_TransparentForMouseEvents, !visibleLine());
 
+        // The splitter may have deleted the strip already (see the destructor).
+        GrabStrip* strip = m_strip.data();
+
+        if (strip == nullptr) {
+            return;
+        }
+
         if (!visibleLine()) {
-            m_strip->hide();
+            strip->hide();
             return;
         }
 
@@ -77,9 +84,9 @@ public:
         const int grow = (grab - width()) / 2;
         const int growVertical = (grab - height()) / 2;
         const QRect area = orientation() == Qt::Horizontal ? geometry().adjusted(-grow, 0, grow, 0) : geometry().adjusted(0, -growVertical, 0, growVertical);
-        m_strip->setGeometry(area);
-        m_strip->setVisible(isVisible());
-        m_strip->raise();
+        strip->setGeometry(area);
+        strip->setVisible(isVisible());
+        strip->raise();
     }
 
 protected:
@@ -154,7 +161,10 @@ protected:
     void hideEvent(QHideEvent* event) override
     {
         QSplitterHandle::hideEvent(event);
-        m_strip->hide();
+
+        if (GrabStrip* strip = m_strip.data(); strip != nullptr) {
+            strip->hide();
+        }
     }
 
 private:

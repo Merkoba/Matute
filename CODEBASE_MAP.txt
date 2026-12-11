@@ -17,23 +17,28 @@ Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp 
 FILE INDEX
 ----------
 Root
-  CMakeLists.txt        Project (VERSION 1.2.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS,
-                        matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror, ASan/UBSan), -O1 for fuzz builds,
-                        version.h (configure_file), build_info target,
-                        systemd unit install. src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
+  CMakeLists.txt        Project (VERSION 1.2.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS/WERROR,
+                        matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror unless MATUTE_WERROR=OFF, ASan/UBSan),
+                        -O1 for fuzz builds, version.h (configure_file), build_info target,
+                        systemd unit install (always lib/systemd/user, not LIBDIR: multiarch). src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
   cmake/version.h.in    -> build/<cfg>/generated/version.h (MATUTE_VERSION) at configure time; include this for the version.
+  cmake/fetch_archive.cmake  matute_fetch_archive(): download + SHA256 check + unpack into build/_deps (reused across
+                        configures). Fallback for non-Nix builds: libghostty-vt tarballs when MATUTE_GHOSTTY_SRC is unset,
+                        toml++ 3.5.1 when no system toml++ >= 3.5.1 (src/config/CMakeLists.txt).
   cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_BUILD_COMMIT) every build; changes with
                         each commit/dirty flip, so only the files that show the commit include it (daemon/ctl main, About).
   flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs);
                         toml++ 3.5.1 (pkgs.tomlplusplus overridden: nixpkgs has 3.4.0, see comment) headers in the
                         devShell and the package. devShell disables fortify
-                        hardening (the cc wrapper would add -O2 to Debug builds).
-                        Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default.
+                        hardening (the cc wrapper would add -O2 to Debug builds). Package uses MATUTE_GHOSTTY_CPU=baseline.
+                        Systems: x86_64-linux, aarch64-linux (perSystem / forAllSystems).
+                        Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default,
+                        overlays.default (pkgs.matute).
   run.sh                Dev entry point (enters nix develop itself); see CLI section.
   check.sh              Full check the user runs occasionally: run.sh --test + --lint-all (+ --fuzz [SECS]).
   .clang-tidy           Lint config (+ tests/.clang-tidy overrides); disabled checks listed with reasons.
   AGENTS.md             Rules for agents: conventions, naming, spacing, comments.
-  README.md             What/build/run/install/env/license.
+  README.md             What/install (Nix, NixOS, Arch, from source)/build/run/env/license.
   LICENSE LICENSING.md THIRD_PARTY.md   GPLv3 text; dual-license explanation; dependency licenses.
   prompt.txt            Original project brief (not committed).
 
@@ -44,6 +49,8 @@ docs/
 dist/
   matuted.service.in    Optional systemd user unit (configured with the install bindir).
   com.merkoba.Matute.desktop  Desktop entry (app id = QGuiApplication::desktopFileName); installed to share/applications.
+  arch/PKGBUILD         Arch matute-git package: pinned, checksummed libghostty-vt/toml++/Zig sources (offline build),
+                        MATUTE_WERROR=OFF, MATUTE_GHOSTTY_CPU=baseline. Versions/checksums mirror flake.nix + CMake.
 
 resources/
   licenses/*.txt        Full third-party license texts for About (:/licenses/): lgpl-3.0, libghostty-vt, highway-bsd-3-clause,
@@ -58,7 +65,8 @@ resources/
                         sidebar's main menu button, the About card and the empty-terminal state).
 
 third_party/ghostty/
-  CMakeLists.txt        Copies MATUTE_GHOSTTY_SRC to the build tree, runs `zig build [--system MATUTE_GHOSTTY_DEPS]`,
+  CMakeLists.txt        Downloads the pinned tarballs if MATUTE_GHOSTTY_SRC is unset (matute_fetch_archive), checks
+                        Zig is 0.17.x, copies the source to the build tree, runs `zig build [--system MATUTE_GHOSTTY_DEPS]`,
                         imports libghostty-vt.a as ghostty::vt (SYSTEM includes, GHOSTTY_STATIC). ReleaseSafe for Debug.
 
 src/common/   (library matute_common)
@@ -379,7 +387,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
   rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
 
 tests/
-  CMakeLists.txt        matute_add_test(); tests run with ASan/UBSan/LSan env and DBUS_SESSION_BUS_ADDRESS pointing
+  CMakeLists.txt        matute_add_test() (adds -Wno-null-dereference: tests deref lookups directly); tests run with ASan/UBSan/LSan env and DBUS_SESSION_BUS_ADDRESS pointing
                         nowhere (no real desktop notifications from tests).
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
@@ -691,7 +699,8 @@ WHERE TO CHANGE THINGS
   Selection word characters  src/client/screen_model.cpp isWordCharacter
   Scrollback page size     src/client/terminal_view.cpp kHistoryPage
   Unshifted-key heuristic  src/client/key_map.cpp unshiftedCodepoint / kUsLayout
-  libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION
+  libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION/_SHA256 + dist/arch/PKGBUILD
+  toml++ / Zig versions    flake.nix + src/config/CMakeLists.txt (toml fallback URL/hash) + dist/arch/PKGBUILD
 
 ENV VARS AND PATHS
 ------------------
@@ -710,6 +719,7 @@ ENV VARS AND PATHS
                        ctl/hook_setup.cpp (unset -> ~/.claude/settings.json; tests/CMakeLists.txt sets it to
                        build/debug/tests/claude-config, tests and screenshots to temp dirs)
   MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
+                       (unset: the tarballs are downloaded into build/_deps)
   MATUTE_DEV_OUTER_ENV run.sh only: build/outer-env, the env saved before `nix develop`; the dev daemon
                        starts with it so panes don't inherit the devShell        run.sh with_outer_env
                        (started inside the devShell already: build/outer-env-derived, the current env

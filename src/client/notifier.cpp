@@ -102,13 +102,18 @@ void Notifier::show(protocol::PaneId pane, const QString& summary, const QString
     QPointer<Notifier> self(this);
 
     send(replaces, summary, body, [self, pane](std::uint32_t id) {
-        if (self == nullptr) {
+        // Resolved once: the QPointer stays the "still alive?" check, and the
+        // plain pointer is provably non-null for the rest (GCC 16 at -O3 warns
+        // on every repeated self-> otherwise).
+        Notifier* notifier = self.data();
+
+        if (notifier == nullptr) {
             return;
         }
 
-        const auto found = self->m_entries.find(pane);
+        const auto found = notifier->m_entries.find(pane);
 
-        if (found == self->m_entries.end()) {
+        if (found == notifier->m_entries.end()) {
             return;
         }
 
@@ -118,7 +123,7 @@ void Notifier::show(protocol::PaneId pane, const QString& summary, const QString
         // Nothing was shown: forget the pane unless something is (or may be).
         if (id == 0) {
             if (current.id == 0 && current.pending <= 0) {
-                self->m_entries.erase(found);
+                notifier->m_entries.erase(found);
             }
 
             return;
@@ -129,16 +134,16 @@ void Notifier::show(protocol::PaneId pane, const QString& summary, const QString
         current.id = id;
 
         if (withdrawn) {
-            self->m_entries.erase(found);
+            notifier->m_entries.erase(found);
         }
 
         // Last, with the map no longer in use: close() may report back.
         if (replaced != 0) {
-            self->close(replaced);
+            notifier->close(replaced);
         }
 
         if (withdrawn) {
-            self->close(id);
+            notifier->close(id);
         }
     });
 }

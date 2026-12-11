@@ -27,6 +27,7 @@ option(MATUTE_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer
 option(MATUTE_BUILD_TESTS "Build the test suite" ON)
 option(MATUTE_BUILD_GUI "Build the matute GUI" ON)
 option(MATUTE_BUILD_FUZZERS "Build libFuzzer targets (requires clang)" OFF)
+option(MATUTE_WERROR "Treat compiler warnings as errors (packagers building with other compilers may turn this off)" ON)
 set(MATUTE_BUILD_COMMIT "" CACHE STRING "Build commit shown in About (empty: ask git at build time)")
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Network)
@@ -46,6 +47,7 @@ if(MATUTE_BUILD_TESTS)
     find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
 endif()
 
+include(cmake/fetch_archive.cmake)
 add_subdirectory(third_party/ghostty)
 
 # Warning, sanitizer and hardening flags for our own targets only. Third-party
@@ -57,8 +59,12 @@ function(matute_target_defaults target)
     target_compile_options(${target} PRIVATE
         -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
         -Wnon-virtual-dtor -Wold-style-cast -Wnull-dereference
-        -Wimplicit-fallthrough -Werror
+        -Wimplicit-fallthrough
     )
+
+    if(MATUTE_WERROR)
+        target_compile_options(${target} PRIVATE -Werror)
+    endif()
 
     target_compile_definitions(${target} PRIVATE
         QT_NO_CAST_FROM_ASCII
@@ -113,4 +119,6 @@ if(MATUTE_BUILD_FUZZERS)
 endif()
 
 configure_file(dist/matuted.service.in ${CMAKE_BINARY_DIR}/matuted.service @ONLY)
-install(FILES ${CMAKE_BINARY_DIR}/matuted.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
+# Always lib/, never CMAKE_INSTALL_LIBDIR: on Debian-style multiarch that is
+# lib/<triplet>, where systemd never looks for user units.
+install(FILES ${CMAKE_BINARY_DIR}/matuted.service DESTINATION lib/systemd/user)

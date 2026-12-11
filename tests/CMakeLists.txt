@@ -13,6 +13,12 @@ function(matute_add_test name)
     add_executable(${name} ${ARG_SOURCES})
     target_link_libraries(${name} PRIVATE Qt6::Test ${ARG_LIBS})
     matute_target_defaults(${name})
+
+    # Tests dereference lookups directly (json::find(...)->array()->at(0)):
+    # a null there is a test failure either way, and GCC 16 at -O3 flags every
+    # such chain as a potential null dereference. App code keeps the warning.
+    target_compile_options(${name} PRIVATE -Wno-null-dereference)
+
     add_test(NAME ${name} COMMAND ${name})
 
     set_tests_properties(${name} PROPERTIES

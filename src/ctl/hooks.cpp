@@ -296,12 +296,16 @@ std::expected<HookEdit, QString> installClaudeHooks(json::Value settings, const 
             groups = json::Value{json::Array{}};
         }
 
+        // Bound once: the isArray() fix-up above guarantees it, but GCC can't
+        // see that through a second array() call (-Wnull-dereference at -O3).
+        json::Array& groupList = *groups.array();
+
         json::Value* ours = nullptr;
-        const bool duplicates = stripOurHandlers(*groups.array(), true, &ours) > 0;
+        const bool duplicates = stripOurHandlers(groupList, true, &ours) > 0;
 
         if (ours == nullptr) {
             json::Value group{json::Object{json::Member{QStringLiteral("hooks"), json::Value{json::Array{ourHandler(command)}}}}};
-            groups.array()->push_back(std::move(group));
+            groupList.push_back(std::move(group));
             edit.changes.push_back({HookChange::Kind::Added, event});
             continue;
         }

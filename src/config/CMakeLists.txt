@@ -23,12 +23,38 @@ add_library(matute_config STATIC
 # NO_CACHE: a cached path would keep pointing at an older toml++ store path
 # after the flake changes it. 3.5.1 is the minimum because 3.4.0 reaches a
 # __builtin_assume (UB in Release) on table headers like `[!` or `[` + newline.
-find_path(matute_toml_include_dir toml++/toml.hpp REQUIRED NO_CACHE)
-file(STRINGS "${matute_toml_include_dir}/toml++/impl/version.hpp" matute_toml_version_lines REGEX "^#define TOML_LIB_(MAJOR|MINOR|PATCH) ")
-string(REGEX REPLACE ".*TOML_LIB_MAJOR ([0-9]+).*TOML_LIB_MINOR ([0-9]+).*TOML_LIB_PATCH ([0-9]+).*" "\\1.\\2.\\3" matute_toml_version "${matute_toml_version_lines}")
+# Most distros still ship 3.4.0, so without a new enough system copy the
+# pinned 3.5.1 headers are downloaded into the build tree instead.
+set(matute_toml_min_version 3.5.1)
+find_path(matute_toml_include_dir toml++/toml.hpp NO_CACHE)
 
-if(matute_toml_version VERSION_LESS 3.5.1)
-    message(FATAL_ERROR "toml++ ${matute_toml_version} at ${matute_toml_include_dir} is too old; Matute needs 3.5.1 or newer (use the flake's devShell)")
+set(matute_toml_version_header "${matute_toml_include_dir}/toml++/impl/version.hpp")
+
+# toml++ 2.x keeps its version elsewhere; no version.hpp means too old.
+if(matute_toml_include_dir AND NOT EXISTS "${matute_toml_version_header}")
+    message(STATUS "toml++ at ${matute_toml_include_dir} is older than ${matute_toml_min_version}; downloading ${matute_toml_min_version}")
+    unset(matute_toml_include_dir)
+endif()
+
+if(matute_toml_include_dir)
+    file(STRINGS "${matute_toml_version_header}" matute_toml_version_lines REGEX "^#define TOML_LIB_(MAJOR|MINOR|PATCH) ")
+    string(REGEX REPLACE ".*TOML_LIB_MAJOR ([0-9]+).*TOML_LIB_MINOR ([0-9]+).*TOML_LIB_PATCH ([0-9]+).*" "\\1.\\2.\\3" matute_toml_version "${matute_toml_version_lines}")
+
+    if(matute_toml_version VERSION_LESS matute_toml_min_version)
+        message(STATUS "toml++ ${matute_toml_version} at ${matute_toml_include_dir} is older than ${matute_toml_min_version}; downloading ${matute_toml_min_version}")
+        unset(matute_toml_include_dir)
+    endif()
+endif()
+
+if(NOT matute_toml_include_dir)
+    matute_fetch_archive(tomlplusplus
+        "https://github.com/marzer/tomlplusplus/archive/refs/tags/v${matute_toml_min_version}.tar.gz"
+        4821c769370a6489b6a37814f16f3769eee0f2e733a5c129d5d99e2515a95c2b
+        "tomlplusplus-${matute_toml_min_version}"
+        matute_toml_root
+    )
+
+    set(matute_toml_include_dir "${matute_toml_root}/include")
 endif()
 
 target_include_directories(matute_config SYSTEM PRIVATE ${matute_toml_include_dir})

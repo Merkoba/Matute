@@ -799,8 +799,11 @@ private:
             T colors{};
             bool ok = true;
 
+            // operator[] returns a reference: the size check above keeps i in
+            // range, and get(i) would hand GCC a pointer it thinks may be null
+            // (-Wnull-dereference at -O3).
             for (std::size_t i = 0; i < colors.size(); ++i) {
-                const auto parsed = color(spec, *array->get(i));
+                const auto parsed = color(spec, (*array)[i]);
                 ok = ok && parsed.has_value();
                 colors.at(i) = parsed.value_or(0);
             }

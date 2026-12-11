@@ -347,9 +347,10 @@ void MainWindow::updateSettingsBanner()
 {
     const QString message = SettingsBanner::messageFor(*m_settings, m_settingsApplied);
     const bool error = m_settings->rejected();
+    const SettingsWindow* settingsWindow = m_settingsWindow.data();
 
     // The settings window shows the same problems in place.
-    if (message.isEmpty() || (m_settingsWindow != nullptr && m_settingsWindow->isVisible())) {
+    if (message.isEmpty() || (settingsWindow != nullptr && settingsWindow->isVisible())) {
         m_settingsBanner->hide();
         return;
     }
@@ -1605,8 +1606,9 @@ void MainWindow::updateConnectionCard()
     // Retrying passes through Connecting/StartingDaemon/Attaching: the card
     // stays as it is until the outcome is known.
     const bool problem = state == DaemonClient::State::Disconnected || state == DaemonClient::State::TakenOver || state == DaemonClient::State::Incompatible;
+    const Overlay* card = m_connectionCard.data();
 
-    if (!problem || (m_connectionCard != nullptr && m_connectionCard->isVisible() && m_connectionCardState == state)) {
+    if (!problem || (card != nullptr && card->isVisible() && m_connectionCardState == state)) {
         return;
     }
 
