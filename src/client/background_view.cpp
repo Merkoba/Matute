@@ -60,11 +60,15 @@ void main()
 )";
 
 // Shared by every preset: the previous frame, the animation time in
-// seconds, the buffer size in pixels, and hue/noise helpers. A preset defines
-// vec3 frame(vec2 uv), the color of uv in the next frame.
+// seconds, how many nominal frames this step covers (uStep: 1 at speed 1 and
+// kFps; feedback presets scale their per-frame zoom, fade and blend by it, so
+// speed and dropped frames affect them like the time-based ones), the buffer
+// size in pixels, and hue/noise helpers. A preset defines vec3 frame(vec2 uv),
+// the color of uv in the next frame.
 constexpr const char* kPresetPrelude = R"(
 uniform sampler2D uPrev;
 uniform float uTime;
+uniform float uStep;
 uniform vec2 uResolution;
 varying vec2 vUv;
 
@@ -151,14 +155,14 @@ vec3 frame(vec2 uv)
     float r = length(c);
 
     // Sampling closer to the center makes the old image grow outward.
-    float angle = 0.004 + 0.006 * sin(t * 0.11);
+    float angle = (0.004 + 0.006 * sin(t * 0.11)) * uStep;
     vec2 w = mat2(cos(angle), sin(angle), -sin(angle), cos(angle)) * c;
-    w *= 0.988 + 0.006 * sin(t * 0.17 + r * 3.0);
-    w += 0.0025 * vec2(sin(c.y * 7.0 + t * 0.6), cos(c.x * 6.0 - t * 0.5));
+    w *= pow(0.988 + 0.006 * sin(t * 0.17 + r * 3.0), uStep);
+    w += 0.0025 * uStep * vec2(sin(c.y * 7.0 + t * 0.6), cos(c.x * 6.0 - t * 0.5));
     vec3 color = texture2D(uPrev, w / vec2(aspect, 1.0) + 0.5).rgb;
 
     // Fade, with a small floor so trails reach black.
-    color = max(color * 0.972 - 0.001, 0.0);
+    color = max(color * pow(0.972, uStep) - 0.001 * uStep, 0.0);
 
     // Three orbiting glows: a hot core and a soft halo.
     for (int i = 0; i < 3; ++i) {
@@ -166,14 +170,14 @@ vec3 frame(vec2 uv)
         vec2 orbit = vec2(sin(t * (0.23 + 0.07 * fi) + fi * 2.1), cos(t * (0.19 + 0.05 * fi) + fi * 1.3));
         vec2 d = c - orbit * vec2(0.42 * aspect, 0.32);
         float glow = exp(-dot(d, d) * 900.0) * 0.35 + exp(-dot(d, d) * 60.0) * 0.02;
-        color += hue(t * 0.02 + fi * 0.33) * glow;
+        color += hue(t * 0.02 + fi * 0.33) * glow * uStep;
     }
 
     // A thin waving line across the middle, fading toward the sides; the
     // zoom turns it into ribbons.
     float wave = c.y - 0.22 * sin(c.x * 2.5 + t * 0.7) * sin(t * 0.13 + 1.0);
     float sides = 1.0 - smoothstep(0.2, 1.0, abs(c.x) / aspect * 2.0);
-    color += hue(t * 0.02 + 0.5 + c.x * 0.15) * exp(-wave * wave * 20000.0) * 0.25 * sides;
+    color += hue(t * 0.02 + 0.5 + c.x * 0.15) * exp(-wave * wave * 20000.0) * 0.25 * sides * uStep;
 
     // Keep it from washing out to white where trails pile up.
     return min(color, vec3(0.9));
@@ -248,7 +252,7 @@ vec3 frame(vec2 uv)
     float shape = smoothstep(0.4, 1.2, field) + (1.0 - smoothstep(0.0, 0.12, abs(field - 0.3))) * 0.5;
     vec3 color = hue(r * 0.5 - t * 0.06 + angle * 0.1) * shape * 0.6;
     color *= 1.0 - smoothstep(0.35, 1.0, r) * 0.7;
-    return mix(color, texture2D(uPrev, uv).rgb, 0.6);
+    return mix(color, texture2D(uPrev, uv).rgb, pow(0.6, uStep));
 }
 )";
 
@@ -593,6 +597,7 @@ void BackgroundView::step(double seconds)
     m_simulate->bind();
     m_simulate->setUniformValue("uPrev", 0);
     m_simulate->setUniformValue("uTime", static_cast<GLfloat>(m_time));
+    m_simulate->setUniformValue("uStep", static_cast<GLfloat>(seconds * m_speed * kFps));
     m_simulate->setUniformValue("uResolution", QSizeF(target.size()));
     gl->glActiveTexture(GL_TEXTURE0);
     gl->glBindTexture(GL_TEXTURE_2D, m_buffers.at(m_current)->texture());
@@ -652,8 +657,9 @@ void BackgroundView::updateRunning()
 {
     const bool run = !m_failed && m_speed > 0 && isVisible();
 
+    // Full rate at first; tick() slows it down again if the window is still paused.
     if (run && !m_timer->isActive()) {
-        m_timer->start();
+        m_timer->start(1000 / kFps);
     } else if (!run && m_timer->isActive()) {
         m_timer->stop();
         m_clock.invalidate();

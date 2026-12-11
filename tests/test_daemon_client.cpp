@@ -1487,6 +1487,8 @@ void TestDaemonClient::reattachRestoresEverything()
 
     matute::protocol::Layout before;
     PaneId marked = 0;
+    PaneId hidden = 0;
+    std::uint16_t hiddenCols = 0;
 
     {
         auto window = std::make_unique<matute::client::MainWindow>();
@@ -1497,6 +1499,9 @@ void TestDaemonClient::reattachRestoresEverything()
         const auto& layout = window->currentLayout();
         const auto& area = window->terminalArea();
         const auto firstTab = layout.tabs.front().id;
+        hidden = layout.tabs.front().root.pane;
+        QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(hidden)->model().cols() > 20, 10000);
+        hiddenCols = area.viewFor(hidden)->model().cols();
 
         // Tab 2: three panes (right, then down), custom ratios; a marker in one.
         window->runAction(Action::NewTab);
@@ -1562,5 +1567,13 @@ void TestDaemonClient::reattachRestoresEverything()
 
     // The shell kept running while detached: its output is still there.
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*area.viewFor(marked)).contains(QStringLiteral("got:before-detach")), 10000);
+
+    // The first tab was never shown in this window, so its view still has
+    // the minimum size: neither the attach nor a settings change may send
+    // that as the pane's grid.
+    QVERIFY(!area.viewFor(hidden)->isVisible());
+    window.terminalArea().applySettings();
+    QTest::qWait(500);
+    QCOMPARE(area.viewFor(hidden)->model().cols(), hiddenCols);
     shutdownDaemon(window.daemon());
 }

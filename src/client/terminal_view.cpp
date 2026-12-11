@@ -194,7 +194,11 @@ void TerminalView::scheduleResize()
 
 void TerminalView::sendResize(bool force)
 {
-    if (m_pane == 0) {
+    // A view in a hidden tab has a stale size (QStackedLayout only lays out
+    // the current page; a page never shown is at the minimum size), so it
+    // would shrink the pane's PTY to a few cells. showEvent sends the real
+    // grid once the tab is shown.
+    if (m_pane == 0 || !isVisible()) {
         return;
     }
 
@@ -219,6 +223,15 @@ void TerminalView::sendResize(bool force)
 
     qCDebug(lcUi) << "pane" << m_pane << "resize to" << grid;
     m_daemon.request(method::kPaneResize, params);
+}
+
+void TerminalView::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+
+    // Sizes aren't sent while hidden: settle the grid (and cell size, after a
+    // font change) now, even when showing didn't resize the view.
+    scheduleResize();
 }
 
 void TerminalView::resizeEvent(QResizeEvent* /*event*/)

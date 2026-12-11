@@ -254,7 +254,7 @@ src/client/   (library matute_client + executable matute)
                         tips() (TipAbove on the three buttons), previousButton().
   background_view.h/.cpp  BackgroundView (QOpenGLWidget): animated background presets (kPresets: plasma, drift, ink,
                         stars, kaleido, horizon; GLSL 1.20/ES 1.00 fragment shaders over kPresetPrelude:
-                        hue, hash, noise, fbm), feedback between two half-resolution
+                        hue, hash, noise, fbm; uStep scales the feedback presets' per-frame warp/fade by step length), feedback between two half-resolution
                         FBOs (RGBA16F on desktop GL 3+), display pass (brightness, dither); 30 fps timer while visible
                         (updateRunning), tick skips steps and slows to a kPausedPollMs poll while the window isn't exposed
                         (or unfocused, with pause-unfocused); a resize recreates the FBOs at bufferSize() with the latest
@@ -264,7 +264,7 @@ src/client/   (library matute_client + executable matute)
                         setDimmed (panes.unfocused-dim overlay), setAttention (paintAttention: 2px
                         kStateAttention line on top, not dimmed), clickedToFocus (MouseFocusReason only),
                         actionRequested (window-level bindings); ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
-                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size), DPR changes;
+                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size; never from a hidden view, showEvent resends), DPR changes;
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
                         commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input;
                         mouse: reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion), else selection
@@ -572,7 +572,8 @@ Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchH
   -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
 Copy: selection (ScreenModel, absolute coords) -> copySelection (+ history_dropped) -> pane.selection_text -> VtTerminal::selectionText
   (shifted by rows dropped meanwhile) -> QClipboard.
-Resize: TerminalView::resizeEvent/DPR change -> scheduleResize (0 ms) -> sendResize -> pane.resize -> full update back.
+Resize: TerminalView::resizeEvent/showEvent/DPR change -> scheduleResize (0 ms) -> sendResize (skipped while hidden: a
+  hidden tab's page keeps a stale size) -> pane.resize -> full update back.
 Attach / reattach: window closed -> socket closed -> daemon frees the attach slot, panes keep running at their size.
   New window: DaemonClient::onConnected -> hello -> session.attach -> attached(layout, panes) -> MainWindow (m_panes,
   applyLayout -> TabList + TerminalArea::applyLayout rebuild pages/splits/views, ratios, focus) -> resendSizes ->
