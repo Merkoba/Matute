@@ -26,8 +26,9 @@ namespace matute::client {
 // second pass scales that buffer up to the widget with the brightness
 // applied. Runs at kFps while the widget is visible and the window exposed
 // (and focused, with background.pause-unfocused); otherwise the last frame
-// stays. The terminals are translucent
-// over it (theme::terminalBackgroundAlpha).
+// stays and the timer only polls, slowly, for the window coming back. A
+// resize scales the latest frame into the new buffers. The terminals are
+// translucent over it (theme::terminalBackgroundAlpha).
 class BackgroundView : public QOpenGLWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(BackgroundView)
@@ -45,7 +46,6 @@ public:
 
 protected:
     void initializeGL() override;
-    void resizeGL(int width, int height) override;
     void paintGL() override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
@@ -60,7 +60,11 @@ private:
     // One simulation step into the other buffer, seconds (before speed) later.
     void step(double seconds);
 
-    // (Re)creates the two feedback buffers for the widget's size, cleared to black.
+    // The feedback buffers' size for the widget's current size (kBufferScale of its device pixels).
+    [[nodiscard]] QSize bufferSize() const;
+
+    // (Re)creates the two feedback buffers at bufferSize(), with the latest
+    // frame scaled in when there was one (else black).
     void createBuffers();
 
     // Frees every GL object; the context must be current.

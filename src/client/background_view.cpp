@@ -5,6 +5,7 @@
 
 #include "client/theme.h"
 #include "common/logging.h"
+#include "config/settings.h"
 
 #include <QEvent>
 #include <QOpenGLBuffer>
@@ -18,12 +19,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace matute::client {
 
 namespace {
 
 constexpr int kFps = 30;
+
+// While paused (window hidden, minimized or unfocused with
+// background.pause-unfocused) the timer only polls for the window coming
+// back, so it ticks slowly instead of waking the process kFps times a second.
+constexpr int kPausedPollMs = 250;
 
 // The feedback buffers' resolution against the widget's device pixels: the
 // presets are soft, and a quarter of the pixels is a quarter of the work.
@@ -311,6 +318,8 @@ constexpr std::array kPresets = {
     Preset{QLatin1StringView("horizon"), kHorizon},
 };
 
+static_assert(kPresets.size() + 1 == config::kBackgroundAnimations.size(), "one shader per background.animation value except \"off\"");
+
 const char* presetSource(QStringView name)
 {
     const auto* found = std::ranges::find_if(kPresets, [&](const Preset& preset) {
@@ -427,11 +436,6 @@ void BackgroundView::initializeGL()
     m_programsStale = true;
 }
 
-void BackgroundView::resizeGL(int /*width*/, int /*height*/)
-{
-    m_buffers = {};
-}
-
 bool BackgroundView::buildPrograms()
 {
     m_simulate.reset();
@@ -467,15 +471,25 @@ bool BackgroundView::buildPrograms()
     return true;
 }
 
+QSize BackgroundView::bufferSize() const
+{
+    const qreal dpr = devicePixelRatioF();
+
+    return {
+        std::max(1, static_cast<int>(std::lround(width() * dpr * kBufferScale))),
+        std::max(1, static_cast<int>(std::lround(height() * dpr * kBufferScale))),
+    };
+}
+
 void BackgroundView::createBuffers()
 {
     QOpenGLFunctions* gl = context()->functions();
-    const qreal dpr = devicePixelRatioF();
+    const QSize size = bufferSize();
 
-    const QSize size(
-        std::max(1, static_cast<int>(std::lround(width() * dpr * kBufferScale))),
-        std::max(1, static_cast<int>(std::lround(height() * dpr * kBufferScale)))
-    );
+    // The latest frame, scaled into the new buffers below so a resize keeps
+    // the feedback presets' trails instead of starting over from black.
+    const std::unique_ptr<QOpenGLFramebufferObject> latest = std::move(m_buffers.at(m_current));
+    m_buffers = {};
 
     QOpenGLFramebufferObjectFormat format;
 
@@ -500,6 +514,10 @@ void BackgroundView::createBuffers()
 
     gl->glBindTexture(GL_TEXTURE_2D, 0);
     m_current = 0;
+
+    if (latest != nullptr && QOpenGLFramebufferObject::hasOpenGLFramebufferBlit()) {
+        QOpenGLFramebufferObject::blitFramebuffer(m_buffers.at(0).get(), latest.get(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    }
 }
 
 void BackgroundView::releaseGl()
@@ -552,7 +570,8 @@ bool BackgroundView::ensureResources()
         return false;
     }
 
-    if (m_buffers[0] == nullptr) {
+    // Missing (new preset, lost context) or the widget was resized.
+    if (m_buffers[0] == nullptr || m_buffers[0]->size() != bufferSize()) {
         createBuffers();
         m_stepPending = true;
     }
@@ -649,8 +668,15 @@ void BackgroundView::tick()
     // reliably reach a child widget.
     const QWindow* handle = window()->windowHandle();
     const bool seen = handle != nullptr && handle->isExposed();
+    const bool paused = !seen || (theme::settings().backgroundPauseUnfocused && !isActiveWindow());
+    const int interval = paused ? kPausedPollMs : 1000 / kFps;
 
-    if (!seen || (theme::settings().backgroundPauseUnfocused && !isActiveWindow())) {
+    // setInterval restarts the timer, so only on a change.
+    if (m_timer->interval() != interval) {
+        m_timer->setInterval(interval);
+    }
+
+    if (paused) {
         // Paused time doesn't count.
         m_clock.invalidate();
         return;

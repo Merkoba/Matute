@@ -41,6 +41,8 @@ constexpr std::array kSwatches = {
     Swatch{QLatin1StringView("horizon"), 0xFFFF5A8C, 0xFFFFBE4D},
 };
 
+static_assert(kSwatches.size() + 1 == config::kBackgroundAnimations.size(), "one swatch per background.animation value except \"off\"");
+
 // The animated presets (background.animation values except "off"), in order.
 std::vector<QString> presets()
 {
