@@ -428,8 +428,14 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 
 - Frameless `QWidget` (`Qt::FramelessWindowHint`) with our own title bar
   (`TitleBar`, on unless `interface.titlebar = false`, kept in
-  fullscreen): the menu button on the left, the focused pane's title in the
-  middle, minimize / maximize / close on the right. Its empty part and the
+  fullscreen): the menu button on the left, the focused pane's info in the
+  middle, minimize / maximize / close on the right. The info is the pane's
+  title, its directory (`~/...`, or `host:/path` when OSC 7 names another
+  host, as inside ssh; hidden when the title already shows it), a `2/3`
+  pill for its position in a split, and its agent status unless none/idle
+  (`makeTitleInfo`). When space is short the status, then the pill, then
+  the directory (elided from the left) give way before the title elides;
+  hovering cut info shows all of it in a tooltip. Its empty part and the
   menu button start `windowHandle()->startSystemMove()` once a press moves
   past the drag distance; a double-click toggles maximize; a click on the
   menu button opens the main menu. With the title bar off, the same menu

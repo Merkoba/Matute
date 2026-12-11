@@ -74,10 +74,20 @@ QJsonObject PaneMeta::toJson() const
         return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text);
     };
 
+    QJsonValue remoteJson(QJsonValue::Null);
+
+    if (remote) {
+        remoteJson = QJsonObject{
+            {QStringLiteral("host"), remote->host},
+            {QStringLiteral("cwd"), remote->cwd},
+        };
+    }
+
     return QJsonObject{
         {QStringLiteral("pane"), static_cast<qint64>(pane)},
         {QStringLiteral("title"), title},
         {QStringLiteral("cwd"), cwd},
+        {QStringLiteral("remote"), remoteJson},
         {
             QStringLiteral("agent"),
             QJsonObject{

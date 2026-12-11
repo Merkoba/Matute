@@ -124,6 +124,10 @@ Zig; later builds are incremental.
 | Ctrl+, | Settings |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 
+The title bar shows the focused pane's title, its full directory (`host:/path`
+inside ssh when the remote shell reports it), its position when the tab is
+split (`2/3`) and its agent status.
+
 Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or

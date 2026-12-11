@@ -97,7 +97,7 @@ src/protocol/ (library matute_protocol)
   frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
   rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
-  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta.
+  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta (+RemoteLocation remote).
   layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
                         containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
@@ -126,7 +126,8 @@ src/daemon/   (library matute_daemon + executable matuted)
   pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
                         notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), typeCommand (layout
                         command + Enter), meta()/title()/
-                        currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path().
+                        currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path(), decodeOsc7Remote()
+                        (PaneMeta.remote when OSC 7 names another host).
   agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus (hooked panes:
                         applyHookedProgramStatus, only ends working/needs_input)/PromptStart (hooked mid-turn -> none),
                         sanitizeAgentText.
@@ -160,8 +161,11 @@ src/client/   (library matute_client + executable matute)
                         filter, main.cpp: every Qt::ToolTip window input-transparent, kept clear below the cursor or
                         flipped above it at the window's bottom, so Wayland tips don't land on the pointer), TextButton
                         (Flat/Normal/Destructive/Primary, focus ring).
-  title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader(compact) menu button, centered title
-                        (setTitle from MainWindow::updateTitle, elided between the sides, muted when inactive),
+  title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader(compact) menu button, centered info
+                        (TitleInfo via makeTitleInfo(PaneInfo, index, count) from MainWindow::updateTitle -> setInfo:
+                        title, location ~/dir or host:/dir, hidden when mentionsPath in the title, "2/3" pill, agent
+                        status dot + agentSummary; cut status -> pill -> location (ElideLeft) -> title, tooltip with
+                        everything when cut (event QEvent::ToolTip on m_infoRect); title muted when inactive),
                         WindowButton minimize / maximize-restore / close (danger hover); empty area drag ->
                         startSystemMove, double-click -> toggle maximize; window event filter (WindowStateChange icon,
                         ActivationChange repaint).
@@ -215,7 +219,7 @@ src/client/   (library matute_client + executable matute)
                         Delete -> closeSelectedRequested, Escape -> clear + focus terminal), visibleTabs,
                         double-click below the last row -> newTabRequested (MainWindow -> NewTab),
                         drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab or Close N Tabs),
-                        wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, agentState,
+                        wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, agentState,
                         agentName, agentMessage, hooked}.
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
                         createAboutDialog (app icon, version + commit, copyright, dual license, Licenses rows with View),
@@ -292,7 +296,7 @@ src/client/   (library matute_client + executable matute)
   screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
                         -selection-1x, controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
                         canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
-                        state, frozen animations), card-{disconnected,taken-over,incompatible}-1x,
+                        state, frozen animations), titlebar-{agents,narrow,remote}-2x, card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-about-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,

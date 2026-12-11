@@ -21,6 +21,7 @@
 #include "client/terminal_view.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
+#include "client/title_bar.h"
 #include "config/config_file.h"
 
 #include <QCoreApplication>
@@ -340,6 +341,27 @@ int renderWindowScreenshots(const QString& dir)
     fillViews(window, layout);
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-agents-1x.png"));
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-agents-2x.png"));
+    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-agents-2x.png"));
+
+    // A narrow window cuts the title bar's info: status and pill go first,
+    // then the directory elides from the left.
+    window.resize(560, kWindowSize.height());
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-narrow-2x.png"));
+    window.resize(kWindowSize);
+    QCoreApplication::processEvents();
+
+    // The focused pane is inside ssh: OSC 7 names the remote host.
+    QList<QJsonObject> remotePanes = agentPanes;
+    remotePanes[0] = sampleMeta(1, QStringLiteral("htop"), home + QStringLiteral("/code/matute"));
+
+    remotePanes[0].insert(
+        QStringLiteral("remote"),
+        QJsonObject{{QStringLiteral("host"), QStringLiteral("buildbox")}, {QStringLiteral("cwd"), QStringLiteral("/srv/builds/nightly")}}
+    );
+
+    window.preview(layout, remotePanes);
+    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-remote-2x.png"));
     window.preview(layout, panes);
 
     // The close-tab confirmation, as MainWindow::closeTab builds it.

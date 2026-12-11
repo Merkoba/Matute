@@ -201,6 +201,16 @@ void TestVtTerminal::osc7Decoding()
     QCOMPARE(decodeOsc7Path(QStringLiteral("file://elsewhere.example/home")), QString());
     QCOMPARE(decodeOsc7Path(QStringLiteral("http://localhost/x")), QString());
     QCOMPARE(decodeOsc7Path(QString()), QString());
+
+    // Another host (inside ssh) is reported separately; local ones are not.
+    const auto remote = decodeOsc7Remote(QStringLiteral("file://elsewhere.example/srv/some%20dir"));
+    QVERIFY(remote.has_value());
+    QCOMPARE(remote->host, QStringLiteral("elsewhere.example"));
+    QCOMPARE(remote->cwd, QStringLiteral("/srv/some dir"));
+    QVERIFY(!decodeOsc7Remote(QStringLiteral("file:///home/user")).has_value());
+    QVERIFY(!decodeOsc7Remote(QStringLiteral("file://localhost/home/user")).has_value());
+    QVERIFY(!decodeOsc7Remote(QStringLiteral("/bare/path")).has_value());
+    QVERIFY(!decodeOsc7Remote(QStringLiteral("http://elsewhere.example/x")).has_value());
 }
 
 QString TestVtTerminal::lineText(const matute::protocol::Line& line)

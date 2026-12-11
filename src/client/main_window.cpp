@@ -391,6 +391,9 @@ void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
     const protocol::AgentState previous = info.agentState;
     info.title = meta.value(QLatin1String("title")).toString();
     info.cwd = meta.value(QLatin1String("cwd")).toString();
+    const QJsonObject remote = meta.value(QLatin1String("remote")).toObject();
+    info.remoteHost = remote.value(QLatin1String("host")).toString();
+    info.remoteCwd = remote.value(QLatin1String("cwd")).toString();
     const QJsonObject agent = meta.value(QLatin1String("agent")).toObject();
     info.agentState = protocol::agentStateFromString(agent.value(QLatin1String("state")).toString()).value_or(protocol::AgentState::None);
     info.agentName = agent.value(QLatin1String("name")).toString();
@@ -1510,10 +1513,28 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
 
 void MainWindow::updateTitle()
 {
-    const auto found = m_panes.find(m_area->focusedPane());
+    const protocol::PaneId pane = m_area->focusedPane();
+    const auto found = m_panes.find(pane);
     const QString title = found == m_panes.end() ? QString() : found->second.title;
     setWindowTitle(title.isEmpty() ? QStringLiteral("Matute") : QStringLiteral("%1 — Matute").arg(title));
-    m_titleBar->setTitle(title);
+
+    if (found == m_panes.end()) {
+        m_titleBar->setInfo({});
+        return;
+    }
+
+    // The pane's position among its tab's panes, in layout order.
+    int index = 0;
+    int count = 0;
+
+    if (const protocol::TabLayout* tab = findTab(tabOf(pane))) {
+        const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab->root);
+        const auto at = std::ranges::find(panes, pane);
+        count = static_cast<int>(panes.size());
+        index = at == panes.end() ? 0 : static_cast<int>(at - panes.begin()) + 1;
+    }
+
+    m_titleBar->setInfo(makeTitleInfo(found->second, index, count));
 }
 
 void MainWindow::updateTitleBar()

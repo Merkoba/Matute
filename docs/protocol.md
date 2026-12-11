@@ -353,7 +353,7 @@ uses the same `Line` shape with `y` as the absolute screen row and its own
 | Notification        | Params |
 |---------------------|--------|
 | `layout.changed`    | `<Layout>` (full layout; it is small) |
-| `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null, "hooked": bool}}` — sent when any field changes |
+| `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null, "hooked": bool}}` — sent when any field changes. `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh) |
 | `pane.bell`         | `{"pane"}` |
 | `pane.notification` | `{"pane", "title", "body", "hooked": bool}` (OSC 9 / OSC 777) |
 | `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write; reads are always denied) |

@@ -91,12 +91,26 @@ std::optional<AgentState> agentStateFromString(QStringView text);
 // Higher is more urgent: needs_input > done > working > idle > none.
 int urgency(AgentState state);
 
+// Where a pane's shell reports it is when that is another machine (OSC 7
+// with a remote host, e.g. inside ssh).
+struct RemoteLocation {
+    QString host;
+    QString cwd;
+
+    friend bool operator==(const RemoteLocation&, const RemoteLocation&) = default;
+};
+
 // Metadata the GUI shows for a pane (pane.meta notification, session.attach,
 // session.list).
 struct PaneMeta {
     PaneId pane = 0;
     QString title;
     QString cwd;
+
+    // Set only when OSC 7 names another host; cwd stays the local directory
+    // (new tabs and splits start there).
+    std::optional<RemoteLocation> remote;
+
     AgentState agentState = AgentState::None;
     QString agentName;
     QString agentMessage;

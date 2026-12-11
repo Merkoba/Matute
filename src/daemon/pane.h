@@ -15,6 +15,7 @@
 
 #include <expected>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QSocketNotifier;
@@ -154,5 +155,9 @@ private:
 // Decodes an OSC 7 value ("file://host/path", percent-encoded) to a local path.
 // Returns empty for other hosts or malformed values. Bare paths pass through.
 QString decodeOsc7Path(const QString& raw);
+
+// The host and path of an OSC 7 value that names another machine (the shell
+// is inside ssh), or nullopt for local or malformed values.
+std::optional<protocol::RemoteLocation> decodeOsc7Remote(const QString& raw);
 
 } // namespace matute::daemon

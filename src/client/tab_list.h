@@ -28,6 +28,12 @@ class PopupMenu;
 struct PaneInfo {
     QString title;
     QString cwd;
+
+    // Host and directory the shell reports when it is on another machine
+    // (OSC 7 inside ssh); empty when local.
+    QString remoteHost;
+    QString remoteCwd;
+
     protocol::AgentState agentState = protocol::AgentState::None;
     QString agentName;
     QString agentMessage;

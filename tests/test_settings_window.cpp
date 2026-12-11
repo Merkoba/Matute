@@ -8,10 +8,12 @@
 #include "client/settings_store.h"
 #include "client/settings_window.h"
 #include "client/sidebar.h"
+#include "client/tab_list.h"
 #include "client/theme.h"
 #include "client/title_bar.h"
 #include "config/config_file.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
@@ -49,6 +51,7 @@ private Q_SLOTS:
     void backgroundSwitcherWritesTheFile();
     void switcherTooltipsGoAbove();
     void titleBarFollowsTheSetting();
+    void titleInfoSkipsRepeatedDirectory();
 
 private:
     void write(const QString& text) const;
@@ -519,6 +522,51 @@ void TestSettingsWindow::titleBarFollowsTheSetting()
 
     theme::setSettings(config::Settings{});
     qputenv("MATUTE_CONFIG_DIR", saved);
+}
+
+void TestSettingsWindow::titleInfoSkipsRepeatedDirectory()
+{
+    const QString home = QDir::homePath();
+    PaneInfo pane;
+    pane.title = QStringLiteral("vim main.cpp");
+    pane.cwd = home + QStringLiteral("/code/matute");
+
+    // A title without the directory gets it shortened; split position passes through.
+    TitleInfo info = makeTitleInfo(pane, 2, 3);
+    QCOMPARE(info.location, QStringLiteral("~/code/matute"));
+    QCOMPARE(info.paneIndex, 2);
+    QCOMPARE(info.paneCount, 3);
+    QVERIFY(info.agentSummary.isEmpty());
+
+    // A shell title that already shows the directory (short or full) doesn't repeat it.
+    pane.title = QStringLiteral("dev@box: ~/code/matute");
+    QVERIFY(makeTitleInfo(pane, 1, 1).location.isEmpty());
+    pane.title = QStringLiteral("dev@box: ") + pane.cwd;
+    QVERIFY(makeTitleInfo(pane, 1, 1).location.isEmpty());
+
+    // Only a whole path counts: a deeper or longer path in the title doesn't hide it.
+    pane.title = QStringLiteral("dev@box: ~/code/matute/src");
+    QCOMPARE(makeTitleInfo(pane, 1, 1).location, QStringLiteral("~/code/matute"));
+    pane.title = QStringLiteral("dev@box: ~/code/matute-old");
+    QCOMPARE(makeTitleInfo(pane, 1, 1).location, QStringLiteral("~/code/matute"));
+
+    // Inside ssh the remote host and directory replace the local one.
+    pane.title = QStringLiteral("htop");
+    pane.remoteHost = QStringLiteral("buildbox");
+    pane.remoteCwd = QStringLiteral("/srv/builds");
+    QCOMPARE(makeTitleInfo(pane, 1, 1).location, QStringLiteral("buildbox:/srv/builds"));
+
+    // Agent status shows only when there is one; idle shows nothing.
+    pane.agentName = QStringLiteral("claude");
+    pane.agentState = protocol::AgentState::NeedsInput;
+    pane.agentMessage = QStringLiteral("Permission: Bash");
+    info = makeTitleInfo(pane, 1, 1);
+    QCOMPARE(info.agentState, protocol::AgentState::NeedsInput);
+    QCOMPARE(info.agentSummary, QStringLiteral("Claude needs your input \u00B7 Permission: Bash"));
+    pane.agentState = protocol::AgentState::Idle;
+    info = makeTitleInfo(pane, 1, 1);
+    QCOMPARE(info.agentState, protocol::AgentState::None);
+    QVERIFY(info.agentSummary.isEmpty());
 }
 
 QTEST_MAIN(TestSettingsWindow)

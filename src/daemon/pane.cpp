@@ -41,32 +41,57 @@ QStringList shellEnvironment(protocol::PaneId id, const QString& socketPath)
     return environment.toStringList();
 }
 
-} // namespace
+// A parsed OSC 7 value: the reporting host (empty or "localhost" for this
+// machine) and the absolute path. Empty path for malformed values.
+struct Osc7Location {
+    QString host;
+    QString path;
+};
 
-QString decodeOsc7Path(const QString& raw)
+Osc7Location parseOsc7(const QString& raw)
 {
-    if (raw.isEmpty()) {
-        return {};
-    }
-
     if (raw.startsWith(QLatin1Char('/'))) {
-        return raw;
+        return {.host = {}, .path = raw};
     }
 
     const QUrl url(raw, QUrl::StrictMode);
 
-    if (!url.isValid() || url.scheme() != QLatin1String("file")) {
-        return {};
-    }
-
-    const QString host = url.host();
-
-    if (!host.isEmpty() && host != QLatin1String("localhost") && host.compare(QHostInfo::localHostName(), Qt::CaseInsensitive) != 0) {
+    if (raw.isEmpty() || !url.isValid() || url.scheme() != QLatin1String("file")) {
         return {};
     }
 
     const QString path = url.path(QUrl::FullyDecoded);
-    return path.startsWith(QLatin1Char('/')) ? path : QString();
+
+    if (!path.startsWith(QLatin1Char('/'))) {
+        return {};
+    }
+
+    return {.host = url.host(), .path = path};
+}
+
+// Whether an OSC 7 host names this machine (empty, localhost or our hostname).
+bool isLocalHost(const QString& host)
+{
+    return host.isEmpty() || host == QLatin1String("localhost") || host.compare(QHostInfo::localHostName(), Qt::CaseInsensitive) == 0;
+}
+
+} // namespace
+
+QString decodeOsc7Path(const QString& raw)
+{
+    const Osc7Location location = parseOsc7(raw);
+    return isLocalHost(location.host) ? location.path : QString();
+}
+
+std::optional<protocol::RemoteLocation> decodeOsc7Remote(const QString& raw)
+{
+    Osc7Location location = parseOsc7(raw);
+
+    if (location.path.isEmpty() || isLocalHost(location.host)) {
+        return std::nullopt;
+    }
+
+    return protocol::RemoteLocation{.host = std::move(location.host), .cwd = std::move(location.path)};
 }
 
 std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions& options)
@@ -250,6 +275,7 @@ protocol::PaneMeta Pane::meta() const
     meta.pane = m_id;
     meta.title = title();
     meta.cwd = currentDirectory();
+    meta.remote = decodeOsc7Remote(m_terminal->rawPwd());
     meta.agentState = m_agent.state;
     meta.agentName = m_agent.agent;
     meta.agentMessage = m_agent.message;
