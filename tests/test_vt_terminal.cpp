@@ -24,6 +24,7 @@ private Q_SLOTS:
     void pwdCallback();
     void bellAndNotification();
     void replyToDeviceStatusReport();
+    void sizeReports();
     void focusOnlyWhenEnabled();
     void programStatus();
     void resize();
@@ -152,6 +153,35 @@ void TestVtTerminal::replyToDeviceStatusReport()
 
     // Cursor position report: row 1, column 3.
     QCOMPARE(replies, QByteArray("\x1b[1;3R"));
+}
+
+void TestVtTerminal::sizeReports()
+{
+    QByteArray replies;
+    VtCallbacks callbacks;
+
+    callbacks.writeToPty = [&replies](QByteArrayView bytes) {
+        replies.append(bytes);
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    VtTerminal& t = **vt;
+
+    // No cell size yet: pixel reports would be zero, so nothing is answered.
+    t.write("\x1b[16t");
+    QVERIFY(replies.isEmpty());
+    QVERIFY(t.resize(80, 24, 10, 20));
+    t.write("\x1b[14t\x1b[16t\x1b[18t");
+    QCOMPARE(replies, QByteArray("\x1b[4;480;800t\x1b[6;20;10t\x1b[8;24;80t"));
+    replies.clear();
+
+    // Enabling mode 2048 sends the current size at once, then on every resize.
+    t.write("\x1b[?2048h");
+    QCOMPARE(replies, QByteArray("\x1b[48;24;80;480;800t"));
+    replies.clear();
+    QVERIFY(t.resize(100, 30, 10, 20));
+    QCOMPARE(replies, QByteArray("\x1b[48;30;100;600;1000t"));
 }
 
 void TestVtTerminal::focusOnlyWhenEnabled()

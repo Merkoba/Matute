@@ -382,6 +382,11 @@ struct VtTerminal::Impl {
     std::uint32_t anchorY = 0;
     std::uint64_t historyDropped = 0;
 
+    // Cell size in device pixels from the last resize (0 = unknown, e.g. a
+    // pane sized by matutectl); answers size reports.
+    std::uint32_t cellWidth = 0;
+    std::uint32_t cellHeight = 0;
+
     Impl() = default;
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
@@ -442,6 +447,26 @@ struct VtTerminal::Impl {
         if (self.callbacks.pwdChanged) {
             self.callbacks.pwdChanged();
         }
+    }
+
+    // XTWINOPS size queries (CSI 14/16/18/19 t) and the in-band size report
+    // sent when a program enables mode 2048. Programs that read SGR-Pixels
+    // mouse reports (Textual) need the cell size from these to map pointer
+    // positions to cells. Suppressed while the cell size is unknown, since a
+    // zero pixel size would make them divide by zero.
+    static bool onSize(GhosttyTerminal /*terminal*/, void* userdata, GhosttySizeReportSize* outSize)
+    {
+        const Impl& self = from(userdata);
+
+        if (outSize == nullptr || self.cellWidth == 0 || self.cellHeight == 0) {
+            return false;
+        }
+
+        outSize->rows = self.get<std::uint16_t>(GHOSTTY_TERMINAL_DATA_ROWS, 0);
+        outSize->columns = self.get<std::uint16_t>(GHOSTTY_TERMINAL_DATA_COLS, 0);
+        outSize->cell_width = self.cellWidth;
+        outSize->cell_height = self.cellHeight;
+        return outSize->rows > 0 && outSize->columns > 0;
     }
 
     static GhosttyString onXtversion(GhosttyTerminal /*terminal*/, void* userdata)
@@ -886,6 +911,7 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         && impl.setOption(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, callbackPointer(&Impl::onTitleChanged))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, callbackPointer(&Impl::onPwdChanged))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_XTVERSION, callbackPointer(&Impl::onXtversion))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_SIZE, callbackPointer(&Impl::onSize))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, callbackPointer(&Impl::onDesktopNotification))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, callbackPointer(&Impl::onClipboardWrite))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, callbackPointer(&Impl::onProgramStatus))
@@ -945,6 +971,9 @@ bool VtTerminal::resize(std::uint16_t cols, std::uint16_t rows, std::uint32_t ce
         return false;
     }
 
+    // Stored first: the resize itself sends the mode 2048 report.
+    m_impl->cellWidth = cellWidth;
+    m_impl->cellHeight = cellHeight;
     return ghostty_terminal_resize(m_impl->terminal, cols, rows, cellWidth, cellHeight) == GHOSTTY_SUCCESS;
 }
 

@@ -17,7 +17,7 @@ Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp 
 FILE INDEX
 ----------
 Root
-  CMakeLists.txt        Project (VERSION 1.2.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS/WERROR,
+  CMakeLists.txt        Project (VERSION 1.3.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_FUZZERS/WERROR,
                         matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror unless MATUTE_WERROR=OFF, ASan/UBSan),
                         -O1 for fuzz builds, version.h (configure_file), build_info target,
                         systemd unit install (always lib/systemd/user, not LIBDIR: multiarch). src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
@@ -414,7 +414,7 @@ tests/
                         interface.titlebar (kept in fullscreen).
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
-  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501), focus, resize; OSC 7 decoding;
+  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501, XTWINOPS + mode 2048 size reports), focus, resize; OSC 7 decoding;
                         snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText
                         (+ selectionFollowsDroppedRows: shift, clip, fully dropped).
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
