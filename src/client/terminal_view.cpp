@@ -313,7 +313,12 @@ void TerminalView::keyPressEvent(QKeyEvent* event)
     }
 
     sendKey(*event, event->isAutoRepeat() ? protocol::KeyAction::Repeat : protocol::KeyAction::Press);
-    returnToBottom();
+
+    // A lone modifier (Ctrl before Ctrl+Shift+C) keeps the scrolled-back view,
+    // so a selection in history can be copied.
+    if (!isModifierKey(event->key())) {
+        returnToBottom();
+    }
 }
 
 void TerminalView::keyReleaseEvent(QKeyEvent* event)

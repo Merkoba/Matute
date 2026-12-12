@@ -27,6 +27,10 @@ QString codeForEvdev(std::uint32_t evdev);
 // symbols map to their key ('!' -> Digit1). Empty if unknown.
 QString codeForQtKey(int key, bool keypad);
 
+// True for keys that only modify others (Shift, Ctrl, Alt, Super, AltGr,
+// lock keys). Pressing one alone doesn't snap the view back to the bottom.
+bool isModifierKey(int key);
+
 // The key's codepoint without Shift. Heuristic (no xkbcommon): a single
 // letter of text gives its lowercase form, so non-US letter layouts work;
 // everything else uses the US layout's character for the code. 0 if unknown.

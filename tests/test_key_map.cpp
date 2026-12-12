@@ -21,6 +21,7 @@ private Q_SLOTS:
     void cleanup();
     void evdevCodes();
     void qtKeyFallback();
+    void modifierKeys();
     void unshifted();
     void translateCtrlLetter();
     void translateShiftedSymbol();
@@ -74,6 +75,20 @@ void TestKeyMap::qtKeyFallback()
     QCOMPARE(codeForQtKey(Qt::Key_Plus, true), QStringLiteral("NumpadAdd"));
     QCOMPARE(codeForQtKey(Qt::Key_5, false), QStringLiteral("Digit5"));
     QVERIFY(codeForQtKey(Qt::Key_unknown, false).isEmpty());
+}
+
+void TestKeyMap::modifierKeys()
+{
+    QVERIFY(isModifierKey(Qt::Key_Control));
+    QVERIFY(isModifierKey(Qt::Key_Shift));
+    QVERIFY(isModifierKey(Qt::Key_Alt));
+    QVERIFY(isModifierKey(Qt::Key_AltGr));
+    QVERIFY(isModifierKey(Qt::Key_Meta));
+    QVERIFY(isModifierKey(Qt::Key_Super_L));
+    QVERIFY(isModifierKey(Qt::Key_CapsLock));
+    QVERIFY(!isModifierKey(Qt::Key_C));
+    QVERIFY(!isModifierKey(Qt::Key_Return));
+    QVERIFY(!isModifierKey(Qt::Key_Space));
 }
 
 void TestKeyMap::unshifted()

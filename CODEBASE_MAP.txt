@@ -314,7 +314,7 @@ src/client/   (library matute_client + executable matute)
                         cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
-                        else kUsLayout), modifier + side bits, consumed Shift, C0 stripped.
+                        else kUsLayout), modifier + side bits, consumed Shift, C0 stripped; isModifierKey (lone modifiers keep the scrolled-back view).
   key_bindings.h/.cpp   Live binding table (KeyBinding {action, keys}) built from config::Settings::keysFor; setKeyBindings
                         (MainWindow::applyUserSettings); actionForKey (Enter/Backtab normalized; non-Latin keys also matched by
                         their US position, key_map usLayoutCodepoint); actionLabel, keysFor, shortcutText (first key, empty if
@@ -429,7 +429,7 @@ tests/
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
                         selection) and TerminalRenderer
                         (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen).
-  test_key_map.cpp      evdev/Qt-key -> W3C codes, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings (+ tabNumber, Enter/Backtab), configuredBindings (several/none, US-position fallback, AZERTY letters), helpCoversEveryAction.
+  test_key_map.cpp      evdev/Qt-key -> W3C codes, isModifierKey, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings (+ tabNumber, Enter/Backtab), configuredBindings (several/none, US-position fallback, AZERTY letters), helpCoversEveryAction.
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit) until the shell echoes it; paste binding, wheel into fetched
