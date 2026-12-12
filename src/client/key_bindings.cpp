@@ -149,6 +149,13 @@ std::optional<Action> actionForKey(const QKeyEvent& event)
         }
     }
 
+    // Keypad "+" has no US-row position of its own; match it against the
+    // "=" key that types "+" on the main row, so Ctrl+KP_Add is Ctrl+=
+    // (Bigger Font). A binding on "plus" itself still wins below.
+    if (key == Qt::Key_Plus && event.modifiers().testFlag(Qt::KeypadModifier)) {
+        fallback = Qt::Key_Equal;
+    }
+
     for (const KeyBinding& binding : table()) {
         if (binding.keys == QKeyCombination(modifiers, key)) {
             return binding.action;

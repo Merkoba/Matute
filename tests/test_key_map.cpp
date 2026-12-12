@@ -179,6 +179,14 @@ void TestKeyMap::bindings()
     const auto moveUp = press(Qt::Key_PageUp, Qt::ControlModifier | Qt::ShiftModifier, 112, QString());
     QCOMPARE(actionForKey(*moveUp), std::optional(Action::MoveTabUp));
 
+    // Keypad +, - and 0 change the font size like the main-row keys.
+    const auto keypadPlus = press(Qt::Key_Plus, Qt::ControlModifier | Qt::KeypadModifier, 78, QStringLiteral("+"));
+    QCOMPARE(actionForKey(*keypadPlus), std::optional(Action::FontBigger));
+    const auto keypadMinus = press(Qt::Key_Minus, Qt::ControlModifier | Qt::KeypadModifier, 74, QStringLiteral("-"));
+    QCOMPARE(actionForKey(*keypadMinus), std::optional(Action::FontSmaller));
+    const auto keypadZero = press(Qt::Key_0, Qt::ControlModifier | Qt::KeypadModifier, 82, QStringLiteral("0"));
+    QCOMPARE(actionForKey(*keypadZero), std::optional(Action::FontReset));
+
     // Keypad Enter matches an Enter binding; Shift+Tab (Backtab) a Tab one.
     matute::config::Settings settings;
     settings.keyBindings[Action::NewTab] = {QKeyCombination(Qt::ControlModifier, Qt::Key_Return)};
