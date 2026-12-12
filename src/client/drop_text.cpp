@@ -34,12 +34,14 @@ QString shellQuote(QStringView word)
 
     // Claude Code strips the outer quotes and then backslash escapes, so the
     // usual 'it'\''s' would reach it as it''s; escaping each unsafe character
-    // reads the same in a shell and in Claude Code.
+    // reads the same in a shell and in Claude Code. Surrogate halves (emoji
+    // and other non-BMP characters) are never special, and a backslash
+    // between the two would split the pair.
     QString escaped;
     escaped.reserve(word.size() * 2);
 
     for (const QChar c : word) {
-        if (!isShellSafe(c)) {
+        if (!isShellSafe(c) && !c.isSurrogate()) {
             escaped += u'\\';
         }
 

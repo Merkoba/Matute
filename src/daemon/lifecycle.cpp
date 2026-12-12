@@ -56,6 +56,14 @@ void redirect(int fd, const char* path, int flags)
         return;
     }
 
+    // fd was closed, so open() reused it: dup2 would be a no-op and the close
+    // below would leave it free for a later socket to land on (and get our
+    // stderr logging written into it). Keep it, minus O_CLOEXEC.
+    if (opened == fd) {
+        ::fcntl(fd, F_SETFD, 0);
+        return;
+    }
+
     ::dup2(opened, fd);
     ::close(opened);
 }

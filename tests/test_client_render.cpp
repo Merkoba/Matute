@@ -418,6 +418,9 @@ void TestClientRender::shellQuoting()
     QCOMPARE(client::shellQuote(u"/tmp/it's $HOME"), QStringLiteral("/tmp/it\\'s\\ \\$HOME"));
     QCOMPARE(client::shellQuote(u"/tmp/it's.png"), QStringLiteral("/tmp/it\\'s.png"));
     QCOMPARE(client::shellQuote(u""), QStringLiteral("''"));
+
+    // A non-BMP character keeps its surrogate pair whole when escaping.
+    QCOMPARE(client::shellQuote(u"/tmp/it's \U0001F600.png"), QStringLiteral("/tmp/it\\'s\\ \U0001F600.png"));
 }
 
 void TestClientRender::dropPastesQuotedPaths()
