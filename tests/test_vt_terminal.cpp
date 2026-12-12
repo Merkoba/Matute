@@ -182,6 +182,15 @@ void TestVtTerminal::sizeReports()
     replies.clear();
     QVERIFY(t.resize(100, 30, 10, 20));
     QCOMPARE(replies, QByteArray("\x1b[48;30;100;600;1000t"));
+    replies.clear();
+
+    // A resize without a cell size (matutectl) must not report zero pixels,
+    // and later queries stay quiet until a cell size is known again.
+    QVERIFY(t.resize(90, 25, 0, 0));
+    t.write("\x1b[16t");
+    QVERIFY(replies.isEmpty());
+    QVERIFY(t.resize(90, 25, 10, 20));
+    QCOMPARE(replies, QByteArray("\x1b[48;25;90;500;900t"));
 }
 
 void TestVtTerminal::focusOnlyWhenEnabled()

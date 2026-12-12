@@ -387,6 +387,10 @@ struct VtTerminal::Impl {
     std::uint32_t cellWidth = 0;
     std::uint32_t cellHeight = 0;
 
+    // Set while a resize with an unknown cell size runs, to drop the mode 2048
+    // report libghostty would send with zero pixel sizes.
+    bool dropPtyWrites = false;
+
     Impl() = default;
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
@@ -417,7 +421,7 @@ struct VtTerminal::Impl {
     {
         Impl& self = from(userdata);
 
-        if (self.callbacks.writeToPty && data != nullptr && len > 0) {
+        if (!self.dropPtyWrites && self.callbacks.writeToPty && data != nullptr && len > 0) {
             self.callbacks.writeToPty(QByteArrayView(data, static_cast<qsizetype>(len)));
         }
     }
@@ -971,10 +975,21 @@ bool VtTerminal::resize(std::uint16_t cols, std::uint16_t rows, std::uint32_t ce
         return false;
     }
 
-    // Stored first: the resize itself sends the mode 2048 report.
-    m_impl->cellWidth = cellWidth;
-    m_impl->cellHeight = cellHeight;
-    return ghostty_terminal_resize(m_impl->terminal, cols, rows, cellWidth, cellHeight) == GHOSTTY_SUCCESS;
+    // libghostty builds the mode 2048 report sent on resize from these
+    // arguments, not from onSize, so with an unknown cell size (a pane sized
+    // by matutectl) it would report zero pixels; a resize writes nothing else.
+    const bool known = cellWidth != 0 && cellHeight != 0;
+    m_impl->dropPtyWrites = !known;
+    const bool resized = ghostty_terminal_resize(m_impl->terminal, cols, rows, cellWidth, cellHeight) == GHOSTTY_SUCCESS;
+    m_impl->dropPtyWrites = false;
+
+    // Kept only once applied, so a failed resize leaves size reports as they were.
+    if (resized) {
+        m_impl->cellWidth = cellWidth;
+        m_impl->cellHeight = cellHeight;
+    }
+
+    return resized;
 }
 
 std::uint16_t VtTerminal::cols() const
