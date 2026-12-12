@@ -4,6 +4,7 @@
 // The GUI's screen model and renderer, without a daemon.
 
 #include "client/controls.h"
+#include "client/drop_text.h"
 #include "client/screen_model.h"
 #include "client/screenshots.h"
 #include "client/terminal_renderer.h"
@@ -12,8 +13,10 @@
 #include <QApplication>
 #include <QCursor>
 #include <QLabel>
+#include <QMimeData>
 #include <QPainter>
 #include <QTest>
+#include <QUrl>
 #include <QWindow>
 
 #include <cstdlib>
@@ -39,6 +42,8 @@ private Q_SLOTS:
     void translucentBackgroundDoesNotStack();
     void sampleScreenIsValid();
     void tipGuardKeepsTipsOffThePointer();
+    void shellQuoting();
+    void dropPastesQuotedPaths();
 
 private:
     static protocol::ScreenUpdate update(std::uint16_t cols, std::uint16_t rows, std::uint32_t history, bool full);
@@ -403,6 +408,42 @@ void TestClientRender::tipGuardKeepsTipsOffThePointer()
     tip.move(origin + QPoint(20, 100));
     tip.show();
     QCOMPARE(tip.pos(), origin + QPoint(20, 100));
+}
+
+void TestClientRender::shellQuoting()
+{
+    QCOMPARE(client::shellQuote(u"/home/me/shot.png"), QStringLiteral("/home/me/shot.png"));
+    QCOMPARE(client::shellQuote(u"/tmp/año-1+2=3@x%,y:z"), QStringLiteral("/tmp/año-1+2=3@x%,y:z"));
+    QCOMPARE(client::shellQuote(u"/tmp/my shot.png"), QStringLiteral("'/tmp/my shot.png'"));
+    QCOMPARE(client::shellQuote(u"/tmp/it's $HOME"), QStringLiteral("/tmp/it\\'s\\ \\$HOME"));
+    QCOMPARE(client::shellQuote(u"/tmp/it's.png"), QStringLiteral("/tmp/it\\'s.png"));
+    QCOMPARE(client::shellQuote(u""), QStringLiteral("''"));
+}
+
+void TestClientRender::dropPastesQuotedPaths()
+{
+    // Files (Claude Code attaches dropped image paths): quoted local paths,
+    // each followed by a space; remote URLs as they are.
+    QMimeData files;
+
+    files.setUrls({
+        QUrl::fromLocalFile(QStringLiteral("/tmp/shot one.png")),
+        QUrl::fromLocalFile(QStringLiteral("/tmp/b.jpg")),
+        QUrl(QStringLiteral("https://example.com/c.png")),
+    });
+
+    files.setText(QStringLiteral("ignored"));
+    QCOMPARE(client::dropPasteText(files), QStringLiteral("'/tmp/shot one.png' /tmp/b.jpg https://example.com/c.png "));
+
+    // Plain text pastes as it is.
+    QMimeData text;
+    text.setText(QStringLiteral("echo hi"));
+    QCOMPARE(client::dropPasteText(text), QStringLiteral("echo hi"));
+
+    // Neither: nothing to paste.
+    QMimeData empty;
+    empty.setData(QStringLiteral("application/octet-stream"), QByteArray("x"));
+    QVERIFY(client::dropPasteText(empty).isEmpty());
 }
 
 QTEST_MAIN(TestClientRender)

@@ -4,6 +4,7 @@
 #include "client/terminal_view.h"
 
 #include "client/daemon_client.h"
+#include "client/drop_text.h"
 #include "client/key_map.h"
 #include "client/theme.h"
 #include "common/logging.h"
@@ -11,8 +12,12 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QApplication>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPainter>
@@ -99,6 +104,7 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
+    setAcceptDrops(true);
     setMinimumSize(80, 40);
     m_resizeTimer->setSingleShot(true);
     m_resizeTimer->setInterval(0);
@@ -444,6 +450,51 @@ void TerminalView::pasteText(const QString& text, bool primary)
 
     m_daemon.notify(method::kPaneInputPaste, protocol::TextInput{m_pane, pasted, primary}.toJson(true));
     returnToBottom();
+}
+
+bool TerminalView::acceptDrop(QDropEvent& event) const
+{
+    const QMimeData* mime = event.mimeData();
+
+    // Always a copy: accepting a move would let the source delete what was
+    // dragged (text dragged out of an editor, say).
+    if (m_pane == 0 || mime == nullptr || !event.possibleActions().testFlag(Qt::CopyAction) || (!mime->hasUrls() && !mime->hasText())) {
+        event.ignore();
+        return false;
+    }
+
+    event.setDropAction(Qt::CopyAction);
+    event.accept();
+    return true;
+}
+
+void TerminalView::dragEnterEvent(QDragEnterEvent* event)
+{
+    acceptDrop(*event);
+}
+
+void TerminalView::dragMoveEvent(QDragMoveEvent* event)
+{
+    acceptDrop(*event);
+}
+
+void TerminalView::dropEvent(QDropEvent* event)
+{
+    if (!acceptDrop(*event)) {
+        return;
+    }
+
+    const QString text = dropPasteText(*event->mimeData());
+
+    if (text.isEmpty()) {
+        event->ignore();
+        return;
+    }
+
+    // The pane dropped onto becomes the focused one, ready for Enter.
+    setFocus(Qt::MouseFocusReason);
+
+    pasteText(text, false);
 }
 
 void TerminalView::returnToBottom()

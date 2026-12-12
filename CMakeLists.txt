@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 # The application version is defined here and nowhere else.
-project(matute VERSION 1.3.0 LANGUAGES C CXX)
+project(matute VERSION 1.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -50,7 +50,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.3.0:
+Version 1.4.0:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
@@ -272,6 +272,9 @@ jumps to the first match, Escape clears it, and clicking a tab resets it. Clicki
 slim header with its title and a ✕ that closes that pane; dragging a header
 up or down moves the divider above it (`headers = false` under `[panes]`
 hides them, and stacked panes then get a divider line to drag instead).
+Dropping files onto a pane pastes their paths (quoted for the shell, like
+Konsole), so dropping an image into Claude Code attaches it; dropped text
+pastes as is.
 
 Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use

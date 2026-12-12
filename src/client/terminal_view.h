@@ -30,7 +30,7 @@ class DaemonClient;
 // the program while it tracks the mouse (unless Shift is held); otherwise it
 // selects (drag, double-click word, triple-click line, Alt for a rectangle),
 // middle-click pastes the primary selection and the wheel scrolls history,
-// fetched on demand with pane.read_rows.
+// fetched on demand with pane.read_rows. Dropped files paste their paths.
 class TerminalView : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TerminalView)
@@ -97,6 +97,12 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
 
+    // Dropped files paste their shell-quoted paths (dropPasteText), other
+    // drops their text, like a paste from the clipboard.
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+
 private:
     // Schedules a pane.resize for the next event-loop turn (one per turn).
     void scheduleResize();
@@ -118,6 +124,10 @@ private:
     void sendKey(const QKeyEvent& event, protocol::KeyAction action);
     void sendFocus(bool focused);
     void pasteText(const QString& text, bool primary);
+
+    // Accepts a drag or drop as a copy when there is a pane and the data has
+    // URLs or text; ignores it otherwise. Returns whether it was accepted.
+    bool acceptDrop(QDropEvent& event) const;
 
     // Typing returns a scrolled-back view to the live output.
     void returnToBottom();

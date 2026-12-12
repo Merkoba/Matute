@@ -17,6 +17,8 @@ add_library(matute_client STATIC
     controls.h
     daemon_client.cpp
     daemon_client.h
+    drop_text.cpp
+    drop_text.h
     icons.cpp
     icons.h
     key_bindings.cpp

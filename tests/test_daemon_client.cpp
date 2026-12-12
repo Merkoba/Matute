@@ -42,6 +42,10 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QUrl>
+#include <QMimeData>
 
 #include <array>
 #include <cmath>
@@ -460,6 +464,46 @@ void TestDaemonClient::typingReachesShell()
     QCoreApplication::sendEvent(view, &commit);
     QTest::keyClick(view, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:日本")), 10000);
+
+    // Dropped files paste their shell-quoted paths, accepted as a copy even
+    // when the source proposes a move.
+    QMimeData dropped;
+
+    dropped.setUrls({
+        QUrl::fromLocalFile(QStringLiteral("/tmp/shot one.png")),
+        QUrl::fromLocalFile(QStringLiteral("/tmp/b.jpg")),
+    });
+
+    const QPointF center(view->width() / 2.0, view->height() / 2.0);
+
+    // QApplication sends the drop only to the widget that accepted the
+    // drag enter. Newer Qt deprecates the QPoint constructor that 6.8 has.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    QDragEnterEvent enter(center, Qt::CopyAction | Qt::MoveAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+#else
+    QDragEnterEvent enter(center.toPoint(), Qt::CopyAction | Qt::MoveAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+#endif
+
+    QCoreApplication::sendEvent(view, &enter);
+    QVERIFY(enter.isAccepted());
+    QCOMPARE(enter.dropAction(), Qt::CopyAction);
+    QDropEvent drop(center, Qt::CopyAction | Qt::MoveAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QCoreApplication::sendEvent(view, &drop);
+    QVERIFY(drop.isAccepted());
+    QCOMPARE(drop.dropAction(), Qt::CopyAction);
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:'/tmp/shot one.png' /tmp/b.jpg")), 10000);
+
+    // A source that can only move is refused.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    QDragEnterEvent moveOnly(center, Qt::MoveAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+#else
+    QDragEnterEvent moveOnly(center.toPoint(), Qt::MoveAction, &dropped, Qt::LeftButton, Qt::NoModifier);
+#endif
+
+    QCoreApplication::sendEvent(view, &moveOnly);
+    QVERIFY(!moveOnly.isAccepted());
 
     // A second client takes over (the window stops retrying) and shuts down.
     DaemonClient other;
