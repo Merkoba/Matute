@@ -49,7 +49,7 @@ AppHeader::~AppHeader() = default;
 void AppHeader::refreshShortcut()
 {
     const QString shortcut = shortcutText(Action::MainMenu);
-    setToolTip(shortcut.isEmpty() ? QStringLiteral("Main Menu") : QStringLiteral("Main Menu  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcut));
+    setToolTip(shortcut.isEmpty() ? QStringLiteral("Main Menu") : QStringLiteral("Main Menu  <span style='color:%1'>%2</span>").arg(theme::color(theme::kTextMuted).name(), shortcut.toHtmlEscaped()));
 }
 
 QRect AppHeader::buttonRect() const
@@ -239,7 +239,7 @@ void Sidebar::refreshShortcuts()
     m_header->refreshShortcut();
     const QString muted = theme::color(theme::kTextMuted).name();
     const QString newTab = shortcutText(Action::NewTab);
-    m_newTab->setToolTip(newTab.isEmpty() ? QStringLiteral("New Tab") : QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(muted, newTab));
+    m_newTab->setToolTip(newTab.isEmpty() ? QStringLiteral("New Tab") : QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(muted, newTab.toHtmlEscaped()));
     m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
     m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
 }

@@ -256,11 +256,14 @@ IconButton::~IconButton() = default;
 
 void IconButton::setAction(const QString& name, const QString& shortcut, const QString& hint)
 {
+    // The tip is rich text and the parts are plain: a user binding such as
+    // "Ctrl+<" or "Ctrl+&" would otherwise break the markup.
     const QString muted = theme::color(theme::kTextMuted).name();
-    QString tip = shortcut.isEmpty() ? name : QStringLiteral("%1  <span style='color:%2'>%3</span>").arg(name, muted, shortcut);
+    const QString plainName = name.toHtmlEscaped();
+    QString tip = shortcut.isEmpty() ? plainName : QStringLiteral("%1  <span style='color:%2'>%3</span>").arg(plainName, muted, shortcut.toHtmlEscaped());
 
     if (!hint.isEmpty()) {
-        tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(muted, hint);
+        tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(muted, hint.toHtmlEscaped());
     }
 
     setAccessibleName(name);
