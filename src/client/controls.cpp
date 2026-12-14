@@ -287,6 +287,11 @@ void IconButton::paintEvent(QPaintEvent* /*event*/)
         fill = theme::color(theme::kBgActive);
     }
 
+    // A disabled button does not react to the pointer.
+    if (!isEnabled()) {
+        fill = Qt::transparent;
+    }
+
     painter.setPen(Qt::NoPen);
     painter.setBrush(fill);
     painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);

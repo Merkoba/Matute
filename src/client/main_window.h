@@ -227,6 +227,7 @@ private:
 
     // Keeps m_recentTabs in step with a new layout: closed tabs leave, new
     // ones join at the end, and a changed active tab (re)starts m_visitTimer.
+    // The Go Back button is enabled only with a tab to go back to.
     void trackRecentTabs(protocol::TabId previousActive);
 
     // GoToTab1..8: activates the tab at that 1-based position; 0 (GoToLastTab)

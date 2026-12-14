@@ -1235,6 +1235,33 @@ void TestDaemonClient::tabFilterAndSelection()
     QVERIFY(filter->text().isEmpty());
     QCOMPARE(tabs.visibleTabs().size(), std::size_t{5});
 
+    // A filter starts highlighted on its first match; Down/Up move through
+    // the matches (wrapping) and Enter goes to the highlighted one.
+    filter->setFocus();
+    filter->setText(QStringLiteral("a"));
+    const std::vector<TabId> matches = tabs.visibleTabs();
+    QVERIFY(matches.size() > 2);
+    QCOMPARE(tabs.highlightedTab(), matches.front());
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(tabs.highlightedTab(), matches.back());
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(tabs.highlightedTab(), matches.front());
+    QTest::keyClick(filter, Qt::Key_Down);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(tabs.highlightedTab(), gamma);
+    QCOMPARE(filter->text(), QStringLiteral("a"));
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, gamma, 5000);
+    QVERIFY(filter->text().isEmpty());
+    QCOMPARE(tabs.highlightedTab(), TabId{0});
+
+    // Without a filter the arrows start from the active tab.
+    filter->setFocus();
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(tabs.highlightedTab(), layout.tabs.at(3).id);
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(3).id, 5000);
+
     // Clicking a filtered row activates it and clears the filter.
     filter->setText(QStringLiteral("a"));
     QVERIFY(tabs.visibleTabs().size() > 1);

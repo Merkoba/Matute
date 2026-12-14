@@ -71,7 +71,8 @@ QString agentSummary(const PaneInfo& pane);
 // empty restores the automatic name), drag reorders, right-click opens a
 // context menu, double-click on the empty space below the rows asks for a
 // new tab. A filter (setFilter, typed in the sidebar's field) hides the
-// tabs that don't match; reordering is off while it is set. Wheel scrolls, with a thin overlay scroll indicator shown
+// tabs that don't match; reordering is off while it is set, and the field's
+// Up/Down arrows move a highlight through the rows that Enter goes to. Wheel scrolls, with a thin overlay scroll indicator shown
 // while hovering or scrolling. The list only emits requests; the daemon's
 // next layout is what changes it.
 class TabList : public QWidget {
@@ -91,10 +92,22 @@ public:
     void setFilter(const QString& text);
     [[nodiscard]] const QString& filter() const { return m_filter; }
 
-    // Ends filtering from the filter field: activates the first matching tab
-    // (`pickFirst`, Enter) or the active one (Escape), which gives the
-    // terminal the focus back, and asks for the filter to be cleared.
+    // Ends filtering from the filter field: activates the highlighted tab,
+    // else the first matching one (`pickFirst`, Enter), or the active one
+    // (Escape), which gives the terminal the focus back, and asks for the
+    // filter to be cleared.
     void finishFilter(bool pickFirst);
+
+    // Up/Down in the filter field: moves the keyboard highlight `delta` rows
+    // through the visible tabs, wrapping around. Without a highlight it
+    // starts from the active tab (or from the top or bottom when that one is
+    // hidden).
+    void moveHighlight(int delta);
+
+    // The tab Enter in the filter field goes to (0: none). While a filter is
+    // set it is the first match until the arrows move it.
+    [[nodiscard]] protocol::TabId highlightedTab() const { return m_highlighted; }
+    void clearHighlight();
 
     // The tabs shown, in order (all of them without a filter).
     [[nodiscard]] std::vector<protocol::TabId> visibleTabs() const;
@@ -232,6 +245,9 @@ private:
     // The filter and the indexes (into m_layout.tabs) of the tabs it shows.
     QString m_filter;
     std::vector<std::size_t> m_visible;
+
+    // The row the filter field's arrows are on (0: none).
+    protocol::TabId m_highlighted = 0;
 
     // Selected tabs, and the tab Shift+click ranges start from (0: the
     // active tab).

@@ -255,8 +255,9 @@ a menu, and double-clicking the empty space below the tabs opens a new one.
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
 on a selected tab, or Delete, closes the whole selection after one
 confirmation (Escape clears it). The
-field above the list filters the tabs by name, title or directory: Enter
-jumps to the first match, Escape clears it, and clicking a tab resets it. Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
+field above the list filters the tabs by name, title or directory: Up and Down
+highlight a tab, Enter jumps to the highlighted one (the first match until
+you move it), Escape clears it, and clicking a tab resets it. Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
 Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
 URL opens it in your browser. Scrolling back into history shows a thin overlay
 scroll indicator on the pane's right edge. In a split tab every pane has a

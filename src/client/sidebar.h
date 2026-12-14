@@ -67,7 +67,8 @@ private:
 // The left sidebar: header (unless the title bar has the menu), the action row (New Tab, Go Back, Split Right,
 // Split Down), the tab filter field, the tab list and, at the bottom, the
 // background switcher, on bg.sidebar. Typing in the
-// field filters the list; Enter goes to the first match, Escape clears the
+// field filters the list; Up/Down highlight a tab, Enter goes to the
+// highlighted one (the first match until the arrows move it), Escape clears the
 // field (or, when already empty, gives the terminal the focus back).
 class Sidebar : public QWidget {
     Q_OBJECT
@@ -91,6 +92,9 @@ public:
     void setTabList(TabList* list);
 
     [[nodiscard]] QLineEdit* filterField() const { return m_filter; }
+
+    // Dims the Go Back button while there is no other tab to go back to.
+    void setGoBackEnabled(bool enabled);
 
     // The New Tab button (the layout picker opens below it).
     [[nodiscard]] QWidget* newTabButton() const { return m_newTab; }

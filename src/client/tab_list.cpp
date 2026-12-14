@@ -61,6 +61,9 @@ constexpr float kBellStickyAlpha = 0.08F;
 constexpr float kSelectedAlpha = 0.12F;
 constexpr float kSelectedOutlineAlpha = 0.45F;
 
+// Keyboard-highlighted row (the filter field's arrows): outline strength.
+constexpr float kHighlightOutlineAlpha = 0.6F;
+
 constexpr int kFrameMs = 16;
 
 } // namespace
@@ -306,8 +309,11 @@ void TabList::setFilter(const QString& text)
         finishRename(true);
     }
 
+    // Each new filter starts on its first match, the one Enter goes to.
+    m_highlighted = m_filter.isEmpty() || m_visible.empty() ? 0 : tabAt(0).id;
+
     m_scroll = 0;
-    ensureVisible(indexOf(m_layout.activeTab));
+    ensureVisible(indexOf(m_filter.isEmpty() ? m_layout.activeTab : m_highlighted));
     update();
 }
 
@@ -326,6 +332,12 @@ void TabList::applyFilter()
 
     if (m_hovered != 0 && indexOf(m_hovered) < 0) {
         setHovered(0);
+    }
+
+    // A highlighted tab that closed or stopped matching hands over to the
+    // first match (no highlight without a filter).
+    if (m_highlighted != 0 && indexOf(m_highlighted) < 0) {
+        m_highlighted = m_filter.isEmpty() || m_visible.empty() ? 0 : tabAt(0).id;
     }
 }
 
@@ -352,7 +364,15 @@ bool TabList::matchesFilter(const protocol::TabLayout& tab, const QStringList& w
 
 void TabList::finishFilter(bool pickFirst)
 {
-    const protocol::TabId target = pickFirst && !m_visible.empty() ? tabAt(0).id : m_layout.activeTab;
+    protocol::TabId target = m_layout.activeTab;
+
+    if (pickFirst && indexOf(m_highlighted) >= 0) {
+        target = m_highlighted;
+    } else if (pickFirst && !m_visible.empty()) {
+        target = tabAt(0).id;
+    }
+
+    clearHighlight();
 
     if (!m_filter.isEmpty()) {
         Q_EMIT filterResetRequested();
@@ -360,6 +380,36 @@ void TabList::finishFilter(bool pickFirst)
 
     if (target != 0) {
         Q_EMIT activateRequested(target);
+    }
+}
+
+void TabList::moveHighlight(int delta)
+{
+    const int count = visibleCount();
+
+    if (count == 0 || delta == 0) {
+        return;
+    }
+
+    // From the highlight, else from the active tab; with neither in the
+    // list, Down lands on the first row and Up on the last.
+    int from = indexOf(m_highlighted != 0 ? m_highlighted : m_layout.activeTab);
+
+    if (from < 0) {
+        from = delta > 0 ? -1 : count;
+    }
+
+    const int index = (((from + delta) % count) + count) % count;
+    m_highlighted = tabAt(index).id;
+    ensureVisible(index);
+    update();
+}
+
+void TabList::clearHighlight()
+{
+    if (m_highlighted != 0) {
+        m_highlighted = 0;
+        update();
     }
 }
 
@@ -765,6 +815,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     const bool active = tab.id == m_layout.activeTab;
     const bool hovered = !m_dragging && m_hovered == tab.id;
     const bool selected = m_selected.contains(tab.id);
+    const bool highlighted = m_highlighted == tab.id;
     const bool bell = m_bells.contains(tab.id);
     const QRectF area = row;
 
@@ -773,7 +824,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
 
     if (!active) {
         fill = theme::color(theme::kBgHover);
-        fill.setAlphaF(static_cast<float>(hovered ? m_hoverValue : 0.0));
+        fill.setAlphaF(static_cast<float>(highlighted ? 1.0 : (hovered ? m_hoverValue : 0.0)));
     }
 
     if (dragged) {
@@ -800,6 +851,17 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         QColor outline = theme::color(theme::kAccent);
         outline.setAlphaF(kSelectedOutlineAlpha);
         painter.setBrush(wash);
+        painter.setPen(QPen(outline, 1));
+        painter.drawRoundedRect(area.adjusted(0.5, 0.5, -0.5, -0.5), theme::kRadiusButton, theme::kRadiusButton);
+        painter.setPen(Qt::NoPen);
+    }
+
+    // Keyboard highlight (the filter field's arrows): an accent outline, so
+    // it also shows on the active row.
+    if (highlighted) {
+        QColor outline = theme::color(theme::kAccent);
+        outline.setAlphaF(kHighlightOutlineAlpha);
+        painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(outline, 1));
         painter.drawRoundedRect(area.adjusted(0.5, 0.5, -0.5, -0.5), theme::kRadiusButton, theme::kRadiusButton);
         painter.setPen(Qt::NoPen);

@@ -237,8 +237,8 @@ src/client/   (library matute_client + executable matute)
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
                         startSystemMove, double-click -> toggle maximize); Sidebar (header (setHeaderVisible: off while
-                        the title bar has the menu), action row New Tab/Go Back (goBackClicked)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
-                        (filterField: textChanged -> TabList::setFilter, Enter -> finishFilter(true), Escape clears or
+                        the title bar has the menu), action row New Tab/Go Back (goBackClicked; setGoBackEnabled: dimmed with a single tab)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
+                        (filterField: textChanged -> TabList::setFilter, Up/Down -> moveHighlight, focus out -> clearHighlight, Enter -> finishFilter(true), Escape clears or
                         finishFilter(false), filterResetRequested -> clear), tab list, BackgroundSwitcher at the bottom);
                         newTabButton() (picker anchor), backgroundSwitcher().
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
@@ -248,7 +248,8 @@ src/client/   (library matute_client + executable matute)
                         x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
                         quickCloseRequested, double-click or startRename -> inline QLineEdit rename (Enter/Escape/focus-out; renameFinished),
                         filter (setFilter/applyFilter -> m_visible slots; matchesFilter: every word in name, pane titles,
-                        cwds; "No matching tabs"; drag off while filtered), selection (Shift+click selectRange from
+                        cwds; "No matching tabs"; drag off while filtered; m_highlighted: first match, moveHighlight/clearHighlight/highlightedTab,
+                        hover fill + accent outline), selection (Shift+click selectRange from
                         m_anchor/active, Ctrl+click toggleSelected, accent wash + outline, selectedTabs/clearSelection;
                         plain click or new filter clears it; focusForSelection: 2+ selected -> list takes focus, keyPressEvent
                         Delete -> closeSelectedRequested, Escape -> clear + focus terminal), visibleTabs,
@@ -464,7 +465,7 @@ tests/
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
                         round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
-                        tabFilterAndSelection (filter + Enter/click reset, Shift+click range, multi-close confirm,
+                        tabFilterAndSelection (filter + Enter/click reset, Up/Down highlight + Enter, Shift+click range, multi-close confirm,
                         middle-click idle close); newTabPicker (no layouts = single pane, picker, last choice
                         preselected); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
@@ -683,7 +684,8 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
   row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
   rename -> renameRequested -> tab.rename; drag -> moveRequested -> tab.move; x/menu -> closeRequested -> closeTab;
   middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
-Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Enter -> finishFilter(true) -> first match
+Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Up/Down -> moveHighlight (m_highlighted,
+  wraps; starts on the first match, or from the active tab without a filter); Enter -> finishFilter(true) -> highlighted tab (else first match)
   activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
 Split: sidebar buttons (middle click: left/up) / pane or tab menu / Split* action -> MainWindow::splitPane (logs to matute.ui;
   TerminalArea::hasRoomToSplit false -> refused, tab row flashBell) -> pane.split (right/down/left/up) -> Session::splitPane

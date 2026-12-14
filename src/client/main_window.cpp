@@ -1185,6 +1185,8 @@ void MainWindow::trackRecentTabs(protocol::TabId previousActive)
     if (m_layout.activeTab != previousActive) {
         m_visitTimer->start();
     }
+
+    m_sidebar->setGoBackEnabled(m_recentTabs.size() > 1);
 }
 
 void MainWindow::goToTab(int number)

@@ -183,6 +183,7 @@ Sidebar::Sidebar(QWidget* parent)
     m_newTab = newTab;
     auto* goBack = new IconButton(Icon::GoBack, this);
     m_goBack = goBack;
+    goBack->setEnabled(false);
     auto* splitRight = new IconButton(Icon::SplitRight, this);
     m_splitRight = splitRight;
     auto* splitDown = new IconButton(Icon::SplitDown, this);
@@ -249,6 +250,11 @@ void Sidebar::refreshShortcuts()
     m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
 }
 
+void Sidebar::setGoBackEnabled(bool enabled)
+{
+    m_goBack->setEnabled(enabled);
+}
+
 void Sidebar::setTabList(TabList* list)
 {
     auto* box = qobject_cast<QVBoxLayout*>(layout());
@@ -269,9 +275,20 @@ void Sidebar::setTabList(TabList* list)
 
 bool Sidebar::eventFilter(QObject* watched, QEvent* event)
 {
-    // Escape in the filter: clear it, or leave it when already empty.
+    // Leaving the filter field drops the arrows' highlight.
+    if (watched == m_filter && event->type() == QEvent::FocusOut && m_list != nullptr) {
+        m_list->clearHighlight();
+    }
+
+    // Up/Down in the filter move the highlight through the list. Escape
+    // clears the filter, or leaves it when already empty.
     if (watched == m_filter && event->type() == QEvent::KeyPress && m_list != nullptr) {
         const auto* key = dynamic_cast<QKeyEvent*>(event);
+
+        if (key != nullptr && key->modifiers() == Qt::NoModifier && (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
+            m_list->moveHighlight(key->key() == Qt::Key_Down ? 1 : -1);
+            return true;
+        }
 
         if (key != nullptr && key->key() == Qt::Key_Escape) {
             if (m_filter->text().isEmpty()) {
