@@ -184,7 +184,8 @@ public:
         auto* newTab = new TextButton(QStringLiteral("New Tab"), TextButton::Kind::Flat, this);
         newTab->setIcon(Icon::Plus);
         newTab->setTextAlignment(Qt::AlignLeft);
-        newTab->setGeometry(16, 16, 150, theme::kActionRowHeight);
+        newTab->setGeometry(16, 16, 114, theme::kActionRowHeight);
+        (new IconButton(Icon::GoBack, this))->setGeometry(136, 16, 32, 32);
         (new IconButton(Icon::SplitRight, this))->setGeometry(172, 16, 32, 32);
         (new IconButton(Icon::SplitDown, this))->setGeometry(208, 16, 32, 32);
         auto* cancel = new TextButton(QStringLiteral("Cancel"), TextButton::Kind::Normal, this);
@@ -204,7 +205,7 @@ protected:
         paintCard(painter, QRectF(280, 72, 260, 112));
         int x = 16;
 
-        for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::ChevronLeft, Icon::ChevronRight, Icon::Check, Icon::SplitRight, Icon::SplitDown}) {
+        for (const Icon icon : {Icon::Plus, Icon::X, Icon::ChevronDown, Icon::ChevronLeft, Icon::ChevronRight, Icon::Check, Icon::GoBack, Icon::SplitRight, Icon::SplitDown}) {
             paintIcon(painter, QRectF(x, 80, 24, 24), icon, theme::kIconSize, theme::color(theme::kText));
             x += 36;
         }

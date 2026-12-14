@@ -58,7 +58,7 @@ resources/
                         alias of LICENSE.
                         Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
   icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down/left/right, check,
-                        split-right, split-down.
+                        go-back, split-right, split-down.
                         Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
   icons/app-icon.png    Application icon, 1024 px source (README logo). Scaled to the hicolor PNGs at build time; the
                         256 px render is compiled in as :/app/app-icon.png (window icon; Icon::AppIcon, drawn in the
@@ -237,7 +237,7 @@ src/client/   (library matute_client + executable matute)
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
                         startSystemMove, double-click -> toggle maximize); Sidebar (header (setHeaderVisible: off while
-                        the title bar has the menu), action row New Tab/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
+                        the title bar has the menu), action row New Tab/Go Back (goBackClicked)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
                         (filterField: textChanged -> TabList::setFilter, Enter -> finishFilter(true), Escape clears or
                         finishFilter(false), filterResetRequested -> clear), tab list, BackgroundSwitcher at the bottom);
                         newTabButton() (picker anchor), backgroundSwitcher().
@@ -585,6 +585,9 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
                                  updateZoom ends it on focus change / single pane) -> zoomChanged -> MainWindow::updateTitle
                                  (TitleInfo::zoomed); a single-pane tab flashes its row
   (unbound)        PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
+  (unbound)        GoBack        MainWindow::goBack -> activateTab(next in m_recentTabs, wraps); also the Sidebar Go Back
+                                 button. trackRecentTabs (applyLayout) keeps the order; a tab moves to the front only
+                                 after staying active kTabVisitDelay (1 s, m_visitTimer), so repeats walk further back
   (unbound)        MoveTabUp/Down   MainWindow::moveActiveTab -> tab.move (no wrap)
   (unbound)        GoToTab1..8, GoToLastTab   tabNumber() -> MainWindow::goToTab -> activateTab
   Ctrl+= / Ctrl+- / Ctrl+0  FontBigger/Smaller/Reset   MainWindow::zoomFont -> theme::setFontZoom (session-only points on

@@ -77,6 +77,7 @@ set(MATUTE_ICONS
     chevron-down.svg
     chevron-left.svg
     chevron-right.svg
+    go-back.svg
     maximize.svg
     minimize.svg
     plus.svg

@@ -103,7 +103,20 @@ MainWindow::MainWindow(QWidget* parent)
     , m_paneMenu(new PopupMenu(this))
     , m_settings(new SettingsStore(config::configFilePath(), this))
     , m_settingsBanner(new SettingsBanner(m_area))
+    , m_visitTimer(new QTimer(this))
 {
+    m_visitTimer->setSingleShot(true);
+    m_visitTimer->setInterval(kTabVisitDelay);
+
+    // The active tab stayed for the delay: it is now the most recent one.
+    connect(m_visitTimer, &QTimer::timeout, this, [this] {
+        const auto found = std::ranges::find(m_recentTabs, m_layout.activeTab);
+
+        if (found != m_recentTabs.end()) {
+            std::rotate(m_recentTabs.begin(), found, found + 1);
+        }
+    });
+
     setWindowFlag(Qt::FramelessWindowHint);
     setWindowTitle(QStringLiteral("Matute"));
     setFocusPolicy(Qt::StrongFocus);
@@ -158,6 +171,10 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_tabs, &TabList::newTabRequested, this, [this] {
         runAction(Action::NewTab);
+    });
+
+    connect(m_sidebar, &Sidebar::goBackClicked, this, [this] {
+        runAction(Action::GoBack);
     });
 
     connect(m_sidebar, &Sidebar::splitRightClicked, this, [this] {
@@ -1001,6 +1018,9 @@ void MainWindow::runAction(Action action)
     case Action::NextTab:
         cycleTab(1);
         break;
+    case Action::GoBack:
+        goBack();
+        break;
     case Action::ToggleSidebar:
         setSidebarVisible(!sidebarVisible());
         break;
@@ -1130,6 +1150,41 @@ void MainWindow::cycleTab(int step)
     const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
     const std::ptrdiff_t next = (((index + step) % count) + count) % count;
     m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tabs.at(static_cast<std::size_t>(next)).id)}});
+}
+
+void MainWindow::goBack()
+{
+    if (m_recentTabs.size() < 2) {
+        return;
+    }
+
+    // Tabs passed through quickly have not moved in the order, so the one
+    // after the active tab is always the next step back.
+    const auto current = std::ranges::find(m_recentTabs, m_layout.activeTab);
+    const auto next = current == m_recentTabs.end() || current + 1 == m_recentTabs.end() ? m_recentTabs.begin() : current + 1;
+    activateTab(*next);
+}
+
+void MainWindow::trackRecentTabs(protocol::TabId previousActive)
+{
+    std::erase_if(m_recentTabs, [this](protocol::TabId tab) {
+        return findTab(tab) == nullptr;
+    });
+
+    // The first layout: the active tab is the one being used.
+    if (m_recentTabs.empty() && m_layout.activeTab != 0) {
+        m_recentTabs.push_back(m_layout.activeTab);
+    }
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (!std::ranges::contains(m_recentTabs, tab.id)) {
+            m_recentTabs.push_back(tab.id);
+        }
+    }
+
+    if (m_layout.activeTab != previousActive) {
+        m_visitTimer->start();
+    }
 }
 
 void MainWindow::goToTab(int number)
@@ -1953,7 +2008,9 @@ void MainWindow::confirmRestartDaemon()
 
 void MainWindow::applyLayout(const protocol::Layout& layout)
 {
+    const protocol::TabId previousActive = m_layout.activeTab;
     m_layout = layout;
+    trackRecentTabs(previousActive);
 
     // Forget panes that are gone.
     std::erase_if(m_panes, [this](const auto& entry) {

@@ -170,7 +170,7 @@ Sidebar::Sidebar(QWidget* parent)
     layout->setSpacing(0);
     layout->addWidget(m_header);
 
-    // Action row: New Tab fills the width, the two split buttons are square.
+    // Action row: New Tab fills the width, Go Back and the two split buttons are square.
     auto* actions = new QHBoxLayout();
     m_actions = actions;
     actions->setContentsMargins(theme::kSidebarPadding - 2, 4, theme::kSidebarPadding - 2, 10);
@@ -181,12 +181,15 @@ Sidebar::Sidebar(QWidget* parent)
     newTab->setFixedHeight(theme::kActionRowHeight);
     newTab->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_newTab = newTab;
+    auto* goBack = new IconButton(Icon::GoBack, this);
+    m_goBack = goBack;
     auto* splitRight = new IconButton(Icon::SplitRight, this);
     m_splitRight = splitRight;
     auto* splitDown = new IconButton(Icon::SplitDown, this);
     m_splitDown = splitDown;
     refreshShortcuts();
     actions->addWidget(newTab);
+    actions->addWidget(goBack);
     actions->addWidget(splitRight);
     actions->addWidget(splitDown);
     layout->addLayout(actions);
@@ -220,6 +223,7 @@ Sidebar::Sidebar(QWidget* parent)
     layout->addWidget(m_switcher);
 
     connect(newTab, &QAbstractButton::clicked, this, &Sidebar::newTabClicked);
+    connect(goBack, &QAbstractButton::clicked, this, &Sidebar::goBackClicked);
     connect(splitRight, &QAbstractButton::clicked, this, &Sidebar::splitRightClicked);
     connect(splitDown, &QAbstractButton::clicked, this, &Sidebar::splitDownClicked);
     connect(splitRight, &IconButton::middleClicked, this, &Sidebar::splitLeftClicked);
@@ -240,6 +244,7 @@ void Sidebar::refreshShortcuts()
     const QString muted = theme::color(theme::kTextMuted).name();
     const QString newTab = shortcutText(Action::NewTab);
     m_newTab->setToolTip(newTab.isEmpty() ? QStringLiteral("New Tab") : QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(muted, newTab.toHtmlEscaped()));
+    m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), QStringLiteral("To the tab used before; click again to go further back"));
     m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
     m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
 }

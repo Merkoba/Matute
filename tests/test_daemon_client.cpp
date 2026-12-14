@@ -622,6 +622,29 @@ void TestDaemonClient::tabsFromTheSidebar()
     window.runAction(Action::PreviousTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
 
+    // Go Back walks the tabs by last visit. Tabs passed through quicker than
+    // the visit delay keep their place, so a second step goes further back
+    // rather than returning. After the waits the order is: last, first, middle.
+    const TabId middle = layout.tabs.at(1).id;
+    const TabId last = layout.tabs.back().id;
+    QTRY_COMPARE_WITH_TIMEOUT(window.recentTabs().front(), last, 5000);
+    QCOMPARE(window.recentTabs().size(), std::size_t{3});
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, window.recentTabs().at(1), 5000);
+    const TabId second = layout.activeTab;
+    const TabId third = second == first ? middle : first;
+    QCOMPARE(window.recentTabs().at(2), third);
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, third, 5000);
+    QCOMPARE(window.recentTabs().front(), last);
+
+    // Staying on a tab for the delay makes it the most recent one; going
+    // back from it then returns to the tab used before.
+    QTRY_COMPARE_WITH_TIMEOUT(window.recentTabs().front(), third, 5000);
+    QCOMPARE(window.recentTabs().at(1), last);
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, last, 5000);
+
     // Rename, then clear the name in the inline editor: automatic again.
     matute::client::TabList& tabs = window.tabList();
     Q_EMIT tabs.renameRequested(first, QStringLiteral("renamed"));

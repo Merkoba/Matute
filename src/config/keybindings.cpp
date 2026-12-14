@@ -53,6 +53,13 @@ constexpr std::array kActions = {
         .doc = {},
     },
     ActionSpec{
+        .action = Action::GoBack,
+        .name = "go-back"_L1,
+        .label = "Go Back"_L1,
+        .defaultKey = {},
+        .doc = "Goes to the tab used before this one; again within a second goes further back through the recently used tabs (also: the Go Back button)."_L1,
+    },
+    ActionSpec{
         .action = Action::MoveTabUp,
         .name = "move-tab-up"_L1,
         .label = "Move Tab Up"_L1,

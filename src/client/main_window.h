@@ -13,8 +13,12 @@
 #include <QPointer>
 #include <QWidget>
 
+#include <chrono>
 #include <functional>
 #include <map>
+#include <vector>
+
+class QTimer;
 
 namespace matute::client {
 
@@ -152,6 +156,13 @@ public:
     [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
     [[nodiscard]] PopupMenu& paneMenu() const { return *m_paneMenu; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
+
+    // How long a tab must stay active to count as visited (Action::GoBack):
+    // tabs passed through quicker than this keep their place in the order.
+    static constexpr std::chrono::milliseconds kTabVisitDelay{1000};
+
+    // The tabs by last visit, most recent first.
+    [[nodiscard]] const std::vector<protocol::TabId>& recentTabs() const { return m_recentTabs; }
     [[nodiscard]] const std::map<protocol::PaneId, PaneInfo>& paneInfo() const { return m_panes; }
 
     // Replaces the desktop notifier (tests use a fake); takes ownership.
@@ -208,6 +219,15 @@ private:
 
     // Moves to the previous (-1) or next (+1) tab, wrapping around.
     void cycleTab(int step);
+
+    // Action::GoBack: activates the tab after the active one in m_recentTabs
+    // (wrapping). The order only changes once a tab has stayed active for
+    // kTabVisitDelay, so repeating it quickly walks further back.
+    void goBack();
+
+    // Keeps m_recentTabs in step with a new layout: closed tabs leave, new
+    // ones join at the end, and a changed active tab (re)starts m_visitTimer.
+    void trackRecentTabs(protocol::TabId previousActive);
 
     // GoToTab1..8: activates the tab at that 1-based position; 0 (GoToLastTab)
     // the last tab. Nothing when there is no such tab.
@@ -314,6 +334,11 @@ private:
 
     Notifier* m_notifier = nullptr;
     protocol::Layout m_layout;
+
+    // Every tab by last visit, most recent first (Action::GoBack). A tab
+    // counts as visited when m_visitTimer fires with it still active.
+    std::vector<protocol::TabId> m_recentTabs;
+    QTimer* m_visitTimer;
 
     // Latest title and directory of every pane (pane.meta, attach result).
     std::map<protocol::PaneId, PaneInfo> m_panes;

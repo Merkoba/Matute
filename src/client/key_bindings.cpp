@@ -234,6 +234,7 @@ std::vector<HelpSection> helpSections()
         row(Action::RenameTab),
         row(Action::PreviousTab),
         row(Action::NextTab),
+        row(Action::GoBack),
         row(Action::MoveTabUp),
         row(Action::MoveTabDown),
     };

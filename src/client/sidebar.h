@@ -64,8 +64,8 @@ private:
     QPoint m_pressPosition;
 };
 
-// The left sidebar: header (unless the title bar has the menu), the action row (New Tab, Split Right, Split
-// Down), the tab filter field, the tab list and, at the bottom, the
+// The left sidebar: header (unless the title bar has the menu), the action row (New Tab, Go Back, Split Right,
+// Split Down), the tab filter field, the tab list and, at the bottom, the
 // background switcher, on bg.sidebar. Typing in the
 // field filters the list; Enter goes to the first match, Escape clears the
 // field (or, when already empty, gives the terminal the focus back).
@@ -99,6 +99,7 @@ public:
 
 Q_SIGNALS:
     void newTabClicked();
+    void goBackClicked();
     void splitRightClicked();
     void splitDownClicked();
 
@@ -115,6 +116,7 @@ private:
     QBoxLayout* m_actions;
     QLineEdit* m_filter;
     QWidget* m_newTab = nullptr;
+    IconButton* m_goBack = nullptr;
     IconButton* m_splitRight = nullptr;
     IconButton* m_splitDown = nullptr;
     TabList* m_list = nullptr;

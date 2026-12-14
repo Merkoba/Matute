@@ -285,7 +285,7 @@ MainWindow (frameless QWidget)                        main_window.cpp
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
  │   ├─ Sidebar                                       sidebar.cpp
  │   │   ├─ AppHeader (only with interface.titlebar = false; drag handle)
- │   │   ├─ action row: New Tab | Split Right | Split Down (TextButton, IconButton)
+ │   │   ├─ action row: New Tab | Go Back | Split Right | Split Down (TextButton, IconButton)
  │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
  │       ├─ QStackedWidget: one page per tab = tree of Splitters with

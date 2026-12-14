@@ -47,6 +47,7 @@ enum class Action {
     ToggleZoom,
     PreviousTab,
     NextTab,
+    GoBack,
     MoveTabUp,
     MoveTabDown,
 

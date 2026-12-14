@@ -19,6 +19,7 @@ enum class Icon {
     ChevronLeft,
     ChevronRight,
     Check,
+    GoBack,
     SplitRight,
     SplitDown,
     Minimize,
