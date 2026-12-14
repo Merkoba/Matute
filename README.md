@@ -50,7 +50,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.5.0:
+Version 1.6.0:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional

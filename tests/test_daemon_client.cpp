@@ -52,6 +52,7 @@
 #include <cmath>
 #include <memory>
 #include <set>
+#include <span>
 #include <vector>
 
 #include <sys/stat.h>
@@ -203,6 +204,18 @@ void setConfirmTabClose(bool on)
     matute::client::theme::setSettings(settings);
 }
 
+// The background the pane's screen has, as the daemon last sent it.
+matute::protocol::Rgb paneBackground(const matute::client::TerminalView& view)
+{
+    return view.model().colors().background;
+}
+
+// A settings color as the screen's colors have it (without the alpha).
+matute::protocol::Rgb opaqueRgb(matute::config::Rgba color)
+{
+    return {static_cast<std::uint8_t>(color >> 16U), static_cast<std::uint8_t>(color >> 8U), static_cast<std::uint8_t>(color)};
+}
+
 } // namespace
 
 class TestDaemonClient : public QObject {
@@ -218,6 +231,7 @@ private Q_SLOTS:
     void typingReachesShell();
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
+    void goBackWalksRecentTabs();
     void splitsFocusAndRatios();
     void middleClickSplitsUp();
     void splitRefusedWithoutRoom();
@@ -226,11 +240,13 @@ private Q_SLOTS:
     void renameTabAndRebindKeys();
     void paneHeaders();
     void sidebarDoubleClicks();
-    void tabFilterAndSelection();
+    void tabFilter();
+    void tabSelectionAndClose();
     void newTabPicker();
     void agentBadgesAndAttention();
     void stickyTabBell();
-    void colorThemeMenu();
+    void colorThemeMenuPreviews();
+    void colorThemeMenuSaves();
     void desktopNotifications();
     void notifierBookkeeping();
     void oscNotificationsAndAttach();
@@ -248,6 +264,10 @@ private:
 
     // Waits until the window shows its focused pane; nullptr on timeout.
     static matute::client::TerminalView* waitForFocusedView(const matute::client::MainWindow& window);
+
+    // Opens tabs until there is one per name and gives them the names, in
+    // order; false on timeout.
+    static bool openNamedTabs(matute::client::MainWindow& window, std::span<const QString> names);
 
     // Shuts the daemon down through the client and waits for the socket to go.
     void shutdownDaemon(DaemonClient& client);
@@ -321,6 +341,32 @@ matute::client::TerminalView* TestDaemonClient::waitForFocusedView(const matute:
     );
 
     return shown ? view() : nullptr;
+}
+
+bool TestDaemonClient::openNamedTabs(matute::client::MainWindow& window, std::span<const QString> names)
+{
+    const auto& layout = window.currentLayout();
+
+    while (layout.tabs.size() < names.size()) {
+        const std::size_t wanted = layout.tabs.size() + 1;
+        window.runAction(matute::client::Action::NewTab);
+
+        const bool opened = QTest::qWaitFor([&layout, wanted] {
+            return layout.tabs.size() == wanted;
+        }, 10000);
+
+        if (!opened) {
+            return false;
+        }
+    }
+
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        Q_EMIT window.tabList().renameRequested(layout.tabs.at(i).id, names[i]);
+    }
+
+    return QTest::qWaitFor([&layout, names] {
+        return layout.tabs.back().name == names.back();
+    }, 5000);
 }
 
 void TestDaemonClient::shutdownDaemon(DaemonClient& client)
@@ -622,29 +668,6 @@ void TestDaemonClient::tabsFromTheSidebar()
     window.runAction(Action::PreviousTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
 
-    // Go Back walks the tabs by last visit. Tabs passed through quicker than
-    // the visit delay keep their place, so a second step goes further back
-    // rather than returning. After the waits the order is: last, first, middle.
-    const TabId middle = layout.tabs.at(1).id;
-    const TabId last = layout.tabs.back().id;
-    QTRY_COMPARE_WITH_TIMEOUT(window.recentTabs().front(), last, 5000);
-    QCOMPARE(window.recentTabs().size(), std::size_t{3});
-    window.runAction(Action::GoBack);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, window.recentTabs().at(1), 5000);
-    const TabId second = layout.activeTab;
-    const TabId third = second == first ? middle : first;
-    QCOMPARE(window.recentTabs().at(2), third);
-    window.runAction(Action::GoBack);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, third, 5000);
-    QCOMPARE(window.recentTabs().front(), last);
-
-    // Staying on a tab for the delay makes it the most recent one; going
-    // back from it then returns to the tab used before.
-    QTRY_COMPARE_WITH_TIMEOUT(window.recentTabs().front(), third, 5000);
-    QCOMPARE(window.recentTabs().at(1), last);
-    window.runAction(Action::GoBack);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, last, 5000);
-
     // Rename, then clear the name in the inline editor: automatic again.
     matute::client::TabList& tabs = window.tabList();
     Q_EMIT tabs.renameRequested(first, QStringLiteral("renamed"));
@@ -694,6 +717,57 @@ void TestDaemonClient::tabsFromTheSidebar()
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
     QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
     setConfirmTabClose(false);
+    shutdownDaemon(window.daemon());
+}
+
+// Go Back (the action the sidebar button runs) against a real daemon: it
+// walks the tabs by last visit, and a tab counts as visited only after the
+// visit delay.
+void TestDaemonClient::goBackWalksRecentTabs()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    const TabId first = layout.tabs.front().id;
+
+    // Three tabs, the last one active after a quick pass through the first.
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, first, 5000);
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
+
+    // Go Back walks the tabs by last visit. Tabs passed through quicker than
+    // the visit delay keep their place, so a second step goes further back
+    // rather than returning.
+    const TabId middle = layout.tabs.at(1).id;
+    const TabId last = layout.tabs.back().id;
+    QTRY_COMPARE_WITH_TIMEOUT(window.recentTabs().front(), last, 5000);
+    QCOMPARE(window.recentTabs().size(), std::size_t{3});
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, window.recentTabs().at(1), 5000);
+    const TabId second = layout.activeTab;
+    const TabId third = second == first ? middle : first;
+    QCOMPARE(window.recentTabs().at(2), third);
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, third, 5000);
+    QCOMPARE(window.recentTabs().front(), last);
+
+    // Staying on a tab for the delay makes it the most recent one; going
+    // back from it then returns to the tab used before.
+    QTRY_COMPARE_WITH_TIMEOUT(window.recentTabs().front(), third, 5000);
+    QCOMPARE(window.recentTabs().at(1), last);
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, last, 5000);
     shutdownDaemon(window.daemon());
 }
 
@@ -1193,12 +1267,10 @@ void TestDaemonClient::sidebarDoubleClicks()
     shutdownDaemon(window.daemon());
 }
 
-// The sidebar filter narrows the list (Enter picks the first match, a click
-// clears it); Shift+click selects a range that "x" closes after one
-// confirmation; middle-click closes an idle tab without asking.
-void TestDaemonClient::tabFilterAndSelection()
+// The sidebar filter narrows the list: Enter picks the first match, Up/Down
+// move a highlight through the matches, a click on a row clears it.
+void TestDaemonClient::tabFilter()
 {
-    using matute::client::Action;
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
@@ -1210,18 +1282,8 @@ void TestDaemonClient::tabFilterAndSelection()
     matute::client::TabList& tabs = window.tabList();
     QLineEdit* filter = window.sidebar().filterField();
 
-    for (int i = 0; i < 4; ++i) {
-        window.runAction(Action::NewTab);
-        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t(i + 2), 10000);
-    }
-
     const std::array names = {QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("gamma"), QStringLiteral("delta"), QStringLiteral("epsilon")};
-
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        Q_EMIT tabs.renameRequested(layout.tabs.at(i).id, names.at(i));
-    }
-
-    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().name, names.back(), 5000);
+    QVERIFY(openNamedTabs(window, names));
     const TabId alpha = layout.tabs.at(0).id;
     const TabId beta = layout.tabs.at(1).id;
     const TabId gamma = layout.tabs.at(2).id;
@@ -1268,8 +1330,34 @@ void TestDaemonClient::tabFilterAndSelection()
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(alpha).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
     QVERIFY(filter->text().isEmpty());
+    shutdownDaemon(window.daemon());
+}
 
-    // Shift+click selects from the clicked tab to this one.
+// Shift+click selects a range of tabs that "x" or Delete closes after one
+// confirmation, and a filter drops; with tabs.confirm-close off, "x" and a
+// middle-click close an idle tab without asking.
+void TestDaemonClient::tabSelectionAndClose()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    QLineEdit* filter = window.sidebar().filterField();
+    const std::array names = {QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("gamma"), QStringLiteral("delta"), QStringLiteral("epsilon")};
+    QVERIFY(openNamedTabs(window, names));
+    const TabId alpha = layout.tabs.at(0).id;
+    const TabId beta = layout.tabs.at(1).id;
+    const TabId gamma = layout.tabs.at(2).id;
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(alpha).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
+
+    // Shift+click selects from the active tab to the clicked one.
     QTest::mouseClick(&tabs, Qt::LeftButton, Qt::ShiftModifier, tabs.rowRect(gamma).center());
     QCOMPARE(tabs.selectedTabs(), (std::vector<TabId>{alpha, beta, gamma}));
     QTRY_VERIFY_WITH_TIMEOUT(tabs.hasFocus(), 5000);
@@ -1447,13 +1535,12 @@ void TestDaemonClient::agentBadgesAndAttention()
     shutdownDaemon(window.daemon());
 }
 
-// A bell in an inactive tab sets a sticky indicator (tabs.bell = "sticky" by
-// default) that clears when clicked; switching tabs.bell to "flash" or "off"
-// clears existing indicators and stops new ones from sticking.
-void TestDaemonClient::colorThemeMenu()
+// The Color Theme menu by keyboard: a theme highlighted in a group's submenu
+// shows in the terminal at once without being saved, and the saved colors
+// return when the highlight leaves or the menu closes.
+void TestDaemonClient::colorThemeMenuPreviews()
 {
     using matute::client::theme::settings;
-    using matute::protocol::Rgb;
 
     matute::client::MainWindow window;
     window.resize(900, 500);
@@ -1463,15 +1550,6 @@ void TestDaemonClient::colorThemeMenu()
     QVERIFY(view != nullptr);
     matute::client::PopupMenu& menu = window.mainMenu();
 
-    // The background the pane's screen has, as the daemon last sent it.
-    const auto background = [view] {
-        return view->model().colors().background;
-    };
-
-    const auto rgb = [](matute::config::Rgba color) {
-        return Rgb{static_cast<std::uint8_t>(color >> 16U), static_cast<std::uint8_t>(color >> 8U), static_cast<std::uint8_t>(color)};
-    };
-
     // The default theme, then the first two of the first group's submenu.
     const std::span<const matute::config::ColorTheme> themes = matute::config::colorThemes();
     const matute::config::ColorTheme& first = themes[0];
@@ -1479,7 +1557,7 @@ void TestDaemonClient::colorThemeMenu()
     const matute::config::ColorTheme& third = themes[2];
     QVERIFY(first.group.isEmpty());
     QCOMPARE(second.group, third.group);
-    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(first.background), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), opaqueRgb(first.background), 5000);
 
     // The menu opens on the saved theme. A group's row previews nothing;
     // Right moves into its submenu, where the highlighted theme shows in the
@@ -1492,14 +1570,14 @@ void TestDaemonClient::colorThemeMenu()
     QCOMPARE(settings().colorTheme, QString(first.name));
     QTest::keyClick(&menu, Qt::Key_Right);
     QCOMPARE(settings().colorTheme, QString(second.name));
-    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(second.background), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), opaqueRgb(second.background), 5000);
     QCOMPARE(window.settingsStore().settings().colorTheme, QString(first.name));
 
     // Back on the group's row, or with the pointer off the menu, no theme
     // is highlighted: the saved colors return.
     QTest::keyClick(&menu, Qt::Key_Left);
     QCOMPARE(settings().colorTheme, QString(first.name));
-    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(first.background), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), opaqueRgb(first.background), 5000);
     QTest::keyClick(&menu, Qt::Key_Right);
     QCOMPARE(settings().colorTheme, QString(second.name));
     QEvent leave(QEvent::Leave);
@@ -1515,7 +1593,30 @@ void TestDaemonClient::colorThemeMenu()
     QTest::keyClick(&menu, Qt::Key_Escape);
     QTRY_VERIFY_WITH_TIMEOUT(!menu.isVisible(), 5000);
     QCOMPARE(settings().colorTheme, QString(first.name));
-    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(first.background), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), opaqueRgb(first.background), 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// Choosing in the Color Theme menu: Enter saves the highlighted theme to the
+// settings file, the menu then opens on it, and colors the file sets itself
+// stay under a preview.
+void TestDaemonClient::colorThemeMenuSaves()
+{
+    using matute::client::theme::settings;
+    using matute::protocol::Rgb;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    matute::client::TerminalView* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    matute::client::PopupMenu& menu = window.mainMenu();
+    const std::span<const matute::config::ColorTheme> themes = matute::config::colorThemes();
+    const matute::config::ColorTheme& first = themes[0];
+    const matute::config::ColorTheme& second = themes[1];
+    const matute::config::ColorTheme& third = themes[2];
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), opaqueRgb(first.background), 5000);
 
     // Enter saves the highlighted theme to the file, and the menu then
     // opens inside its group.
@@ -1528,7 +1629,7 @@ void TestDaemonClient::colorThemeMenu()
     QTest::keyClick(&menu, Qt::Key_Return);
     QTRY_COMPARE_WITH_TIMEOUT(window.settingsStore().settings().colorTheme, QString(third.name), 5000);
     QVERIFY(window.settingsStore().text().contains(QStringLiteral("theme = \"%1\"").arg(QString(third.name))));
-    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(third.background), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), opaqueRgb(third.background), 5000);
     window.openColorThemeMenu(false);
     QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
     QCOMPARE(menu.openSubmenu(), 2);
@@ -1540,7 +1641,7 @@ void TestDaemonClient::colorThemeMenu()
 
     // The file's own colors stay under a preview.
     QVERIFY(window.settingsStore().save(QStringLiteral("[colors]\nbackground = \"#010203\"\n")));
-    QTRY_COMPARE_WITH_TIMEOUT(background(), (Rgb{1, 2, 3}), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(paneBackground(*view), (Rgb{1, 2, 3}), 5000);
     window.openColorThemeMenu(false);
     QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
     QTest::keyClick(&menu, Qt::Key_Down);
@@ -1558,6 +1659,9 @@ void TestDaemonClient::colorThemeMenu()
     shutdownDaemon(window.daemon());
 }
 
+// A bell in an inactive tab sets a sticky indicator (tabs.bell = "sticky" by
+// default) that clears when clicked; switching tabs.bell to "flash" or "off"
+// clears existing indicators and stops new ones from sticking.
 void TestDaemonClient::stickyTabBell()
 {
     using matute::client::Action;

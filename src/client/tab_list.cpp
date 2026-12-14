@@ -823,8 +823,9 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     QColor fill = theme::color(theme::kBgActive);
 
     if (!active) {
+        const qreal hoverAlpha = hovered ? m_hoverValue : 0.0;
         fill = theme::color(theme::kBgHover);
-        fill.setAlphaF(static_cast<float>(highlighted ? 1.0 : (hovered ? m_hoverValue : 0.0)));
+        fill.setAlphaF(static_cast<float>(highlighted ? 1.0 : hoverAlpha));
     }
 
     if (dragged) {

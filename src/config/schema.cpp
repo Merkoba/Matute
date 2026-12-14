@@ -19,8 +19,10 @@ using namespace Qt::StringLiterals;
 // Reference comments are wrapped to this many columns (including "# ").
 constexpr qsizetype kWrapColumn = 78;
 
-// Every setting, in reference order (grouped by table).
-const std::array kSpecs = {
+// Every setting, in reference order (grouped by table). constexpr, so the
+// colors.theme choices (an array defined in color_themes.cpp) are only
+// referred to by address, whatever the order the files initialize in.
+constexpr std::array kSpecs = {
     // [interface]
     SettingSpec{
         .table = "interface"_L1,
