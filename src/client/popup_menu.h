@@ -10,6 +10,8 @@
 #include <functional>
 #include <vector>
 
+class QPainter;
+class QTimer;
 class QVariantAnimation;
 
 namespace matute::client {
@@ -24,6 +26,16 @@ struct MenuItem {
     QString shortcut{};
 
     std::function<void()> run{};
+
+    // Runs when the item becomes the highlighted one (mouse or keys), for
+    // previews. PopupMenu::highlightCleared tells when no such item is.
+    std::function<void()> highlight{};
+
+    // A submenu: the item opens this card beside the menu instead of
+    // running (one level; a submenu's own submenus are ignored). Shown with
+    // a chevron where the shortcut goes.
+    std::vector<MenuItem> submenu{};
+
     bool enabled = true;
 
     // Red label (Quit and Kill All Sessions…).
@@ -41,6 +53,13 @@ struct MenuItem {
 // right-aligned, hover and keyboard navigation (arrows, Enter, Escape). It
 // fades in and slides down 4px. Choosing an item closes the menu, then runs
 // the item's action on the next event-loop turn.
+//
+// An item with a submenu opens a second card to the right of the first, in
+// the same popup window (the widget is sized for the largest one up front,
+// so nothing depends on nested or resized Wayland popups). Hovering the item
+// opens it (switching from one open submenu to another waits a moment, so
+// the pointer can cross other items on its way into the card); Right or
+// Enter moves into it, Left back out.
 class PopupMenu : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(PopupMenu)
@@ -62,14 +81,29 @@ public:
 
     // Highlights an item, as if reached with the arrow keys (Enter runs it).
     // Call after popup(), which clears the highlight. Separators and
-    // disabled items are ignored.
-    void setCurrentItem(int index);
+    // disabled items are ignored. With subIndex, the item's submenu opens
+    // and that item of it is the highlighted one.
+    void setCurrentItem(int index, int subIndex = -1);
 
-    // The card's size (the widget adds a margin for the shadow).
-    [[nodiscard]] QSize cardSize() const;
+    // The main card's size (the widget adds a margin for the shadow, and
+    // room for the submenus).
+    [[nodiscard]] QSize cardSize() const { return m_cardSize; }
+
+    // The item whose submenu is showing, or -1.
+    [[nodiscard]] int openSubmenu() const { return m_openSub; }
+
+    // The menu closed (or is closing) because an item was chosen; its action
+    // runs on the next event-loop turn. False again at the next popup(). For
+    // closed() handlers that undo something unless a choice follows (the
+    // color theme preview).
+    [[nodiscard]] bool itemChosen() const { return m_itemChosen; }
 
 Q_SIGNALS:
     void closed();
+
+    // The highlight left the items with a highlight callback: it is on
+    // another item now, or on none (the pointer left the menu).
+    void highlightCleared();
     void doubleClickedThrough();
 
 protected:
@@ -82,16 +116,60 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
-    // Item geometry in widget coordinates.
-    [[nodiscard]] QRectF itemRect(std::size_t index) const;
-    [[nodiscard]] int itemAt(QPointF position) const;
+    using Items = std::vector<MenuItem>;
+
+    // Geometry in widget coordinates: the main card, the open submenu's
+    // card, and the rows of a card.
     [[nodiscard]] QRectF cardRect() const;
+    [[nodiscard]] QRectF subCardRect() const;
+    [[nodiscard]] static QSize sizeOf(const Items& items);
+    [[nodiscard]] static QRectF rowRect(const QRectF& card, const Items& items, std::size_t index);
+    [[nodiscard]] static int rowAt(const QRectF& card, const Items& items, QPointF position);
 
+    // The open submenu's items (empty when none is open).
+    [[nodiscard]] const Items& subItems() const;
+    [[nodiscard]] bool hasSubmenu(int index) const;
+
+    void paintItems(QPainter& painter, const QRectF& card, const Items& items, int highlighted) const;
+
+    // The pointer is at position: highlights what is under it and opens,
+    // switches or (after a moment) closes the submenu.
+    void pointerAt(QPointF position);
+
+    // Moves the highlight by keyboard, inside the submenu while it has it.
     void moveSelection(int step);
-    void activate(std::size_t index);
 
-    std::vector<MenuItem> m_items;
+    // Changes the highlighted item (-1: none; sub is a row of the open
+    // submenu), repaints and runs its highlight callback or emits
+    // highlightCleared.
+    void setHighlight(int index, int sub);
+
+    // Shows the submenu of the highlighted item, or none if it has none.
+    void syncSubmenu();
+
+    // Opens the highlighted item's submenu and moves into it (keyboard).
+    void enterSubmenu();
+
+    void activate(const MenuItem& item);
+
+    Items m_items;
+
+    // The highlighted row of the main card; while a submenu row has the
+    // highlight (m_subHovered), its parent row.
     int m_hovered = -1;
+    int m_subHovered = -1;
+    int m_openSub = -1;
+
+    // The main card's size, and the room reserved to its right for the
+    // largest submenu (empty without submenus).
+    QSize m_cardSize;
+    QSize m_subSpace;
+
+    // Delays switching or closing the open submenu while the pointer moves
+    // over other rows (it may be on its way into the submenu).
+    QTimer* m_subTimer;
+
+    bool m_itemChosen = false;
     QVariantAnimation* m_animation;
     qreal m_progress = 1;
     QRect m_doubleClickZone;

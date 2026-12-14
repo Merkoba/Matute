@@ -112,6 +112,15 @@ void ScreenFlusher::updateVisibility()
     }
 }
 
+void ScreenFlusher::colorsChanged()
+{
+    for (const protocol::PaneId pane : m_visible) {
+        requireFull(pane);
+    }
+
+    schedule();
+}
+
 void ScreenFlusher::schedule()
 {
     if (m_timer->isActive()) {

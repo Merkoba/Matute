@@ -57,6 +57,11 @@ public:
     // padding (maybe a new grid size), colors and blinking; repaints all.
     void applySettings();
 
+    // The daemon has new terminal colors (a theme change, already sent):
+    // cached scrollback rows carry the old ones, so they are dropped and the
+    // rows in view fetched again. The viewport arrives by itself.
+    void refetchHistory();
+
     // Unfocused panes of a split tab are dimmed (the panes.unfocused-dim setting).
     void setDimmed(bool dimmed);
     [[nodiscard]] bool dimmed() const { return m_dimmed; }
@@ -219,6 +224,9 @@ private:
     // A read_rows request is in flight; another one follows if needed.
     bool m_fetching = false;
     bool m_fetchAgain = false;
+
+    // The fetch in flight was sent before refetchHistory(): its rows are dropped.
+    bool m_fetchStale = false;
 
     // Ctrl-hovered URL (underlined with pointing-hand cursor) and a pending
     // Ctrl+left press on a URL waiting for release.

@@ -829,7 +829,10 @@ bool SettingsWindow::copyCurrentSetting()
 
     const QString name = entryName(*entry);
     const QString text = m_editor->toPlainText();
-    const auto insertion = entry->action ? config::insertKeyBinding(text, *entry->action) : config::insertSetting(text, *entry->spec, config::Settings{});
+
+    // A setting is copied with its value in effect for the edited text, so a
+    // color comes from the chosen theme rather than Matute's default.
+    const auto insertion = entry->action ? config::insertKeyBinding(text, *entry->action) : config::insertSetting(text, *entry->spec, config::parseSettings(text).settings);
 
     if (!insertion) {
         m_referenceStatus->setText(insertion.error());

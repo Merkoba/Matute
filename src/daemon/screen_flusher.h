@@ -59,6 +59,11 @@ public:
     // The layout changed: panes that became visible get a full snapshot.
     void updateVisibility();
 
+    // The default colors or the palette changed (a new theme): every cell's
+    // resolved colors may differ, so the visible panes get a full snapshot
+    // now and the hidden ones when they show.
+    void colorsChanged();
+
 private:
     // What the client last received besides rows; an update with no rows is
     // only sent when this changed.

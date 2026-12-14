@@ -109,6 +109,24 @@ public:
     // the value is replaced in place or added, saved, and applied like any
     // other change. A file with errors refuses the save (the banner says why).
     void setBackgroundAnimation(const QString& animation);
+
+    // The color theme menu (main menu or Action::ColorTheme): the default
+    // theme, then a submenu per group of built-in colors.theme values, the
+    // current one checked and highlighted, opened where the main menu
+    // opens. The highlighted theme is previewed in the terminals
+    // (previewColorTheme); with none highlighted the saved colors show.
+    void openColorThemeMenu(bool animate = true);
+
+    // Sets colors.theme in the user's file, like setBackgroundAnimation. When
+    // nothing gets saved (the same theme, or a file that refuses the save),
+    // a preview goes back to the saved colors.
+    void setColorTheme(const QString& name);
+
+    // Shows a color theme in the terminals without saving it: the saved
+    // settings with the theme under the file's own [colors] keys. An empty
+    // name goes back to the saved settings.
+    void previewColorTheme(const QString& name);
+
     [[nodiscard]] SettingsWindow* settingsWindow() const;
     [[nodiscard]] SettingsStore& settingsStore() const { return *m_settings; }
     [[nodiscard]] SettingsBanner& settingsBanner() const { return *m_settingsBanner; }
@@ -208,6 +226,20 @@ private:
     // and re-renders the terminals.
     void zoomFont(int step);
 
+    // Writes one setting to the user's file with its value from settings
+    // (replaced in place or added), saved and applied like any other change.
+    // what names the caller in the log when the file refuses it (false).
+    bool writeSetting(QStringView table, QStringView key, const config::Settings& settings, QStringView what);
+
+    // Sends the daemon what it needs from the settings in effect
+    // (session.configure). previous is the terminal theme it had: when the
+    // colors changed, the views also fetch their scrollback again.
+    void configureSession(const protocol::TerminalTheme& previous);
+
+    // Opens m_menu (already filled) where the main menu opens: below the
+    // menu button, or at the window's top-left corner.
+    void popupAtMenuButton(bool animate);
+
     // Makes a tab active (or, if it is already, focuses its terminal).
     void activateTab(protocol::TabId tab);
 
@@ -267,6 +299,10 @@ private:
     TerminalArea* m_area;
     WindowFrame* m_frame;
     PopupMenu* m_menu;
+
+    // m_menu is showing the color themes (openColorThemeMenu): its
+    // highlight previews them.
+    bool m_colorThemeMenu = false;
     PopupMenu* m_paneMenu;
     SettingsStore* m_settings;
     SettingsBanner* m_settingsBanner;

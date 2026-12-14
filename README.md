@@ -301,6 +301,41 @@ opens a window with two tabs:
 
 ![The settings window: My Settings with its problem list open](img/settings.png)
 
+To change the terminal colors, pick a built-in theme from **Color Theme…** in
+the main menu (pointing at a theme previews it in your terminals; the one
+you choose is saved to your file), or set it yourself:
+
+```toml
+[colors]
+theme = "tokyo-night"
+```
+
+There are over sixty, grouped in the menu:
+
+- **Matute**: the default.
+- **Soft Dark**: `catppuccin-frappe`, `catppuccin-macchiato`,
+  `catppuccin-mocha`, `everforest-dark`, `gruvbox-dark`, `kanagawa`, `nord`,
+  `palenight`, `rose-pine`, `rose-pine-moon`, `tokyo-night-storm`, `zenburn`.
+- **Vivid Dark**: `ayu-dark`, `ayu-mirage`, `dracula`, `github-dark`,
+  `monokai`, `night-owl`, `one-dark`, `solarized-dark`, `tokyo-night`,
+  `tomorrow-night`.
+- **Light**: `ayu-light`, `catppuccin-latte`, `everforest-light`,
+  `github-light`, `gruvbox-light`, `one-light`, `rose-pine-dawn`,
+  `solarized-light`, `tokyo-night-day`, `tomorrow`.
+- **Colors** (Matute's own, one dark theme per hue): `ruby`, `ember`,
+  `cocoa`, `honey`, `olive`, `forest`, `lagoon`, `ocean`, `indigo`,
+  `amethyst`, `orchid`, `slate`, `graphite`.
+- **Pastel** (Matute's own, one light theme per hue): `blush`, `peach`,
+  `lemon`, `mint`, `aqua`, `sky`, `lavender`, `lilac`, `paper`, `chalk`.
+- **Retro**: `phosphor-amber`, `phosphor-green`, `linux-console`, `tango`,
+  `tango-light`, `xterm`.
+- **High Contrast**: `high-contrast-dark`, `high-contrast-light`.
+
+Any other `[colors]` key you set (`background`,
+`foreground`, `cursor`, `selection`, `palette`) wins over the theme's, so
+you can start from a theme and tweak it. The sidebar and menus keep their
+own dark colors.
+
 To make the whole interface bigger (sidebar, menus, dialogs), set a zoom:
 
 ```toml

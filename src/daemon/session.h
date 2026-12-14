@@ -82,8 +82,9 @@ public:
     void signalAll(int signalNumber) const;
 
     // Default terminal colors from the attached client, applied to every
-    // pane now and to panes created later.
-    void setTheme(const protocol::TerminalTheme& theme);
+    // pane now and to panes created later. False if it is the theme the
+    // panes already have (nothing changes).
+    bool setTheme(const protocol::TerminalTheme& theme);
 
     // The GUI's shell (empty: the login shell) and scrollback length, used
     // for panes created from now on.

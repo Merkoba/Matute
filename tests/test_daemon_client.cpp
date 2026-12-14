@@ -21,6 +21,7 @@
 #include "client/terminal_view.h"
 #include "client/theme.h"
 #include "client/title_bar.h"
+#include "config/color_themes.h"
 #include "config/config_file.h"
 #include "ctl/hook_setup.h"
 #include "protocol/frame.h"
@@ -229,6 +230,7 @@ private Q_SLOTS:
     void newTabPicker();
     void agentBadgesAndAttention();
     void stickyTabBell();
+    void colorThemeMenu();
     void desktopNotifications();
     void notifierBookkeeping();
     void oscNotificationsAndAttach();
@@ -1398,6 +1400,114 @@ void TestDaemonClient::agentBadgesAndAttention()
 // A bell in an inactive tab sets a sticky indicator (tabs.bell = "sticky" by
 // default) that clears when clicked; switching tabs.bell to "flash" or "off"
 // clears existing indicators and stops new ones from sticking.
+void TestDaemonClient::colorThemeMenu()
+{
+    using matute::client::theme::settings;
+    using matute::protocol::Rgb;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    matute::client::TerminalView* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    matute::client::PopupMenu& menu = window.mainMenu();
+
+    // The background the pane's screen has, as the daemon last sent it.
+    const auto background = [view] {
+        return view->model().colors().background;
+    };
+
+    const auto rgb = [](matute::config::Rgba color) {
+        return Rgb{static_cast<std::uint8_t>(color >> 16U), static_cast<std::uint8_t>(color >> 8U), static_cast<std::uint8_t>(color)};
+    };
+
+    // The default theme, then the first two of the first group's submenu.
+    const std::span<const matute::config::ColorTheme> themes = matute::config::colorThemes();
+    const matute::config::ColorTheme& first = themes[0];
+    const matute::config::ColorTheme& second = themes[1];
+    const matute::config::ColorTheme& third = themes[2];
+    QVERIFY(first.group.isEmpty());
+    QCOMPARE(second.group, third.group);
+    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(first.background), 5000);
+
+    // The menu opens on the saved theme. A group's row previews nothing;
+    // Right moves into its submenu, where the highlighted theme shows in the
+    // terminal at once (no key press in the pane) without being saved.
+    window.openColorThemeMenu(false);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QCOMPARE(menu.openSubmenu(), -1);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QCOMPARE(menu.openSubmenu(), 2);
+    QCOMPARE(settings().colorTheme, QString(first.name));
+    QTest::keyClick(&menu, Qt::Key_Right);
+    QCOMPARE(settings().colorTheme, QString(second.name));
+    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(second.background), 5000);
+    QCOMPARE(window.settingsStore().settings().colorTheme, QString(first.name));
+
+    // Back on the group's row, or with the pointer off the menu, no theme
+    // is highlighted: the saved colors return.
+    QTest::keyClick(&menu, Qt::Key_Left);
+    QCOMPARE(settings().colorTheme, QString(first.name));
+    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(first.background), 5000);
+    QTest::keyClick(&menu, Qt::Key_Right);
+    QCOMPARE(settings().colorTheme, QString(second.name));
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(&menu, &leave);
+    QCOMPARE(settings().colorTheme, QString(first.name));
+
+    // Escape closes the whole menu and drops a preview. With no highlight
+    // left, Down starts from the top again: the default theme, then the group.
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Right);
+    QCOMPARE(settings().colorTheme, QString(second.name));
+    QTest::keyClick(&menu, Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(!menu.isVisible(), 5000);
+    QCOMPARE(settings().colorTheme, QString(first.name));
+    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(first.background), 5000);
+
+    // Enter saves the highlighted theme to the file, and the menu then
+    // opens inside its group.
+    window.openColorThemeMenu(false);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Return);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QCOMPARE(settings().colorTheme, QString(third.name));
+    QTest::keyClick(&menu, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(window.settingsStore().settings().colorTheme, QString(third.name), 5000);
+    QVERIFY(window.settingsStore().text().contains(QStringLiteral("theme = \"%1\"").arg(QString(third.name))));
+    QTRY_COMPARE_WITH_TIMEOUT(background(), rgb(third.background), 5000);
+    window.openColorThemeMenu(false);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QCOMPARE(menu.openSubmenu(), 2);
+    QTest::keyClick(&menu, Qt::Key_Up);
+    QCOMPARE(settings().colorTheme, QString(second.name));
+    QTest::keyClick(&menu, Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(!menu.isVisible(), 5000);
+    QCOMPARE(settings().colorTheme, QString(third.name));
+
+    // The file's own colors stay under a preview.
+    QVERIFY(window.settingsStore().save(QStringLiteral("[colors]\nbackground = \"#010203\"\n")));
+    QTRY_COMPARE_WITH_TIMEOUT(background(), (Rgb{1, 2, 3}), 5000);
+    window.openColorThemeMenu(false);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Right);
+    QCOMPARE(settings().colorTheme, QString(second.name));
+    QCOMPARE(settings().background, matute::config::Rgba{0xFF010203});
+    QCOMPARE(settings().foreground, second.foreground);
+    QTest::keyClick(&menu, Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(!menu.isVisible(), 5000);
+    QVERIFY(settings() == window.settingsStore().settings());
+
+    // Restore defaults.
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_COMPARE_WITH_TIMEOUT(settings().colorTheme, QString(first.name), 5000);
+    shutdownDaemon(window.daemon());
+}
+
 void TestDaemonClient::stickyTabBell()
 {
     using matute::client::Action;

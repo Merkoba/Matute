@@ -68,6 +68,10 @@ public:
     // Forgets everything (a different pane is shown).
     void reset();
 
+    // Forgets the cached scrollback rows (their colors are out of date);
+    // the view fetches the ones it shows again.
+    void clearHistory();
+
     [[nodiscard]] std::uint16_t cols() const { return m_cols; }
     [[nodiscard]] std::uint16_t rows() const { return m_rows; }
     [[nodiscard]] std::uint32_t historyRows() const { return m_historyRows; }

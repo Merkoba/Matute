@@ -197,7 +197,10 @@ as a `kind = 0x02` frame (`ScreenUpdate::toBinary`), others a JSON
 notification; the benchmark in protocol.md §5.3 decided this. With no
 client attached nothing is snapshotted; attaching marks every visible pane
 for a full snapshot, sent on the next loop turn (after the attach
-response). Synchronized output (2026) holds a pane for at most 1 s.
+response). A new theme (`session.configure` with different colors) does the
+same for the visible panes at once, since every cell's resolved colors may
+have changed without any output. Synchronized output (2026) holds a pane
+for at most 1 s.
 
 "Visible panes": the client tells the daemon which tab is active
 (`tab.activate`). Panes in other tabs accumulate pending state but are not
@@ -500,7 +503,9 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   "2 panes · running: claude, vim"); closing one pane of a split asks only
   if `pane.info` reports a foreground program other than the shell.
 - Main menu: New Tab, Split Right/Down, Toggle Sidebar, Fullscreen,
-  Settings…, Install/Remove Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
+  Color Theme… (a second menu of `colors.theme` values, one submenu per
+  group; the highlighted theme is previewed in the terminals, the chosen
+  one written to the user's file), Settings…, Install/Remove Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
   and Kill All Sessions… (confirmation, `daemon.shutdown`,
   `DaemonClient::stop()` so no new daemon starts, then the window closes).
 - The hook items run the same plan/apply code as `matutectl install-hooks`
@@ -535,7 +540,10 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 
 The terminal palette (16 ANSI colors, foreground, background, cursor,
 selection) comes from the user settings (§4.6; defaults in
-`config/settings.h`). On `session.attach` (and `session.configure` when the
+`config/settings.h`). `colors.theme` names a built-in scheme
+(`config/color_themes.h`); the parser applies it before the file's other
+`[colors]` keys, which win over it, so the rest of the app only ever sees
+the resolved colors. On `session.attach` (and `session.configure` when the
 settings change) the client sends it to the daemon, which applies it to every terminal as the
 default colors (`OPT_COLOR_*`), so programs that query or change colors
 (OSC 4/10/11) see consistent values and the render state resolves palette

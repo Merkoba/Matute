@@ -65,6 +65,9 @@ public:
     // Every view re-renders with the current settings (theme::settings()).
     void applySettings();
 
+    // Every view fetches its scrollback again (TerminalView::refetchHistory).
+    void refetchHistory();
+
     // Panes in needs_input: those in split tabs get the attention line.
     void setAttentionPanes(std::set<protocol::PaneId> panes);
 

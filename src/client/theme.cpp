@@ -86,7 +86,13 @@ double terminalFontSize()
 QFont terminalFont()
 {
     QFont font;
-    QStringList families{QStringLiteral("monospace")};
+
+    // Nerd Font icons live in the Private Use Area, which ordinary fonts lack.
+    // Listing the symbols font right after the primary families makes Qt try
+    // it before fontconfig's own fallback, which can pick unrelated PUA glyphs
+    // (e.g. Unifont CSUR). It must never come first: the primary font sets the
+    // cell metrics. A family that isn't installed is skipped.
+    QStringList families{QStringLiteral("monospace"), QStringLiteral("Symbols Nerd Font Mono")};
 
     if (!current().fontFamily.trimmed().isEmpty()) {
         families.prepend(current().fontFamily.trimmed());

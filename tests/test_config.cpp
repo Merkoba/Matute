@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
+#include "config/color_themes.h"
 #include "config/config_file.h"
 #include "config/layouts.h"
 #include "config/schema.h"
@@ -43,6 +44,7 @@ private Q_SLOTS:
     void choicesAreChecked();
     void paletteChecks();
     void sameAsDefaultIsAHint();
+    void colorThemes();
     void errorsKeepOtherValidValues();
     void nonAsciiColumns();
 
@@ -613,6 +615,83 @@ void TestConfig::sameAsDefaultIsAHint()
     QCOMPARE(result.count(Severity::Warning), 0);
     QCOMPARE(result.count(Severity::Hint), 1);
     QCOMPARE(result.present.size(), std::size_t{1});
+}
+
+void TestConfig::colorThemes()
+{
+    // The default theme is the Settings color defaults, and every theme is
+    // findable by name with a translucent selection.
+    const Settings defaults;
+    Settings themed = defaults;
+    const ColorTheme* matute = findColorTheme(u"matute");
+    QVERIFY(matute != nullptr);
+    applyColorTheme(*matute, themed);
+    QVERIFY(themed == defaults);
+    QVERIFY(findColorTheme(u"nope") == nullptr);
+
+    // Every theme: findable by its (unique, file-friendly) name, a valid
+    // colors.theme value, a translucent selection, opaque colors, text that
+    // stands out from the background, and a group whose themes are consecutive.
+    QSet<QString> names;
+    QStringList groups;
+    const SettingSpec* spec = findSetting(u"colors", u"theme");
+    QVERIFY(spec != nullptr);
+    QCOMPARE(spec->choices.size(), matute::config::colorThemes().size());
+    QVERIFY(matute::config::colorThemes().front().group.isEmpty());
+
+    const auto luma = [](Rgba color) {
+        return (0.2126 * ((color >> 16U) & 0xFFU)) + (0.7152 * ((color >> 8U) & 0xFFU)) + (0.0722 * (color & 0xFFU));
+    };
+
+    for (const ColorTheme& theme : matute::config::colorThemes()) {
+        const QString name = theme.name;
+        QCOMPARE(findColorTheme(name), &theme);
+        QVERIFY2(!names.contains(name), qPrintable(name));
+        names.insert(name);
+        QVERIFY2(name == name.toLower() && !name.contains(QLatin1Char(' ')), qPrintable(name));
+        QVERIFY2(std::ranges::find(spec->choices, theme.name) != spec->choices.end(), qPrintable(name));
+        QVERIFY2(!theme.title.isEmpty(), qPrintable(name));
+        QVERIFY2((theme.selection >> 24U) < 0xFFU, qPrintable(name));
+        QVERIFY2((theme.selection >> 24U) > 0, qPrintable(name));
+        QVERIFY2((theme.foreground >> 24U) == 0xFFU && (theme.background >> 24U) == 0xFFU && (theme.cursor >> 24U) == 0xFFU, qPrintable(name));
+        QVERIFY2(std::abs(luma(theme.foreground) - luma(theme.background)) > 80, qPrintable(name));
+
+        for (const Rgba color : theme.palette) {
+            QVERIFY2((color >> 24U) == 0xFFU, qPrintable(name));
+        }
+
+        if (groups.isEmpty() || groups.back() != theme.group) {
+            QVERIFY2(!groups.contains(theme.group), qPrintable(name));
+            groups.append(theme.group);
+        }
+    }
+
+    // A theme sets every color the file doesn't; the file's own win, and
+    // one equal to the theme's is the removable one. Keys come sorted, so
+    // "theme" is read after the colors and must still apply first.
+    const ParseResult result = parseSettings(QStringLiteral("[colors]\nbackground = \"#000000\"\nforeground = \"#f8f8f2\"\ntheme = \"dracula\"\n"));
+    const ColorTheme* dracula = findColorTheme(u"dracula");
+    QVERIFY(dracula != nullptr);
+    QVERIFY(!result.hasErrors());
+    QCOMPARE(result.settings.colorTheme, QStringLiteral("dracula"));
+    QCOMPARE(result.settings.background, Rgba{0xFF000000});
+    QCOMPARE(result.settings.foreground, dracula->foreground);
+    QCOMPARE(result.settings.cursor, dracula->cursor);
+    QVERIFY(result.settings.palette == dracula->palette);
+    QCOMPARE(result.count(Severity::Hint), 1);
+    QVERIFY(result.diagnostics.front().message.contains(QStringLiteral("theme's")));
+    QCOMPARE(result.diagnostics.front().line, 3);
+
+    // The default theme by name is a plain same-as-default hint.
+    const ParseResult same = parseSettings(QStringLiteral("[colors]\ntheme = \"matute\"\n"));
+    QCOMPARE(same.count(Severity::Hint), 1);
+    QVERIFY(same.settings == defaults);
+
+    // An unknown theme is an error with a suggestion, and the colors stay.
+    const ParseResult typo = parseSettings(QStringLiteral("[colors]\ntheme = \"dracla\"\n"));
+    QCOMPARE(typo.count(Severity::Error), 1);
+    QCOMPARE(typo.diagnostics.front().replacement, QStringLiteral("\"dracula\""));
+    QCOMPARE(typo.settings.background, defaults.background);
 }
 
 void TestConfig::errorsKeepOtherValidValues()

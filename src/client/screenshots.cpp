@@ -23,6 +23,7 @@
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
 #include "client/title_bar.h"
+#include "config/color_themes.h"
 #include "config/config_file.h"
 
 #include <QCoreApplication>
@@ -57,10 +58,14 @@ constexpr QSize kSettingsWindowSize(900, 640);
 // Logical size of the terminal screenshots.
 constexpr QSize kScreenshotSize(820, 420);
 
+protocol::Rgb rgb(QRgb color)
+{
+    return Rgb{static_cast<std::uint8_t>(qRed(color)), static_cast<std::uint8_t>(qGreen(color)), static_cast<std::uint8_t>(qBlue(color))};
+}
+
 protocol::Rgb palette(int index)
 {
-    const QRgb color = theme::settings().palette.at(static_cast<std::size_t>(index));
-    return Rgb{static_cast<std::uint8_t>(qRed(color)), static_cast<std::uint8_t>(qGreen(color)), static_cast<std::uint8_t>(qBlue(color))};
+    return rgb(theme::settings().palette.at(static_cast<std::size_t>(index)));
 }
 
 std::uint16_t underline(protocol::Underline kind)
@@ -401,6 +406,13 @@ int renderWindowScreenshots(const QString& dir)
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-main-2x.png"));
     window.mainMenu().close();
+    // The color theme menu with a group's submenu open (its preview only
+    // changes the terminals' colors, and closing the menu undoes it).
+    window.openColorThemeMenu(false);
+    window.mainMenu().setCurrentItem(4, 3);
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-color-theme-2x.png"));
+    window.mainMenu().close();
     const auto show = [&window](Overlay* overlay) {
         window.showOverlay(overlay, false);
     };
@@ -631,7 +643,7 @@ protocol::ScreenUpdate sampleScreen(QSize grid)
     update.full = true;
     update.cols = static_cast<std::uint16_t>(grid.width());
     update.rows = static_cast<std::uint16_t>(grid.height());
-    update.colors = protocol::ScreenColors{Rgb{0xD7, 0xDA, 0xE0}, Rgb{0x0E, 0x10, 0x14}, std::nullopt};
+    update.colors = protocol::ScreenColors{rgb(theme::settings().foreground), rgb(theme::settings().background), std::nullopt};
     std::uint32_t y = 0;
 
     const auto prompt = [&update](std::uint32_t row, const QString& command) {
@@ -760,6 +772,27 @@ int renderScreenshots(const QString& dir)
             model.extendSelection(protocol::ScreenPoint{10, 3});
             failures += saveImage(renderer.renderScreen(model, kScreenshotSize, true), dir + QStringLiteral("/terminal-selection-1x.png"));
         }
+    }
+
+    // Every color theme, with a selection, at 1x.
+    {
+        // A copy on purpose: theme::settings() is the global this replaces below.
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
+
+        for (const config::ColorTheme& colorTheme : config::colorThemes()) {
+            config::Settings themed = previous;
+            config::applyColorTheme(colorTheme, themed);
+            theme::setSettings(themed);
+            renderer.setDevicePixelRatio(1.0);
+            ScreenModel model;
+            model.apply(sampleScreen(renderer.metrics().gridSize(kScreenshotSize)));
+            model.startSelection(protocol::ScreenPoint{16, 1}, SelectionMode::Character, false);
+            model.extendSelection(protocol::ScreenPoint{10, 3});
+            const QString name = QStringLiteral("%1/terminal-theme-%2-1x.png").arg(dir, QString(colorTheme.name));
+            failures += saveImage(renderer.renderScreen(model, kScreenshotSize, true), name);
+        }
+
+        theme::setSettings(previous);
     }
 
     failures += renderWindowScreenshots(dir);

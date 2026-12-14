@@ -43,6 +43,10 @@ struct Settings {
     bool copyOnSelect = false;
 
     // [colors]
+    // A built-in scheme (config/color_themes.h); the color keys below that
+    // the file doesn't set come from it.
+    QString colorTheme = QStringLiteral("matute");
+
     Rgba foreground = 0xFFD7DAE0;
     Rgba background = 0xFF0E1014;
     Rgba cursor = 0xFFC8CCFF;

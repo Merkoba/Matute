@@ -3,6 +3,8 @@
 
 #include "config/schema.h"
 
+#include "config/color_themes.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -43,7 +45,7 @@ const std::array kSpecs = {
         .table = "font"_L1,
         .key = "family"_L1,
         .field = &Settings::fontFamily,
-        .doc = "Terminal font family. When it isn't installed, the system's monospace font is used."_L1,
+        .doc = "Terminal font family. When it isn't installed, the system's monospace font is used. Icons (Nerd Font symbols) come from Symbols Nerd Font Mono when it is installed."_L1,
     },
     SettingSpec{
         .table = "font"_L1,
@@ -96,6 +98,14 @@ const std::array kSpecs = {
                "in addition to the primary (middle-click) selection."_L1,
     },
     // [colors]
+    SettingSpec{
+        .table = "colors"_L1,
+        .key = "theme"_L1,
+        .field = &Settings::colorTheme,
+        .choices = kColorThemeNames,
+        .doc = "Built-in terminal color scheme. The other [colors] settings start from it, and any of them "
+               "set here wins over the theme's. The sidebar and menus keep their own colors."_L1,
+    },
     SettingSpec{
         .table = "colors"_L1,
         .key = "foreground"_L1,

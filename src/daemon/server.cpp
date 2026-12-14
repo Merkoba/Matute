@@ -217,7 +217,13 @@ void Server::registerHandlers()
             return std::unexpected(invalidParams(settings.error()));
         }
 
-        applySessionSettings(*settings);
+        // New colors change cells no program touched, so the client needs
+        // them without waiting for the next output. (An attach starts with
+        // full snapshots anyway.)
+        if (applySessionSettings(*settings)) {
+            m_flusher->colorsChanged();
+        }
+
         return QJsonObject{};
     });
 
@@ -535,11 +541,9 @@ Server::Result Server::handleHello(ClientConnection& connection, const QJsonObje
     };
 }
 
-void Server::applySessionSettings(const SessionSettings& settings)
+bool Server::applySessionSettings(const SessionSettings& settings)
 {
-    if (settings.theme) {
-        m_session.setTheme(*settings.theme);
-    }
+    const bool recolored = settings.theme && m_session.setTheme(*settings.theme);
 
     if (settings.shell) {
         m_session.setShell(*settings.shell);
@@ -548,6 +552,8 @@ void Server::applySessionSettings(const SessionSettings& settings)
     if (settings.scrollbackLines) {
         m_session.setScrollbackLines(static_cast<std::size_t>(*settings.scrollbackLines));
     }
+
+    return recolored;
 }
 
 Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObject& params)

@@ -413,13 +413,19 @@ void Session::handleChildExit(pid_t pid)
     }
 }
 
-void Session::setTheme(const protocol::TerminalTheme& theme)
+bool Session::setTheme(const protocol::TerminalTheme& theme)
 {
+    if (m_theme == theme) {
+        return false;
+    }
+
     m_theme = theme;
 
     for (const auto& [id, pane] : m_panes) {
         pane->terminal().setTheme(theme);
     }
+
+    return true;
 }
 
 void Session::signalAll(int signalNumber) const

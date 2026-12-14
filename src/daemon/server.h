@@ -58,7 +58,8 @@ private:
     void onClosed(ClientConnection* connection);
 
     // Theme, shell and scrollback from session.attach / session.configure.
-    void applySessionSettings(const SessionSettings& settings);
+    // True if the panes got different colors.
+    bool applySessionSettings(const SessionSettings& settings);
 
     // Request handlers (one per method, see registerHandlers()).
     Result handleHello(ClientConnection& connection, const QJsonObject& params);

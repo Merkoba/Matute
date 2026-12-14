@@ -194,6 +194,13 @@ constexpr std::array kActions = {
         .doc = {},
     },
     ActionSpec{.action = Action::MainMenu, .name = "main-menu"_L1, .label = "Main Menu"_L1, .defaultKey = {}, .doc = {}},
+    ActionSpec{
+        .action = Action::ColorTheme,
+        .name = "color-theme"_L1,
+        .label = "Color Theme"_L1,
+        .defaultKey = {},
+        .doc = "The menu of built-in terminal color schemes (colors.theme; also in the main menu)."_L1,
+    },
     ActionSpec{.action = Action::Settings, .name = "settings"_L1, .label = "Settings"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{
         .action = Action::Shortcuts,

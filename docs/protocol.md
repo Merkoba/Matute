@@ -132,7 +132,10 @@ shell.
 
 The GUI's settings changed: the same optional `theme`, `shell` and
 `scrollback_lines` fields as `session.attach`, validated the same way. The
-theme applies to every pane at once; `shell` and `scrollback_lines` to panes
+theme applies to every pane at once, and when it differs from the current
+one the visible panes get a full `screen.update` right away (hidden panes when
+they show; scrollback rows a client cached keep their old colors until it reads
+them again); `shell` and `scrollback_lines` to panes
 created afterwards. Result `{}`. The daemon remembers the values across
 detaches. A daemon from before settings answers method-not-found; the GUI
 logs it and carries on (its panes keep the attach-time values).

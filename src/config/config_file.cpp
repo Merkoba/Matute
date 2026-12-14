@@ -3,6 +3,8 @@
 
 #include "config/config_file.h"
 
+#include "config/color_themes.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -131,6 +133,7 @@ public:
         QStringList tables = settingTables();
         tables.append(QStringLiteral("keybindings"));
         tables.append(QStringLiteral("layouts"));
+        applyTheme(root);
 
         for (auto&& [key, node] : root) {
             const QString name = fromToml(key.str());
@@ -185,6 +188,23 @@ public:
     }
 
 private:
+    // colors.theme sets the baseline of the other [colors] keys, so it is
+    // read before them (toml++ sorts keys, putting "theme" last): the keys
+    // the file sets then replace the theme's colors, and "same as the
+    // default" compares them with the theme's. An invalid name is left to
+    // checkValue, which reports it.
+    void applyTheme(const toml::table& root)
+    {
+        const auto* name = root["colors"]["theme"].as_string();
+        const ColorTheme* theme = name != nullptr ? findColorTheme(fromToml(name->get())) : nullptr;
+
+        if (theme != nullptr && theme->name != m_baseline.colorTheme) {
+            applyColorTheme(*theme, m_baseline);
+            applyColorTheme(*theme, result.settings);
+            m_themed = true;
+        }
+    }
+
     // A key the file binds to an action, and where it is written.
     struct BoundKey {
         QKeyCombination key;
@@ -820,11 +840,9 @@ private:
 
     void checkValue(const SettingSpec& spec, const toml::node& node)
     {
-        static const Settings defaults;
-
         std::visit(
             [&](auto member) {
-                auto value = defaults.*member;
+                auto value = m_baseline.*member;
 
                 if (!checkInto(spec, node, value)) {
                     return;
@@ -833,7 +851,17 @@ private:
                 result.settings.*member = value;
                 result.present.push_back(&spec);
 
-                if (value == defaults.*member) {
+                if (value != m_baseline.*member) {
+                    return;
+                }
+
+                // With a theme, a [colors] key equal to the theme's color is
+                // the one that can go.
+                const bool themeColor = m_themed && spec.table == QLatin1String("colors") && spec.key != QLatin1String("theme");
+
+                if (themeColor) {
+                    add(Severity::Hint, node.source(), QStringLiteral("Same as the theme's; this line can be removed"));
+                } else {
                     add(Severity::Hint, node.source(), QStringLiteral("Same as the default; this line can be removed"));
                 }
             },
@@ -842,6 +870,10 @@ private:
     }
 
     Lines m_lines;
+
+    // The defaults, with the file's color theme applied (applyTheme).
+    Settings m_baseline;
+    bool m_themed = false;
 
     // Each parsed layout's line and index in result.settings.layouts.
     std::vector<std::pair<int, std::size_t>> m_layoutLines;

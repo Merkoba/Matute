@@ -19,6 +19,7 @@
 #include "client/title_bar.h"
 #include "client/window_frame.h"
 #include "common/logging.h"
+#include "config/color_themes.h"
 #include "ctl/hook_setup.h"
 #include "ctl/layout_template.h"
 
@@ -186,6 +187,22 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_menu, &PopupMenu::closed, this, [this] {
         m_sidebar->header()->setMenuOpen(false);
         m_titleBar->menuButton()->setMenuOpen(false);
+
+        // The color theme menu went away without a choice: its preview too.
+        // A chosen theme is settled by setColorTheme, with no flash of the
+        // old colors in between.
+        if (std::exchange(m_colorThemeMenu, false) && !m_menu->itemChosen()) {
+            previewColorTheme({});
+        }
+    });
+
+    // The color theme menu previews the theme under the highlight (its
+    // items' highlight callbacks); on a category, or with the pointer off
+    // the menu, the saved colors show again.
+    connect(m_menu, &PopupMenu::highlightCleared, this, [this] {
+        if (m_colorThemeMenu) {
+            previewColorTheme({});
+        }
     });
 
     updateTitleBar();
@@ -324,6 +341,7 @@ void MainWindow::start()
 void MainWindow::applyUserSettings(const config::Settings& settings)
 {
     m_settingsApplied = true;
+    const protocol::TerminalTheme previous = theme::terminalTheme();
     theme::setSettings(settings);
     setKeyBindings(settings);
     m_sidebar->refreshShortcuts();
@@ -336,39 +354,173 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     }
 
     updateTitleBar();
+    configureSession(previous);
+}
+
+void MainWindow::configureSession(const protocol::TerminalTheme& previous)
+{
+    if (m_daemon->state() != DaemonClient::State::Attached) {
+        return;
+    }
 
     // An older daemon doesn't know session.configure; its panes keep the
     // colors, shell and scrollback from the attach.
-    if (m_daemon->state() == DaemonClient::State::Attached) {
-        m_daemon->request(method::kSessionConfigure, theme::sessionSettings(), [](const DaemonClient::Reply& reply) {
-            if (!reply) {
-                qCWarning(lcUi) << "session.configure failed:" << reply.error().message;
-            }
-        });
+    m_daemon->request(method::kSessionConfigure, theme::sessionSettings(), [](const DaemonClient::Reply& reply) {
+        if (!reply) {
+            qCWarning(lcUi) << "session.configure failed:" << reply.error().message;
+        }
+    });
+
+    // After the request, so the rows are read with the new colors.
+    if (previous != theme::terminalTheme()) {
+        m_area->refetchHistory();
     }
 }
 
 void MainWindow::setBackgroundAnimation(const QString& animation)
 {
-    const config::SettingSpec* spec = config::findSetting(u"background", u"animation");
-
-    if (spec == nullptr || animation == theme::settings().backgroundAnimation) {
+    if (animation == theme::settings().backgroundAnimation) {
         return;
     }
 
     config::Settings settings = m_settings->settings();
     settings.backgroundAnimation = animation;
+    writeSetting(u"background", u"animation", settings, u"background switcher");
+}
+
+void MainWindow::openColorThemeMenu(bool animate)
+{
+    const QString current = m_settings->settings().colorTheme;
+    std::vector<MenuItem> items;
+    int currentIndex = 0;
+    int currentSubIndex = -1;
+
+    for (const config::ColorTheme& colorTheme : config::colorThemes()) {
+        const QString name = colorTheme.name;
+
+        MenuItem item{
+            .label = colorTheme.title,
+            .shortcut = name == current ? QStringLiteral("✓") : QString(),
+            .run =
+                [this, name] {
+                    setColorTheme(name);
+                },
+            .highlight =
+                [this, name] {
+                    previewColorTheme(name);
+                },
+        };
+
+        // The default theme sits at the top; the others in a submenu per
+        // group (a group's themes are consecutive).
+        if (colorTheme.group.isEmpty()) {
+            if (name == current) {
+                currentIndex = static_cast<int>(items.size());
+            }
+
+            items.push_back(std::move(item));
+            items.push_back(MenuItem::line());
+            continue;
+        }
+
+        if (items.empty() || items.back().label != colorTheme.group) {
+            items.push_back(MenuItem{.label = colorTheme.group});
+        }
+
+        if (name == current) {
+            currentIndex = static_cast<int>(items.size()) - 1;
+            currentSubIndex = static_cast<int>(items.back().submenu.size());
+        }
+
+        items.back().submenu.push_back(std::move(item));
+    }
+
+    // Colors the user's file sets itself win over any theme: say so, or
+    // picking a theme looks like it only half works.
+    const std::vector<const config::SettingSpec*>& present = m_settings->lastResult().present;
+
+    const bool overridden = std::ranges::any_of(present, [](const config::SettingSpec* spec) {
+        return spec->table == QLatin1String("colors") && spec->key != QLatin1String("theme");
+    });
+
+    if (overridden) {
+        items.push_back(MenuItem::line());
+        items.push_back(MenuItem{.label = QStringLiteral("Your [colors] settings override the theme's"), .enabled = false});
+    }
+
+    m_menu->setItems(std::move(items));
+    popupAtMenuButton(animate);
+
+    // No header double-click here: this menu doesn't open from a click on it.
+    m_menu->setDoubleClickZone({});
+
+    // Opens on the saved theme, inside its group.
+    m_colorThemeMenu = true;
+    m_menu->setCurrentItem(currentIndex, currentSubIndex);
+}
+
+void MainWindow::setColorTheme(const QString& name)
+{
+    config::Settings settings = m_settings->settings();
+    settings.colorTheme = name;
+    const bool saved = name != m_settings->settings().colorTheme && writeSetting(u"colors", u"theme", settings, u"color theme");
+
+    // Saving applied the theme; otherwise a preview of it must go.
+    if (!saved) {
+        previewColorTheme({});
+    }
+}
+
+void MainWindow::previewColorTheme(const QString& name)
+{
+    config::Settings settings = m_settings->settings();
+
+    if (const config::ColorTheme* colorTheme = config::findColorTheme(name)) {
+        // The [colors] keys the file sets stay, as they will once it is saved.
+        std::vector<QLatin1StringView> keep;
+
+        for (const config::SettingSpec* spec : m_settings->lastResult().present) {
+            if (spec->table == QLatin1String("colors")) {
+                keep.push_back(spec->key);
+            }
+        }
+
+        settings.colorTheme = name;
+        config::applyColorTheme(*colorTheme, settings, keep);
+    }
+
+    if (settings == theme::settings()) {
+        return;
+    }
+
+    const protocol::TerminalTheme previous = theme::terminalTheme();
+    theme::setSettings(settings);
+    m_area->applySettings();
+    configureSession(previous);
+}
+
+bool MainWindow::writeSetting(QStringView table, QStringView key, const config::Settings& settings, QStringView what)
+{
+    const config::SettingSpec* spec = config::findSetting(table, key);
+
+    if (spec == nullptr) {
+        return false;
+    }
+
     const QString base = m_settings->text().isEmpty() ? config::newFileTemplate() : m_settings->text();
     const auto text = config::setSetting(base, *spec, settings);
 
     if (!text) {
-        qCWarning(lcUi) << "background switcher:" << text.error();
-        return;
+        qCWarning(lcUi).noquote().nospace() << what << ": " << text.error();
+        return false;
     }
 
     if (auto saved = m_settings->save(*text); !saved) {
-        qCWarning(lcUi) << "background switcher: can't save the settings:" << saved.error();
+        qCWarning(lcUi).noquote().nospace() << what << ": can't save the settings: " << saved.error();
+        return false;
     }
+
+    return true;
 }
 
 void MainWindow::updateSettingsBanner()
@@ -933,6 +1085,9 @@ void MainWindow::runAction(Action action)
     case Action::MainMenu:
         openMainMenu();
         break;
+    case Action::ColorTheme:
+        openColorThemeMenu();
+        break;
     case Action::Settings:
         openSettings();
         break;
@@ -1075,6 +1230,7 @@ void MainWindow::openMainMenu(bool animate)
         MenuItem::line(),
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
         item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
+        item(QStringLiteral("Color Theme…"), Action::ColorTheme),
         item(QStringLiteral("Settings…"), Action::Settings),
         item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
@@ -1138,6 +1294,11 @@ void MainWindow::openMainMenu(bool animate)
 
     m_menu->setItems(std::move(items));
 
+    popupAtMenuButton(animate);
+}
+
+void MainWindow::popupAtMenuButton(bool animate)
+{
     if (AppHeader* header = menuButton()) {
         const QRect button = header->buttonRect();
         m_menu->setDoubleClickZone(QRect(header->mapToGlobal(button.topLeft()), button.size()));

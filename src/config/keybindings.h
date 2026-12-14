@@ -68,6 +68,7 @@ enum class Action {
     ToggleSidebar,
     ToggleFullScreen,
     MainMenu,
+    ColorTheme,
     Settings,
 
     // Keep last (kActionCount).

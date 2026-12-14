@@ -139,6 +139,11 @@ void ScreenModel::reset()
     *this = ScreenModel();
 }
 
+void ScreenModel::clearHistory()
+{
+    m_history.clear();
+}
+
 const Row* ScreenModel::rowAt(std::uint32_t absolute) const
 {
     if (absolute >= m_historyRows) {

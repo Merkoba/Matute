@@ -298,6 +298,7 @@ std::vector<HelpSection> helpSections()
                 row(Action::ToggleSidebar),
                 row(Action::ToggleFullScreen),
                 row(Action::MainMenu),
+                row(Action::ColorTheme),
                 row(Action::Settings),
                 row(Action::Shortcuts),
             },

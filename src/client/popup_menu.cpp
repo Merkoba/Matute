@@ -28,13 +28,32 @@ constexpr int kItemPadding = 12;
 constexpr int kShortcutGap = 32;
 constexpr int kMinWidth = 200;
 
-// Room around the card for its shadow.
+// Space between the main card and a submenu's card.
+constexpr int kSubmenuGap = 2;
+
+// How long the pointer rests on another row before the open submenu
+// switches or closes.
+constexpr int kSubmenuDelayMs = 220;
+
+// Room around the cards for their shadow.
 constexpr int kShadowMargin = theme::kShadowRadius + theme::kShadowOffset;
+
+// What an item shows right-aligned: its shortcut, or a chevron for a submenu.
+QString trailingText(const MenuItem& item)
+{
+    return item.submenu.empty() ? item.shortcut : QStringLiteral("›");
+}
+
+bool selectable(const MenuItem& item)
+{
+    return !item.separator && item.enabled;
+}
 
 } // namespace
 
 PopupMenu::PopupMenu(QWidget* parent)
     : QWidget(parent, Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint)
+    , m_subTimer(new QTimer(this))
     , m_animation(new QVariantAnimation(this))
 {
     setAttribute(Qt::WA_TranslucentBackground);
@@ -43,6 +62,8 @@ PopupMenu::PopupMenu(QWidget* parent)
     setAttribute(Qt::WA_NoMouseReplay);
     setMouseTracking(true);
     setFont(theme::uiFont(theme::kUiTextPx));
+    m_subTimer->setSingleShot(true);
+    m_subTimer->setInterval(kSubmenuDelayMs);
     m_animation->setDuration(theme::kFadeMs);
     m_animation->setEasingCurve(QEasingCurve::OutCubic);
     m_animation->setStartValue(0.0);
@@ -52,6 +73,14 @@ PopupMenu::PopupMenu(QWidget* parent)
         m_progress = value.toReal();
         update();
     });
+
+    // The pointer stayed on another row: its submenu (or none) replaces the
+    // open one, unless the pointer made it into the open one meanwhile.
+    connect(m_subTimer, &QTimer::timeout, this, [this] {
+        if (m_subHovered < 0) {
+            syncSubmenu();
+        }
+    });
 }
 
 PopupMenu::~PopupMenu() = default;
@@ -60,19 +89,38 @@ void PopupMenu::setItems(std::vector<MenuItem> items)
 {
     m_items = std::move(items);
     m_hovered = -1;
-    const QSize card = cardSize();
-    resize(card.width() + (2 * kShadowMargin), card.height() + (2 * kShadowMargin));
+    m_subHovered = -1;
+    m_openSub = -1;
+    m_subTimer->stop();
+    m_cardSize = sizeOf(m_items);
+    m_subSpace = QSize();
+
+    for (const MenuItem& item : m_items) {
+        if (!item.submenu.empty()) {
+            m_subSpace = m_subSpace.expandedTo(sizeOf(item.submenu));
+        }
+    }
+
+    // The window is as big as it will ever need to be: the main card, and
+    // beside it the widest and the tallest submenu.
+    QSize content = m_cardSize;
+
+    if (!m_subSpace.isEmpty()) {
+        content = QSize(m_cardSize.width() + kSubmenuGap + m_subSpace.width(), std::max(m_cardSize.height(), m_subSpace.height()));
+    }
+
+    resize(content.width() + (2 * kShadowMargin), content.height() + (2 * kShadowMargin));
     update();
 }
 
-QSize PopupMenu::cardSize() const
+QSize PopupMenu::sizeOf(const Items& items)
 {
-    const QFontMetrics metrics(font());
+    const QFontMetrics metrics(theme::uiFont(theme::kUiTextPx));
     const QFontMetrics small(theme::uiFont(theme::kUiSmallPx + 1));
     int width = kMinWidth;
     int height = 2 * kCardPadding;
 
-    for (const MenuItem& item : m_items) {
+    for (const MenuItem& item : items) {
         if (item.separator) {
             height += kSeparatorHeight;
             continue;
@@ -81,8 +129,8 @@ QSize PopupMenu::cardSize() const
         height += kItemHeight;
         int itemWidth = (2 * kItemPadding) + metrics.horizontalAdvance(item.label) + (2 * kCardPadding);
 
-        if (!item.shortcut.isEmpty()) {
-            itemWidth += kShortcutGap + small.horizontalAdvance(item.shortcut);
+        if (const QString trailing = trailingText(item); !trailing.isEmpty()) {
+            itemWidth += kShortcutGap + small.horizontalAdvance(trailing);
         }
 
         width = std::max(width, itemWidth);
@@ -93,31 +141,56 @@ QSize PopupMenu::cardSize() const
 
 QRectF PopupMenu::cardRect() const
 {
-    return QRectF(rect()).adjusted(kShadowMargin, kShadowMargin, -kShadowMargin, -kShadowMargin);
+    return {QPointF(kShadowMargin, kShadowMargin), QSizeF(m_cardSize)};
 }
 
-QRectF PopupMenu::itemRect(std::size_t index) const
+QRectF PopupMenu::subCardRect() const
 {
+    if (m_openSub < 0) {
+        return {};
+    }
+
+    // Beside the main card, its first row level with its parent row; moved
+    // up as far as needed to fit the window (never above the main card).
     const QRectF card = cardRect();
+    const QSizeF size(sizeOf(subItems()));
+    const qreal level = rowRect(card, m_items, static_cast<std::size_t>(m_openSub)).top() - kCardPadding;
+    const qreal lowest = height() - kShadowMargin - size.height();
+    return {QPointF(card.right() + kSubmenuGap, std::max(card.top(), std::min(level, lowest))), size};
+}
+
+QRectF PopupMenu::rowRect(const QRectF& card, const Items& items, std::size_t index)
+{
     qreal y = card.top() + kCardPadding;
 
     for (std::size_t i = 0; i < index; ++i) {
-        y += m_items.at(i).separator ? kSeparatorHeight : kItemHeight;
+        y += items.at(i).separator ? kSeparatorHeight : kItemHeight;
     }
 
-    const qreal height = m_items.at(index).separator ? kSeparatorHeight : kItemHeight;
+    const qreal height = items.at(index).separator ? kSeparatorHeight : kItemHeight;
     return {card.left() + kCardPadding, y, card.width() - (2 * kCardPadding), height};
 }
 
-int PopupMenu::itemAt(QPointF position) const
+int PopupMenu::rowAt(const QRectF& card, const Items& items, QPointF position)
 {
-    for (std::size_t i = 0; i < m_items.size(); ++i) {
-        if (!m_items.at(i).separator && m_items.at(i).enabled && itemRect(i).contains(position)) {
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (selectable(items.at(i)) && rowRect(card, items, i).contains(position)) {
             return static_cast<int>(i);
         }
     }
 
     return -1;
+}
+
+const PopupMenu::Items& PopupMenu::subItems() const
+{
+    static const Items none;
+    return m_openSub >= 0 ? m_items.at(static_cast<std::size_t>(m_openSub)).submenu : none;
+}
+
+bool PopupMenu::hasSubmenu(int index) const
+{
+    return index >= 0 && std::cmp_less(index, m_items.size()) && !m_items.at(static_cast<std::size_t>(index)).submenu.empty();
 }
 
 void PopupMenu::popup(QPoint globalTopLeft, bool animate)
@@ -134,6 +207,10 @@ void PopupMenu::popup(QPoint globalTopLeft, bool animate)
 
     move(position);
     m_hovered = -1;
+    m_subHovered = -1;
+    m_openSub = -1;
+    m_subTimer->stop();
+    m_itemChosen = false;
     m_opened.start();
 
     if (animate) {
@@ -156,20 +233,35 @@ void PopupMenu::paintEvent(QPaintEvent* /*event*/)
     // Slides down into place while fading in.
     painter.translate(0, -(1 - m_progress) * theme::kMenuSlide);
     paintCard(painter, cardRect());
-    const QFont small = theme::uiFont(theme::kUiSmallPx + 1);
+    paintItems(painter, cardRect(), m_items, m_hovered);
 
-    for (std::size_t i = 0; i < m_items.size(); ++i) {
-        const MenuItem& item = m_items.at(i);
-        const QRectF area = itemRect(i);
+    if (m_openSub >= 0) {
+        paintCard(painter, subCardRect());
+        paintItems(painter, subCardRect(), subItems(), m_subHovered);
+    }
+}
+
+void PopupMenu::paintItems(QPainter& painter, const QRectF& card, const Items& items, int highlighted) const
+{
+    const QFont small = theme::uiFont(theme::kUiSmallPx + 1);
+    const bool mainCard = &items == &m_items;
+
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const MenuItem& item = items.at(i);
+        const QRectF area = rowRect(card, items, i);
 
         if (item.separator) {
             painter.fillRect(QRectF(area.left() + 4, area.center().y(), area.width() - 8, 1), theme::color(theme::kBorder));
             continue;
         }
 
-        if (std::cmp_equal(i, m_hovered)) {
+        // The row whose submenu is open stays marked while the highlight is
+        // elsewhere.
+        const bool open = mainCard && std::cmp_equal(i, m_openSub);
+
+        if (std::cmp_equal(i, highlighted) || open) {
             painter.setPen(Qt::NoPen);
-            painter.setBrush(theme::color(theme::kBgActive));
+            painter.setBrush(theme::color(std::cmp_equal(i, highlighted) ? theme::kBgActive : theme::kBgHover));
             painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
         }
 
@@ -185,30 +277,54 @@ void PopupMenu::paintEvent(QPaintEvent* /*event*/)
         painter.setFont(font());
         painter.drawText(textArea, Qt::AlignVCenter | Qt::AlignLeft, item.label);
 
-        if (!item.shortcut.isEmpty()) {
+        if (const QString trailing = trailingText(item); !trailing.isEmpty()) {
             painter.setPen(theme::color(theme::kTextMuted));
             painter.setFont(small);
-            painter.drawText(textArea, Qt::AlignVCenter | Qt::AlignRight, item.shortcut);
+            painter.drawText(textArea, Qt::AlignVCenter | Qt::AlignRight, trailing);
         }
     }
 }
 
 void PopupMenu::mouseMoveEvent(QMouseEvent* event)
 {
-    const int hovered = itemAt(event->position());
+    pointerAt(event->position());
+}
 
-    if (hovered != m_hovered) {
-        m_hovered = hovered;
-        update();
+void PopupMenu::pointerAt(QPointF position)
+{
+    if (const QRectF sub = subCardRect(); m_openSub >= 0 && sub.contains(position)) {
+        m_subTimer->stop();
+        setHighlight(m_openSub, rowAt(sub, subItems(), position));
+        return;
+    }
+
+    const int index = rowAt(cardRect(), m_items, position);
+    setHighlight(index, -1);
+
+    // Off the rows (between the cards, or outside them) the open submenu
+    // stays; so it does on its own row.
+    if (index < 0 || index == m_openSub) {
+        m_subTimer->stop();
+        return;
+    }
+
+    // The first submenu opens at once; replacing an open one waits, since
+    // the pointer crosses other rows on its way into it.
+    if (m_openSub < 0) {
+        syncSubmenu();
+    } else {
+        m_subTimer->start();
     }
 }
 
 void PopupMenu::mousePressEvent(QMouseEvent* event)
 {
-    // Presses outside the card close the menu (Qt delivers them to the
+    // Presses outside the cards close the menu (Qt delivers them to the
     // popup first). The second click of a double-click on the header that
     // opened us is passed on instead of being swallowed.
-    if (!cardRect().contains(event->position())) {
+    const bool inside = cardRect().contains(event->position()) || (m_openSub >= 0 && subCardRect().contains(event->position()));
+
+    if (!inside) {
         const bool doubleClick = m_doubleClickZone.contains(event->globalPosition().toPoint())
                                  && m_opened.elapsed() < QGuiApplication::styleHints()->mouseDoubleClickInterval();
 
@@ -222,10 +338,33 @@ void PopupMenu::mousePressEvent(QMouseEvent* event)
 
 void PopupMenu::mouseReleaseEvent(QMouseEvent* event)
 {
-    const int index = itemAt(event->position());
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
 
-    if (event->button() == Qt::LeftButton && index >= 0) {
-        activate(static_cast<std::size_t>(index));
+    if (const QRectF sub = subCardRect(); m_openSub >= 0 && sub.contains(event->position())) {
+        const int row = rowAt(sub, subItems(), event->position());
+
+        if (row >= 0) {
+            activate(subItems().at(static_cast<std::size_t>(row)));
+        }
+
+        return;
+    }
+
+    const int index = rowAt(cardRect(), m_items, event->position());
+
+    if (index < 0) {
+        return;
+    }
+
+    // A click on a submenu's row opens it right away instead of choosing.
+    if (hasSubmenu(index)) {
+        m_subTimer->stop();
+        setHighlight(index, -1);
+        syncSubmenu();
+    } else {
+        activate(m_items.at(static_cast<std::size_t>(index)));
     }
 }
 
@@ -238,11 +377,28 @@ void PopupMenu::keyPressEvent(QKeyEvent* event)
     case Qt::Key_Down:
         moveSelection(1);
         break;
+    case Qt::Key_Right:
+        if (m_subHovered < 0) {
+            enterSubmenu();
+        }
+
+        break;
+    case Qt::Key_Left:
+        // Back to the submenu's row; the submenu stays in view.
+        if (m_subHovered >= 0) {
+            setHighlight(m_openSub, -1);
+        }
+
+        break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        if (m_hovered >= 0) {
-            activate(static_cast<std::size_t>(m_hovered));
+        if (m_subHovered >= 0) {
+            activate(subItems().at(static_cast<std::size_t>(m_subHovered)));
+        } else if (hasSubmenu(m_hovered)) {
+            enterSubmenu();
+        } else if (m_hovered >= 0) {
+            activate(m_items.at(static_cast<std::size_t>(m_hovered)));
         }
 
         break;
@@ -256,55 +412,127 @@ void PopupMenu::keyPressEvent(QKeyEvent* event)
 
 void PopupMenu::leaveEvent(QEvent* /*event*/)
 {
-    m_hovered = -1;
-    update();
+    m_subTimer->stop();
+    setHighlight(-1, -1);
 }
 
 void PopupMenu::hideEvent(QHideEvent* event)
 {
     QWidget::hideEvent(event);
+    m_subTimer->stop();
     Q_EMIT closed();
 }
 
-void PopupMenu::setCurrentItem(int index)
+void PopupMenu::setCurrentItem(int index, int subIndex)
 {
-    if (index < 0 || std::cmp_greater_equal(index, m_items.size())) {
+    if (index < 0 || std::cmp_greater_equal(index, m_items.size()) || !selectable(m_items.at(static_cast<std::size_t>(index)))) {
         return;
     }
 
-    const MenuItem& item = m_items.at(static_cast<std::size_t>(index));
+    const Items& submenu = m_items.at(static_cast<std::size_t>(index)).submenu;
+    m_subTimer->stop();
 
-    if (!item.separator && item.enabled) {
-        m_hovered = index;
+    if (subIndex >= 0 && std::cmp_less(subIndex, submenu.size()) && selectable(submenu.at(static_cast<std::size_t>(subIndex)))) {
+        m_openSub = index;
+        setHighlight(index, subIndex);
         update();
+        return;
     }
+
+    setHighlight(index, -1);
+    syncSubmenu();
 }
 
 void PopupMenu::moveSelection(int step)
 {
-    if (m_items.empty()) {
+    const bool inSubmenu = m_subHovered >= 0;
+    const Items& items = inSubmenu ? subItems() : m_items;
+
+    if (items.empty()) {
         return;
     }
 
-    const auto count = static_cast<int>(m_items.size());
-    int index = m_hovered;
+    const auto count = static_cast<int>(items.size());
+    int index = inSubmenu ? m_subHovered : m_hovered;
 
     // Skip separators and disabled items; give up after one full round.
     for (int tries = 0; tries < count; ++tries) {
         index = index < 0 && step < 0 ? count - 1 : (((index + step) % count) + count) % count;
-        const MenuItem& item = m_items.at(static_cast<std::size_t>(index));
 
-        if (!item.separator && item.enabled) {
-            m_hovered = index;
-            update();
-            return;
+        if (!selectable(items.at(static_cast<std::size_t>(index)))) {
+            continue;
         }
+
+        if (inSubmenu) {
+            setHighlight(m_openSub, index);
+        } else {
+            // By keyboard the submenu follows the highlight at once.
+            m_subTimer->stop();
+            setHighlight(index, -1);
+            syncSubmenu();
+        }
+
+        return;
     }
 }
 
-void PopupMenu::activate(std::size_t index)
+void PopupMenu::setHighlight(int index, int sub)
 {
-    std::function<void()> run = m_items.at(index).run;
+    if (index == m_hovered && sub == m_subHovered) {
+        return;
+    }
+
+    m_hovered = index;
+    m_subHovered = sub;
+    update();
+    const MenuItem* item = nullptr;
+
+    if (sub >= 0) {
+        item = &subItems().at(static_cast<std::size_t>(sub));
+    } else if (index >= 0) {
+        item = &m_items.at(static_cast<std::size_t>(index));
+    }
+
+    if (item != nullptr && item->highlight) {
+        // A copy: the callback may replace the items.
+        const std::function<void()> highlight = item->highlight;
+        highlight();
+    } else {
+        Q_EMIT highlightCleared();
+    }
+}
+
+void PopupMenu::syncSubmenu()
+{
+    const int target = hasSubmenu(m_hovered) ? m_hovered : -1;
+
+    if (target != m_openSub) {
+        m_openSub = target;
+        m_subHovered = -1;
+        update();
+    }
+}
+
+void PopupMenu::enterSubmenu()
+{
+    if (!hasSubmenu(m_hovered)) {
+        return;
+    }
+
+    m_subTimer->stop();
+    syncSubmenu();
+    const Items& items = subItems();
+    const auto first = std::ranges::find_if(items, selectable);
+
+    if (first != items.end()) {
+        setHighlight(m_openSub, static_cast<int>(std::distance(items.begin(), first)));
+    }
+}
+
+void PopupMenu::activate(const MenuItem& item)
+{
+    std::function<void()> run = item.run;
+    m_itemChosen = true;
     close();
 
     // After the popup is gone, so the action can open dialogs or menus.

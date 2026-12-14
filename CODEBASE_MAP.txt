@@ -80,7 +80,12 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
   settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
                         kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
                         LayoutDefinition, file order; not in kSpecs); keyBindings (map Action -> keys the file sets, not in
-                        kSpecs) + keysFor(action) (own list or the default).
+                        kSpecs) + keysFor(action) (own list or the default); colorTheme (colors.theme).
+  color_themes.h/.cpp   ColorTheme {name, title, group (picker submenu; empty = default, top level), foreground, background,
+                        cursor, selection, palette}; kColorThemeCount + kColorThemeNames (colors.theme choices, derived from
+                        the table); kThemes data, group by group (Soft Dark, Vivid Dark, Light = published schemes; Colors,
+                        Pastel = Matute's own, one per hue, generated in OKLCH; Retro; High Contrast); colorThemes,
+                        findColorTheme, applyColorTheme(theme, settings, keep).
   keybindings.h/.cpp    Action enum (client uses it as client::Action), kActionCount, kMaxKeysPerAction, tabNumber;
                         kActions catalogue ActionSpec {action, name "new-tab", label, defaultKey "ctrl+shift+t", doc} in
                         reference order; actionSpecs/actionSpec/findAction; parseKey (modifiers + one key, aliases, "++",
@@ -101,7 +106,8 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
   config_file.h/.cpp    The only toml++ user (header-only, TOML_EXCEPTIONS 0). Severity Error/Warning/Hint, Diagnostic {line,
                         column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
                         diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys,
-                        types, ranges, choices (closest-match fix), colors, palette, same-as-default hints; checkLayouts/checkLayout/checkShape (shape
+                        types, ranges, choices (closest-match fix), colors, palette, same-as-default hints (against
+                        m_baseline: defaults + the file's colors.theme, applied first by applyTheme; "Same as the theme's"); checkLayouts/checkLayout/checkShape (shape
                         errors mapped into the string)/checkLayoutPanes/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
                         checkActionKeys (string/list/"", parse errors, unsuitable keys, missing Shift warning + fix,
                         duplicates, same-as-default hint; a bad key keeps the default), checkKeyConflicts (a key on two
@@ -111,7 +117,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         newFileTemplate, insertSetting -> Insertion {text, position, inserted} (after the table's last value,
                         dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump;
                         insertAssignment does the work), insertKeyBinding (an action with its default keys);
-                        setSetting (existing value replaced in place, else insertSetting; background switcher).
+                        setSetting (existing value replaced in place, else insertSetting; background switcher, color theme menu).
 
 src/protocol/ (library matute_protocol)
   frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
@@ -153,14 +159,15 @@ src/daemon/   (library matute_daemon + executable matuted)
                         sanitizeAgentText.
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab (optional LayoutTemplate via buildTemplate: spawns
                         depth-first, rolls back on failure, normalize; name -> customName)/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
-                        focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes), setShell/
+                        focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
                         setScrollbackLines (new panes); owns panes (retired
                         panes destroyed next loop turn).
   client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, sendBinary (kind 0x02),
                         backpressure (4 MiB/1 MiB).
   screen_flusher.h/.cpp ScreenFlusher: screen.update to the attached client. Per pane ScreenDamage + touched + render hold
                         (1 s safety) + seq + last sent Header; 16 ms QTimer stopped while idle (first change flushes at once);
-                        active tab only (updateVisibility -> full snapshot); skips while congested, resumes on drained;
+                        active tab only (updateVisibility -> full snapshot); colorsChanged (new theme: full snapshot of the
+                        visible panes at once); skips while congested, resumes on drained;
                         binary or JSON per client (setClient(client, binary)).
   server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, SessionSettings +
                         parseSessionSettings/applySessionSettings (attach + session.configure), input notification handlers
@@ -201,6 +208,12 @@ src/client/   (library matute_client + executable matute)
                         showOverlay (one at a time, grips on top), overlay(); openNewTab (layout picker or NewTab)/newTabWithLayout
                         (ctl::tabCreateParams, layouts/recent); openMainMenu (PopupMenu below the header, or
                         top-left with the sidebar hidden; header double-click passes through; Minimize/Maximize/Close Window only when interface.titlebar = false; single Install/Remove Claude Code Hooks item via ctl::claudeHooksInstalled),
+                        popupAtMenuButton (m_menu at the main menu's anchor); openColorThemeMenu (the default theme, then a
+                        submenu per ColorTheme::group, current ✓ and preselected inside its group, disabled note when
+                        [colors] keys override it; items' highlight -> previewColorTheme (unsaved: theme::setSettings +
+                        applySettings + configureSession); m_colorThemeMenu: PopupMenu::highlightCleared or closed without
+                        itemChosen -> previewColorTheme({})) -> setColorTheme;
+                        configureSession(previous theme) (session.configure, then TerminalArea::refetchHistory if the colors changed);
                         openPaneContextMenu (right-click pane menu: Copy/Paste/Split/Zoom/Close), showAbout, confirmQuitAll
                         (daemon.shutdown {kill_sessions} -> DaemonClient::stop -> close); connection cards:
                         onStateChanged -> updateConnectionCard -> createConnectionCard(state, detail) (Disconnected: Reconnect,
@@ -218,7 +231,8 @@ src/client/   (library matute_client + executable matute)
                         card; wrappablePath, describeChangesShort); settings: m_settings (SettingsStore), applyUserSettings
                         (theme::setSettings -> TerminalArea::applySettings -> session.configure), updateSettingsBanner,
                         openSettings(line, column) (one SettingsWindow, WA_DeleteOnClose), eventFilter (banner position);
-                        setBackgroundAnimation (config::setSetting on the file text -> SettingsStore::save);
+                        setBackgroundAnimation / setColorTheme -> writeSetting (config::setSetting on the file text ->
+                        SettingsStore::save);
                         desktopNotifications setting gates notifyAgentChange/notifyFromPane; free matutectlPath() (sibling as invoked, build tree,
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
@@ -253,7 +267,11 @@ src/client/   (library matute_client + executable matute)
   popup_menu.h/.cpp     PopupMenu (Qt::Popup, translucent): MenuItem {label, shortcut, run, enabled, destructive,
                         separator}; card + shadow, fade + 4px slide, hover/arrow keys/Enter/Escape, runs the action
                         after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open); setCurrentItem
-                        (preselect after popup).
+                        (index, subIndex: preselect after popup); submenus: MenuItem::submenu opens a second card in the same
+                        window (setItems sizes it for the largest; subCardRect; pointerAt + m_subTimer delayed switch;
+                        Right/Enter in, Left out; openSubmenu()); setHighlight -> MenuItem::highlight callback or
+                        highlightCleared (no such item highlighted, pointer left); itemChosen() (closing for a choice, for
+                        closed() handlers).
   splitter.h/.cpp       Splitter (QSplitter, Kind Plain = sidebar edge 1px line / Panes = double line kPaneDividerWidth side by
                         side, 0px stacked while panes.headers (the pane header drags it), else double too; setSplitOrientation /
                         refreshDividers (TerminalArea::applySettings) keep the width in step): DividerHandles
@@ -303,7 +321,7 @@ src/client/   (library matute_client + executable matute)
                         mouse: Ctrl+hover/click on URLs (urlAtCell -> underline + PointingHandCursor -> urlActivated -> QDesktopServices::openUrl),
                         reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion), else selection
                         (click count, Alt = rectangle, drag autoscroll, PRIMARY on release + CLIPBOARD with terminal.copy-on-select), middle-click paste, right-click -> contextMenuRequested, wheel ->
-                        history (scrollView, overlay scroll indicator, fetchHistory: pane.read_rows pages of kHistoryPage) or arrows (alt screen + 1007);
+                        history (scrollView, overlay scroll indicator, fetchHistory: pane.read_rows pages of kHistoryPage; refetchHistory after a color change, m_fetchStale drops the page in flight) or arrows (alt screen + 1007);
                         copySelection -> pane.selection_text -> clipboard(s); drag-and-drop (acceptDrop: copy only, never a move;
                         dragEnter/dragMove/dropEvent -> dropPasteText -> paste).
   url_detect.h/.cpp     urlAtCell(ScreenModel, ScreenPoint) -> DetectedUrl {url, spans} across soft-wrapped rows,
@@ -317,7 +335,7 @@ src/client/   (library matute_client + executable matute)
   box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
                         blocks/eighths/quadrants/shades) so lines join across cells and rows.
   screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
-                        (storeHistory, missingHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
+                        (storeHistory, missingHistory, clearHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
                         cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
@@ -326,11 +344,11 @@ src/client/   (library matute_client + executable matute)
                         (MainWindow::applyUserSettings); actionForKey (Enter/Backtab normalized; non-Latin keys also matched by
                         their US position, key_map usLayoutCodepoint); actionLabel, keysFor, shortcutText (first key, empty if
                         unbound); helpSections() (HelpRow keys = alternatives of keycaps; groups only while at defaults).
-  screenshots.h/.cpp    sampleScreen() canned update; renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
-                        -selection-1x, controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
+  screenshots.h/.cpp    sampleScreen() canned update (default colors from settings); renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
+                        -selection-1x, terminal-theme-<name>-1x (every color theme, with a selection), controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
                         canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
                         state, frozen animations), titlebar-{agents,narrow,remote}-2x, card-{disconnected,taken-over,incompatible}-1x,
-                        menu-main-2x, dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
+                        menu-main-2x, menu-color-theme-2x (a submenu open), dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, menu-pane-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference}-1x,
@@ -351,7 +369,7 @@ src/client/   (library matute_client + executable matute)
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
-                        font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont(), uiFont(), applicationStyleSheet() (tooltips, scroll
+                        font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont() (font.family, monospace, Symbols Nerd Font Mono), uiFont(), applicationStyleSheet() (tooltips, scroll
                         bars), toolTipStyle(), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
                         terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
@@ -407,7 +425,7 @@ tests/
                         (empty file, others kept + order, idempotent, moved binary, duplicates/obsolete events,
                         uninstall, bad structure); files in a QTemporaryDir (CLAUDE_CONFIG_DIR, invoked path via a
                         symlink, missing file, backup + permissions, symlinked settings, invalid JSON, changed meanwhile).
-  test_config.cpp       Settings: colors, suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
+  test_config.cpp       Settings: colors, color themes (matute = defaults, every theme: unique name, a choice, contrast, consecutive groups; file keys win, theme's hint, typo fix), suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
                         table headers (toml++ >= 3.5.1 regression), reference
                         (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases, path + read/write; keybindings
                         (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
@@ -425,7 +443,7 @@ tests/
                         snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText
                         (+ selectionFollowsDroppedRows: shift, clip, fully dropped).
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
-                        (attached-only input), screen.update (attach snapshot + theme, resize, incremental, burst rate limit,
+                        (attached-only input), screen.update (attach snapshot + theme, resize, incremental, session.configure theme -> full update, burst rate limit,
                         render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
                         stdin never closed, outside a pane), install/uninstall-hooks (CLAUDE_CONFIG_DIR = temp dir:
                         decline, accept, idempotent, --settings + backup, usage errors), OSC 7501 idle ending a
@@ -457,7 +475,8 @@ tests/
                         oscNotificationsAndAttach (OSC 777 from a background pane, dropped once hooked, attach-time
                         states don't notify); hooksFromTheMenu (CLAUDE_CONFIG_DIR + PATH in the temp dir: cancel,
                         install, already installed, remove via Ctrl+Enter, invalid JSON left alone); closingABusyPaneAsks (fg program -> confirmation, Escape,
-                        confirm); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
+                        confirm); colorThemeMenu (submenu by keyboard, highlight previews without a key press or a save, group row /
+                        Leave / Escape revert, Enter saves, reopens inside the group, the file's colors stay); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
                         reattachRestoresEverything (close the window, daemon + shells survive, new window: same layout,
@@ -573,6 +592,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   (unbound)        ToggleSidebar MainWindow::setSidebarVisible
   (unbound)        ToggleFullScreen   MainWindow::runAction -> windowState ^ WindowFullScreen (also in the main menu)
   (unbound)        MainMenu      MainWindow::openMainMenu (also the sidebar header click)
+  (unbound)        ColorTheme    MainWindow::openColorThemeMenu (also the main menu "Color Theme…"; "color-theme")
   (unbound)        Settings      MainWindow::openSettings -> SettingsWindow (also the main menu "Settings…")
   (unbound)        Shortcuts     MainWindow::showShortcuts -> shortcuts.cpp createShortcutsDialog (also the main menu
                                  "Keyboard Shortcuts"); rows from key_bindings.cpp helpSections() (test_key_map checks
@@ -686,7 +706,12 @@ Settings: MainWindow::start -> SettingsStore::load -> config::readConfigText -> 
   session.configure -> Server::applySessionSettings -> Session::setTheme/setShell/setScrollbackLines;
   fileReloaded -> MainWindow::updateSettingsBanner. Outside edits: QFileSystemWatcher -> 150 ms -> load().
   Settings window: main menu / Action::Settings -> openSettings -> SettingsWindow (text -> revalidate -> diagnostics/problems/status; Save ->
-  SettingsStore::save (QSaveFile) -> apply; Reference -> buildReference; Copy -> insertSetting).
+  SettingsStore::save (QSaveFile) -> apply; Reference -> buildReference; Copy -> insertSetting with the edited text's parsed values).
+Color theme: main menu "Color Theme…" / Action::ColorTheme -> MainWindow::openColorThemeMenu (group submenus); theme highlighted
+  -> previewColorTheme (not saved; on a group row, pointer off the menu, Escape / click away -> back to the saved settings); choice -> setColorTheme -> writeSetting (colors.theme) ->
+  SettingsStore::save -> parseSettings applies the theme under the file's own [colors] keys -> the Settings flow.
+  New colors: session.configure -> Session::setTheme (changed) -> ScreenFlusher::colorsChanged -> full screen.update of the
+  visible panes; the GUI then drops its cached scrollback (TerminalView::refetchHistory).
 
 WHERE TO CHANGE THINGS
 ----------------------
@@ -703,7 +728,8 @@ WHERE TO CHANGE THINGS
   Hook mapping             src/ctl/hooks.cpp kClaudeHookRules
   Theme tokens             src/client/theme.h (agent indicators: kSpinnerTurnMs, kAttentionPulseMs, kAttentionLineWidth)
   User settings / defaults src/config/settings.h config::Settings + src/config/schema.cpp kSpecs (+ the code that reads it)
-  Terminal palette default src/config/settings.h Settings::palette
+  Terminal palette default src/config/settings.h Settings::palette (= the "matute" theme in src/config/color_themes.cpp)
+  Color themes             src/config/color_themes.cpp kThemes (+ kColorThemeCount in color_themes.h); a new group needs nothing else
   Icons                    resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
   Application icon         resources/icons/app-icon.png (hicolor sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
   Keybinding defaults      src/config/keybindings.cpp kActions

@@ -162,6 +162,7 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_reportedButtons = Qt::NoButton;
     m_fetching = false;
     m_fetchAgain = false;
+    m_fetchStale = false;
     m_pressedUrl.reset();
     clearHoveredUrl();
     m_scrollHold->stop();
@@ -233,6 +234,14 @@ void TerminalView::applySettings()
     updateBlink();
     scheduleResize();
     update();
+}
+
+void TerminalView::refetchHistory()
+{
+    m_model.clearHistory();
+    m_fetchStale = m_fetching;
+    fetchHistory();
+    repaintAll();
 }
 
 void TerminalView::scheduleResize()
@@ -939,6 +948,13 @@ void TerminalView::fetchHistory()
         }
 
         m_fetching = false;
+
+        // Rows read before a color change: ask again instead.
+        if (std::exchange(m_fetchStale, false)) {
+            m_fetchAgain = false;
+            fetchHistory();
+            return;
+        }
 
         if (!reply) {
             return;

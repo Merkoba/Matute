@@ -243,6 +243,8 @@ struct TerminalTheme {
 
     [[nodiscard]] QJsonObject toJson() const;
     static std::expected<TerminalTheme, QString> fromJson(const QJsonObject& json);
+
+    friend bool operator==(const TerminalTheme&, const TerminalTheme&) = default;
 };
 
 // Modifier bits, same layout as GhosttyMods.

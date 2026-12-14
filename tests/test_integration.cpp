@@ -416,6 +416,18 @@ void TestIntegration::screenUpdates()
     QVERIFY(decode(*shown).full);
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), originalTab}}).has_value());
 
+    // New colors (session.configure) reach the client at once as a full
+    // snapshot, though the pane printed nothing.
+    theme.background = Rgb{0x28, 0x2a, 0x36};
+    QVERIFY(gui.call(QStringLiteral("session.configure"), {{QStringLiteral("theme"), theme.toJson()}}).has_value());
+
+    auto recolored = gui.waitForNotification(QStringLiteral("screen.update"), [&decode, &theme](const QJsonObject& json) {
+        const ScreenUpdate update = decode(json);
+        return update.pane == PaneId{1} && update.full && update.colors && update.colors->background == theme.background;
+    });
+
+    QVERIFY(recolored.has_value());
+
     // Attaching again on the same connection also starts with a full snapshot,
     // though nothing changed on screen.
     QVERIFY(gui.call(QStringLiteral("session.attach"), attach).has_value());

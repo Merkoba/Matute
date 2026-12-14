@@ -547,6 +547,13 @@ void TerminalArea::applySettings()
     update();
 }
 
+void TerminalArea::refetchHistory()
+{
+    for (const auto& [pane, frame] : m_frames) {
+        frame->view()->refetchHistory();
+    }
+}
+
 void TerminalArea::updateBackground()
 {
     if (!theme::backgroundAnimated()) {
