@@ -567,6 +567,7 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     const QPoint secondWord(word.x(), word.y() + static_cast<int>(metrics.cellHeight / metrics.dpr));
     QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, secondWord);
     QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, secondWord);
+    QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, secondWord);
     QTRY_VERIFY_WITH_TIMEOUT(!QGuiApplication::clipboard()->text().isEmpty(), 5000);
     const QString autoCopied = QGuiApplication::clipboard()->text();
     QVERIFY2(autoCopied.startsWith(QLatin1String("got:line-")) || autoCopied.startsWith(QLatin1String("line-")), qPrintable(autoCopied));

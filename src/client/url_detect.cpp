@@ -137,6 +137,7 @@ std::optional<DetectedUrl> urlAtCell(const ScreenModel& model, protocol::ScreenP
     QString text;
     std::vector<CellLocation> map;
     const int cols = model.cols();
+    const int targetCol = cell.x;
     const auto estimated = static_cast<std::size_t>(lastRow - firstRow + 1) * static_cast<std::size_t>(cols);
     text.reserve(static_cast<qsizetype>(estimated));
     map.reserve(estimated);
@@ -148,8 +149,10 @@ std::optional<DetectedUrl> urlAtCell(const ScreenModel& model, protocol::ScreenP
 
         if (row != nullptr) {
             for (const StyledRun& styled : row->runs) {
-                while (cursorCol < styled.run.x) {
-                    if (r == cell.y && cursorCol == cell.x && targetIndex < 0) {
+                const int runX = styled.run.x;
+
+                while (cursorCol < runX) {
+                    if (r == cell.y && cursorCol == targetCol && targetIndex < 0) {
                         targetIndex = text.size();
                     }
 
@@ -163,12 +166,12 @@ std::optional<DetectedUrl> urlAtCell(const ScreenModel& model, protocol::ScreenP
                 for (const QStringView cellText : styled.run.cells()) {
                     const QStringView piece = cellText.isEmpty() ? QStringView(u" ") : cellText;
 
-                    if (r == cell.y && cell.x >= cursorCol && cell.x < cursorCol + cellWidth && targetIndex < 0) {
+                    if (r == cell.y && targetCol >= cursorCol && targetCol < cursorCol + cellWidth && targetIndex < 0) {
                         targetIndex = text.size();
                     }
 
-                    for (qsizetype i = 0; i < piece.size(); ++i) {
-                        text.append(piece.at(i));
+                    for (const QChar ch : piece) {
+                        text.append(ch);
                         map.push_back(CellLocation{.row = r, .firstColumn = cursorCol, .lastColumn = cursorCol + cellWidth - 1});
                     }
 
@@ -179,7 +182,7 @@ std::optional<DetectedUrl> urlAtCell(const ScreenModel& model, protocol::ScreenP
 
         // Pad wrapped rows up to cols so trailing blanks still break URLs.
         while (r < lastRow && cursorCol < cols) {
-            if (r == cell.y && cursorCol == cell.x && targetIndex < 0) {
+            if (r == cell.y && cursorCol == targetCol && targetIndex < 0) {
                 targetIndex = text.size();
             }
 
