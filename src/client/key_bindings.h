@@ -59,8 +59,8 @@ std::vector<QKeyCombination> keysFor(Action action);
 QString shortcutText(Action action);
 
 // One line of the Keyboard Shortcuts card: a description and its keys, each
-// as keycaps; several keys are alternatives. Related actions that still
-// have their default keys share a line (the four focus arrows, Alt+1…8);
+// as keycaps; several keys are alternatives. Related actions bound with
+// matching modifiers share a line (e.g. the four focus arrows, Alt+1…8);
 // mouse gestures have no actions.
 struct HelpRow {
     QString label;

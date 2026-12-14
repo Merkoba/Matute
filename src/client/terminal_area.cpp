@@ -25,7 +25,7 @@ namespace {
 
 constexpr int kEmptyMarkSize = 56;
 
-// How far one Ctrl+Alt+Shift+Arrow press moves a divider, in cells.
+// How far one Resize* action moves a divider, in cells.
 constexpr int kDividerStepCols = 4;
 constexpr int kDividerStepRows = 2;
 

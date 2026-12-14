@@ -107,7 +107,7 @@ public:
     // False if there is no such split.
     bool resetSplit(protocol::NodeId node);
 
-    // Ctrl+Shift+Z: the focused pane of the active split tab fills the tab
+    // ToggleZoom: the focused pane of the active split tab fills the tab
     // (the other panes are only hidden; their programs keep their size), or
     // the tab shows its split again. A zoom ends by itself when another pane
     // of the tab gets the focus or the tab is down to one pane. Client-only:
@@ -117,7 +117,7 @@ public:
     // The zoomed pane of a tab (0: none).
     [[nodiscard]] protocol::PaneId zoomedPane(protocol::TabId tab) const;
 
-    // Ctrl+Alt+Shift+Arrows: moves the divider next to the focused pane a
+    // ResizeLeft/Right/Up/Down: moves the divider next to the focused pane a
     // few cells in a direction. The nearest split along that axis is used,
     // its divider after the pane (before it for the last pane); the moved
     // shares are reported with ratiosChanged. False when there is no such

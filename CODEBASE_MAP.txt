@@ -212,7 +212,7 @@ src/client/   (library matute_client + executable matute)
                         pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon);
                         storePaneMeta (agent fields; live changes -> notifyAgentChange) -> paneInfoChanged (TabList +
                         TerminalArea attention); paneInfo(); notifications: setNotifier/notifier, paneVisible,
-                        notifyAgentChange, notifyFromPane (OSC 9/777, not hooked; also marks sticky tab bell on inactive tabs when tabs.bell = "sticky"), withdrawSeenNotifications (layout,
+                        notifyAgentChange, notifyFromPane (OSC 9/777, not hooked; also flashes/marks tab bell on inactive tabs per tabs.bell), withdrawSeenNotifications (layout,
                         ActivationChange), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus);
                         manageClaudeHooks(install) (ctl planClaudeHooks -> confirmation card -> applyClaudeHooks -> result
                         card; wrappablePath, describeChangesShort); settings: m_settings (SettingsStore), applyUserSettings
@@ -357,7 +357,7 @@ src/client/   (library matute_client + executable matute)
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
                         lastResult/rejected/readError/text.
-  settings_window.h/.cpp  SettingsWindow (top-level, Ctrl+, / menu): QTabBar My Settings | Reference; CodeEditor + problem
+  settings_window.h/.cpp  SettingsWindow (top-level, main menu / Action::Settings): QTabBar My Settings | Reference; CodeEditor + problem
                         list (hidden until the bar's Problems (N) toggle or a refused Save: setProblemsShown,
                         updateProblemsToggle) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
                         Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
@@ -662,7 +662,7 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
   middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Enter -> finishFilter(true) -> first match
   activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
-Split: Ctrl+Shift+D/E / sidebar buttons (middle click: left/up) / tab menu -> MainWindow::splitPane (logs to matute.ui;
+Split: sidebar buttons (middle click: left/up) / pane or tab menu / Split* action -> MainWindow::splitPane (logs to matute.ui;
   TerminalArea::hasRoomToSplit false -> refused, tab row flashBell) -> pane.split (right/down/left/up) -> Session::splitPane
   -> protocol::splitPane (before: new pane first) (new pane
   focused) -> layout.changed -> MainWindow::applyLayout -> TerminalArea::applyLayout (buildNode: views reused by pane id,
@@ -675,7 +675,7 @@ New Tab button: Sidebar::newTabClicked -> MainWindow::openNewTab -> no layouts: 
 Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
   -> (middle-click, or x / menu with tabs.confirm-close false, with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
-Main menu: header click / Ctrl+Shift+M -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
+Main menu: header click / Action::MainMenu -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
   showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).
 Close pane: Ctrl+Shift+W / pane header x (PaneHeader::closeClicked -> TerminalArea::closeRequested) -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
   A shell exiting on its own never asks (Session::removePane on SIGCHLD).
@@ -685,7 +685,7 @@ Settings: MainWindow::start -> SettingsStore::load -> config::readConfigText -> 
   -> TerminalArea::applySettings -> TerminalView::applySettings (renderer rebuilt, resize if the grid changed) and
   session.configure -> Server::applySessionSettings -> Session::setTheme/setShell/setScrollbackLines;
   fileReloaded -> MainWindow::updateSettingsBanner. Outside edits: QFileSystemWatcher -> 150 ms -> load().
-  Settings window: Ctrl+, -> openSettings -> SettingsWindow (text -> revalidate -> diagnostics/problems/status; Save ->
+  Settings window: main menu / Action::Settings -> openSettings -> SettingsWindow (text -> revalidate -> diagnostics/problems/status; Save ->
   SettingsStore::save (QSaveFile) -> apply; Reference -> buildReference; Copy -> insertSetting).
 
 WHERE TO CHANGE THINGS

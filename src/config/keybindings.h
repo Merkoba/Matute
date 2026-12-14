@@ -50,7 +50,7 @@ enum class Action {
     MoveTabUp,
     MoveTabDown,
 
-    // Alt+1..8 go to that tab, Alt+9 to the last one; kept consecutive
+    // GoToTab1..8 go to that tab, GoToLastTab to the last one; kept consecutive
     // (tabNumber relies on it).
     GoToTab1,
     GoToTab2,

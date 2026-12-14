@@ -72,8 +72,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 3, "client": "gui" | "ctl", "client_version": "1.5.0"}
-result: {"protocol_version": 3, "daemon_version": "1.5.0", "pid": 12345}
+params: {"protocol_version": 4, "client": "gui" | "ctl", "client_version": "1.5.0"}
+result: {"protocol_version": 4, "daemon_version": "1.5.0", "pid": 12345}
 ```
 
 On mismatch the daemon answers error `-32001` with

@@ -507,8 +507,14 @@ void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, con
         return;
     }
 
-    if (tab != m_layout.activeTab && theme::settings().tabBell == QLatin1String("sticky")) {
-        m_tabs->markBell(tab);
+    const QString& bellMode = theme::settings().tabBell;
+
+    if (tab != m_layout.activeTab && bellMode != QLatin1String("off")) {
+        m_tabs->flashBell(tab);
+
+        if (bellMode == QLatin1String("sticky")) {
+            m_tabs->markBell(tab);
+        }
     }
 
     if (paneVisible(pane) || !theme::settings().desktopNotifications) {

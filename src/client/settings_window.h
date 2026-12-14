@@ -55,7 +55,7 @@ private:
     bool m_error = false;
 };
 
-// The settings window (Ctrl+, or the main menu), a separate top-level
+// The settings window (main menu or Action::Settings), a separate top-level
 // window so the terminals stay visible while settings change live. Two tabs:
 //
 //   My Settings  the user's config.toml as text. It is checked as you type

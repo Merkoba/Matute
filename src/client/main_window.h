@@ -98,7 +98,7 @@ public:
 
     void showAbout();
 
-    // The Keyboard Shortcuts card (main menu, Ctrl+Shift+?).
+    // The Keyboard Shortcuts card (main menu or Action::Shortcuts).
     void showShortcuts(bool animate = true);
 
     // The settings window (one; raised if open), at a 1-based line of the
@@ -185,21 +185,21 @@ private:
     // The visible main menu button (title bar or sidebar), or null.
     [[nodiscard]] AppHeader* menuButton() const;
 
-    // Focuses the nearest pane in a direction (Ctrl+Shift+Arrows).
+    // Focuses the nearest pane in a direction (Action::FocusLeft/Right/Up/Down).
     void moveFocus(TerminalArea::Direction direction);
 
     // Moves to the previous (-1) or next (+1) tab, wrapping around.
     void cycleTab(int step);
 
-    // Alt+1..8: activates the tab at that 1-based position; 0 (Alt+9) the
-    // last tab. Nothing when there is no such tab.
+    // GoToTab1..8: activates the tab at that 1-based position; 0 (GoToLastTab)
+    // the last tab. Nothing when there is no such tab.
     void goToTab(int number);
 
     // Moves the active tab one place up (-1) or down (+1) in the list (no
     // wrapping).
     void moveActiveTab(int step);
 
-    // Ctrl+Shift+R: the active tab's inline name editor in the sidebar. A
+    // Action::RenameTab: the active tab's inline name editor in the sidebar. A
     // filter hiding the tab is cleared; a hidden sidebar shows for the edit
     // and hides again when it ends.
     void renameActiveTab();
