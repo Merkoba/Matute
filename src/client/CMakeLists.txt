@@ -19,6 +19,8 @@ add_library(matute_client STATIC
     daemon_client.h
     drop_text.cpp
     drop_text.h
+    fonts.cpp
+    fonts.h
     icons.cpp
     icons.h
     key_bindings.cpp
@@ -98,10 +100,14 @@ qt_add_resources(matute_client "matute_icons"
 # Third-party license texts for the About dialog (:/licenses/...). The GPL
 # text Qt's LGPL builds on is the repository's own LICENSE.
 set(MATUTE_LICENSE_FILES
+    apache-2.0.txt
     highway-bsd-3-clause.txt
+    inter-ofl.txt
+    jetbrains-mono-ofl.txt
     lgpl-3.0.txt
     libghostty-vt.txt
     simdutf-mit.txt
+    symbols-nerd-font.txt
     tomlplusplus-mit.txt
     translate-c-mit.txt
     unicode-3.0.txt
@@ -116,6 +122,28 @@ qt_add_resources(matute_client "matute_licenses"
     PREFIX "/licenses"
     BASE ${CMAKE_SOURCE_DIR}/resources/licenses
     FILES ${MATUTE_LICENSE_FILES} ${CMAKE_SOURCE_DIR}/LICENSE
+)
+
+# Bundled fonts (:/fonts/...), registered at startup by loadBundledFonts():
+# the default terminal font, the UI font and the Nerd Font icon fallback.
+# Keep in sync with src/client/fonts.cpp.
+set(MATUTE_FONT_FILES
+    Inter-Medium.ttf
+    Inter-Regular.ttf
+    Inter-SemiBold.ttf
+    JetBrainsMono-Bold.ttf
+    JetBrainsMono-BoldItalic.ttf
+    JetBrainsMono-Italic.ttf
+    JetBrainsMono-Regular.ttf
+    SymbolsNerdFontMono-Regular.ttf
+)
+
+list(TRANSFORM MATUTE_FONT_FILES PREPEND ${CMAKE_SOURCE_DIR}/resources/fonts/)
+
+qt_add_resources(matute_client "matute_fonts"
+    PREFIX "/fonts"
+    BASE ${CMAKE_SOURCE_DIR}/resources/fonts
+    FILES ${MATUTE_FONT_FILES}
 )
 
 add_executable(matute main.cpp)

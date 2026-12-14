@@ -3,6 +3,8 @@
 
 #include "client/theme.h"
 
+#include "client/fonts.h"
+
 #include <algorithm>
 
 namespace matute::client::theme {
@@ -14,6 +16,9 @@ config::Settings& current()
     static config::Settings settings;
     return settings;
 }
+
+// The bundled terminal font (fonts.h), also the default font.family.
+const QString kBundledTerminalFamily = QStringLiteral("JetBrains Mono");
 
 double& startupScale()
 {
@@ -85,17 +90,27 @@ double terminalFontSize()
 
 QFont terminalFont()
 {
+    loadBundledFonts();
     QFont font;
 
     // Nerd Font icons live in the Private Use Area, which ordinary fonts lack.
     // Listing the symbols font right after the primary families makes Qt try
     // it before fontconfig's own fallback, which can pick unrelated PUA glyphs
     // (e.g. Unifont CSUR). It must never come first: the primary font sets the
-    // cell metrics. A family that isn't installed is skipped.
+    // cell metrics. A family that isn't available is skipped (the symbols font
+    // and JetBrains Mono are bundled, see fonts.h).
     QStringList families{QStringLiteral("monospace"), QStringLiteral("Symbols Nerd Font Mono")};
+    const QString family = current().fontFamily.trimmed();
 
-    if (!current().fontFamily.trimmed().isEmpty()) {
-        families.prepend(current().fontFamily.trimmed());
+    // A configured family that isn't installed falls back to the bundled
+    // default, so a typo doesn't change the look to whatever the system's
+    // monospace is. An empty font.family asks for the system font.
+    if (!family.isEmpty()) {
+        families.prepend(kBundledTerminalFamily);
+
+        if (family != kBundledTerminalFamily) {
+            families.prepend(family);
+        }
     }
 
     font.setFamilies(families);
@@ -112,6 +127,7 @@ QFont terminalFont()
 
 QFont uiFont(int pixelSize, QFont::Weight weight)
 {
+    loadBundledFonts();
     QFont font;
     font.setFamilies({QStringLiteral("Inter"), QStringLiteral("sans-serif")});
     font.setStyleHint(QFont::SansSerif);

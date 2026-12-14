@@ -33,6 +33,9 @@ constexpr std::array kUucodeTexts = {":/licenses/uucode.txt", ":/licenses/unicod
 constexpr std::array kWuffsTexts = {":/licenses/wuffs-mit.txt"};
 constexpr std::array kTranslateCTexts = {":/licenses/translate-c-mit.txt"};
 constexpr std::array kTomlTexts = {":/licenses/tomlplusplus-mit.txt"};
+constexpr std::array kJetBrainsMonoTexts = {":/licenses/jetbrains-mono-ofl.txt"};
+constexpr std::array kInterTexts = {":/licenses/inter-ofl.txt"};
+constexpr std::array kSymbolsTexts = {":/licenses/symbols-nerd-font.txt", ":/licenses/apache-2.0.txt"};
 
 QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb color)
 {
@@ -47,7 +50,7 @@ QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb col
 
 std::span<const ThirdPartyComponent> thirdPartyComponents()
 {
-    // Matches THIRD_PARTY.md: libghostty-vt's own bundled projects follow it; toml++ comes last.
+    // Matches THIRD_PARTY.md: libghostty-vt's own bundled projects follow it, then toml++ and the bundled fonts.
     static const std::array components = {
         ThirdPartyComponent{QStringLiteral("Qt"), QStringLiteral(QT_VERSION_STR), QStringLiteral("LGPL-3.0-only"), kQtTexts},
         ThirdPartyComponent{QStringLiteral("libghostty-vt"), QStringLiteral("1.0.2"), QStringLiteral("MIT"), kGhosttyTexts},
@@ -57,6 +60,9 @@ std::span<const ThirdPartyComponent> thirdPartyComponents()
         ThirdPartyComponent{QStringLiteral("Wuffs"), QStringLiteral("0.4.0-alpha.10"), QStringLiteral("MIT (or Apache-2.0)"), kWuffsTexts},
         ThirdPartyComponent{QStringLiteral("translate-c"), QStringLiteral("2.0.0"), QStringLiteral("MIT"), kTranslateCTexts},
         ThirdPartyComponent{QStringLiteral("toml++"), QStringLiteral("3.5.1"), QStringLiteral("MIT"), kTomlTexts},
+        ThirdPartyComponent{QStringLiteral("JetBrains Mono"), QStringLiteral("2.304"), QStringLiteral("OFL-1.1"), kJetBrainsMonoTexts},
+        ThirdPartyComponent{QStringLiteral("Inter"), QStringLiteral("4.1"), QStringLiteral("OFL-1.1"), kInterTexts},
+        ThirdPartyComponent{QStringLiteral("Symbols Nerd Font"), QStringLiteral("3.5.1"), QStringLiteral("MIT and icon set licenses"), kSymbolsTexts},
     };
 
     return components;

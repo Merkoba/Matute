@@ -731,6 +731,11 @@ protocol::ScreenUpdate sampleScreen(QSize grid)
         .text(QStringLiteral(" emoji: "))
         .text(QStringLiteral("🎉🚀"), {}, 2)
         .text(QStringLiteral(" ✓ ★ → λ é"))
+        // Nerd Font icons (Private Use Area: git, folder, branch, powerline
+        // arrow), drawn from the bundled Symbols Nerd Font Mono.
+        .text(QStringLiteral(" \ue702 \uf07b \ue0a0 \ue0b0"))
+        // Braille and sextants are drawn as shapes: even dots, no seams.
+        .text(QStringLiteral(" ⣀⡠⠔⠊⠉⣿⣿ 🬞🬹🬱🬗🬻"))
         .finish();
 
     const std::uint16_t cursorX = prompt(y, QStringLiteral("cat README.md"));

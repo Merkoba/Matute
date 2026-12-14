@@ -2,7 +2,8 @@
 
 Every dependency must be usable in both a GPLv3 build and a closed
 commercial build (see [`LICENSING.md`](LICENSING.md)): permissive licenses,
-or LGPL linked dynamically. Keep this list in sync with `CMakeLists.txt`,
+or LGPL linked dynamically. Bundled fonts may also use the SIL Open Font
+License 1.1, which allows bundling with any software. Keep this list in sync with `CMakeLists.txt`,
 `flake.nix` and the About dialog.
 
 ## Shipped with or linked into Matute
@@ -12,6 +13,22 @@ or LGPL linked dynamically. Keep this list in sync with `CMakeLists.txt`,
 | [Qt](https://www.qt.io/) — QtCore, QtNetwork, QtGui, QtWidgets, QtOpenGL, QtOpenGLWidgets, QtSvg, QtDBus | 6.8+ (6.12 in the flake) | LGPL-3.0-only | Dynamically linked. Only LGPL-licensed modules; no GPL-only add-ons. QtTest is used by the test suite only. |
 | [libghostty-vt](https://github.com/ghostty-org/ghostty) | 1.0.2 (tag `vt-1.0.2`) | MIT | Statically linked into `matuted` (terminal emulation). Built from the official source tarball. |
 | [toml++](https://github.com/marzer/tomlplusplus) | 3.5.1 (nixpkgs `tomlplusplus`, overridden in `flake.nix`; outside Nix a system copy >= 3.5.1, else downloaded by `src/config/CMakeLists.txt`) | MIT | Header-only, compiled into `matute` and `matutectl` (reading `config.toml`, in `src/config/config_file.cpp` only). |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 2.304 | OFL-1.1 | Font files compiled into `matute` (`resources/fonts/`, Regular/Bold/Italic/BoldItalic): the default terminal font. Unmodified. |
+| [Inter](https://github.com/rsms/inter) | 4.1 | OFL-1.1 | Font files compiled into `matute` (Regular/Medium/SemiBold): the UI font. Unmodified. |
+| [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | 3.5.1 | MIT, plus the icon sets' own licenses (below) | Font file compiled into `matute`: fallback for Nerd Font icons in the terminal. Unmodified. |
+
+The fonts are registered for the Matute process only
+(`src/client/fonts.cpp`); a family the system already provides is left to the
+system copy. They are the unmodified release files, so the OFL Reserved Font
+Names are kept as they are; do not ship modified versions under those names.
+
+Symbols Nerd Font Mono collects glyphs from these icon sets (Nerd Fonts'
+`license-audit.md`): Codicons and Font Awesome (CC BY 4.0), Material Design
+Icons (Apache-2.0), Pomicons and Weather Icons (OFL-1.1), Devicons, Font
+Awesome Extension, IEC Power Symbols, Octicons, Powerline Extra Symbols and
+Seti-UI (MIT), Font Logos (Unlicense), Powerline Symbols (free license). None
+is copyleft; CC BY 4.0 asks for attribution, which
+`resources/licenses/symbols-nerd-font.txt` and the About dialog give.
 
 The About dialog lists these components and shows their full license texts
 (`resources/licenses/`, copied verbatim from the pinned sources; the GPL text
@@ -19,7 +36,8 @@ that the LGPL builds on is the repository's `LICENSE`). For dual-licensed
 components the permissive option is shipped: BSD-3-Clause for Highway, MIT
 for simdutf and Wuffs. uucode's Unicode data is covered by the Unicode
 License v3 text (`unicode-3.0.txt`). toml++'s text is
-`tomlplusplus-mit.txt`. Keep `src/client/about.cpp`
+`tomlplusplus-mit.txt`. The fonts' texts are `jetbrains-mono-ofl.txt`,
+`inter-ofl.txt` and `symbols-nerd-font.txt` (shown with `apache-2.0.txt`). Keep `src/client/about.cpp`
 (`thirdPartyComponents`) in sync with this file.
 
 Icons and the app mark (`resources/icons/`) are original artwork, part of

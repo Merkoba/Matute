@@ -386,6 +386,16 @@ MainWindow (frameless QWidget)                        main_window.cpp
   drift between font advance and cell width). Other text is drawn cell by
   cell with `drawText`, so Qt/fontconfig fallback handles CJK, emoji and
   symbols. Wide cells span two columns.
+- **Bundled fonts** (`client/fonts.cpp`, `resources/fonts/`): JetBrains Mono
+  (the default `font.family`), Inter (UI) and Symbols Nerd Font Mono are
+  compiled into `matute` and registered with
+  `QFontDatabase::addApplicationFontFromData` on the first
+  `theme::terminalFont()`/`uiFont()` call, for this process only. A family
+  the system already has is skipped, so an installed copy wins. The symbols
+  font is listed after the primary families, so it only supplies glyphs they
+  lack (the Private Use Area icons) and never sets the cell metrics. A
+  `font.family` that isn't installed falls back to JetBrains Mono; an empty
+  one asks for fontconfig's `monospace`.
 - **Animated background** (`background.animation`, off by default): one
   `BackgroundView` (`QOpenGLWidget`) under `TerminalArea`'s tab stack, so
   every tab and split shares a single running animation. Each preset is a
@@ -411,7 +421,12 @@ MainWindow (frameless QWidget)                        main_window.cpp
   procedurally (`box_drawing.cpp`): lines per direction and weight from a
   table generated from the Unicode names, arcs, dashes, diagonals, eighths,
   quadrants and shades. Font glyphs for them only span ascent + descent and
-  leave gaps between rows; the shapes fill the cell exactly.
+  leave gaps between rows; the shapes fill the cell exactly. The same goes
+  for braille (U+2800–U+28FF, square dots on a 2 × 4 grid that divides the
+  cell, so dot graphs keep an even pitch across cells), sextants
+  (U+1FB00–U+1FB3B, 2 × 3 blocks) and the Powerline separators
+  (U+E0B0–U+E0BF: arrows, half circles, corner triangles, diagonals, with
+  their flat sides on the cell edges).
 - The terminal font is converted to a pixel size at screen DPI once (a
   `QImage` defaults to 72 DPI, which would shrink point-size fonts).
 - Cell metrics are computed in **device pixels**: `cellW = ceil(advance ×

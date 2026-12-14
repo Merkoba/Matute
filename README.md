@@ -179,6 +179,11 @@ systemctl --user enable --now matuted.service
 
 Stopping the daemon (or the unit) ends every terminal session.
 
+No font packages are needed: JetBrains Mono (the default terminal font),
+Inter (the interface font) and Symbols Nerd Font Mono (the icons that prompts
+and TUI programs use) are built into `matute` and used by Matute only. If
+your system already has one of them, the installed copy is used instead.
+
 ## Build and run (development)
 
 Development needs only Nix with flakes. Everything else comes from the
@@ -558,4 +563,6 @@ Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,
 
 Dual licensed: **GPL-3.0-only** or a **commercial license from Merkoba**.
 See [`LICENSING.md`](LICENSING.md), [`LICENSE`](LICENSE) and
-[`THIRD_PARTY.md`](THIRD_PARTY.md). Copyright © 2026 Merkoba.
+[`THIRD_PARTY.md`](THIRD_PARTY.md). Copyright © 2026 Merkoba. The bundled
+fonts keep their own licenses (SIL OFL 1.1 and MIT, listed in
+`THIRD_PARTY.md` and in the About dialog).

@@ -17,3 +17,10 @@ leak:QtWaylandClient::QWaylandDisplay::setupConnection
 # the first top-level window it decorates (e.g. a tooltip). All frames are in
 # KF6/Breeze/libwayland-client; only seen when the desktop style is Breeze.
 leak:KF6WindowSystemKWaylandPlugin.so
+
+# fontconfig (libfontconfig 2.18) loses one small FcPattern it builds while
+# parsing its own XML configuration, once Qt has registered an application
+# font (loadBundledFonts -> QFontDatabase::addApplicationFontFromData). A
+# fixed ~300 bytes per process, not per font; every frame below Qt's
+# QFontconfigDatabase is inside libfontconfig/libexpat.
+leak:FcConfigParseAndLoadFromMemoryInternal

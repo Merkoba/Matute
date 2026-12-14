@@ -54,9 +54,12 @@ dist/
 
 resources/
   licenses/*.txt        Full third-party license texts for About (:/licenses/): lgpl-3.0, libghostty-vt, highway-bsd-3-clause,
-                        simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit, tomlplusplus-mit; gpl-3.0.txt is an
+                        simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit, tomlplusplus-mit, jetbrains-mono-ofl,
+                        inter-ofl, symbols-nerd-font (MIT + icon set list) with apache-2.0; gpl-3.0.txt is an
                         alias of LICENSE.
                         Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
+  fonts/*.ttf           Bundled fonts (:/fonts/, list in src/client/CMakeLists.txt + src/client/fonts.cpp): JetBrains Mono 2.304
+                        (Regular/Bold/Italic/BoldItalic), Inter 4.1 (Regular/Medium/SemiBold), Symbols Nerd Font Mono 3.5.1.
   icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down/left/right, check,
                         go-back, split-right, split-down.
                         Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
@@ -327,13 +330,15 @@ src/client/   (library matute_client + executable matute)
                         dragEnter/dragMove/dropEvent -> dropPasteText -> paste).
   url_detect.h/.cpp     urlAtCell(ScreenModel, ScreenPoint) -> DetectedUrl {url, spans} across soft-wrapped rows,
                         trimming trailing sentence punctuation and unmatched closing brackets.
+  fonts.h/.cpp          bundledFonts() (family + :/fonts faces), loadBundledFonts() (once per process, addApplicationFontFromData;
+                        a family the system already has is skipped; called by theme::terminalFont()/uiFont()).
   drop_text.h/.cpp      shellQuote (Konsole-style single quotes, only when needed; backslash escapes when the path has a '), dropPasteText (QMimeData -> pasted
                         text: quoted local paths / URLs each followed by a space, else the plain text).
   terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells): fillDefaultBackground
                         (theme::terminalBackgroundAlpha, Source composition), paintRow (backgrounds, QRawFont glyph
                         runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
                         paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
-  box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
+  box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F, braille U+2800-U+28FF (paintBraille), sextants U+1FB00-U+1FB3B (paintSextant) and Powerline separators U+E0B0-U+E0BF (paintPowerline) drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
                         blocks/eighths/quadrants/shades) so lines join across cells and rows.
   screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
                         (storeHistory, missingHistory, clearHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
@@ -370,7 +375,7 @@ src/client/   (library matute_client + executable matute)
   theme.h/.cpp          All UI tokens: colors (k*), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
                         divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
-                        font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont() (font.family, monospace, Symbols Nerd Font Mono), uiFont(), applicationStyleSheet() (tooltips, scroll
+                        font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont() (font.family, bundled JetBrains Mono, monospace, Symbols Nerd Font Mono; empty family -> monospace), uiFont() (Inter); both load the bundled fonts (fonts.h), applicationStyleSheet() (tooltips, scroll
                         bars), toolTipStyle(), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
                         terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
@@ -415,7 +420,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
 tests/
   CMakeLists.txt        matute_add_test() (adds -Wno-null-dereference: tests deref lookups directly); tests run with ASan/UBSan/LSan env and DBUS_SESSION_BUS_ADDRESS pointing
                         nowhere (no real desktop notifications from tests).
-  lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit).
+  lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit, fontconfig config pattern after an application font).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
   test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, LayoutTemplate round trip + rejects.
@@ -454,7 +459,7 @@ tests/
                         shutdown.
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
                         selection) and TerminalRenderer
-                        (whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, valid sample screen),
+                        (bundled fonts available + used by terminalFont/uiFont + PUA glyph, whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, Powerline separators fill their cell + braille dot pitch even across cells + sextants seamless + missing font.family falls back to JetBrains Mono, valid sample screen),
                         shellQuoting + dropPastesQuotedPaths (drop_text).
   test_key_map.cpp      evdev/Qt-key -> W3C codes, isModifierKey, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings (+ tabNumber, Enter/Backtab), configuredBindings (several/none, US-position fallback, AZERTY letters), helpCoversEveryAction.
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
@@ -737,6 +742,8 @@ WHERE TO CHANGE THINGS
   Terminal palette default src/config/settings.h Settings::palette (= the "matute" theme in src/config/color_themes.cpp)
   Color themes             src/config/color_themes.cpp kThemes (+ kColorThemeCount in color_themes.h); a new group needs nothing else
   Icons                    resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
+  Bundled fonts            resources/fonts/*.ttf + list in src/client/CMakeLists.txt + src/client/fonts.cpp (+ license text,
+                           about.cpp thirdPartyComponents, THIRD_PARTY.md)
   Application icon         resources/icons/app-icon.png (hicolor sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
   Keybinding defaults      src/config/keybindings.cpp kActions
   Selection word characters  src/client/screen_model.cpp isWordCharacter

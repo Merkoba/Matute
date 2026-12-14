@@ -5,6 +5,7 @@
 
 #include "client/controls.h"
 #include "client/drop_text.h"
+#include "client/fonts.h"
 #include "client/screen_model.h"
 #include "client/screenshots.h"
 #include "client/terminal_renderer.h"
@@ -13,9 +14,13 @@
 
 #include <QApplication>
 #include <QCursor>
+#include <QFile>
+#include <QFontDatabase>
+#include <QFontInfo>
 #include <QLabel>
 #include <QMimeData>
 #include <QPainter>
+#include <QRawFont>
 #include <QTest>
 #include <QUrl>
 #include <QWindow>
@@ -38,8 +43,12 @@ private Q_SLOTS:
     void characterSelection();
     void wordAndLineSelection();
     void rectangleSelection();
+    void bundledFontsAreAvailable();
     void metricsAreWholeDevicePixels();
     void boxDrawingHasNoSeams();
+    void powerlineSeparatorsFillTheCell();
+    void brailleAndSextantsAreDrawnOnTheCellGrid();
+    void missingFontFamilyFallsBackToBundled();
     void translucentBackgroundDoesNotStack();
     void sampleScreenIsValid();
     void tipGuardKeepsTipsOffThePointer();
@@ -277,6 +286,29 @@ void TestClientRender::rectangleSelection()
     QCOMPARE(model.selectedColumns(2), (std::optional<std::pair<int, int>>{{2, 6}}));
 }
 
+void TestClientRender::bundledFontsAreAvailable()
+{
+    // Either the bundled copy or an installed one: the default look must not
+    // depend on what the system happens to ship.
+    client::loadBundledFonts();
+
+    for (const client::BundledFont& font : client::bundledFonts()) {
+        QVERIFY2(QFontDatabase::hasFamily(font.family), qPrintable(font.family));
+
+        for (const char* path : font.files) {
+            QVERIFY2(QFile::exists(QString::fromLatin1(path)), path);
+        }
+    }
+
+    // The primary font sets the cell metrics; the symbols font only fills in.
+    QCOMPARE(QFontInfo(client::theme::terminalFont()).family(), QStringLiteral("JetBrains Mono"));
+    QVERIFY(QFontInfo(client::theme::terminalFont()).fixedPitch());
+    QCOMPARE(QFontInfo(client::theme::uiFont(13)).family(), QStringLiteral("Inter"));
+
+    // A Nerd Font icon (Private Use Area, nf-dev-git) has a real glyph.
+    QVERIFY(QRawFont::fromFont(QFont(QStringLiteral("Symbols Nerd Font Mono"))).supportsCharacter(QChar(0xE702)));
+}
+
 void TestClientRender::metricsAreWholeDevicePixels()
 {
     TerminalRenderer renderer(client::theme::terminalFont());
@@ -325,6 +357,133 @@ void TestClientRender::boxDrawingHasNoSeams()
             }
         }
     }
+}
+
+void TestClientRender::powerlineSeparatorsFillTheCell()
+{
+    // A solid right arrow (U+E0B0) after a full block: its flat side spans
+    // the whole cell height, its tip reaches the right edge at mid height,
+    // and the corners beyond the slanted sides stay background.
+    for (const qreal dpr : {1.0, 1.25, 1.5}) {
+        TerminalRenderer renderer(client::theme::terminalFont());
+        renderer.setDevicePixelRatio(dpr);
+        const auto& m = renderer.metrics();
+        auto screen = update(3, 1, 0, true);
+        screen.lines = {line(0, QStringLiteral("█\ue0b0 "))};
+        screen.cursor.visible = false;
+        ScreenModel model;
+        model.apply(screen);
+        const QSize logical(static_cast<int>(((2 * m.padding) + (3 * m.cellWidth)) / dpr) + 1, static_cast<int>(((2 * m.padding) + m.cellHeight) / dpr) + 1);
+        const QImage image = renderer.renderScreen(model, logical, true);
+        const QRgb background = QColor(0x0E, 0x10, 0x14).rgb();
+        const int left = m.padding + m.cellWidth;
+        const int right = left + m.cellWidth - 1;
+        const int top = m.padding;
+        const int bottom = top + m.cellHeight - 1;
+
+        // The outermost pixel rows hold only a sliver of the slanted sides.
+        for (int y = top + 1; y < bottom; ++y) {
+            QVERIFY2(image.pixel(left, y) != background, qPrintable(QStringLiteral("gap beside the arrow at y=%1, dpr %2").arg(y).arg(dpr)));
+        }
+
+        QVERIFY(image.pixel(right - 1, top + (m.cellHeight / 2)) != background);
+        QCOMPARE(image.pixel(right, top), background);
+        QCOMPARE(image.pixel(right, bottom), background);
+    }
+}
+
+void TestClientRender::brailleAndSextantsAreDrawnOnTheCellGrid()
+{
+    for (const qreal dpr : {1.0, 1.25, 1.5}) {
+        TerminalRenderer renderer(client::theme::terminalFont());
+        renderer.setDevicePixelRatio(dpr);
+        const auto& m = renderer.metrics();
+        auto screen = update(6, 1, 0, true);
+
+        // Cells: all eight dots twice, dot 1 alone, the empty pattern, then
+        // sextant-235 (U+1FB14, just past the skipped left half block) and
+        // sextant-1 (U+1FB00). Sextants are surrogate pairs: one cell each.
+        protocol::Line row = line(0, QStringLiteral("⣿⣿⠁⠀"));
+        row.runs.back().appendCell(QStringView(u"\U0001FB14"));
+        row.runs.back().appendCell(QStringView(u"\U0001FB00"));
+        screen.lines = {row};
+        screen.cursor.visible = false;
+        ScreenModel model;
+        model.apply(screen);
+        const QSize logical(static_cast<int>(((2 * m.padding) + (6 * m.cellWidth)) / dpr) + 1, static_cast<int>(((2 * m.padding) + m.cellHeight) / dpr) + 1);
+        const QImage image = renderer.renderScreen(model, logical, true);
+        const QRgb background = QColor(0x0E, 0x10, 0x14).rgb();
+        const int top = m.padding;
+
+        // Whether a pixel of the given cell, relative to its corner, has ink.
+        const auto ink = [&](int column, int x, int y) {
+            return image.pixel(m.padding + (column * m.cellWidth) + x, top + y) != background;
+        };
+
+        // Ink inside a part of a cell given in halves of its width and nths of its height.
+        const auto inkIn = [&](int column, int half, int part, int parts) {
+            for (int y = (m.cellHeight * part) / parts; y < (m.cellHeight * (part + 1)) / parts; ++y) {
+                for (int x = (m.cellWidth * half) / 2; x < (m.cellWidth * (half + 1)) / 2; ++x) {
+                    if (ink(column, x, y)) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        // Full braille: a dot in every eighth, the same pixels in both cells
+        // (an even pitch), and gaps between the dots.
+        int inked = 0;
+
+        for (int y = 0; y < m.cellHeight; ++y) {
+            for (int x = 0; x < m.cellWidth; ++x) {
+                QCOMPARE(ink(0, x, y), ink(1, x, y));
+                inked += ink(0, x, y) ? 1 : 0;
+            }
+        }
+
+        QVERIFY(inked > 0 && inked < (m.cellWidth * m.cellHeight) / 2);
+
+        for (int part = 0; part < 4; ++part) {
+            QVERIFY(inkIn(0, 0, part, 4) && inkIn(0, 1, part, 4));
+        }
+
+        // Dot 1 is the top left one; U+2800 is blank.
+        QVERIFY(inkIn(2, 0, 0, 4));
+        QVERIFY(!inkIn(2, 1, 0, 4) && !inkIn(2, 0, 1, 4) && !inkIn(2, 0, 3, 4) && !inkIn(2, 1, 3, 4));
+
+        for (int part = 0; part < 4; ++part) {
+            QVERIFY(!inkIn(3, 0, part, 4) && !inkIn(3, 1, part, 4));
+        }
+
+        // Sextant-235: top right, middle left, bottom left; blocks are solid.
+        QVERIFY(!inkIn(4, 0, 0, 3) && inkIn(4, 1, 0, 3));
+        QVERIFY(inkIn(4, 0, 1, 3) && !inkIn(4, 1, 1, 3));
+        QVERIFY(inkIn(4, 0, 2, 3) && !inkIn(4, 1, 2, 3));
+        QVERIFY(ink(4, 0, m.cellHeight - 1) && ink(4, m.cellWidth - 1, 0));
+
+        // Sextant-1: only the top left block.
+        QVERIFY(inkIn(5, 0, 0, 3) && ink(5, 0, 0));
+        QVERIFY(!inkIn(5, 1, 0, 3) && !inkIn(5, 0, 1, 3) && !inkIn(5, 1, 1, 3) && !inkIn(5, 0, 2, 3) && !inkIn(5, 1, 2, 3));
+    }
+}
+
+void TestClientRender::missingFontFamilyFallsBackToBundled()
+{
+    const config::Settings previous = client::theme::settings(); // NOLINT(performance-unnecessary-copy-initialization): a snapshot to restore; setSettings overwrites what settings() refers to
+    config::Settings changed = previous;
+    changed.fontFamily = QStringLiteral("No Such Font Family 7f3a");
+    client::theme::setSettings(changed);
+    QCOMPARE(QFontInfo(client::theme::terminalFont()).family(), QStringLiteral("JetBrains Mono"));
+
+    // An empty family asks for the system's monospace, not the bundled font first.
+    changed.fontFamily.clear();
+    client::theme::setSettings(changed);
+    QCOMPARE(client::theme::terminalFont().families().constFirst(), QStringLiteral("monospace"));
+
+    client::theme::setSettings(previous);
 }
 
 void TestClientRender::translucentBackgroundDoesNotStack()

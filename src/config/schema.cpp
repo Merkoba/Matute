@@ -47,7 +47,7 @@ constexpr std::array kSpecs = {
         .table = "font"_L1,
         .key = "family"_L1,
         .field = &Settings::fontFamily,
-        .doc = "Terminal font family. When it isn't installed, the system's monospace font is used. Icons (Nerd Font symbols) come from Symbols Nerd Font Mono when it is installed."_L1,
+        .doc = "Terminal font family. JetBrains Mono ships with Matute and is used when the family named here isn't installed; an empty string gives the system's monospace font. Icons (Nerd Font symbols) come from the bundled Symbols Nerd Font Mono."_L1,
     },
     SettingSpec{
         .table = "font"_L1,

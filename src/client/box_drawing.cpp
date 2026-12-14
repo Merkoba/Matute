@@ -18,6 +18,12 @@ namespace {
 constexpr char32_t kBoxFirst = 0x2500;
 constexpr char32_t kBlockFirst = 0x2580;
 constexpr char32_t kBlockLast = 0x259F;
+constexpr char32_t kBrailleFirst = 0x2800;
+constexpr char32_t kBrailleLast = 0x28FF;
+constexpr char32_t kSextantFirst = 0x1FB00;
+constexpr char32_t kSextantLast = 0x1FB3B;
+constexpr char32_t kPowerlineFirst = 0xE0B0;
+constexpr char32_t kPowerlineLast = 0xE0BF;
 
 enum class Weight : std::uint8_t {
     None = 0,
@@ -281,10 +287,177 @@ void paintBlock(QPainter& painter, char32_t codepoint, const QRect& cell, qreal 
     }
 }
 
+// Braille patterns (U+2800-U+28FF): square dots on a 2 x 4 grid whose
+// pitch divides the cell, so dots keep the same spacing across cells and
+// rows (graphs drawn with them, as in btop, stay even). The low eight bits
+// of the code point are the dots: 1-3 down the left column, 4-6 down the
+// right, then 7 and 8 in the bottom row.
+void paintBraille(QPainter& painter, char32_t codepoint, const QRect& cell, qreal dpr, const QColor& color)
+{
+    // Bit index of the dot at [row][column].
+    constexpr std::array<std::array<unsigned, 2>, 4> kDotBits = {{{0, 3}, {1, 4}, {2, 5}, {6, 7}}};
+    const unsigned dots = static_cast<unsigned>(codepoint - kBrailleFirst);
+
+    // Dots take three fifths of the tighter pitch, leaving a visible gap.
+    const int pitch = std::min(cell.width() / 2, cell.height() / 4);
+    const int size = std::max(1, ((pitch * 3) + 2) / 5);
+
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 2; ++column) {
+            if ((dots & (1U << kDotBits.at(static_cast<std::size_t>(row)).at(static_cast<std::size_t>(column)))) == 0) {
+                continue;
+            }
+
+            // Each dot is centered in its eighth of the cell.
+            const int left = cell.x() + ((cell.width() * column) / 2);
+            const int right = cell.x() + ((cell.width() * (column + 1)) / 2);
+            const int top = cell.y() + ((cell.height() * row) / 4);
+            const int bottom = cell.y() + ((cell.height() * (row + 1)) / 4);
+            fill(painter, dpr, left + ((right - left - size) / 2), top + ((bottom - top - size) / 2), size, size, color);
+        }
+    }
+}
+
+// Sextants (U+1FB00-U+1FB3B, Symbols for Legacy Computing): the cell split
+// into 2 x 3 blocks, numbered left to right, top to bottom; block n is bit
+// n - 1 of the pattern. The code points run through patterns 1 to 62 but
+// skip 21 and 42, which are the left and right half blocks (U+258C, U+2590).
+void paintSextant(QPainter& painter, char32_t codepoint, const QRect& cell, qreal dpr, const QColor& color)
+{
+    unsigned pattern = static_cast<unsigned>(codepoint - kSextantFirst) + 1;
+
+    if (pattern >= 21) {
+        ++pattern;
+    }
+
+    if (pattern >= 42) {
+        ++pattern;
+    }
+
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 2; ++column) {
+            if ((pattern & (1U << static_cast<unsigned>((row * 2) + column))) == 0) {
+                continue;
+            }
+
+            const int left = cell.x() + ((cell.width() * column) / 2);
+            const int right = cell.x() + ((cell.width() * (column + 1)) / 2);
+            const int top = cell.y() + ((cell.height() * row) / 3);
+            const int bottom = cell.y() + ((cell.height() * (row + 1)) / 3);
+            fill(painter, dpr, left, top, right - left, bottom - top, color);
+        }
+    }
+}
+
+// Powerline separators (U+E0B0-U+E0BF, Private Use Area code points as
+// Powerline and Nerd Fonts assign them): solid and outlined arrows, half
+// circles, corner triangles and diagonals. Their flat sides lie exactly on
+// the cell edges, so a segment's background runs into its separator with no
+// gap; only the slanted and curved sides are antialiased.
+void paintPowerline(QPainter& painter, char32_t codepoint, const QRect& cell, qreal dpr, int lightWidth, const QColor& color)
+{
+    const QRectF rect(cell.x() / dpr, cell.y() / dpr, cell.width() / dpr, cell.height() / dpr);
+    const QPointF middleLeft(rect.left(), rect.center().y());
+    const QPointF middleRight(rect.right(), rect.center().y());
+
+    // Ellipses centered on the left and right cell edges: half of each is a
+    // half circle bulging into the cell.
+    const QRectF aroundLeft(rect.left() - rect.width(), rect.top(), 2 * rect.width(), rect.height());
+    const QRectF aroundRight(rect.left(), rect.top(), 2 * rect.width(), rect.height());
+
+    QPainterPath path;
+    bool filled = true;
+
+    const auto triangle = [&path](const QPointF& a, const QPointF& b, const QPointF& c) {
+        path.addPolygon(QPolygonF{a, b, c});
+        path.closeSubpath();
+    };
+
+    switch (codepoint) {
+    case 0xE0B0:
+        triangle(rect.topLeft(), middleRight, rect.bottomLeft());
+        break;
+    case 0xE0B1:
+        path.addPolygon(QPolygonF{rect.topLeft(), middleRight, rect.bottomLeft()});
+        filled = false;
+        break;
+    case 0xE0B2:
+        triangle(rect.topRight(), middleLeft, rect.bottomRight());
+        break;
+    case 0xE0B3:
+        path.addPolygon(QPolygonF{rect.topRight(), middleLeft, rect.bottomRight()});
+        filled = false;
+        break;
+    case 0xE0B4:
+    case 0xE0B5:
+        // From the top, clockwise through the right edge's middle.
+        path.moveTo(rect.topLeft());
+        path.arcTo(aroundLeft, 90, -180);
+        filled = codepoint == 0xE0B4;
+        break;
+    case 0xE0B6:
+    case 0xE0B7:
+        // From the top, counter-clockwise through the left edge's middle.
+        path.moveTo(rect.topRight());
+        path.arcTo(aroundRight, 90, 180);
+        filled = codepoint == 0xE0B6;
+        break;
+    case 0xE0B8:
+        triangle(rect.topLeft(), rect.bottomRight(), rect.bottomLeft());
+        break;
+    case 0xE0BA:
+        triangle(rect.topRight(), rect.bottomRight(), rect.bottomLeft());
+        break;
+    case 0xE0BC:
+        triangle(rect.topLeft(), rect.topRight(), rect.bottomLeft());
+        break;
+    case 0xE0BE:
+        triangle(rect.topLeft(), rect.topRight(), rect.bottomRight());
+        break;
+    case 0xE0B9:
+    case 0xE0BF:
+        path.moveTo(rect.topLeft());
+        path.lineTo(rect.bottomRight());
+        filled = false;
+        break;
+    default:
+        // U+E0BB and U+E0BD.
+        path.moveTo(rect.bottomLeft());
+        path.lineTo(rect.topRight());
+        filled = false;
+        break;
+    }
+
+    // Outlines are centered on the cell edges; the clip keeps their outer
+    // half out of the neighboring cells.
+    painter.save();
+    painter.setClipRect(rect, Qt::IntersectClip);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(filled ? QPen(Qt::NoPen) : QPen(color, std::max(1, lightWidth) / dpr, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+    painter.setBrush(filled ? QBrush(color) : QBrush(Qt::NoBrush));
+    painter.drawPath(path);
+    painter.restore();
+}
+
 } // namespace
 
 bool paintBoxCharacter(QPainter& painter, char32_t codepoint, const QRect& cell, qreal dpr, int lightWidth, const QColor& color)
 {
+    if (codepoint >= kPowerlineFirst && codepoint <= kPowerlineLast) {
+        paintPowerline(painter, codepoint, cell, dpr, lightWidth, color);
+        return true;
+    }
+
+    if (codepoint >= kBrailleFirst && codepoint <= kBrailleLast) {
+        paintBraille(painter, codepoint, cell, dpr, color);
+        return true;
+    }
+
+    if (codepoint >= kSextantFirst && codepoint <= kSextantLast) {
+        paintSextant(painter, codepoint, cell, dpr, color);
+        return true;
+    }
+
     if (codepoint < kBoxFirst || codepoint > kBlockLast) {
         return false;
     }

@@ -133,11 +133,13 @@ void setFontZoom(int points);
 // font.size plus the session zoom, within the font size range.
 double terminalFontSize();
 
-// Terminal font: the font.family setting if installed, else fontconfig's
-// monospace, at terminalFontSize() points.
+// Terminal font: the font.family setting if available, else the bundled
+// JetBrains Mono (also the default), at terminalFontSize() points. An empty
+// font.family gives fontconfig's monospace. Nerd Font icons fall back to the bundled
+// Symbols Nerd Font Mono.
 QFont terminalFont();
 
-// UI font: "Inter" if installed, else the system sans-serif, at a pixel size.
+// UI font: Inter (bundled, see fonts.h) at a pixel size.
 QFont uiFont(int pixelSize, QFont::Weight weight = QFont::Normal);
 
 // Application style sheet: only what QSS does more simply than painting

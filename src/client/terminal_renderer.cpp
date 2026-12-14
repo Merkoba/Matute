@@ -197,6 +197,25 @@ void TerminalRenderer::paintRow(QPainter& painter, int y, const Row* row, int co
     }
 }
 
+namespace {
+
+// The code point of a cell holding exactly one (a surrogate pair counts as
+// one), else 0: clusters are never drawn as shapes.
+char32_t soleCodepoint(QStringView cell)
+{
+    if (cell.size() == 1) {
+        return cell[0].unicode();
+    }
+
+    if (cell.size() == 2 && cell[0].isHighSurrogate() && cell[1].isLowSurrogate()) {
+        return QChar::surrogateToUcs4(cell[0], cell[1]);
+    }
+
+    return 0;
+}
+
+} // namespace
+
 void TerminalRenderer::paintText(QPainter& painter, int y, const protocol::Run& run, const FontVariant& font, const QColor& color) const
 {
     const qreal cell = m_metrics.cellWidth / m_metrics.dpr;
@@ -230,7 +249,8 @@ void TerminalRenderer::paintText(QPainter& painter, int y, const protocol::Run& 
     }
 
     // Everything else, one cell at a time (font fallback per cell). Box
-    // drawing and block characters are drawn as shapes filling the cell.
+    // drawing, block, braille, sextant and Powerline separator characters
+    // are drawn as shapes laid out on the cell.
     painter.setFont(font.font);
     int column = run.x;
 
@@ -242,7 +262,8 @@ void TerminalRenderer::paintText(QPainter& painter, int y, const protocol::Run& 
             m_metrics.cellHeight
         );
 
-        const bool shape = text.size() == 1 && paintBoxCharacter(painter, text[0].unicode(), device, m_metrics.dpr, m_metrics.lineWidth, color);
+        const char32_t codepoint = soleCodepoint(text);
+        const bool shape = codepoint != 0 && paintBoxCharacter(painter, codepoint, device, m_metrics.dpr, m_metrics.lineWidth, color);
 
         if (!shape && text != u" ") {
             painter.drawText(QPointF(device.x() / m_metrics.dpr, baseline), text.toString());
