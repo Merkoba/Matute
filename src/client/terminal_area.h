@@ -8,6 +8,7 @@
 #include "protocol/screen.h"
 
 #include <QPointer>
+#include <QUrl>
 #include <QWidget>
 
 #include <map>
@@ -139,6 +140,12 @@ Q_SIGNALS:
 
     // A tab was zoomed or unzoomed (toggleZoom, or the zoom ended).
     void zoomChanged();
+
+    // Ctrl+click on a URL in a pane.
+    void urlActivated(const QUrl& url);
+
+    // Right-click (or Shift+Right-click over a mouse app) on a pane.
+    void contextMenuRequested(matute::protocol::PaneId pane, QPoint globalPosition);
 
 protected:
     void paintEvent(QPaintEvent* event) override;

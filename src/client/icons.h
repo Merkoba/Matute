@@ -12,6 +12,7 @@ namespace matute::client {
 
 // The icons in resources/icons (compiled into the binary).
 enum class Icon {
+    Bell,
     Plus,
     X,
     ChevronDown,

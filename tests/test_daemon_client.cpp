@@ -228,6 +228,7 @@ private Q_SLOTS:
     void tabFilterAndSelection();
     void newTabPicker();
     void agentBadgesAndAttention();
+    void stickyTabBell();
     void desktopNotifications();
     void notifierBookkeeping();
     void oscNotificationsAndAttach();
@@ -557,6 +558,21 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     const QString copied = QGuiApplication::clipboard()->text();
     QVERIFY2(copied.startsWith(QLatin1String("got:line-")) || copied.startsWith(QLatin1String("line-")), qPrintable(copied));
     QVERIFY(!copied.contains(QLatin1Char(' ')));
+
+    // terminal.copy-on-select copies directly to CLIPBOARD on release. Click a
+    // different row so the click counter starts fresh instead of triple-clicking.
+    QVERIFY(window.settingsStore().save(QStringLiteral("[terminal]\ncopy-on-select = true\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(matute::client::theme::settings().copyOnSelect, 5000);
+    QGuiApplication::clipboard()->clear();
+    const QPoint secondWord(word.x(), word.y() + static_cast<int>(metrics.cellHeight / metrics.dpr));
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, secondWord);
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, secondWord);
+    QTRY_VERIFY_WITH_TIMEOUT(!QGuiApplication::clipboard()->text().isEmpty(), 5000);
+    const QString autoCopied = QGuiApplication::clipboard()->text();
+    QVERIFY2(autoCopied.startsWith(QLatin1String("got:line-")) || autoCopied.startsWith(QLatin1String("line-")), qPrintable(autoCopied));
+    QVERIFY(!autoCopied.contains(QLatin1Char(' ')));
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(!matute::client::theme::settings().copyOnSelect, 5000);
 
     // Typing returns to the live output.
     QTest::keyClick(view, Qt::Key_A);
@@ -941,7 +957,7 @@ void TestDaemonClient::renameTabAndRebindKeys()
 
     // Hidden sidebar: shown for the edit, hidden again after Enter.
     window.setSidebarVisible(false);
-    QTest::keyClick(view, Qt::Key_R, Qt::ControlModifier | Qt::ShiftModifier);
+    window.runAction(Action::RenameTab);
     QVERIFY(window.sidebarVisible());
     QTRY_VERIFY_WITH_TIMEOUT(editor->isVisible() && editor->hasFocus(), 5000);
     editor->setText(QStringLiteral("named"));
@@ -1378,6 +1394,64 @@ void TestDaemonClient::agentBadgesAndAttention()
     shutdownDaemon(window.daemon());
 }
 
+// A bell in an inactive tab sets a sticky indicator (tabs.bell = "sticky" by
+// default) that clears when clicked; switching tabs.bell to "flash" or "off"
+// clears existing indicators and stops new ones from sticking.
+void TestDaemonClient::stickyTabBell()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
+    const TabId firstTab = layout.activeTab;
+    const PaneId firstPane = window.terminalArea().focusedPane();
+
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    const TabId secondTab = layout.activeTab;
+    const PaneId secondPane = window.terminalArea().focusedPane();
+    QVERIFY(secondTab != firstTab);
+
+    // Active tab: flashes only, never sticks.
+    Q_EMIT window.daemon().paneBell(secondPane);
+    QVERIFY(!tabs.hasBell(secondTab));
+
+    // Inactive tab: sticky bell sticks until clicked.
+    Q_EMIT window.daemon().paneBell(firstPane);
+    QVERIFY(tabs.hasBell(firstTab));
+    const QRect firstRow = tabs.rowRect(firstTab);
+    QVERIFY(!firstRow.isNull());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, firstRow.center());
+    QVERIFY(!tabs.hasBell(firstTab));
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, firstTab, 5000);
+
+    // Changing tabs.bell to "flash" clears existing sticky bells and stops new ones.
+    Q_EMIT window.daemon().paneBell(secondPane);
+    QVERIFY(tabs.hasBell(secondTab));
+    QVERIFY(window.settingsStore().save(QStringLiteral("[tabs]\nbell = \"flash\"\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.hasBell(secondTab), 5000);
+    Q_EMIT window.daemon().paneBell(secondPane);
+    QVERIFY(!tabs.hasBell(secondTab));
+
+    // "off" also leaves no sticky indicator.
+    QVERIFY(window.settingsStore().save(QStringLiteral("[tabs]\nbell = \"off\"\n")));
+    QTRY_COMPARE_WITH_TIMEOUT(matute::client::theme::settings().tabBell, QStringLiteral("off"), 5000);
+    Q_EMIT window.daemon().paneBell(secondPane);
+    QVERIFY(!tabs.hasBell(secondTab));
+
+    // Restore defaults.
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_COMPARE_WITH_TIMEOUT(matute::client::theme::settings().tabBell, QStringLiteral("sticky"), 5000);
+    shutdownDaemon(window.daemon());
+}
+
 namespace {
 
 // What a hook would send, through the window's own connection.
@@ -1501,6 +1575,7 @@ void TestDaemonClient::oscNotificationsAndAttach()
     QVERIFY(waitForFocusedView(window) != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
     const PaneId background = window.terminalArea().focusedPane();
+    const matute::protocol::TabId backgroundTab = window.currentLayout().activeTab;
     window.runAction(Action::NewTab);
     QTRY_VERIFY_WITH_TIMEOUT(window.terminalArea().focusedPane() != background && window.terminalArea().focusedPane() != 0, 10000);
 
@@ -1512,18 +1587,21 @@ void TestDaemonClient::oscNotificationsAndAttach()
         );
     };
 
-    // OSC 777 from a background pane without hooks: notifies.
+    // OSC 777 from a background pane without hooks: notifies and marks sticky bell.
     osc(background, QStringLiteral("Build"));
     QTRY_COMPARE_WITH_TIMEOUT(notifier->shown.size(), std::size_t{1}, 5000);
     QCOMPARE(notifier->shown.back().summary, QStringLiteral("Build"));
     QVERIFY(notifier->shown.back().body.startsWith(QStringLiteral("finished")));
+    QVERIFY(window.tabList().hasBell(backgroundTab));
 
-    // Once the pane has hooks, its own OSC notifications are dropped.
+    // Once the pane has hooks, its own OSC notifications are dropped (no sticky bell either).
+    window.tabList().clearBells();
     notifyAgent(window, background, "idle");
     QTRY_VERIFY_WITH_TIMEOUT(window.paneInfo().contains(background) && window.paneInfo().at(background).hooked, 5000);
     osc(background, QStringLiteral("Again"));
     QTest::qWait(500);
     QCOMPARE(notifier->shown.size(), std::size_t{1});
+    QVERIFY(!window.tabList().hasBell(backgroundTab));
 
     // A new window attaching to a pane already waiting doesn't notify for it.
     notifyAgent(window, background, "needs_input");
@@ -1551,6 +1629,7 @@ void TestDaemonClient::hooksFromTheMenu()
     const QString settings = m_dir.filePath(QStringLiteral("claude/settings.json"));
     QCOMPARE(matute::ctl::defaultClaudeSettingsPath(), settings);
     QCOMPARE(matute::client::matutectlPath(), QStringLiteral(MATUTECTL_PATH));
+    QVERIFY(!matute::ctl::claudeHooksInstalled(settings));
 
     const auto card = [&window]() -> Overlay* {
         return window.overlay();
@@ -1579,6 +1658,7 @@ void TestDaemonClient::hooksFromTheMenu()
     file.close();
     press(QStringLiteral("OK"));
     QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
+    QVERIFY(matute::ctl::claudeHooksInstalled(settings));
 
     // Again: nothing to do.
     window.manageClaudeHooks(true);
@@ -1593,6 +1673,7 @@ void TestDaemonClient::hooksFromTheMenu()
     QVERIFY(file.open(QIODevice::ReadOnly));
     QCOMPARE(file.readAll(), QByteArray("{}\n"));
     file.close();
+    QVERIFY(!matute::ctl::claudeHooksInstalled(settings));
     press(QStringLiteral("OK"));
 
     // A file that isn't JSON is reported and left alone.
@@ -1691,14 +1772,22 @@ void TestDaemonClient::mainMenuAboutAndQuitAll()
     QTest::keyClick(window.overlay()->button(QStringLiteral("Close")), Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
 
-    // Ctrl+Shift+? opens the Keyboard Shortcuts card; Escape closes it.
-    auto* view = waitForFocusedView(window);
-    QVERIFY(view != nullptr);
-    QTest::keyClick(view, Qt::Key_Question, Qt::ControlModifier | Qt::ShiftModifier);
+    // Opening the Keyboard Shortcuts card; Escape closes it.
+    window.runAction(matute::client::Action::Shortcuts);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QCOMPARE(window.overlay()->title(), QStringLiteral("Keyboard Shortcuts"));
     QTest::keyClick(window.overlay(), Qt::Key_Escape);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+
+    // Right-click pane context menu opens and closes cleanly on Escape.
+    auto* focused = waitForFocusedView(window);
+    QVERIFY(focused != nullptr);
+    window.openPaneContextMenu(focused->pane(), focused->mapToGlobal(focused->rect().center()), false);
+    QTRY_VERIFY_WITH_TIMEOUT(window.paneMenu().isVisible(), 5000);
+    QTest::keyClick(&window.paneMenu(), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.paneMenu().isVisible(), 5000);
+    window.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
 
     window.confirmQuitAll();
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);

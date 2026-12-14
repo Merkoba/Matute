@@ -372,6 +372,7 @@ void TestConfig::validValuesApply()
         "[terminal]\n"
         "scrollback-lines = 50000\n"
         "shell = \"fish\"\n"
+        "copy-on-select = true\n"
         "\n"
         "[colors]\n"
         "background = \"#000000\"\n"
@@ -386,6 +387,7 @@ void TestConfig::validValuesApply()
         "\n"
         "[tabs]\n"
         "confirm-close = true\n"
+        "bell = \"flash\"\n"
         "\n"
         "[notifications]\n"
         "desktop = false\n"
@@ -400,6 +402,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.fontSize, 13.0);
     QCOMPARE(result.settings.scrollbackLines, 50000);
     QCOMPARE(result.settings.shell, QStringLiteral("fish"));
+    QCOMPARE(result.settings.copyOnSelect, true);
     QCOMPARE(result.settings.background, Rgba{0xFF000000});
     QCOMPARE(result.settings.selection, Rgba{0x40FFFFFF});
     QCOMPARE(result.settings.cursorBlink, false);
@@ -409,7 +412,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.desktopNotifications, false);
     QCOMPARE(result.settings.interfaceScale, 1.25);
     QCOMPARE(result.settings.confirmTabClose, true);
-    QCOMPARE(result.present.size(), std::size_t{13});
+    QCOMPARE(result.settings.tabBell, QStringLiteral("flash"));
+    QCOMPARE(result.present.size(), std::size_t{15});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));
@@ -577,6 +581,9 @@ void TestConfig::choicesAreChecked()
 
     // The reference documents the choices.
     QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"plasma\", \"drift\", ")));
+    QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"flash\", \"sticky\".")));
+    QCOMPARE(parseSettings(QStringLiteral("[tabs]\nbell = \"off\"\n")).settings.tabBell, QStringLiteral("off"));
+    QVERIFY(parseSettings(QStringLiteral("[tabs]\nbell = \"loud\"\n")).hasErrors());
 }
 
 void TestConfig::paletteChecks()
@@ -859,9 +866,9 @@ void TestConfig::keyBindingDiagnostics()
     const ParseResult freed = parseSettings(QStringLiteral("[keybindings]\nsplit-left = \"ctrl+shift+t\"\nnew-tab = \"\"\n"));
     QVERIFY(!freed.hasErrors());
 
-    const ParseResult swapped = parseSettings(QStringLiteral("[keybindings]\nsplit-right = \"ctrl+shift+e\"\nsplit-down = \"ctrl+shift+d\"\n"));
+    const ParseResult swapped = parseSettings(QStringLiteral("[keybindings]\ncopy = \"ctrl+shift+v\"\npaste = \"ctrl+shift+c\"\n"));
     QVERIFY(!swapped.hasErrors());
-    QCOMPARE(swapped.settings.keysFor(Action::SplitRight), std::vector{QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_E)});
+    QCOMPARE(swapped.settings.keysFor(Action::Copy), std::vector{QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_V)});
 
     // Two actions of the file on one key: both are errors and lose it.
     const ParseResult both = parseSettings(QStringLiteral("[keybindings]\nsplit-left = \"f2\"\nsplit-up = \"f2\"\n"));
@@ -872,10 +879,10 @@ void TestConfig::keyBindingDiagnostics()
 
 void TestConfig::insertKeyBindingUsesDefault()
 {
-    const auto empty = insertKeyBinding(QString(), Action::ToggleZoom);
+    const auto empty = insertKeyBinding(QString(), Action::ClosePane);
     QVERIFY(empty);
-    QCOMPARE(empty->text, QStringLiteral("[keybindings]\nzoom-pane = \"ctrl+shift+z\"\n"));
-    QCOMPARE(empty->text.mid(empty->position, 14), QStringLiteral("\"ctrl+shift+z\""));
+    QCOMPARE(empty->text, QStringLiteral("[keybindings]\nclose-pane = \"ctrl+shift+w\"\n"));
+    QCOMPARE(empty->text.mid(empty->position, 14), QStringLiteral("\"ctrl+shift+w\""));
 
     const auto unbound = insertKeyBinding(QStringLiteral("[keybindings]\nnew-tab = \"f2\"\n"), Action::SplitUp);
     QVERIFY(unbound);

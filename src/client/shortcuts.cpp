@@ -158,11 +158,26 @@ Overlay* createShortcutsDialog(QWidget* window)
     auto* dialog = new Overlay(window);
     dialog->setCardWidth(kCardWidth);
     dialog->setTitle(QStringLiteral("Keyboard Shortcuts"));
-    dialog->setMessage(QStringLiteral("These keys go to Matute, never to the program in the terminal. Change them under [keybindings] in Settings."));
+    dialog->setMessage(
+        QStringLiteral("These keys go to Matute, never to the program in the terminal. More actions can be bound under [keybindings] in Settings.")
+    );
+
+    // Show only bound shortcuts (and mouse gestures); unbound actions stay out
+    // of the card so it reflects what Matute actually intercepts.
+    std::vector<HelpSection> sections;
+
+    for (HelpSection& section : helpSections()) {
+        std::erase_if(section.rows, [](const HelpRow& row) {
+            return row.keys.empty();
+        });
+
+        if (!section.rows.empty()) {
+            sections.push_back(std::move(section));
+        }
+    }
 
     // Sections fill the left column until it holds about half of the lines
     // (a section counts its title as a line), the rest go right.
-    const std::vector<HelpSection> sections = helpSections();
     std::size_t lines = 0;
 
     for (const HelpSection& section : sections) {

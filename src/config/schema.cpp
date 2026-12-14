@@ -88,6 +88,13 @@ const std::array kSpecs = {
                "looked up in $PATH. Empty: your login shell (from the user database, then $SHELL, "
                "then /bin/sh)."_L1,
     },
+    SettingSpec{
+        .table = "terminal"_L1,
+        .key = "copy-on-select"_L1,
+        .field = &Settings::copyOnSelect,
+        .doc = "Copy selected text to the clipboard as soon as you release the mouse button, "
+               "in addition to the primary (middle-click) selection."_L1,
+    },
     // [colors]
     SettingSpec{
         .table = "colors"_L1,
@@ -129,6 +136,16 @@ const std::array kSpecs = {
         .doc = "Ask before closing a tab with its x button or its menu even when nothing but its "
                "shell runs. false closes idle tabs at once, like middle-click. A tab with a "
                "program running always asks."_L1,
+    },
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "bell"_L1,
+        .field = &Settings::tabBell,
+        .choices = kTabBellModes,
+        .doc = "How a terminal bell (or a background OSC 9/777 notification) shows up on a tab in "
+               "the sidebar: \"sticky\" flashes the row and leaves a bell indicator on inactive tabs "
+               "until you switch to them, \"flash\" only flashes the row briefly, and \"off\" ignores "
+               "terminal bells."_L1,
     },
     // [panes]
     SettingSpec{

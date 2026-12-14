@@ -40,6 +40,7 @@ constexpr qreal kSpinnerStroke = 1.75;
 constexpr qreal kDotRadius = 3.5;
 constexpr qreal kHaloRadius = 7.5;
 constexpr int kCheckSize = 16;
+constexpr int kBellIconSize = 15;
 
 constexpr int kCloseSize = 22;
 constexpr int kAccentBarWidth = 2;
@@ -51,8 +52,10 @@ constexpr int kIndicatorHoldMs = 800;
 // One wheel notch scrolls this many pixels.
 constexpr int kWheelStep = 40;
 
-// Bell flash strength (alpha of the accent fill at its peak).
+// Bell flash strength (alpha of the accent fill at its peak) and sticky bell
+// row tint (alpha of the attention wash on inactive tabs with an unread bell).
 constexpr qreal kBellAlpha = 0.28;
+constexpr float kBellStickyAlpha = 0.08F;
 
 // Selected rows: accent wash and outline strength.
 constexpr float kSelectedAlpha = 0.12F;
@@ -221,10 +224,17 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
     m_layout = layout;
     applyFilter();
 
-    // Closed tabs leave the selection.
+    // Closed tabs leave the selection and sticky bells; activating a tab
+    // clears its sticky bell.
     std::erase_if(m_selected, [this](protocol::TabId tab) {
         return std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id) == m_layout.tabs.end();
     });
+
+    std::erase_if(m_bells, [this](protocol::TabId tab) {
+        return std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id) == m_layout.tabs.end();
+    });
+
+    m_bells.erase(m_layout.activeTab);
 
     // Nothing left to act on: typing goes back to the terminal (queued, as
     // this runs inside MainWindow's layout update).
@@ -565,6 +575,30 @@ void TabList::flashBell(protocol::TabId tab)
     update();
 }
 
+void TabList::markBell(protocol::TabId tab)
+{
+    if (tab == 0 || tab == m_layout.activeTab) {
+        return;
+    }
+
+    if (m_bells.insert(tab).second) {
+        update();
+    }
+}
+
+void TabList::clearBells()
+{
+    if (!m_bells.empty()) {
+        m_bells.clear();
+        update();
+    }
+}
+
+bool TabList::hasBell(protocol::TabId tab) const
+{
+    return m_bells.contains(tab);
+}
+
 int TabList::indexOf(protocol::TabId tab) const
 {
     for (int i = 0; i < visibleCount(); ++i) {
@@ -731,6 +765,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     const bool active = tab.id == m_layout.activeTab;
     const bool hovered = !m_dragging && m_hovered == tab.id;
     const bool selected = m_selected.contains(tab.id);
+    const bool bell = m_bells.contains(tab.id);
     const QRectF area = row;
 
     // Background: active fill, else the hover fill fading in.
@@ -749,6 +784,14 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     painter.setPen(Qt::NoPen);
     painter.setBrush(fill);
     painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
+
+    // Sticky bell: a subtle warm tint that stays until the tab is opened.
+    if (bell) {
+        QColor wash = theme::color(theme::kStateAttention);
+        wash.setAlphaF(kBellStickyAlpha);
+        painter.setBrush(wash);
+        painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
+    }
 
     // Selected: an accent wash and outline over whatever fill it has.
     if (selected) {
@@ -777,16 +820,20 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         painter.drawRoundedRect(QRectF(area.left(), area.top() + 8, kAccentBarWidth, barHeight), 1, 1);
     }
 
-    // Agent state: the most urgent of the tab's panes.
+    // Agent state: the most urgent of the tab's panes; else a sticky bell icon.
     if (const protocol::PaneId pane = mostUrgentPane(tab, m_panes)) {
         paintAgentState(painter, QRectF(stateRect(row)).center(), m_panes.at(pane).agentState);
+    } else if (bell) {
+        const QPointF center = QRectF(stateRect(row)).center();
+        const QRectF box(center.x() - (kBellIconSize / 2.0), center.y() - (kBellIconSize / 2.0), kBellIconSize, kBellIconSize);
+        paintIcon(painter, box, Icon::Bell, kBellIconSize, theme::color(theme::kStateAttention));
     }
 
     // Title line: name, then a muted pane count when the tab is split.
     const bool showClose = active || hovered || dragged || selected;
     const qreal textLeft = area.left() + kStateSlot + 6;
     const qreal textRight = area.right() - (showClose ? kCloseSize + 10 : 10);
-    const QFont titleFont = theme::uiFont(theme::kUiTextPx, active ? QFont::Medium : QFont::Normal);
+    const QFont titleFont = theme::uiFont(theme::kUiTextPx, active || bell ? QFont::Medium : QFont::Normal);
     const QFont smallFont = theme::uiFont(theme::kUiSmallPx);
     const QFontMetricsF titleMetrics(titleFont);
     const QFontMetricsF smallMetrics(smallFont);
@@ -900,8 +947,13 @@ bool TabList::event(QEvent* event)
         QString text;
 
         if (index >= 0 && stateRect(rowRectAt(index)).contains(help->pos())) {
-            const protocol::PaneId pane = mostUrgentPane(tabAt(index), m_panes);
+            const protocol::TabLayout& tab = tabAt(index);
+            const protocol::PaneId pane = mostUrgentPane(tab, m_panes);
             text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
+
+            if (text.isEmpty() && m_bells.contains(tab.id)) {
+                text = QStringLiteral("Bell");
+            }
         }
 
         if (text.isEmpty()) {
@@ -1048,9 +1100,13 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    // A plain click ends selecting and filtering.
+    // A plain click ends selecting, filtering and any sticky bell on the tab.
     clearSelection();
     m_anchor = tab;
+
+    if (m_bells.erase(tab) > 0) {
+        update();
+    }
 
     if (!m_filter.isEmpty()) {
         Q_EMIT filterResetRequested();

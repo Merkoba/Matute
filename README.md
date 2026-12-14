@@ -50,7 +50,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.4.0:
+Version 1.5.0:
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
@@ -223,30 +223,18 @@ Zig; later builds are incremental.
 
 | Keys | Action |
 |------|--------|
-| Ctrl+Shift+T | New tab (in the focused pane's directory) |
-| Ctrl+Shift+Q | Close the active tab (asks first if something runs) |
-| Ctrl+Shift+R | Rename the active tab (Enter keeps it, Escape cancels, empty goes back to the automatic name) |
-| Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
-| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
-| Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Move the active tab up / down |
-| Alt+1 … Alt+8, Alt+9 | Go to that tab, Alt+9 to the last one |
-| Ctrl+Shift+D / Ctrl+Shift+E | Split right / split down (middle-click the sidebar's split buttons to split left / up) |
-| Ctrl+Shift+Arrows | Move focus to the pane in that direction |
-| Ctrl+Alt+Shift+Arrows | Move the divider next to the focused pane |
-| Ctrl+Shift+Z | Zoom the focused pane to fill its tab, or back to the split |
-| Shift+PageUp / Shift+PageDown | Scroll history by a page |
-| Ctrl+Shift+Home / Ctrl+Shift+End | Scroll to the top of history / back to the bottom |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / default font (until Matute closes) |
-| Ctrl+Shift+B | Toggle the sidebar |
-| F11 | Toggle fullscreen |
-| Ctrl+Shift+M | Main menu |
-| Ctrl+, | Settings |
-| Ctrl+Shift+? | Keyboard shortcuts (also in the main menu) |
-
-Every key here can be changed in the settings (see
-[Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card always
-shows the keys in use.
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
+| Ctrl+Shift+T | New tab (in the focused pane's directory) |
+| Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
+| Shift+PageUp / Shift+PageDown | Scroll history by a page |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / default font (until Matute closes) |
+
+Only this core set is bound by default so terminal programs and TUI editors keep
+their keys (including `Ctrl+Shift+…` and `Alt+1…9`). Every other action—tab
+switching, splits, pane focus, divider resize, zoom, sidebar, fullscreen,
+menu, settings—can be bound under `[keybindings]` (see
+[Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card in
+the main menu always shows the keys in use.
 
 The title bar shows the focused pane's title, its full directory (`host:/path`
 inside ssh when the remote shell reports it), its position when the tab is
@@ -268,13 +256,17 @@ Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
 on a selected tab, or Delete, closes the whole selection after one
 confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Enter
-jumps to the first match, Escape clears it, and clicking a tab resets it. Clicking a pane focuses it. In a split tab every pane has a
+jumps to the first match, Escape clears it, and clicking a tab resets it. Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
+Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
+URL opens it in your browser. Scrolling back into history shows a thin overlay
+scroll indicator on the pane's right edge. In a split tab every pane has a
 slim header with its title and a ✕ that closes that pane; dragging a header
 up or down moves the divider above it (`headers = false` under `[panes]`
 hides them, and stacked panes then get a divider line to drag instead).
 Dropping files onto a pane pastes their paths (quoted for the shell, like
 Konsole), so dropping an image into Claude Code attaches it; dropped text
-pastes as is.
+pastes as is. Set `copy-on-select = true` under `[terminal]` to copy mouse
+selections straight to the clipboard as well as the primary selection.
 
 Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use
@@ -289,7 +281,7 @@ version), the window says so and offers to restart it (its sessions end).
 
 Settings live in `~/.config/matute/config.toml` (TOML), and the file holds
 only what you change; everything else keeps its default, including defaults
-that improve in later versions. **Settings…** in the main menu (Ctrl+,)
+that improve in later versions. **Settings…** in the main menu
 opens a window with two tabs:
 
 - **My Settings**: your file as text. It is checked as you type: problems
@@ -327,6 +319,16 @@ sidebar, which also moves the window), turn it off:
 titlebar = false
 ```
 
+To control how terminal bells (and background OSC 9/777 notifications) show up
+on tabs in the sidebar, set `bell` under `[tabs]` (`"sticky"` by default:
+flashes the row and keeps a bell indicator on inactive tabs until you switch to
+them; `"flash"` only flashes briefly; `"off"` ignores terminal bells):
+
+```toml
+[tabs]
+bell = "sticky"   # sticky (default), flash, off
+```
+
 #### Keyboard shortcuts
 
 Every shortcut can be changed, removed or doubled up under `[keybindings]`;
@@ -336,7 +338,7 @@ the Reference tab lists every action with its default key:
 [keybindings]
 rename-tab = "f2"                         # a single key
 split-left = ["ctrl+alt+left", "alt+h"]   # several keys
-zoom-pane = ""                            # no key (also [])
+close-pane = ""                           # no key (also [])
 ```
 
 Keys are modifiers (`ctrl`, `alt`, `shift`, `super`) and one key joined with

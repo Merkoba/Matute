@@ -215,4 +215,14 @@ QStringList describeHookChanges(const HookPlan& plan)
     return lines;
 }
 
+bool claudeHooksInstalled(const QString& settingsPath)
+{
+    if (!QFileInfo::exists(settingsPath)) {
+        return false;
+    }
+
+    const auto plan = planClaudeHooks(HookAction::Uninstall, settingsPath, QString());
+    return plan.has_value() && plan->hasChanges();
+}
+
 } // namespace matute::ctl

@@ -331,18 +331,22 @@ MainWindow (frameless QWidget)                        main_window.cpp
   double lines like the side-by-side ones (`Splitter::refreshDividers`).
 - Focus: the daemon's focused pane is the truth. Clicking a view (a
   `MouseFocusReason` focus-in) sends `pane.focus`; keyboard focus follows
-  `layout.changed`, so it never echoes back. `Ctrl+Shift+Arrows` pick the
-  neighbor geometrically (the pane on that side overlapping the focused one
-  the most across the movement axis).
-- Zoom (`Ctrl+Shift+Z`) is client-only: `TerminalArea` hides the branches
-  beside the focused pane's at every split level, so QSplitter gives it the
-  whole tab; the hidden panes keep their PTY size (hidden views never send
-  `pane.resize`). It ends when the focus moves to another pane or the tab is
-  down to one pane. `Ctrl+Alt+Shift+Arrows` move the divider next to the
-  focused pane a few cells and report the shares with `split.set_ratios`.
+  `layout.changed`, so it never echoes back. The focus actions (`focus-*`,
+  unbound by default) pick the neighbor geometrically (the pane on that side
+  overlapping the focused one the most across the movement axis).
+- Zoom (`zoom-pane`, unbound by default) is client-only: `TerminalArea` hides
+  the branches beside the focused pane's at every split level, so QSplitter
+  gives it the whole tab; the hidden panes keep their PTY size (hidden views
+  never send `pane.resize`). It ends when the focus moves to another pane or
+  the tab is down to one pane. The resize actions (`move-divider-*`, unbound by
+  default) move the divider next to the focused pane a few cells and report the
+  shares with `split.set_ratios`.
 - Key bindings: the actions, their file names, labels and default keys are
   one catalogue in `config/keybindings.cpp` (QtCore only, so `matutectl
-  config check` validates `[keybindings]` too). The GUI's live table
+  config check` validates `[keybindings]` too). Only the 9 core terminal
+  actions (`copy`, `paste`, `scroll-page-up`/`down`, `new-tab`, `close-pane`,
+  `font-bigger`/`smaller`/`reset`) have default keys so TUI apps and editors
+  keep their keys; everything else starts unbound. The GUI's live table
   (`client/key_bindings.cpp`) is rebuilt from the settings on every apply;
   an action may have several keys or none. A pressed key matches as Qt
   reports it and, unless it is a Latin letter, also by its US-layout
@@ -350,9 +354,11 @@ MainWindow (frameless QWidget)                        main_window.cpp
   work across layouts. The checker refuses keys the terminal needs (letters
   without Ctrl/Alt/Super, bare Enter or arrows) and a key on two actions, so
   the live table never has conflicts from a saved file. `helpSections()`
-  groups the table (plus the mouse gestures) for the Keyboard Shortcuts card. `TerminalView::event` accepts every `ShortcutOverride` (no Qt
-  shortcut takes a key first) and `keyPressEvent` checks the table before
-  sending anything to the daemon; Tab never moves focus.
+  groups the table (plus the mouse gestures) and the Keyboard Shortcuts card
+  shows only bound actions plus the mouse gestures. `TerminalView::event`
+  accepts every `ShortcutOverride` (no Qt shortcut takes a key first) and
+  `keyPressEvent` checks the table before sending anything to the daemon; Tab
+  never moves focus.
 - `KeyMap` (`key_map.cpp`): physical key from `nativeScanCode() - 8` (evdev)
   with a `Qt::Key` fallback; the unshifted codepoint is a heuristic (a typed
   letter's lowercase form, else the US layout's character for the key), so
@@ -420,17 +426,23 @@ MainWindow (frameless QWidget)                        main_window.cpp
   rectangle and font; preedit text is drawn at the cursor (underlined) and
   never sent; commit text goes to the daemon as `pane.input.text`.
 - Mouse:
+  - Ctrl+hover underlines `http://`/`https://` URLs (joining soft-wrapped rows,
+    trimming trailing punctuation and unmatched brackets, `url_detect.cpp`),
+    and Ctrl+click opens them via `QDesktopServices::openUrl`.
   - If the daemon reports mouse tracking on and Shift is not held: press,
     release, motion and wheel go to the daemon (`pane.input.mouse`).
   - Otherwise: left-drag selects (character), double-click word,
     triple-click line; selection is in absolute screen coordinates so it
-    works across scrollback. Selection → PRIMARY on release; Ctrl+Shift+C →
-    `pane.selection_text` → CLIPBOARD. Middle-click pastes PRIMARY.
+    works across scrollback. Selection → PRIMARY on release (and CLIPBOARD when
+    `terminal.copy-on-select = true`); Ctrl+Shift+C → `pane.selection_text` →
+    CLIPBOARD. Middle-click pastes PRIMARY; right-click opens the pane context
+    menu (Copy, Paste, Split, Zoom, Close).
   - Wheel: scrolls local history (fetching 200-row pages with `read_rows`
     for the visible rows plus a margin; rows not fetched yet paint blank for
-    a moment). On the alternate screen with mode 1007 on, wheel becomes arrow
-    keys (sent as key events). Typing, pasting or an IME commit returns to
-    the live output.
+    a moment) and shows a thin overlay scroll indicator on the right edge
+    (resting subtly visible while scrolled back, fading out at the bottom). On
+    the alternate screen with mode 1007 on, wheel becomes arrow keys (sent as
+    key events). Typing, pasting or an IME commit returns to the live output.
   - Alt+drag makes a rectangular selection. Qt 6 delivers a double click as
     press, release, press, double-click, release; clicks are counted on the
     presses.

@@ -106,6 +106,14 @@ public:
     // Briefly highlights a tab's row (a bell in one of its panes).
     void flashBell(protocol::TabId tab);
 
+    // Marks an inactive tab with a sticky bell indicator until it becomes
+    // active (ignored for the active tab).
+    void markBell(protocol::TabId tab);
+
+    // Clears every sticky bell indicator (e.g. when tabs.bell leaves "sticky").
+    void clearBells();
+    [[nodiscard]] bool hasBell(protocol::TabId tab) const;
+
     // Opens the inline editor on a tab's name.
     void startRename(protocol::TabId tab);
 
@@ -237,8 +245,10 @@ private:
     QVariantAnimation* m_hoverAnimation;
     qreal m_hoverValue = 0;
 
-    // Bell flashes in progress: tab -> time since the bell.
+    // Bell flashes in progress: tab -> time since the bell; and inactive tabs
+    // holding a sticky bell indicator until opened.
     std::map<protocol::TabId, QElapsedTimer> m_flashes;
+    std::set<protocol::TabId> m_bells;
     QTimer* m_animationTimer;
 
     // Scroll indicator: opacity, and a timer that starts its fade out.

@@ -84,6 +84,9 @@ public:
     // top-left corner while the sidebar is hidden.
     void openMainMenu(bool animate = true);
 
+    // Opens the context menu for a terminal pane at globalPosition.
+    void openPaneContextMenu(protocol::PaneId pane, QPoint globalPosition, bool animate = true);
+
     // The New Tab button: a single-pane tab, or with layouts configured a
     // picker below the button (Single Pane first, then the layouts by last
     // use, the last choice highlighted).
@@ -129,6 +132,7 @@ public:
     [[nodiscard]] TitleBar& titleBar() const { return *m_titleBar; }
     [[nodiscard]] TabList& tabList() const { return *m_tabs; }
     [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
+    [[nodiscard]] PopupMenu& paneMenu() const { return *m_paneMenu; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
     [[nodiscard]] const std::map<protocol::PaneId, PaneInfo>& paneInfo() const { return m_panes; }
 
@@ -263,6 +267,7 @@ private:
     TerminalArea* m_area;
     WindowFrame* m_frame;
     PopupMenu* m_menu;
+    PopupMenu* m_paneMenu;
     SettingsStore* m_settings;
     SettingsBanner* m_settingsBanner;
     QPointer<SettingsWindow> m_settingsWindow;

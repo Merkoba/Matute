@@ -72,4 +72,7 @@ std::expected<HookResult, QString> applyClaudeHooks(const HookPlan& plan, const 
 // "Add Matute's hook to: SessionStart, Stop, …".
 QStringList describeHookChanges(const HookPlan& plan);
 
+// True if settingsPath currently contains any Matute Claude Code hook.
+bool claudeHooksInstalled(const QString& settingsPath = defaultClaudeSettingsPath());
+
 } // namespace matute::ctl

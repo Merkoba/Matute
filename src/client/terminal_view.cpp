@@ -10,6 +10,7 @@
 #include "common/logging.h"
 
 #include <QClipboard>
+#include <QCursor>
 #include <QGuiApplication>
 #include <QApplication>
 #include <QDragEnterEvent>
@@ -24,6 +25,7 @@
 #include <QPaintEvent>
 #include <QPointer>
 #include <QTimer>
+#include <QVariantAnimation>
 
 #include <algorithm>
 #include <cmath>
@@ -42,6 +44,11 @@ constexpr int kHistoryPage = 200;
 
 // One wheel notch in QWheelEvent::angleDelta units.
 constexpr int kWheelStep = 120;
+
+// Scrollback indicator: width, hold before fading, resting opacity while scrolled up.
+constexpr int kScrollIndicatorWidth = 4;
+constexpr int kScrollIndicatorHoldMs = 800;
+constexpr qreal kScrollRestingOpacity = 0.55;
 
 protocol::MouseButton toButton(Qt::MouseButton button)
 {
@@ -100,15 +107,23 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     , m_renderer(theme::terminalFont())
     , m_resizeTimer(new QTimer(this))
     , m_blinkTimer(new QTimer(this))
+    , m_scrollIndicator(new QVariantAnimation(this))
+    , m_scrollHold(new QTimer(this))
 {
     setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
     setAcceptDrops(true);
     setMinimumSize(80, 40);
     m_resizeTimer->setSingleShot(true);
     m_resizeTimer->setInterval(0);
     m_blinkTimer->setInterval(theme::kCursorBlinkMs);
+    m_scrollIndicator->setDuration(theme::kFadeMs * 2);
+    m_scrollIndicator->setStartValue(0.0);
+    m_scrollIndicator->setEndValue(0.0);
+    m_scrollHold->setSingleShot(true);
+    m_scrollHold->setInterval(kScrollIndicatorHoldMs);
 
     connect(m_resizeTimer, &QTimer::timeout, this, [this] {
         sendResize(false);
@@ -117,6 +132,18 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     connect(m_blinkTimer, &QTimer::timeout, this, [this] {
         m_blinkOn = !m_blinkOn;
         update();
+    });
+
+    connect(m_scrollIndicator, &QVariantAnimation::valueChanged, this, [this] {
+        update();
+    });
+
+    connect(m_scrollHold, &QTimer::timeout, this, [this] {
+        m_scrollIndicator->stop();
+        m_scrollIndicator->setStartValue(m_scrollIndicator->currentValue());
+        m_scrollIndicator->setEndValue(m_model.following() ? 0.0 : kScrollRestingOpacity);
+        m_scrollIndicator->setDuration(theme::kFadeMs * 2);
+        m_scrollIndicator->start();
     });
 }
 
@@ -135,6 +162,12 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_reportedButtons = Qt::NoButton;
     m_fetching = false;
     m_fetchAgain = false;
+    m_pressedUrl.reset();
+    clearHoveredUrl();
+    m_scrollHold->stop();
+    m_scrollIndicator->stop();
+    m_scrollIndicator->setStartValue(0.0);
+    m_scrollIndicator->setEndValue(0.0);
     markAllDirty();
 
     if (pane != 0) {
@@ -148,10 +181,18 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
         return;
     }
 
+    const bool wasFollowing = m_model.following();
     const ModelDamage damage = m_model.apply(screen);
 
-    // Motion reports for hovering only while the program asks for all motion.
-    setMouseTracking(m_model.modes().mouseTracking && m_model.modes().mouseMotion == protocol::MouseMotion::Any);
+    // If the update returned us to live output (e.g. alt-screen switch or
+    // reflow), fade out any resting scroll indicator so it doesn't stick.
+    if (!wasFollowing && m_model.following()) {
+        hideScrollIndicator();
+    }
+
+    if (m_hoveredUrl && underMouse()) {
+        updateHoveredUrl(mapFromGlobal(QCursor::pos()), QGuiApplication::keyboardModifiers());
+    }
 
     if (damage.all || m_dirtyRows.size() != m_model.rows() || !m_model.following()) {
         // Scrolled back, the viewport rows sit elsewhere on screen: redraw all.
@@ -300,10 +341,18 @@ void TerminalView::setAttention(bool attention)
 
 void TerminalView::focusOutEvent(QFocusEvent* event)
 {
+    m_pressedUrl.reset();
+    clearHoveredUrl();
     updateBlink();
     sendFocus(false);
     update();
     QWidget::focusOutEvent(event);
+}
+
+void TerminalView::leaveEvent(QEvent* event)
+{
+    clearHoveredUrl();
+    QWidget::leaveEvent(event);
 }
 
 bool TerminalView::focusNextPrevChild(bool /*next*/)
@@ -313,6 +362,12 @@ bool TerminalView::focusNextPrevChild(bool /*next*/)
 
 void TerminalView::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Alt) {
+        clearHoveredUrl();
+    } else if (event->key() == Qt::Key_Control && underMouse()) {
+        updateHoveredUrl(mapFromGlobal(QCursor::pos()), event->modifiers() | Qt::ControlModifier);
+    }
+
     if (const auto action = actionForKey(*event)) {
         runAction(*action);
         return;
@@ -329,6 +384,10 @@ void TerminalView::keyPressEvent(QKeyEvent* event)
 
 void TerminalView::keyReleaseEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Control) {
+        clearHoveredUrl();
+    }
+
     // Auto-repeat arrives as repeated presses; bound keys never reach the terminal.
     if (event->isAutoRepeat() || actionForKey(*event)) {
         return;
@@ -405,7 +464,7 @@ void TerminalView::runAction(Action action)
 {
     switch (action) {
     case Action::Copy:
-        copySelection(QClipboard::Clipboard);
+        copySelection(true, false);
         break;
     case Action::Paste:
         pasteText(QGuiApplication::clipboard()->text(QClipboard::Clipboard), false);
@@ -501,6 +560,7 @@ void TerminalView::returnToBottom()
 {
     if (!m_model.following()) {
         m_model.scrollToBottom();
+        hideScrollIndicator();
         repaintAll();
     }
 }
@@ -520,6 +580,24 @@ TerminalView::PointerCell TerminalView::pointerCell(QPointF position) const
     const int column = std::clamp(static_cast<int>(std::floor(device.x() / metrics.cellWidth)), 0, cols - 1);
     const int row = std::clamp(static_cast<int>(std::floor(device.y() / metrics.cellHeight)), 0, rows - 1);
     return PointerCell{protocol::ScreenPoint{static_cast<std::uint16_t>(column), m_model.viewTop() + static_cast<std::uint32_t>(row)}, device};
+}
+
+std::optional<protocol::ScreenPoint> TerminalView::gridCellAt(QPointF position) const
+{
+    if (!m_model.ready() || m_model.cols() == 0 || m_model.rows() == 0) {
+        return std::nullopt;
+    }
+
+    const CellMetrics& metrics = m_renderer.metrics();
+    const QPointF device((position.x() * metrics.dpr) - metrics.padding, (position.y() * metrics.dpr) - metrics.padding);
+    const int column = static_cast<int>(std::floor(device.x() / metrics.cellWidth));
+    const int row = static_cast<int>(std::floor(device.y() / metrics.cellHeight));
+
+    if (column < 0 || column >= int{m_model.cols()} || row < 0 || row >= int{m_model.rows()}) {
+        return std::nullopt;
+    }
+
+    return protocol::ScreenPoint{static_cast<std::uint16_t>(column), m_model.viewTop() + static_cast<std::uint32_t>(row)};
 }
 
 bool TerminalView::reportsMouse(Qt::KeyboardModifiers modifiers) const
@@ -551,6 +629,18 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
 
     if (event->button() == Qt::LeftButton) {
         m_leftDown = true;
+
+        // Ctrl+click on a URL opens it on release without selecting or forwarding
+        // the press to a mouse-tracking app.
+        if (event->modifiers().testFlag(Qt::ControlModifier) && !event->modifiers().testFlag(Qt::AltModifier)) {
+            if (const auto cell = gridCellAt(event->position())) {
+                if (const auto url = urlAtCell(m_model, *cell)) {
+                    m_pressedUrl = url->url;
+                    m_pressedUrlPosition = event->position();
+                    return;
+                }
+            }
+        }
     }
 
     if (reportsMouse(event->modifiers())) {
@@ -563,6 +653,8 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
         handleSelectionPress(*event);
     } else if (event->button() == Qt::MiddleButton && QGuiApplication::clipboard()->supportsSelection()) {
         pasteText(QGuiApplication::clipboard()->text(QClipboard::Selection), true);
+    } else if (event->button() == Qt::RightButton && m_pane != 0) {
+        Q_EMIT contextMenuRequested(m_pane, event->globalPosition().toPoint());
     }
 }
 
@@ -601,6 +693,12 @@ void TerminalView::handleSelectionPress(const QMouseEvent& event)
 
 void TerminalView::mouseMoveEvent(QMouseEvent* event)
 {
+    updateHoveredUrl(event->position(), event->modifiers());
+
+    if (m_pressedUrl) {
+        return;
+    }
+
     if (reportsMouse(event->modifiers())) {
         const protocol::MouseMotion motion = m_model.modes().mouseMotion;
         const bool dragging = event->buttons() != Qt::NoButton;
@@ -631,6 +729,17 @@ void TerminalView::mouseReleaseEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
         m_leftDown = false;
+
+        if (m_pressedUrl) {
+            const QString url = *m_pressedUrl;
+            m_pressedUrl.reset();
+
+            if ((event->position() - m_pressedUrlPosition).manhattanLength() < QApplication::startDragDistance()) {
+                Q_EMIT urlActivated(QUrl(url));
+            }
+
+            return;
+        }
     }
 
     // Report releases of buttons the program saw pressed, even if Shift is
@@ -655,8 +764,11 @@ void TerminalView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    if (QGuiApplication::clipboard()->supportsSelection()) {
-        copySelection(QClipboard::Selection);
+    const bool copyPrimary = QGuiApplication::clipboard()->supportsSelection();
+    const bool copyClipboard = theme::settings().copyOnSelect;
+
+    if (copyPrimary || copyClipboard) {
+        copySelection(copyClipboard, copyPrimary);
     }
 }
 
@@ -715,9 +827,78 @@ void TerminalView::wheelEvent(QWheelEvent* event)
 void TerminalView::scrollView(int rows)
 {
     if (m_model.scrollBy(rows)) {
+        clearHoveredUrl();
+        pokeScrollIndicator();
         fetchHistory();
         repaintAll();
     }
+}
+
+void TerminalView::pokeScrollIndicator()
+{
+    if (m_model.historyRows() == 0) {
+        return;
+    }
+
+    m_scrollIndicator->stop();
+    m_scrollIndicator->setStartValue(m_scrollIndicator->currentValue().isValid() ? m_scrollIndicator->currentValue() : QVariant(0.0));
+    m_scrollIndicator->setEndValue(1.0);
+    m_scrollIndicator->setDuration(theme::kFadeMs);
+    m_scrollIndicator->start();
+    m_scrollHold->start();
+}
+
+void TerminalView::hideScrollIndicator()
+{
+    m_scrollHold->stop();
+    const qreal current = m_scrollIndicator->currentValue().toReal();
+
+    if (current <= 0.0) {
+        m_scrollIndicator->stop();
+        return;
+    }
+
+    m_scrollIndicator->stop();
+    m_scrollIndicator->setStartValue(current);
+    m_scrollIndicator->setEndValue(0.0);
+    m_scrollIndicator->setDuration(theme::kFadeMs);
+    m_scrollIndicator->start();
+}
+
+void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modifiers)
+{
+    if (!modifiers.testFlag(Qt::ControlModifier) || modifiers.testFlag(Qt::AltModifier) || m_selecting) {
+        clearHoveredUrl();
+        return;
+    }
+
+    const auto cell = gridCellAt(position);
+    const auto url = cell ? urlAtCell(m_model, *cell) : std::nullopt;
+
+    if (url == m_hoveredUrl) {
+        return;
+    }
+
+    m_hoveredUrl = url;
+
+    if (m_hoveredUrl) {
+        setCursor(Qt::PointingHandCursor);
+    } else {
+        unsetCursor();
+    }
+
+    update();
+}
+
+void TerminalView::clearHoveredUrl()
+{
+    if (!m_hoveredUrl) {
+        return;
+    }
+
+    m_hoveredUrl.reset();
+    unsetCursor();
+    update();
 }
 
 void TerminalView::fetchHistory()
@@ -779,11 +960,11 @@ void TerminalView::fetchHistory()
     });
 }
 
-void TerminalView::copySelection(QClipboard::Mode mode)
+void TerminalView::copySelection(bool clipboard, bool primary)
 {
     const auto range = m_model.selectionRange();
 
-    if (m_pane == 0 || !range) {
+    if (m_pane == 0 || !range || (!clipboard && !primary)) {
         return;
     }
 
@@ -798,12 +979,18 @@ void TerminalView::copySelection(QClipboard::Mode mode)
         m_model.historyDropped(),
     };
 
-    m_daemon.request(method::kPaneSelectionText, request.toJson(), [mode](const DaemonClient::Reply& reply) {
+    m_daemon.request(method::kPaneSelectionText, request.toJson(), [clipboard, primary](const DaemonClient::Reply& reply) {
         if (reply) {
             const QString text = reply->toObject().value(QLatin1String("text")).toString();
 
             if (!text.isEmpty()) {
-                QGuiApplication::clipboard()->setText(text, mode);
+                if (primary) {
+                    QGuiApplication::clipboard()->setText(text, QClipboard::Selection);
+                }
+
+                if (clipboard) {
+                    QGuiApplication::clipboard()->setText(text, QClipboard::Clipboard);
+                }
             }
         }
     });
@@ -914,12 +1101,68 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
         }
     }
 
+    paintHoveredUrl(painter);
+
     // Over everything (one translucent fill, rows stay untouched).
     if (m_dimmed) {
         painter.fillRect(rect(), QColor::fromRgbF(0, 0, 0, static_cast<float>(theme::settings().unfocusedDim)));
     }
 
+    paintScrollIndicator(painter);
     paintAttention(painter);
+}
+
+void TerminalView::paintHoveredUrl(QPainter& painter) const
+{
+    if (!m_hoveredUrl) {
+        return;
+    }
+
+    const CellMetrics& metrics = m_renderer.metrics();
+    const std::uint32_t top = m_model.viewTop();
+    const std::uint32_t bottom = top + m_model.rows();
+    const qreal thickness = metrics.lineWidth / metrics.dpr;
+    const qreal underlineOffset = metrics.underline / metrics.dpr;
+    const QColor color = theme::color(theme::kAccent);
+
+    for (const DetectedUrl::Span& span : m_hoveredUrl->spans) {
+        if (span.row < top || span.row >= bottom) {
+            continue;
+        }
+
+        const int viewRow = static_cast<int>(span.row - top);
+        const QRectF area = metrics.cellRect(span.firstColumn, viewRow, span.lastColumn - span.firstColumn + 1);
+        painter.fillRect(QRectF(area.left(), area.top() + underlineOffset, area.width(), thickness), color);
+    }
+}
+
+void TerminalView::paintScrollIndicator(QPainter& painter) const
+{
+    const std::uint32_t history = m_model.historyRows();
+    const qreal opacity = m_scrollIndicator->currentValue().toReal();
+
+    if (history == 0 || opacity <= 0) {
+        return;
+    }
+
+    const qreal track = std::max(0.0, static_cast<qreal>(height()) - 4.0);
+
+    if (track <= 0) {
+        return;
+    }
+
+    const qreal total = static_cast<qreal>(history) + m_model.rows();
+    const qreal thumbHeight = std::clamp(track * (static_cast<qreal>(m_model.rows()) / total), 24.0, track);
+    const qreal progress = static_cast<qreal>(m_model.viewTop()) / history;
+    const qreal top = 2.0 + ((track - thumbHeight) * progress);
+    QColor thumb = theme::color(theme::kTextMuted);
+    thumb.setAlphaF(static_cast<float>(0.45 * opacity));
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(thumb);
+    painter.drawRoundedRect(QRectF(width() - kScrollIndicatorWidth - 2, top, kScrollIndicatorWidth, thumbHeight), 2, 2);
+    painter.restore();
 }
 
 void TerminalView::paintAttention(QPainter& painter) const

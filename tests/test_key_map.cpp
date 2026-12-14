@@ -157,13 +157,18 @@ void TestKeyMap::bindings()
     QVERIFY(!actionForKey(*interrupt).has_value());
     const auto newTab = press(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier, 28, QString());
     QCOMPARE(actionForKey(*newTab), std::optional(Action::NewTab));
-    const auto nextTab = press(Qt::Key_PageDown, Qt::ControlModifier, 117, QString());
-    QCOMPARE(actionForKey(*nextTab), std::optional(Action::NextTab));
-    const auto focusLeft = press(Qt::Key_Left, Qt::ControlModifier | Qt::ShiftModifier, 113, QString());
-    QCOMPARE(actionForKey(*focusLeft), std::optional(Action::FocusLeft));
+    const auto closePane = press(Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier, 17, QString());
+    QCOMPARE(actionForKey(*closePane), std::optional(Action::ClosePane));
 
-    // By default every action but split-left/up has one key, and no two
-    // bindings share keys.
+    // Non-core actions are unbound by default so they reach TUI apps and editors.
+    const auto closeTab = press(Qt::Key_Q, Qt::ControlModifier | Qt::ShiftModifier, 16, QString());
+    QVERIFY(!actionForKey(*closeTab).has_value());
+    const auto focusLeft = press(Qt::Key_Left, Qt::ControlModifier | Qt::ShiftModifier, 113, QString());
+    QVERIFY(!actionForKey(*focusLeft).has_value());
+    const auto altThree = press(Qt::Key_3, Qt::AltModifier, 12, QString());
+    QVERIFY(!actionForKey(*altThree).has_value());
+
+    // By default only the 9 core actions have keys, and no two share keys.
     QSet<int> actions;
     QSet<int> keys;
 
@@ -174,25 +179,24 @@ void TestKeyMap::bindings()
         keys.insert(binding.keys.toCombined());
     }
 
-    QCOMPARE(actions.size(), matute::config::kActionCount - 2);
-    QVERIFY(keysFor(Action::SplitLeft).empty());
-    QCOMPARE(shortcutText(Action::SplitRight), QStringLiteral("Ctrl+Shift+D"));
-    QCOMPARE(shortcutText(Action::MoveTabDown), QStringLiteral("Ctrl+Shift+PgDn"));
+    QCOMPARE(actions.size(), 9);
+    QVERIFY(keysFor(Action::CloseTab).empty());
+    QVERIFY(keysFor(Action::SplitRight).empty());
+    QCOMPARE(shortcutText(Action::NewTab), QStringLiteral("Ctrl+Shift+T"));
+    QCOMPARE(shortcutText(Action::ScrollPageDown), QStringLiteral("Shift+PgDn"));
     QVERIFY(shortcutText(Action::SplitUp).isEmpty());
 
-    // Alt+1..8 name their tab, Alt+9 the last one.
-    const auto altThree = press(Qt::Key_3, Qt::AltModifier, 12, QString());
-    QCOMPARE(actionForKey(*altThree), std::optional(Action::GoToTab3));
+    // tabNumber maps GoToTab1..8 to 1..8 and GoToLastTab to 0.
     QCOMPARE(tabNumber(Action::GoToTab1), std::optional(1));
     QCOMPARE(tabNumber(Action::GoToTab8), std::optional(8));
     QCOMPARE(tabNumber(Action::GoToLastTab), std::optional(0));
     QVERIFY(!tabNumber(Action::NewTab).has_value());
 
-    // Shift+PgUp scrolls; Ctrl+Shift+PgUp moves the tab.
+    // Shift+PgUp scrolls; Ctrl+Shift+PgUp is unbound by default.
     const auto pageUp = press(Qt::Key_PageUp, Qt::ShiftModifier, 112, QString());
     QCOMPARE(actionForKey(*pageUp), std::optional(Action::ScrollPageUp));
     const auto moveUp = press(Qt::Key_PageUp, Qt::ControlModifier | Qt::ShiftModifier, 112, QString());
-    QCOMPARE(actionForKey(*moveUp), std::optional(Action::MoveTabUp));
+    QVERIFY(!actionForKey(*moveUp).has_value());
 
     // Keypad +, - and 0 change the font size like the main-row keys.
     const auto keypadPlus = press(Qt::Key_Plus, Qt::ControlModifier | Qt::KeypadModifier, 78, QStringLiteral("+"));
@@ -221,6 +225,7 @@ void TestKeyMap::configuredBindings()
     settings.keyBindings[Action::NewTab] = {QKeyCombination(Qt::NoModifier, Qt::Key_F2), QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_T)};
     settings.keyBindings[Action::Copy] = {};
     settings.keyBindings[Action::GoToTab1] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_1)};
+    settings.keyBindings[Action::GoToTab3] = {QKeyCombination(Qt::AltModifier, Qt::Key_3)};
     setKeyBindings(settings);
 
     const auto f2 = press(Qt::Key_F2, {}, 60, QString());
@@ -274,7 +279,12 @@ void TestKeyMap::helpCoversEveryAction()
 
         for (const HelpRow& row : section.rows) {
             QVERIFY(!row.label.isEmpty());
-            QVERIFY(!row.keys.empty() || (row.actions.size() == 1 && keysFor(row.actions.front()).empty()));
+
+            const bool allUnbound = !row.actions.empty() && std::ranges::all_of(row.actions, [](Action action) {
+                return keysFor(action).empty();
+            });
+
+            QVERIFY(!row.keys.empty() || allUnbound);
 
             for (const Action action : row.actions) {
                 QVERIFY2(!listed.contains(static_cast<int>(action)), qPrintable(actionLabel(action)));
@@ -301,6 +311,15 @@ void TestKeyMap::helpCoversEveryAction()
     settings.keyBindings[Action::FocusLeft] = {QKeyCombination(Qt::AltModifier, Qt::Key_H)};
     setKeyBindings(settings);
     QCOMPARE(rowCount(), grouped + 3);
+
+    // Binding all four directions with matching modifiers collapses them back
+    // into one row ("Alt+Arrows").
+    settings.keyBindings[Action::FocusLeft] = {QKeyCombination(Qt::AltModifier, Qt::Key_Left)};
+    settings.keyBindings[Action::FocusRight] = {QKeyCombination(Qt::AltModifier, Qt::Key_Right)};
+    settings.keyBindings[Action::FocusUp] = {QKeyCombination(Qt::AltModifier, Qt::Key_Up)};
+    settings.keyBindings[Action::FocusDown] = {QKeyCombination(Qt::AltModifier, Qt::Key_Down)};
+    setKeyBindings(settings);
+    QCOMPARE(rowCount(), grouped);
     setKeyBindings(matute::config::Settings{});
 }
 

@@ -61,6 +61,8 @@ add_library(matute_client STATIC
     theme.h
     title_bar.cpp
     title_bar.h
+    url_detect.cpp
+    url_detect.h
     window_frame.cpp
     window_frame.h
 )
@@ -70,6 +72,7 @@ matute_target_defaults(matute_client)
 
 # Icons (and later license texts) compiled into the binary, under :/icons/...
 set(MATUTE_ICONS
+    bell.svg
     check.svg
     chevron-down.svg
     chevron-left.svg

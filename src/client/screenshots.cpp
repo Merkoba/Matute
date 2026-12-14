@@ -480,7 +480,7 @@ int renderWindowScreenshots(const QString& dir)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 1.4.0, protocol 4).");
+                                                "Matute (version 1.5.0, protocol 4).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
@@ -492,10 +492,12 @@ int renderWindowScreenshots(const QString& dir)
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
-    // A bell on tab 3, caught mid-flash, and the inline rename of tab 2.
+    // A bell on tab 3 (mid-flash), a sticky bell on tab 4, and the inline rename of tab 2.
     window.tabList().flashBell(3);
+    window.tabList().markBell(4);
     window.tabList().startRename(2);
     failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-rename-bell-1x.png"));
+    window.tabList().clearBells();
     window.tabList().setFocus();
     QCoreApplication::processEvents();
 
@@ -504,6 +506,11 @@ int renderWindowScreenshots(const QString& dir)
     window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
     failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
     menu->close();
+
+    // The pane context menu, on a split tab so Zoom Pane is shown too.
+    window.openPaneContextMenu(1, window.mapToGlobal(QPoint(360, 180)), false);
+    failures += saveImage(grabWidget(window.paneMenu(), 2.0), dir + QStringLiteral("/menu-pane-2x.png"));
+    window.paneMenu().close();
 
     // The New Tab layout picker, with two layouts.
     {

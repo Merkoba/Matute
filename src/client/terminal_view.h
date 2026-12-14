@@ -6,16 +6,20 @@
 #include "client/key_bindings.h"
 #include "client/screen_model.h"
 #include "client/terminal_renderer.h"
+#include "client/url_detect.h"
 #include "protocol/messages.h"
 
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QUrl>
 #include <QWidget>
 
+#include <optional>
 #include <vector>
 
 class QTimer;
+class QVariantAnimation;
 
 namespace matute::client {
 
@@ -62,6 +66,9 @@ public:
     void setAttention(bool attention);
     [[nodiscard]] bool attention() const { return m_attention; }
 
+    // Runs a view-local action (Copy, Paste, Scroll*) or forwards it.
+    void runAction(Action action);
+
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
     [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
 
@@ -75,6 +82,12 @@ Q_SIGNALS:
 
     // The user clicked into this view (keyboard focus by mouse).
     void clickedToFocus(matute::protocol::PaneId pane);
+
+    // Ctrl+click on a URL in the terminal.
+    void urlActivated(const QUrl& url);
+
+    // Right-click (or Shift+Right-click over a mouse app) on this pane.
+    void contextMenuRequested(matute::protocol::PaneId pane, QPoint globalPosition);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -96,6 +109,7 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
     // Dropped files paste their shell-quoted paths (dropPasteText), other
     // drops their text, like a paste from the clipboard.
@@ -113,6 +127,8 @@ private:
 
     // Paints the rows marked dirty into the backing image.
     void renderDirtyRows();
+    void paintHoveredUrl(QPainter& painter) const;
+    void paintScrollIndicator(QPainter& painter) const;
     void paintAttention(QPainter& painter) const;
 
     void markAllDirty();
@@ -120,7 +136,15 @@ private:
     // Cursor blinking runs only while focused and the program asks for it.
     void updateBlink();
 
-    void runAction(Action action);
+    // Updates the Ctrl-hovered URL underline and cursor shape.
+    void updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modifiers);
+    void clearHoveredUrl();
+
+    // Shows the scrollback indicator, then fades to resting opacity (or 0 at
+    // bottom); hideScrollIndicator fades it out immediately when back at live.
+    void pokeScrollIndicator();
+    void hideScrollIndicator();
+
     void sendKey(const QKeyEvent& event, protocol::KeyAction action);
     void sendFocus(bool focused);
     void pasteText(const QString& text, bool primary);
@@ -141,6 +165,9 @@ private:
 
     [[nodiscard]] PointerCell pointerCell(QPointF position) const;
 
+    // Absolute grid cell strictly inside the text area (nullopt in padding).
+    [[nodiscard]] std::optional<protocol::ScreenPoint> gridCellAt(QPointF position) const;
+
     // The program gets the mouse (tracking on, Shift not held).
     [[nodiscard]] bool reportsMouse(Qt::KeyboardModifiers modifiers) const;
 
@@ -151,8 +178,8 @@ private:
     void scrollView(int rows);
     void fetchHistory();
 
-    // Copies the selection's text (from the daemon) to a clipboard.
-    void copySelection(QClipboard::Mode mode);
+    // Copies the selection's text (from the daemon) to the requested clipboards.
+    void copySelection(bool clipboard, bool primary);
 
     // Rows marked dirty when the selection or the scroll position changes.
     void repaintAll();
@@ -192,6 +219,16 @@ private:
     // A read_rows request is in flight; another one follows if needed.
     bool m_fetching = false;
     bool m_fetchAgain = false;
+
+    // Ctrl-hovered URL (underlined with pointing-hand cursor) and a pending
+    // Ctrl+left press on a URL waiting for release.
+    std::optional<DetectedUrl> m_hoveredUrl;
+    std::optional<QString> m_pressedUrl;
+    QPointF m_pressedUrlPosition;
+
+    // Thin overlay scrollback thumb on the right edge.
+    QVariantAnimation* m_scrollIndicator;
+    QTimer* m_scrollHold;
 
     // The grid size and cell size last sent with pane.resize.
     QSize m_sentGrid;

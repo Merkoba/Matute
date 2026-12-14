@@ -83,16 +83,45 @@ HelpRow row(Action action)
     return out;
 }
 
-// One help row for related actions while they all have their default keys:
-// the first one's caps with `key` as the last cap. Otherwise a row each.
-void addGroup(std::vector<HelpRow>& rows, const QString& label, const std::vector<Action>& actions, const QString& key)
+struct GroupMember {
+    Action action{};
+    Qt::Key key{};
+};
+
+// One help row for related actions when they are all unbound, or when every
+// member has a single key matching its expected key with the same modifiers
+// (e.g. Alt+1..8 -> Alt+1…8, Alt+Arrows). Otherwise a row each.
+void addGroup(std::vector<HelpRow>& rows, const QString& label, const std::vector<GroupMember>& members, const QString& key)
 {
-    const bool defaults = std::ranges::all_of(actions, [](Action action) {
-        const std::vector<QKeyCombination> keys = keysFor(action);
-        return !keys.empty() && keys == config::defaultKeys(action);
+    std::vector<Action> actions;
+    actions.reserve(members.size());
+
+    for (const GroupMember& member : members) {
+        actions.push_back(member.action);
+    }
+
+    const bool allEmpty = std::ranges::all_of(actions, [](Action action) {
+        return keysFor(action).empty();
     });
 
-    if (!defaults) {
+    if (allEmpty) {
+        rows.push_back(HelpRow{.label = label, .keys = {}, .actions = std::move(actions)});
+        return;
+    }
+
+    const std::vector<QKeyCombination> firstKeys = keysFor(members.front().action);
+    bool uniform = firstKeys.size() == 1 && firstKeys.front().key() == members.front().key;
+
+    if (uniform) {
+        const Qt::KeyboardModifiers modifiers = firstKeys.front().keyboardModifiers();
+
+        uniform = std::ranges::all_of(members, [modifiers](const GroupMember& member) {
+            const std::vector<QKeyCombination> keys = keysFor(member.action);
+            return keys.size() == 1 && keys.front().key() == member.key && keys.front().keyboardModifiers() == modifiers;
+        });
+    }
+
+    if (!uniform) {
         for (const Action action : actions) {
             rows.push_back(row(action));
         }
@@ -100,9 +129,9 @@ void addGroup(std::vector<HelpRow>& rows, const QString& label, const std::vecto
         return;
     }
 
-    QStringList caps = config::displayKeyCaps(keysFor(actions.front()).front());
+    QStringList caps = config::displayKeyCaps(firstKeys.front());
     caps.back() = key;
-    rows.push_back(HelpRow{.label = label, .keys = {caps}, .actions = actions});
+    rows.push_back(HelpRow{.label = label, .keys = {caps}, .actions = std::move(actions)});
 }
 
 // A mouse gesture (no action); each entry of `ways` is one way to do it.
@@ -212,7 +241,16 @@ std::vector<HelpSection> helpSections()
     addGroup(
         tabs,
         QStringLiteral("Go to Tab 1–8"),
-        {Action::GoToTab1, Action::GoToTab2, Action::GoToTab3, Action::GoToTab4, Action::GoToTab5, Action::GoToTab6, Action::GoToTab7, Action::GoToTab8},
+        {
+            GroupMember{Action::GoToTab1, Qt::Key_1},
+            GroupMember{Action::GoToTab2, Qt::Key_2},
+            GroupMember{Action::GoToTab3, Qt::Key_3},
+            GroupMember{Action::GoToTab4, Qt::Key_4},
+            GroupMember{Action::GoToTab5, Qt::Key_5},
+            GroupMember{Action::GoToTab6, Qt::Key_6},
+            GroupMember{Action::GoToTab7, Qt::Key_7},
+            GroupMember{Action::GoToTab8, Qt::Key_8},
+        },
         QStringLiteral("1…8")
     );
 
@@ -226,8 +264,29 @@ std::vector<HelpSection> helpSections()
         row(Action::ClosePane),
     };
 
-    addGroup(panes, QStringLiteral("Focus Pane"), {Action::FocusLeft, Action::FocusRight, Action::FocusUp, Action::FocusDown}, QStringLiteral("Arrows"));
-    addGroup(panes, QStringLiteral("Move Divider"), {Action::ResizeLeft, Action::ResizeRight, Action::ResizeUp, Action::ResizeDown}, QStringLiteral("Arrows"));
+    addGroup(
+        panes,
+        QStringLiteral("Focus Pane"),
+        {
+            GroupMember{Action::FocusLeft, Qt::Key_Left},
+            GroupMember{Action::FocusRight, Qt::Key_Right},
+            GroupMember{Action::FocusUp, Qt::Key_Up},
+            GroupMember{Action::FocusDown, Qt::Key_Down},
+        },
+        QStringLiteral("Arrows")
+    );
+
+    addGroup(
+        panes,
+        QStringLiteral("Move Divider"),
+        {
+            GroupMember{Action::ResizeLeft, Qt::Key_Left},
+            GroupMember{Action::ResizeRight, Qt::Key_Right},
+            GroupMember{Action::ResizeUp, Qt::Key_Up},
+            GroupMember{Action::ResizeDown, Qt::Key_Down},
+        },
+        QStringLiteral("Arrows")
+    );
     panes.push_back(row(Action::ToggleZoom));
 
     return {
@@ -264,6 +323,8 @@ std::vector<HelpSection> helpSections()
                 gesture(QStringLiteral("Select a rectangle"), {{QStringLiteral("Alt"), QStringLiteral("Drag")}}),
                 gesture(QStringLiteral("Select over a mouse app"), {{QStringLiteral("Shift"), QStringLiteral("Drag")}}),
                 gesture(QStringLiteral("Paste the selection"), {{QStringLiteral("Middle-click")}}),
+                gesture(QStringLiteral("Open a link"), {{QStringLiteral("Ctrl"), QStringLiteral("Click")}}),
+                gesture(QStringLiteral("Pane menu"), {{QStringLiteral("Right-click")}}),
                 gesture(QStringLiteral("Reset a split"), {{QStringLiteral("Double-click divider")}}),
                 gesture(QStringLiteral("Split left / up"), {{QStringLiteral("Middle-click split button")}}),
                 gesture(QStringLiteral("Rename a tab"), {{QStringLiteral("Double-click tab")}}),

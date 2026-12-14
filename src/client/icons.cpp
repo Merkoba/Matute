@@ -18,6 +18,8 @@ namespace {
 QString resourcePath(Icon icon)
 {
     switch (icon) {
+    case Icon::Bell:
+        return QStringLiteral(":/icons/bell.svg");
     case Icon::Plus:
         return QStringLiteral(":/icons/plus.svg");
     case Icon::X:

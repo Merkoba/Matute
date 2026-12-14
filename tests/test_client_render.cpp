@@ -9,6 +9,7 @@
 #include "client/screenshots.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
+#include "client/url_detect.h"
 
 #include <QApplication>
 #include <QCursor>
@@ -44,6 +45,7 @@ private Q_SLOTS:
     void tipGuardKeepsTipsOffThePointer();
     void shellQuoting();
     void dropPastesQuotedPaths();
+    void urlDetection();
 
 private:
     static protocol::ScreenUpdate update(std::uint16_t cols, std::uint16_t rows, std::uint32_t history, bool full);
@@ -447,6 +449,57 @@ void TestClientRender::dropPastesQuotedPaths()
     QMimeData empty;
     empty.setData(QStringLiteral("application/octet-stream"), QByteArray("x"));
     QVERIFY(client::dropPasteText(empty).isEmpty());
+}
+
+void TestClientRender::urlDetection()
+{
+    ScreenModel model;
+    auto frame = update(30, 6, 0, true);
+    frame.lines.push_back(line(0, QStringLiteral("see (https://example.com/a).")));
+    frame.lines.push_back(line(1, QStringLiteral("https://en.wikipedia.org/wiki/")));
+    frame.lines.back().wrapped = true;
+    frame.lines.push_back(line(2, QStringLiteral("Foo_(bar), ok")));
+    frame.lines.push_back(line(3, QStringLiteral("bare https:/// nope")));
+    frame.lines.push_back(line(4, QStringLiteral("│HTTPS://example.com/b│nick")));
+    frame.lines.push_back(line(5, QStringLiteral("http://[::1]:8080/ok")));
+    model.apply(frame);
+
+    // Parenthesized URL with trailing period: trims both "." and unmatched ")".
+    const auto first = client::urlAtCell(model, protocol::ScreenPoint{10, 0});
+    QVERIFY(first.has_value());
+    QCOMPARE(first->url, QStringLiteral("https://example.com/a"));
+    QCOMPARE(first->spans.size(), std::size_t{1});
+    QCOMPARE(first->spans.front().firstColumn, 5);
+    QCOMPARE(first->spans.front().lastColumn, 25);
+
+    // Outside the trimmed URL (on ")" or "."): nothing.
+    QVERIFY(!client::urlAtCell(model, protocol::ScreenPoint{0, 0}).has_value());
+    QVERIFY(!client::urlAtCell(model, protocol::ScreenPoint{26, 0}).has_value());
+    QVERIFY(!client::urlAtCell(model, protocol::ScreenPoint{27, 0}).has_value());
+
+    // Soft-wrapped URL with balanced parentheses and trailing comma.
+    const auto wrapped = client::urlAtCell(model, protocol::ScreenPoint{2, 2});
+    QVERIFY(wrapped.has_value());
+    QCOMPARE(wrapped->url, QStringLiteral("https://en.wikipedia.org/wiki/Foo_(bar)"));
+    QCOMPARE(wrapped->spans.size(), std::size_t{2});
+    QCOMPARE(wrapped->spans.at(0), (client::DetectedUrl::Span{.row = 1, .firstColumn = 0, .lastColumn = 29}));
+    QCOMPARE(wrapped->spans.at(1), (client::DetectedUrl::Span{.row = 2, .firstColumn = 0, .lastColumn = 8}));
+
+    // Hostless scheme: ignored.
+    QVERIFY(!client::urlAtCell(model, protocol::ScreenPoint{7, 3}).has_value());
+
+    // TUI box-drawing border stops the URL cleanly; uppercase scheme works.
+    const auto bordered = client::urlAtCell(model, protocol::ScreenPoint{5, 4});
+    QVERIFY(bordered.has_value());
+    QCOMPARE(bordered->url, QStringLiteral("HTTPS://example.com/b"));
+    QCOMPARE(bordered->spans.size(), std::size_t{1});
+    QCOMPARE(bordered->spans.front().firstColumn, 1);
+    QCOMPARE(bordered->spans.front().lastColumn, 21);
+
+    // IPv6 host in brackets stays intact.
+    const auto ipv6 = client::urlAtCell(model, protocol::ScreenPoint{10, 5});
+    QVERIFY(ipv6.has_value());
+    QCOMPARE(ipv6->url, QStringLiteral("http://[::1]:8080/ok"));
 }
 
 QTEST_MAIN(TestClientRender)

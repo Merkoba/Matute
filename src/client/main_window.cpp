@@ -25,6 +25,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -34,6 +35,7 @@
 #include <QJsonArray>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QStringList>
 #include <QTimer>
 #include <QKeyEvent>
@@ -97,6 +99,7 @@ MainWindow::MainWindow(QWidget* parent)
     , m_area(new TerminalArea(*m_daemon, m_splitter))
     , m_frame(new WindowFrame(this))
     , m_menu(new PopupMenu(this))
+    , m_paneMenu(new PopupMenu(this))
     , m_settings(new SettingsStore(config::configFilePath(), this))
     , m_settingsBanner(new SettingsBanner(m_area))
 {
@@ -233,6 +236,14 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_area, &TerminalArea::closeRequested, this, &MainWindow::closePane);
     connect(m_area, &TerminalArea::zoomChanged, this, &MainWindow::updateTitle);
 
+    connect(m_area, &TerminalArea::urlActivated, this, [](const QUrl& url) {
+        QDesktopServices::openUrl(url);
+    });
+
+    connect(m_area, &TerminalArea::contextMenuRequested, this, [this](protocol::PaneId pane, QPoint globalPosition) {
+        openPaneContextMenu(pane, globalPosition);
+    });
+
     connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
         m_daemon->request(method::kPaneFocus, paneParams(pane));
     });
@@ -250,6 +261,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout, const QList<QJsonObject>& panes) {
         m_panes.clear();
+        m_tabs->clearBells();
 
         for (const QJsonObject& meta : panes) {
             storePaneMeta(meta);
@@ -272,10 +284,21 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_daemon, &DaemonClient::paneNotification, this, &MainWindow::notifyFromPane);
     setNotifier(new DbusNotifier(this));
 
-    // A bell highlights the tab row briefly (no sound, no notification).
+    // A bell flashes the tab row and (with tabs.bell = "sticky") leaves a
+    // sticky indicator on inactive tabs until opened; "off" ignores bells.
     connect(m_daemon, &DaemonClient::paneBell, this, [this](protocol::PaneId pane) {
+        const QString& mode = theme::settings().tabBell;
+
+        if (mode == QLatin1String("off")) {
+            return;
+        }
+
         if (const protocol::TabId tab = tabOf(pane)) {
             m_tabs->flashBell(tab);
+
+            if (mode == QLatin1String("sticky") && tab != m_layout.activeTab) {
+                m_tabs->markBell(tab);
+            }
         }
     });
 
@@ -307,6 +330,11 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     m_titleBar->menuButton()->refreshShortcut();
     m_area->applySettings();
     m_sidebar->backgroundSwitcher()->refresh();
+
+    if (settings.tabBell != QLatin1String("sticky")) {
+        m_tabs->clearBells();
+    }
+
     updateTitleBar();
 
     // An older daemon doesn't know session.configure; its panes keep the
@@ -471,9 +499,19 @@ void MainWindow::notifyAgentChange(protocol::PaneId pane, protocol::AgentState p
 
 void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool hooked)
 {
+    const protocol::TabId tab = tabOf(pane);
+
     // An agent with hooks reports through them; its own OSC notifications
     // would notify twice for one event.
-    if (hooked || tabOf(pane) == 0 || paneVisible(pane) || !theme::settings().desktopNotifications) {
+    if (hooked || tab == 0) {
+        return;
+    }
+
+    if (tab != m_layout.activeTab && theme::settings().tabBell == QLatin1String("sticky")) {
+        m_tabs->markBell(tab);
+    }
+
+    if (paneVisible(pane) || !theme::settings().desktopNotifications) {
         return;
     }
 
@@ -1022,6 +1060,8 @@ void MainWindow::openMainMenu(bool animate)
     MenuItem newTab = item(QStringLiteral("New Tab"), Action::NewTab);
     newTab.enabled = attached;
 
+    const bool hooksInstalled = !m_preview && ctl::claudeHooksInstalled();
+
     std::vector<MenuItem> items = {
         newTab,
         splitRight,
@@ -1033,17 +1073,10 @@ void MainWindow::openMainMenu(bool animate)
         item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
         MenuItem{
-            .label = QStringLiteral("Install Claude Code Hooks…"),
+            .label = hooksInstalled ? QStringLiteral("Remove Claude Code Hooks…") : QStringLiteral("Install Claude Code Hooks…"),
             .run =
-                [this] {
-                    manageClaudeHooks(true);
-                },
-        },
-        MenuItem{
-            .label = QStringLiteral("Remove Claude Code Hooks…"),
-            .run =
-                [this] {
-                    manageClaudeHooks(false);
+                [this, hooksInstalled] {
+                    manageClaudeHooks(!hooksInstalled);
                 },
         },
         MenuItem::line(),
@@ -1055,38 +1088,47 @@ void MainWindow::openMainMenu(bool animate)
                 },
         },
         MenuItem::line(),
-        MenuItem{
+    };
+
+    // Minimize, Maximize and Close Window live in the title bar when it is
+    // shown; only repeat them in the menu when the title bar is hidden.
+    if (!theme::settings().titleBar) {
+        items.push_back(MenuItem{
             .label = QStringLiteral("Minimize"),
             .run =
                 [this] {
                     showMinimized();
                 },
-        },
-        MenuItem{
+        });
+
+        items.push_back(MenuItem{
             .label = isMaximized() ? QStringLiteral("Restore") : QStringLiteral("Maximize"),
             .run =
                 [this] {
                     setWindowState(windowState() ^ Qt::WindowMaximized);
                 },
-        },
-        MenuItem::line(),
-        MenuItem{
+        });
+
+        items.push_back(MenuItem::line());
+
+        items.push_back(MenuItem{
             .label = QStringLiteral("Close Window"),
             .run =
                 [this] {
                     close();
                 },
-        },
-        MenuItem{
-            .label = QStringLiteral("Quit and Kill All Sessions…"),
-            .run =
-                [this] {
-                    confirmQuitAll();
-                },
-            .enabled = attached,
-            .destructive = true,
-        },
-    };
+        });
+    }
+
+    items.push_back(MenuItem{
+        .label = QStringLiteral("Quit and Kill All Sessions…"),
+        .run =
+            [this] {
+                confirmQuitAll();
+            },
+        .enabled = attached,
+        .destructive = true,
+    });
 
     m_menu->setItems(std::move(items));
 
@@ -1099,6 +1141,92 @@ void MainWindow::openMainMenu(bool animate)
         m_menu->setDoubleClickZone({});
         m_menu->popup(mapToGlobal(QPoint(8, 8)), animate);
     }
+}
+
+void MainWindow::openPaneContextMenu(protocol::PaneId pane, QPoint globalPosition, bool animate)
+{
+    TerminalView* view = m_area->viewFor(pane);
+
+    if (view == nullptr) {
+        return;
+    }
+
+    const protocol::TabId tab = tabOf(pane);
+    const protocol::TabLayout* found = findTab(tab);
+    const bool split = found != nullptr && protocol::panesInOrder(found->root).size() > 1;
+    const bool zoomed = tab != 0 && m_area->zoomedPane(tab) != 0;
+    const bool hasSelection = view->model().hasSelection();
+    const QMimeData* clipboardMime = QGuiApplication::clipboard()->mimeData(QClipboard::Clipboard);
+    const bool hasClipboard = clipboardMime != nullptr && clipboardMime->hasText();
+    const QPointer<TerminalView> target(view);
+
+    std::vector<MenuItem> items = {
+        MenuItem{
+            .label = QStringLiteral("Copy"),
+            .shortcut = shortcutText(Action::Copy),
+            .run =
+                [target] {
+                    if (!target.isNull()) {
+                        target->runAction(Action::Copy);
+                    }
+                },
+            .enabled = hasSelection,
+        },
+        MenuItem{
+            .label = QStringLiteral("Paste"),
+            .shortcut = shortcutText(Action::Paste),
+            .run =
+                [target] {
+                    if (!target.isNull()) {
+                        target->runAction(Action::Paste);
+                    }
+                },
+            .enabled = hasClipboard,
+        },
+        MenuItem::line(),
+        MenuItem{
+            .label = QStringLiteral("Split Right"),
+            .shortcut = shortcutText(Action::SplitRight),
+            .run =
+                [this, pane] {
+                    splitPane(pane, true);
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Split Down"),
+            .shortcut = shortcutText(Action::SplitDown),
+            .run =
+                [this, pane] {
+                    splitPane(pane, false);
+                },
+        },
+    };
+
+    if (split) {
+        items.push_back(MenuItem{
+            .label = zoomed ? QStringLiteral("Unzoom Pane") : QStringLiteral("Zoom Pane"),
+            .shortcut = shortcutText(Action::ToggleZoom),
+            .run =
+                [this] {
+                    runAction(Action::ToggleZoom);
+                },
+        });
+    }
+
+    items.push_back(MenuItem::line());
+
+    items.push_back(MenuItem{
+        .label = QStringLiteral("Close Pane"),
+        .shortcut = shortcutText(Action::ClosePane),
+        .run =
+            [this, pane] {
+                closePane(pane);
+            },
+        .destructive = true,
+    });
+
+    m_paneMenu->setItems(std::move(items));
+    m_paneMenu->popup(globalPosition, animate);
 }
 
 void MainWindow::openNewTab(bool animate)

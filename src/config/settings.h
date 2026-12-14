@@ -40,6 +40,7 @@ struct Settings {
     int padding = 8;
     int scrollbackLines = 10000;
     QString shell;
+    bool copyOnSelect = false;
 
     // [colors]
     Rgba foreground = 0xFFD7DAE0;
@@ -70,6 +71,7 @@ struct Settings {
 
     // [tabs]
     bool confirmTabClose = false;
+    QString tabBell = QStringLiteral("sticky");
 
     // [panes]
     double unfocusedDim = 0.12;
@@ -99,6 +101,13 @@ struct Settings {
     [[nodiscard]] std::vector<QKeyCombination> keysFor(Action action) const;
 
     friend bool operator==(const Settings&, const Settings&) = default;
+};
+
+// The tabs.bell values: how a terminal bell shows up on a tab in the sidebar.
+inline constexpr std::array kTabBellModes = {
+    QLatin1StringView("off"),
+    QLatin1StringView("flash"),
+    QLatin1StringView("sticky"),
 };
 
 // The background.animation values: "off", then the animated presets the GUI
