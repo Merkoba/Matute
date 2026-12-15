@@ -238,6 +238,7 @@ Sidebar::Sidebar(QWidget* parent)
     filterButton->setFixedSize(theme::kActionRowHeight, m_filter->sizeHint().height());
     filterButton->setFocusPolicy(Qt::NoFocus);
     filterRow->addWidget(filterButton);
+    m_filterButton = filterButton;
     layout->addLayout(filterRow);
     layout->addStretch(1);
     layout->addWidget(m_switcher);
@@ -299,7 +300,10 @@ void Sidebar::showFilterMenu()
     });
 
     m_filterMenu->setItems(std::move(items));
-    m_filterMenu->popup(m_filter->mapToGlobal(QPoint(0, m_filter->height() + 4)));
+
+    // Under the button that was clicked, like the other button menus (not
+    // under the field, which starts far to the left of the cursor).
+    m_filterMenu->popup(m_filterButton->mapToGlobal(QPoint(0, m_filterButton->height() + 4)));
 }
 
 void Sidebar::setTabList(TabList* list)

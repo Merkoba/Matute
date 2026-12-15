@@ -110,13 +110,15 @@ protected:
 
 private:
     // The button right of the filter field: a menu of the ">mode" filters
-    // (Working, Done, ...) below the field; an item types its filter there.
+    // (Working, Done, ...) below the button; an item types its filter into
+    // the field.
     void showFilterMenu();
 
     AppHeader* m_header;
     ActionButtons* m_actions;
     QBoxLayout* m_filterRow = nullptr;
     QLineEdit* m_filter;
+    QWidget* m_filterButton = nullptr;
     PopupMenu* m_filterMenu;
     TabList* m_list = nullptr;
     BackgroundSwitcher* m_switcher;
