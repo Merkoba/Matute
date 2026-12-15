@@ -208,6 +208,13 @@ constexpr std::array kActions = {
         .defaultKey = {},
         .doc = "The menu of built-in terminal color schemes (colors.theme; also in the main menu)."_L1,
     },
+    ActionSpec{
+        .action = Action::Layouts,
+        .name = "layouts"_L1,
+        .label = "Layouts"_L1,
+        .defaultKey = {},
+        .doc = "The window that adds, edits and removes tab layouts (also in the main menu and the New Tab picker)."_L1,
+    },
     ActionSpec{.action = Action::Settings, .name = "settings"_L1, .label = "Settings"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{
         .action = Action::Shortcuts,

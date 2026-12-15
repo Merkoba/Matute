@@ -100,7 +100,13 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
                         {command (lines joined with "\n"), cwd, exec, hold}, LayoutDefinition {id, shapeText, shape, name, cwd, focus, panes}, expandHome.
-  schema.h/.cpp         SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, choices (strings), Apply Live/NewPanes/
+  layout_edit.h/.cpp    Editing layouts without their text (the Layouts window): ShapePath (child indexes from the root),
+                        shapeNodeAt, shapePanePaths, formatShape (ShapeNode -> canonical shape text), splitShapePane (sibling in a
+                        group of that kind, else a group of two in place), removeShapePane (a group of one collapses; fitSizes
+                        rescales), setShapeSizes (whole percents summing to 100), uniquePaneName, normalizedLayout (only what the
+                        file would mean: pane details of shape panes, exec with a command, hold with exec, focus on a pane),
+                        formatLayout (LayoutDefinition -> its [layouts.<id>] + [.panes] TOML; tomlKey quotes non-bare keys).
+  schema.h/.cpp         tomlString (a TOML basic string literal); SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, choices (strings), Apply Live/NewPanes/
                         Restart (describeApply),
                         doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
                         formatValue/formatAssignment (TOML literals), editDistance (OSA) + closestMatch (typo suggestions),
@@ -121,7 +127,12 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         newFileTemplate, insertSetting -> Insertion {text, position, inserted} (after the table's last value,
                         dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump;
                         insertAssignment does the work), insertKeyBinding (an action with its default keys);
-                        setSetting (existing value replaced in place, else insertSetting; background switcher, color theme menu).
+                        setSetting (existing value replaced in place, else insertSetting; background switcher, color theme menu);
+                        setLayouts(text, layouts) (the Layouts window's Save): the file cut into sections per table header
+                        (collectHeaderLines, comments right above a header belong to it), each layout owning its tables'
+                        sections; unchanged layouts keep their text, changed/new ones are formatLayout, all placed where the
+                        first one was (or at the end); refuses files with errors and layouts written as inline tables or
+                        dotted keys; the result is re-parsed and must give exactly these layouts and the same other settings.
 
 src/protocol/ (library matute_protocol)
   frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
@@ -202,7 +213,8 @@ src/client/   (library matute_client + executable matute)
                         QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TipGuard (app event
                         filter, main.cpp: every Qt::ToolTip window input-transparent, kept clear below the cursor or
                         flipped above it at the window's bottom, so Wayland tips don't land on the pointer), TextButton
-                        (Flat/Normal/Destructive/Primary, focus ring).
+                        (Flat/Normal/Destructive/Primary, focus ring; faded while disabled), CheckBox (painted box + label,
+                        accent fill + check while checked).
   title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader(compact) menu button, centered info
                         (TitleInfo via makeTitleInfo(PaneInfo, index, count) from MainWindow::updateTitle -> setInfo:
                         title, location ~/dir or host:/dir, hidden when mentionsPath in the title, "2/3" pill, agent
@@ -221,7 +233,8 @@ src/client/   (library matute_client + executable matute)
                         one "Close N tabs?" confirmation -> tab.close each), closePane
                         (last pane -> closeTab with tabs.confirm-close; pane.info fg_is_shell false -> confirmation); createConfirmation,
                         showOverlay (one at a time, grips on top), overlay(); openNewTab (layout picker or NewTab)/newTabWithLayout
-                        (ctl::tabCreateParams, layouts/recent); openMainMenu (PopupMenu below the header, or
+                        (ctl::tabCreateParams, layouts/recent; the picker ends with "Edit Layouts…"); openLayouts (one LayoutsWindow,
+                        WA_DeleteOnClose; its settingsRequested -> openSettings), layoutsWindow(); openMainMenu (PopupMenu below the header, or
                         top-left with the sidebar hidden; header double-click passes through; Minimize/Maximize/Close Window only when interface.titlebar = false; single Install/Remove Claude Code Hooks item via ctl::claudeHooksInstalled),
                         popupAtMenuButton (m_menu at the main menu's anchor); openColorThemeMenu (the default theme, then a
                         submenu per ColorTheme::group, current ✓ and preselected inside its group, disabled note when
@@ -370,7 +383,7 @@ src/client/   (library matute_client + executable matute)
                         state, frozen animations), titlebar-{agents,narrow,remote}-2x, card-{disconnected,taken-over,incompatible}-1x,
                         menu-main-2x, menu-color-theme-2x (a submenu open), dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, menu-pane-2x, menu-divider-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
+                        sidebar-rename-bell-1x, menu-tab-2x, menu-pane-2x, menu-divider-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference}-1x,
                         window-settings-banner-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
@@ -405,6 +418,22 @@ src/client/   (library matute_client + executable matute)
                         onFileReloaded (unmodified -> reload, unsaved -> ask); closeEvent (discard confirmation overlay).
                         SettingsBanner: card over the terminal area's top-right (messageFor: read error / errors / ignored
                         lines), Open Settings -> MainWindow::openSettings at the first problem.
+  layouts_window.h/.cpp  LayoutsWindow (top-level; main menu "Layouts…" / Action::Layouts / the New Tab picker's "Edit Layouts…"):
+                        tab layouts edited without writing them. Side panel: QListWidget of layouts + New / Duplicate / Move Up /
+                        Move Down / Remove (addLayout, duplicateLayout, moveLayout, removeLayout); editor page: id, tab name,
+                        cwd fields, ShapeDiagram, Split Right / Split Down / Remove Pane (splitPane, removePane via editShape:
+                        the change runs on a copy and must re-parse within the shape limits), shape text field (both ways;
+                        a broken text keeps the last shape drawn), shape message, selected pane: name (renamePane; a refused
+                        name stays in the field as a draft), command (QPlainTextEdit, one per line, commandFromText), cwd,
+                        CheckBoxes exec / hold / focus (setPaneDetails names an unnamed pane first: nameSelectedPane); notice
+                        page (no layouts, or blockedReason: file errors / layouts setLayouts can't rewrite); bar: status,
+                        Open Settings (settingsRequested), Revert, Save (Ctrl+S; config::setLayouts on the store's text ->
+                        SettingsStore::save). refresh() shows the model and only writes fields that differ; problem()
+                        (empty/repeated ids, shape errors) disables Save; onFileReloaded (taken when nothing is unsaved);
+                        closeEvent (discard confirmation overlay). ShapeDiagram: the shape as pane boxes (place: shapeRatios,
+                        kDiagramGap gaps = dividers), name / command / cwd / exec·hold / "focus" per pane, click ->
+                        paneClicked, gap drag -> sizesChanged (two neighbors trade share), gap double-click -> sizesReset;
+                        paneRect / dividerCenter for tests.
   code_editor.h/.cpp    CodeEditor (QPlainTextEdit): line gutter with problem dots, current line, diagnostics as wavy/dotted
                         underlines (ExtraSelections) + tooltips, range/diagnosticAt/goTo; toggleComment (Ctrl+/ in
                         keyPressEvent, Shift allowed; editable only); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
@@ -452,13 +481,18 @@ tests/
                         (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases, path + read/write; keybindings
                         (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
                         (parse, errors with offsets, limits, ratios; the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
-                        fields, diagnostics + fixes, too-long strings).
+                        fields, diagnostics + fixes, too-long strings), layout editing (shapeFormatsBack, shapeEdits: split / remove /
+                        sizes / names, layoutFormatsAsToml + normalizedLayout, setLayoutsKeepsTheRest: unchanged text kept, changed /
+                        removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
+                        strings, inline / dotted layouts and broken input refused).
   test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
                         applies settings + banner; switcher tooltips above the buttons; title bar follows
-                        interface.titlebar (kept in fullscreen).
+                        interface.titlebar (kept in fullscreen); LayoutsWindow (edit + save keeps the rest of the file,
+                        diagram clicks / gap drag / double-click / split limits, pane details + naming + focus, list buttons +
+                        name problems, blocked files + outside changes, opened from MainWindow).
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
                         rejected inputs, error line, depth limit, same data as QJsonDocument.
   test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501, XTWINOPS + mode 2048 size reports), focus, resize; OSC 7 decoding;
@@ -621,10 +655,13 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   (unbound)        ToggleFullScreen   MainWindow::runAction -> windowState ^ WindowFullScreen (also in the main menu)
   (unbound)        MainMenu      MainWindow::openMainMenu (also the sidebar header click)
   (unbound)        ColorTheme    MainWindow::openColorThemeMenu (also the main menu "Color Theme…"; "color-theme")
+  (unbound)        Layouts       MainWindow::openLayouts -> LayoutsWindow (also the main menu "Layouts…" and the New Tab
+                                 picker's "Edit Layouts…"; "layouts")
   (unbound)        Settings      MainWindow::openSettings -> SettingsWindow (also the main menu "Settings…")
   (unbound)        Shortcuts     MainWindow::showShortcuts -> shortcuts.cpp createShortcutsDialog (also the main menu
                                  "Keyboard Shortcuts"); rows from key_bindings.cpp helpSections() (test_key_map checks
                                  every action is listed once)
+  (layouts window) Ctrl+S save, Ctrl+W close (QShortcuts in LayoutsWindow's constructor).
   (settings window) Ctrl+S save, Ctrl+. apply fix, Ctrl+Enter copy setting (Reference), Ctrl+F find in the shown tab,
                    Ctrl+PgUp/PgDn tabs, Ctrl+W close (QShortcuts in SettingsWindow's constructor); Ctrl+/ toggle
                    comments (CodeEditor::keyPressEvent); F3 / Shift+F3 next/previous match (Shift+Enter in a find field
@@ -751,6 +788,10 @@ Settings: MainWindow::start -> SettingsStore::load -> config::readConfigText -> 
   fileReloaded -> MainWindow::updateSettingsBanner. Outside edits: QFileSystemWatcher -> 150 ms -> load().
   Settings window: main menu / Action::Settings -> openSettings -> SettingsWindow (text -> revalidate -> diagnostics/problems/status; Save ->
   SettingsStore::save (QSaveFile) -> apply; Reference -> buildReference; Copy -> insertSetting with the edited text's parsed values).
+Layouts window: main menu "Layouts…" / Action::Layouts / picker "Edit Layouts…" -> MainWindow::openLayouts -> LayoutsWindow
+  (loadFromStore: parseSettings of the store's text; a dry-run setLayouts says whether the file can be rewritten) -> edits
+  change m_layouts (LayoutDefinition list) through config/layout_edit.h -> refresh; Save -> config::setLayouts(store text,
+  m_layouts) -> SettingsStore::save -> the Settings flow (theme::settings().layouts: New Tab picker, matutectl reads the file).
 Color theme: main menu "Color Theme…" / Action::ColorTheme -> MainWindow::openColorThemeMenu (group submenus); theme highlighted
   -> previewColorTheme (not saved; on a group row, pointer off the menu, Escape / click away -> back to the saved settings); choice -> setColorTheme -> writeSetting (colors.theme) ->
   SettingsStore::save -> parseSettings applies the theme under the file's own [colors] keys -> the Settings flow.
@@ -778,6 +819,7 @@ WHERE TO CHANGE THINGS
   Bundled fonts            resources/fonts/*.ttf + list in src/client/CMakeLists.txt + src/client/fonts.cpp (+ license text,
                            about.cpp thirdPartyComponents, THIRD_PARTY.md)
   Application icon         resources/icons/app-icon.png (hicolor sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
+  Layout TOML output       src/config/layout_edit.cpp formatLayout / formatShape (what the Layouts window writes)
   Keybinding defaults      src/config/keybindings.cpp kActions
   Selection word characters  src/client/screen_model.cpp isWordCharacter
   Scrollback page size     src/client/terminal_view.cpp kHistoryPage

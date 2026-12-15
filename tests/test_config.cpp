@@ -3,6 +3,7 @@
 
 #include "config/color_themes.h"
 #include "config/config_file.h"
+#include "config/layout_edit.h"
 #include "config/layouts.h"
 #include "config/schema.h"
 #include "config/settings.h"
@@ -69,6 +70,11 @@ private Q_SLOTS:
     void shapeRatiosShareTheRest();
     void layoutsParseInFileOrder();
     void layoutDiagnostics();
+    void shapeFormatsBack();
+    void shapeEdits();
+    void layoutFormatsAsToml();
+    void setLayoutsKeepsTheRest();
+    void setLayoutsHandlesOddFiles();
 
     // Keybindings
     void actionCatalogue();
@@ -318,6 +324,370 @@ void TestConfig::layoutsParseInFileOrder()
 
     QCOMPARE(expandHome(QStringLiteral("~/code")), QDir::homePath() + QStringLiteral("/code"));
     QCOMPARE(expandHome(QStringLiteral("/tmp")), QStringLiteral("/tmp"));
+}
+
+namespace {
+
+ShapeNode shapeOf(const QString& text)
+{
+    return parseShape(text).value_or(ShapeNode{});
+}
+
+// A layout as the Layouts window hands it over: an id and a shape.
+LayoutDefinition makeLayout(const QString& id, const QString& shape)
+{
+    LayoutDefinition layout;
+    layout.id = id;
+    layout.shapeText = shape;
+    layout.shape = shapeOf(shape);
+    return layout;
+}
+
+} // namespace
+
+void TestConfig::shapeFormatsBack()
+{
+    const std::array texts = {
+        QStringLiteral("a"),
+        QStringLiteral("_"),
+        QStringLiteral("a | b"),
+        QStringLiteral("editor:60 / (shell | logs)"),
+        QStringLiteral("(a / b):30 | c | (d / (e | f:25))"),
+        QStringLiteral("a:33.3 | b:33.3 | c:33.4"),
+    };
+
+    for (const QString& text : texts) {
+        const auto shape = parseShape(text);
+        QVERIFY2(shape.has_value(), qPrintable(text));
+        QCOMPARE(formatShape(*shape), text);
+    }
+
+    // Spacing and a "%" don't survive; the tree does.
+    QCOMPARE(formatShape(shapeOf(QStringLiteral(" a|( b/c ):40% "))), QStringLiteral("a | (b / c):40"));
+    QCOMPARE(shapeOf(formatShape(shapeOf(QStringLiteral("a|(b/c):40")))), shapeOf(QStringLiteral("a|(b/c):40")));
+
+    // Paths: panes in reading order, groups by their member indexes.
+    const ShapeNode shape = shapeOf(QStringLiteral("a | (b / c)"));
+    const std::vector<ShapePath> paths = shapePanePaths(shape);
+    QCOMPARE(paths.size(), std::size_t{3});
+    QCOMPARE(paths.at(2), (ShapePath{1, 1}));
+    QCOMPARE(shapeNodeAt(shape, {1, 1})->name, QStringLiteral("c"));
+    QVERIFY(!shapeNodeAt(shape, {1})->isPane());
+    QVERIFY(shapeNodeAt(shape, {2}) == nullptr);
+    QVERIFY(shapeNodeAt(shape, {0, 0}) == nullptr);
+}
+
+void TestConfig::shapeEdits()
+{
+    // The only pane becomes a group of two; the same direction again adds a
+    // sibling, the other direction a group in the pane's place.
+    ShapeNode shape = shapeOf(QStringLiteral("a"));
+    QCOMPARE(splitShapePane(shape, {}, ShapeNode::Kind::SideBySide), (ShapePath{1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a | _"));
+    QCOMPARE(splitShapePane(shape, {0}, ShapeNode::Kind::SideBySide), (ShapePath{1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a | _ | _"));
+    QCOMPARE(splitShapePane(shape, {2}, ShapeNode::Kind::Stacked), (ShapePath{2, 1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a | _ | (_ / _)"));
+    QVERIFY(parseShape(formatShape(shape)).has_value());
+
+    // A sized pane shares its size with the new sibling, or hands it to the
+    // group that takes its place.
+    shape = shapeOf(QStringLiteral("a:60 | b"));
+    splitShapePane(shape, {0}, ShapeNode::Kind::SideBySide);
+    QCOMPARE(formatShape(shape), QStringLiteral("a:30 | _:30 | b"));
+    splitShapePane(shape, {2}, ShapeNode::Kind::SideBySide);
+    QCOMPARE(formatShape(shape), QStringLiteral("a:30 | _:30 | b | _"));
+    shape = shapeOf(QStringLiteral("a:60 | b"));
+    QCOMPARE(splitShapePane(shape, {0}, ShapeNode::Kind::Stacked), (ShapePath{0, 1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("(a / _):60 | b"));
+
+    // Removing: a group of one gives way to its member (and its size).
+    shape = shapeOf(QStringLiteral("a | (b / c)"));
+    QCOMPARE(removeShapePane(shape, {1, 0}), (ShapePath{1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a | c"));
+    shape = shapeOf(QStringLiteral("(a / b):40 | c"));
+    QCOMPARE(removeShapePane(shape, {0, 1}), (ShapePath{0}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a:40 | c"));
+
+    // Sizes that no longer add up to 100 are rescaled; an unsized member
+    // just takes the room.
+    shape = shapeOf(QStringLiteral("a:50 | b:30 | c:20"));
+    QCOMPARE(removeShapePane(shape, {1}), (ShapePath{1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a:71 | c:29"));
+    shape = shapeOf(QStringLiteral("a:60 | b | c"));
+    QCOMPARE(removeShapePane(shape, {2}), (ShapePath{1}));
+    QCOMPARE(formatShape(shape), QStringLiteral("a:60 | b"));
+
+    // The selection lands on a pane, also when a group took the place.
+    shape = shapeOf(QStringLiteral("a | (b / c) | d"));
+    QCOMPARE(removeShapePane(shape, {0}), (ShapePath{0, 0}));
+
+    // The last pane stays.
+    shape = shapeOf(QStringLiteral("a"));
+    QCOMPARE(removeShapePane(shape, {}), ShapePath{});
+    QCOMPARE(formatShape(shape), QStringLiteral("a"));
+
+    // Whole percents that add up to 100.
+    shape = shapeOf(QStringLiteral("a | b | c"));
+    const std::array thirds = {1.0, 1.0, 1.0};
+    setShapeSizes(shape, thirds);
+    QCOMPARE(formatShape(shape), QStringLiteral("a:34 | b:33 | c:33"));
+    QVERIFY(parseShape(formatShape(shape)).has_value());
+    const std::array uneven = {0.001, 0.999, 1.0};
+    setShapeSizes(shape, uneven);
+    QVERIFY(parseShape(formatShape(shape)).has_value());
+
+    QCOMPARE(uniquePaneName(shapeOf(QStringLiteral("a | b")), QStringLiteral("pane")), QStringLiteral("pane"));
+    QCOMPARE(uniquePaneName(shapeOf(QStringLiteral("pane | pane2 | _")), QStringLiteral("pane")), QStringLiteral("pane3"));
+}
+
+void TestConfig::layoutFormatsAsToml()
+{
+    LayoutDefinition layout = makeLayout(QStringLiteral("dev"), QStringLiteral("editor:60 | (shell / logs)"));
+    layout.name = QStringLiteral("Dev");
+    layout.cwd = QStringLiteral("~/code");
+    layout.focus = QStringLiteral("shell");
+    layout.panes[QStringLiteral("editor")] = LayoutPane{.command = QStringLiteral("nvim \"a b\""), .exec = false, .hold = false, .cwd = {}};
+    layout.panes[QStringLiteral("logs")] = LayoutPane{.command = QStringLiteral("cd log\ntail -f dev.log"), .exec = true, .hold = true, .cwd = QStringLiteral("log")};
+
+    // Left out: a pane the shape doesn't have, and one that sets nothing.
+    layout.panes[QStringLiteral("gone")] = LayoutPane{.command = QStringLiteral("x"), .exec = false, .hold = false, .cwd = {}};
+    layout.panes[QStringLiteral("shell")] = LayoutPane{};
+
+    const QString text = formatLayout(layout);
+
+    QCOMPARE(
+        text,
+        QStringLiteral(
+            "[layouts.dev]\n"
+            "shape = \"editor:60 | (shell / logs)\"\n"
+            "name = \"Dev\"\n"
+            "cwd = \"~/code\"\n"
+            "focus = \"shell\"\n"
+            "\n"
+            "[layouts.dev.panes]\n"
+            "editor = { command = \"nvim \\\"a b\\\"\" }\n"
+            "logs = { command = [\"cd log\", \"tail -f dev.log\"], cwd = \"log\", exec = true, hold = true }"
+        )
+    );
+
+    const ParseResult parsed = parseSettings(text + QLatin1Char('\n'));
+    QVERIFY(parsed.diagnostics.empty());
+    QCOMPARE(parsed.settings.layouts.size(), std::size_t{1});
+    QVERIFY(normalizedLayout(parsed.settings.layouts.front()) == normalizedLayout(layout));
+
+    // Nothing optional: just the shape.
+    QCOMPARE(formatLayout(makeLayout(QStringLiteral("two"), QStringLiteral("_ | _"))), QStringLiteral("[layouts.two]\nshape = \"_ | _\""));
+
+    // Names that aren't bare TOML keys are quoted.
+    LayoutDefinition odd = makeLayout(QStringLiteral("my layout"), QStringLiteral("café | b"));
+    odd.panes[QStringLiteral("café")] = LayoutPane{.command = QStringLiteral("ls"), .exec = false, .hold = false, .cwd = {}};
+    const ParseResult oddParsed = parseSettings(formatLayout(odd) + QLatin1Char('\n'));
+    QVERIFY(oddParsed.diagnostics.empty());
+    QCOMPARE(oddParsed.settings.layouts.front().id, QStringLiteral("my layout"));
+    QCOMPARE(oddParsed.settings.layouts.front().panes.at(QStringLiteral("café")).command, QStringLiteral("ls"));
+
+    // What the file wouldn't mean is dropped: exec without a command, hold
+    // without exec, the focus on a pane that isn't there.
+    LayoutDefinition loose = makeLayout(QStringLiteral("x"), QStringLiteral("a | b"));
+    loose.focus = QStringLiteral("c");
+    loose.panes[QStringLiteral("a")] = LayoutPane{.command = {}, .exec = true, .hold = true, .cwd = {}};
+    loose.panes[QStringLiteral("b")] = LayoutPane{.command = QStringLiteral("top"), .exec = false, .hold = true, .cwd = {}};
+    const LayoutDefinition clean = normalizedLayout(loose);
+    QVERIFY(clean.focus.isEmpty());
+    QVERIFY(!clean.panes.contains(QStringLiteral("a")));
+    QVERIFY(!clean.panes.at(QStringLiteral("b")).hold);
+}
+
+void TestConfig::setLayoutsKeepsTheRest()
+{
+    const QString text = QStringLiteral(
+        "# top\n"
+        "[font]\n"
+        "size = 13\n"
+        "\n"
+        "# my dev layout\n"
+        "[layouts.dev]\n"
+        "shape = \"a | b\"  # two\n"
+        "\n"
+        "[layouts.dev.panes]\n"
+        "a = { command = \"vim\" }\n"
+        "\n"
+        "[layouts.logs]\n"
+        "shape = \"x / y\"\n"
+        "\n"
+        "[terminal]\n"
+        "scrollback-lines = 5000\n"
+    );
+
+    const std::vector<LayoutDefinition> layouts = parseSettings(text).settings.layouts;
+    QCOMPARE(layouts.size(), std::size_t{2});
+
+    // Nothing changed: nothing is rewritten.
+    QCOMPARE(setLayouts(text, layouts).value_or(QString()), text);
+
+    // One changed: its section is written anew, the other keeps its
+    // comments, and the settings around them stay.
+    std::vector<LayoutDefinition> changed = layouts;
+    changed.at(1) = makeLayout(QStringLiteral("logs"), QStringLiteral("x | y"));
+
+    QCOMPARE(
+        setLayouts(text, changed).value_or(QString()),
+        QStringLiteral(
+            "# top\n"
+            "[font]\n"
+            "size = 13\n"
+            "\n"
+            "# my dev layout\n"
+            "[layouts.dev]\n"
+            "shape = \"a | b\"  # two\n"
+            "\n"
+            "[layouts.dev.panes]\n"
+            "a = { command = \"vim\" }\n"
+            "\n"
+            "[layouts.logs]\n"
+            "shape = \"x | y\"\n"
+            "\n"
+            "[terminal]\n"
+            "scrollback-lines = 5000\n"
+        )
+    );
+
+    // One removed: its sections go, with the comment right above them.
+    QCOMPARE(
+        setLayouts(text, {layouts.at(1)}).value_or(QString()),
+        QStringLiteral(
+            "# top\n"
+            "[font]\n"
+            "size = 13\n"
+            "\n"
+            "[layouts.logs]\n"
+            "shape = \"x / y\"\n"
+            "\n"
+            "[terminal]\n"
+            "scrollback-lines = 5000\n"
+        )
+    );
+
+    QCOMPARE(setLayouts(text, {}).value_or(QString()), QStringLiteral("# top\n[font]\nsize = 13\n\n[terminal]\nscrollback-lines = 5000\n"));
+
+    // Reordered: each keeps its own text.
+    QCOMPARE(
+        setLayouts(text, {layouts.at(1), layouts.at(0)}).value_or(QString()),
+        QStringLiteral(
+            "# top\n"
+            "[font]\n"
+            "size = 13\n"
+            "\n"
+            "[layouts.logs]\n"
+            "shape = \"x / y\"\n"
+            "\n"
+            "# my dev layout\n"
+            "[layouts.dev]\n"
+            "shape = \"a | b\"  # two\n"
+            "\n"
+            "[layouts.dev.panes]\n"
+            "a = { command = \"vim\" }\n"
+            "\n"
+            "[terminal]\n"
+            "scrollback-lines = 5000\n"
+        )
+    );
+
+    // Renamed and added ones are written anew, in the order given.
+    std::vector<LayoutDefinition> renamed = layouts;
+    renamed.at(0).id = QStringLiteral("work");
+    renamed.push_back(makeLayout(QStringLiteral("three"), QStringLiteral("_ | _ | _")));
+    const auto rewritten = setLayouts(text, renamed);
+    QVERIFY(rewritten.has_value());
+    const ParseResult parsed = parseSettings(*rewritten);
+    QVERIFY(!parsed.hasErrors());
+    QCOMPARE(parsed.settings.layouts.size(), std::size_t{3});
+    QCOMPARE(parsed.settings.layouts.at(0).id, QStringLiteral("work"));
+    QCOMPARE(parsed.settings.layouts.at(0).panes.at(QStringLiteral("a")).command, QStringLiteral("vim"));
+    QCOMPARE(parsed.settings.layouts.at(2).id, QStringLiteral("three"));
+    QCOMPARE(parsed.settings.fontSize, 13.0);
+    QVERIFY(!rewritten->contains(QStringLiteral("[layouts.dev")));
+    QVERIFY(rewritten->contains(QStringLiteral("[layouts.logs]\nshape = \"x / y\"\n")));
+
+    // A file without layouts gets them at the end; an empty one starts with them.
+    QCOMPARE(
+        setLayouts(QStringLiteral("[font]\nsize = 13"), {makeLayout(QStringLiteral("dev"), QStringLiteral("a | b"))}).value_or(QString()),
+        QStringLiteral("[font]\nsize = 13\n\n[layouts.dev]\nshape = \"a | b\"\n")
+    );
+
+    QCOMPARE(setLayouts(QString(), {makeLayout(QStringLiteral("dev"), QStringLiteral("_"))}).value_or(QString()), QStringLiteral("[layouts.dev]\nshape = \"_\"\n"));
+    QCOMPARE(setLayouts(QString(), {}).value_or(QStringLiteral("?")), QString());
+    const auto onTemplate = setLayouts(newFileTemplate(), {makeLayout(QStringLiteral("dev"), QStringLiteral("a | b"))});
+    QVERIFY(onTemplate.has_value());
+    QVERIFY(onTemplate->startsWith(newFileTemplate()));
+    QVERIFY(onTemplate->endsWith(QStringLiteral("\n\n[layouts.dev]\nshape = \"a | b\"\n")));
+}
+
+void TestConfig::setLayoutsHandlesOddFiles()
+{
+    // A layout's sections apart from each other, its panes before its own
+    // header: gathered where the first one was, the rest untouched.
+    const QString scattered = QStringLiteral(
+        "[layouts.dev.panes]\n"
+        "a = { command = \"vim\" }\n"
+        "\n"
+        "[font]\n"
+        "size = 13\n"
+        "\n"
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+    );
+
+    std::vector<LayoutDefinition> layouts = parseSettings(scattered).settings.layouts;
+    QCOMPARE(layouts.size(), std::size_t{1});
+    const auto same = setLayouts(scattered, layouts);
+    QVERIFY2(same.has_value(), qPrintable(same.error_or(QString())));
+    QVERIFY(parseSettings(*same).settings.layouts == layouts);
+    QCOMPARE(parseSettings(*same).settings.fontSize, 13.0);
+    layouts.front().name = QStringLiteral("Dev");
+    const auto named = setLayouts(scattered, layouts);
+    QVERIFY2(named.has_value(), qPrintable(named.error_or(QString())));
+    QCOMPARE(parseSettings(*named).settings.layouts.front().name, QStringLiteral("Dev"));
+    QCOMPARE(parseSettings(*named).settings.layouts.front().panes.at(QStringLiteral("a")).command, QStringLiteral("vim"));
+    QVERIFY(named->contains(QStringLiteral("[font]\nsize = 13\n")));
+
+    // Table lookalikes inside a multi-line string are not headers.
+    const QString tricky = QStringLiteral(
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+        "\n"
+        "[layouts.dev.panes.a]\n"
+        "command = \"\"\"\n"
+        "echo one\n"
+        "[layouts.fake]\n"
+        "\"\"\"\n"
+        "\n"
+        "[font]\n"
+        "size = 13\n"
+    );
+
+    const auto removed = setLayouts(tricky, {});
+    QVERIFY2(removed.has_value(), qPrintable(removed.error_or(QString())));
+    QCOMPARE(*removed, QStringLiteral("[font]\nsize = 13\n"));
+
+    // Layouts that aren't [layouts.name] sections can't be replaced.
+    const std::vector<LayoutDefinition> one = {makeLayout(QStringLiteral("dev"), QStringLiteral("a | b"))};
+    const auto inlineTable = setLayouts(QStringLiteral("[layouts]\ndev = { shape = \"a | b\" }\n"), one);
+    QVERIFY(!inlineTable.has_value());
+    QVERIFY(inlineTable.error().contains(QStringLiteral("inline table")));
+    QVERIFY(!setLayouts(QStringLiteral("[layouts]\ndev.shape = \"a | b\"\n"), one).has_value());
+    QVERIFY(!setLayouts(QStringLiteral("layouts.dev.shape = \"a | b\"\n"), one).has_value());
+
+    // Neither can a file with errors, nor layouts that wouldn't parse.
+    QVERIFY(!setLayouts(QStringLiteral("[font]\nsize = \"huge\"\n"), one).has_value());
+    QVERIFY(!setLayouts(QString(), {makeLayout(QString(), QStringLiteral("a"))}).has_value());
+    QVERIFY(!setLayouts(QString(), {one.front(), one.front()}).has_value());
+    LayoutDefinition broken = one.front();
+    broken.shapeText = QStringLiteral("a | (b");
+    const auto refused = setLayouts(QString(), {broken});
+    QVERIFY(!refused.has_value());
+    QVERIFY(refused.error().contains(QStringLiteral("never closed")));
 }
 
 void TestConfig::layoutDiagnostics()

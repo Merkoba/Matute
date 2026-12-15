@@ -33,6 +33,7 @@ class Overlay;
 class PopupMenu;
 class SettingsBanner;
 class SettingsStore;
+class LayoutsWindow;
 class SettingsWindow;
 class Sidebar;
 class Splitter;
@@ -115,6 +116,11 @@ public:
     // user's file if given.
     void openSettings(int line = 0, int column = 1);
 
+    // The Layouts window (one; raised if open): tab layouts added, edited
+    // and removed without writing them by hand (main menu, Action::Layouts
+    // or the New Tab picker's "Edit Layouts…").
+    void openLayouts();
+
     // Sets background.animation in the user's file (the sidebar switcher):
     // the value is replaced in place or added, saved, and applied like any
     // other change. A file with errors refuses the save (the banner says why).
@@ -138,6 +144,7 @@ public:
     void previewColorTheme(const QString& name);
 
     [[nodiscard]] SettingsWindow* settingsWindow() const;
+    [[nodiscard]] LayoutsWindow* layoutsWindow() const;
     [[nodiscard]] SettingsStore& settingsStore() const { return *m_settings; }
     [[nodiscard]] SettingsBanner& settingsBanner() const { return *m_settingsBanner; }
 
@@ -339,6 +346,7 @@ private:
     SettingsStore* m_settings;
     SettingsBanner* m_settingsBanner;
     QPointer<SettingsWindow> m_settingsWindow;
+    QPointer<LayoutsWindow> m_layoutsWindow;
 
     // A settings file was applied at least once (errors keep "previous"
     // settings rather than the defaults).

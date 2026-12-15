@@ -168,4 +168,25 @@ private:
     HoverFader* m_hover;
 };
 
+// A check box with a label: a small box, accent-filled with a check mark
+// while checked. Space or a click toggles it.
+class CheckBox : public QAbstractButton {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(CheckBox)
+
+public:
+    explicit CheckBox(const QString& text, QWidget* parent = nullptr);
+    ~CheckBox() override;
+
+    [[nodiscard]] QSize sizeHint() const override;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+
+private:
+    HoverFader* m_hover;
+};
+
 } // namespace matute::client

@@ -17,7 +17,8 @@ namespace matute::config {
 // only what the user changed. Parsing is TOML 1.0 (toml++, used only in
 // config_file.cpp) followed by a check of every table, key and value against
 // the schema. Nothing here writes TOML from a parsed tree, so the user's
-// comments and layout are never touched.
+// comments and formatting are never touched (setLayouts alone writes whole
+// sections anew, and only those of the layouts that changed).
 
 enum class Severity {
     // The file can't be used (syntax, wrong type, out of range).
@@ -107,5 +108,16 @@ std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action a
 // stays), a missing one is added like insertSetting. For quick changes from
 // the GUI (the sidebar's background switcher). Fails like insertSetting.
 std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings);
+
+// The user's text with its tab layouts replaced by layouts, in that order
+// (the Layouts window). A layout the file already has unchanged keeps its text
+// as written, comments included; a changed or new one is written fresh
+// (formatLayout), a missing one is removed, and everything else in the file
+// stays. The layouts end up together, where the file's first one was (at the
+// end if it had none). Fails (with a message for the user) when the file has
+// errors, when a layout isn't written as a [layouts.<name>] section (an
+// inline table or dotted keys can't be replaced), or when layouts has an
+// empty or repeated id or a shape that doesn't parse.
+std::expected<QString, QString> setLayouts(const QString& text, const std::vector<LayoutDefinition>& layouts);
 
 } // namespace matute::config

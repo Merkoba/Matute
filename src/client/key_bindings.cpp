@@ -300,6 +300,7 @@ std::vector<HelpSection> helpSections()
                 row(Action::ToggleFullScreen),
                 row(Action::MainMenu),
                 row(Action::ColorTheme),
+                row(Action::Layouts),
                 row(Action::Settings),
                 row(Action::Shortcuts),
             },

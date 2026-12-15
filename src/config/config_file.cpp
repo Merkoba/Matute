@@ -4,6 +4,7 @@
 #include "config/config_file.h"
 
 #include "config/color_themes.h"
+#include "config/layout_edit.h"
 
 #include <QDir>
 #include <QFile>
@@ -1210,6 +1211,257 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
     QString out = text;
     out.replace(begin, end - begin, formatValue(spec, settings));
     return out;
+}
+
+namespace {
+
+// A "[table]" or "[[table]]" header line (1-based).
+bool isHeaderLine(const Lines& lines, int line)
+{
+    return line >= 1 && line <= lines.count() && lines.text(line).trimmed().startsWith(QLatin1Char('['));
+}
+
+// The header lines of node's tables that have one (not inline tables, nor
+// tables made of dotted keys), node's own included.
+void collectHeaderLines(const toml::node& node, const Lines& lines, std::vector<int>& out)
+{
+    if (const toml::table* table = node.as_table()) {
+        if (table->is_inline()) {
+            return;
+        }
+
+        if (const int line = static_cast<int>(table->source().begin.line); isHeaderLine(lines, line)) {
+            out.push_back(line);
+        }
+
+        for (auto&& [key, child] : *table) {
+            collectHeaderLines(child, lines, out);
+        }
+    } else if (const toml::array* array = node.as_array()) {
+        for (const toml::node& item : *array) {
+            collectHeaderLines(item, lines, out);
+        }
+    }
+}
+
+void dropTrailingBlankLines(QStringList& lines)
+{
+    while (!lines.isEmpty() && lines.back().trimmed().isEmpty()) {
+        lines.removeLast();
+    }
+}
+
+// Adds a block of lines, one blank line apart from what is above it.
+void appendBlock(QStringList& out, const QStringList& block)
+{
+    if (!out.isEmpty() && !out.back().trimmed().isEmpty()) {
+        out.append(QString());
+    }
+
+    out.append(block);
+}
+
+const LayoutDefinition* findLayoutById(const std::vector<LayoutDefinition>& layouts, const QString& id)
+{
+    const auto found = std::ranges::find(layouts, id, &LayoutDefinition::id);
+    return found != layouts.end() ? &*found : nullptr;
+}
+
+} // namespace
+
+std::expected<QString, QString> setLayouts(const QString& text, const std::vector<LayoutDefinition>& layouts)
+{
+    const ParseResult before = parseSettings(text);
+
+    if (before.hasErrors()) {
+        return std::unexpected(QStringLiteral("Fix the errors in the settings file first."));
+    }
+
+    // What to write: each layout as its shape text reads.
+    std::vector<LayoutDefinition> wanted;
+
+    for (const LayoutDefinition& layout : layouts) {
+        if (layout.id.isEmpty()) {
+            return std::unexpected(QStringLiteral("A layout needs a name."));
+        }
+
+        if (findLayoutById(wanted, layout.id) != nullptr) {
+            return std::unexpected(QStringLiteral("Two layouts are named “%1”.").arg(layout.id));
+        }
+
+        auto shape = parseShape(layout.shapeText);
+
+        if (!shape) {
+            return std::unexpected(QStringLiteral("%1: %2").arg(layout.id, shape.error().message));
+        }
+
+        LayoutDefinition clean = layout;
+        clean.shape = std::move(*shape);
+        wanted.push_back(normalizedLayout(std::move(clean)));
+    }
+
+    const QByteArray utf8 = text.toUtf8();
+    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+
+    // parseSettings found no errors, so it parses; checked all the same.
+    if (!parsed) {
+        return std::unexpected(QStringLiteral("Fix the errors in the settings file first."));
+    }
+
+    const Lines lines(text);
+    const toml::table& root = parsed.table();
+
+    // The file is cut into sections: each table header, with the comment
+    // lines right above it, up to the next one. A layout owns the sections
+    // of its own tables ([layouts.dev], [layouts.dev.panes], ...).
+    std::vector<int> headers;
+    collectHeaderLines(root, lines, headers);
+    std::ranges::sort(headers);
+    const auto repeated = std::ranges::unique(headers);
+    headers.erase(repeated.begin(), repeated.end());
+    std::map<int, QString> owners;
+
+    if (const toml::table* table = root.get_as<toml::table>("layouts")) {
+        for (auto&& [key, node] : *table) {
+            const QString id = fromToml(key.str());
+            const toml::table* layout = node.as_table();
+
+            if (layout == nullptr || layout->is_inline() || !isHeaderLine(lines, static_cast<int>(layout->source().begin.line))) {
+                return std::unexpected(
+                    QStringLiteral("The layout “%1” isn't written as a [layouts.%1] section (an inline table or dotted keys), "
+                                   "so it can't be rewritten here. Edit the layouts in Settings.")
+                        .arg(id)
+                );
+            }
+
+            std::vector<int> own;
+            collectHeaderLines(*layout, lines, own);
+
+            for (const int line : own) {
+                owners.insert_or_assign(line, id);
+            }
+        }
+    }
+
+    // Each line's layout (empty: not part of one), and each layout's lines.
+    std::vector<QString> lineOwner(static_cast<std::size_t>(lines.count()) + 1);
+    std::map<QString, QStringList> written;
+    std::map<QString, int> lastLine;
+    int firstOwned = 0;
+
+    for (std::size_t i = 0; i < headers.size(); ++i) {
+        const auto owner = owners.find(headers.at(i));
+
+        if (owner == owners.end()) {
+            continue;
+        }
+
+        // Where a section starts: its header, or the comments attached to it.
+        const auto sectionStart = [&](std::size_t index) {
+            int start = headers.at(index);
+            const int previous = index > 0 ? headers.at(index - 1) : 0;
+
+            while (start - 1 > previous && lines.text(start - 1).trimmed().startsWith(QLatin1Char('#'))) {
+                --start;
+            }
+
+            return start;
+        };
+
+        const int start = sectionStart(i);
+        const int end = i + 1 < headers.size() ? sectionStart(i + 1) : lines.count() + 1;
+        const QString& id = owner->second;
+        QStringList& block = written[id];
+
+        // Sections of one layout that aren't next to each other end up together.
+        if (lastLine.contains(id) && lastLine.at(id) + 1 != start) {
+            dropTrailingBlankLines(block);
+            block.append(QString());
+        }
+
+        for (int line = start; line < end; ++line) {
+            lineOwner.at(static_cast<std::size_t>(line)) = id;
+            block.append(lines.text(line));
+        }
+
+        lastLine.insert_or_assign(id, end - 1);
+        firstOwned = firstOwned == 0 ? start : std::min(firstOwned, start);
+    }
+
+    // The new layouts as blocks of lines: the file's own text where nothing
+    // changed, fresh TOML otherwise.
+    QStringList blocks;
+
+    for (const LayoutDefinition& layout : wanted) {
+        const LayoutDefinition* existing = findLayoutById(before.settings.layouts, layout.id);
+        QStringList block;
+
+        if (existing != nullptr && written.contains(layout.id) && normalizedLayout(*existing) == layout) {
+            block = written.at(layout.id);
+            dropTrailingBlankLines(block);
+        } else {
+            block = formatLayout(layout).split(QLatin1Char('\n'));
+        }
+
+        appendBlock(blocks, block);
+    }
+
+    // Everything else stays where it is; the layouts go where the first one was.
+    QStringList out;
+    bool placed = false;
+    bool justPlaced = false;
+
+    for (int line = 1; line <= lines.count(); ++line) {
+        if (line == firstOwned) {
+            appendBlock(out, blocks);
+            placed = true;
+            justPlaced = !blocks.isEmpty();
+        }
+
+        if (!lineOwner.at(static_cast<std::size_t>(line)).isEmpty()) {
+            continue;
+        }
+
+        // Right after the layouts: one blank line before what follows.
+        if (justPlaced && !lines.text(line).trimmed().isEmpty()) {
+            out.append(QString());
+        }
+
+        justPlaced = false;
+        out.append(lines.text(line));
+    }
+
+    if (!placed) {
+        dropTrailingBlankLines(out);
+        appendBlock(out, blocks);
+    }
+
+    dropTrailingBlankLines(out);
+    QString result = out.join(QLatin1Char('\n'));
+
+    if (!result.isEmpty()) {
+        result += QLatin1Char('\n');
+    }
+
+    // The safety net: the new text must read as exactly these layouts and
+    // the same settings as before. Anything else means the file is laid out
+    // in a way this didn't foresee, and it is left alone.
+    ParseResult after = parseSettings(result);
+    Settings expected = before.settings;
+    expected.layouts.clear();
+    bool same = !after.hasErrors() && after.settings.layouts.size() == wanted.size();
+
+    for (std::size_t i = 0; same && i < wanted.size(); ++i) {
+        same = normalizedLayout(after.settings.layouts.at(i)) == wanted.at(i);
+    }
+
+    after.settings.layouts.clear();
+
+    if (!same || after.settings != expected) {
+        return std::unexpected(QStringLiteral("The settings file is laid out in a way the layouts can't be rewritten in safely. Edit them in Settings."));
+    }
+
+    return result;
 }
 
 } // namespace matute::config

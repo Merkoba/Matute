@@ -27,6 +27,8 @@ add_library(matute_client STATIC
     key_bindings.h
     key_map.cpp
     key_map.h
+    layouts_window.cpp
+    layouts_window.h
     main_window.cpp
     main_window.h
     notifier.cpp

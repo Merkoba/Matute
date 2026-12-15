@@ -474,6 +474,24 @@ highlighted so Enter repeats it. Ctrl+Shift+T always opens a single pane.
 in a layout (an unclosed parenthesis, a pane named twice, sizes over 100%)
 are underlined in the settings editor like any other setting.
 
+You don't have to write layouts by hand: **Layouts…** in the main menu (or
+**Edit Layouts…** at the bottom of the New Tab picker) opens a window that
+adds, edits, duplicates, reorders and removes them.
+
+![The Layouts window: the layouts on the left, the selected one's shape as a diagram, and its selected pane's options](img/layouts.png)
+
+Pick a layout on the left; on the right are its name, tab name and
+directory, and its shape as a diagram. Click a pane to select it, then
+**Split Right**, **Split Down** or **Remove Pane**; drag the gap between
+two panes to resize them (double-click it to even them out). The shape's
+text sits under the diagram and works both ways, so you can still type or
+paste one. Below it are the selected pane's name, command (one per line),
+directory, and whether the command runs in place of the shell, the pane
+stays when it ends, and the pane gets the focus. **Save** (Ctrl+S) writes
+only the layouts into `config.toml`: your other settings, and the text and
+comments of layouts you didn't change, stay as they are. A layout you did
+change is written anew, so comments inside its own section are lost.
+
 You can also edit the file with any editor: Matute notices the change and
 applies it. A file with errors is not applied (Matute keeps the previous
 settings, or the defaults at startup) and a banner says why. A name Matute

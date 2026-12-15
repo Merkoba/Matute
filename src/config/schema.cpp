@@ -402,6 +402,11 @@ QString describeType(const SettingSpec& spec)
     );
 }
 
+QString tomlString(const QString& text)
+{
+    return quoted(text);
+}
+
 QString formatValue(const SettingSpec& spec, const Settings& settings)
 {
     return std::visit(
@@ -611,7 +616,8 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     appendComment(
         lines,
         QStringLiteral("Tab layouts. With at least one, the New Tab button offers them (Single Pane stays first, the "
-        "last choice is preselected); Ctrl+Shift+T always opens a single pane.")
+        "last choice is preselected); Ctrl+Shift+T always opens a single pane. \"Layouts…\" in the main menu edits them "
+        "without writing this by hand.")
     );
     lines.append(QStringLiteral("#"));
     appendComment(

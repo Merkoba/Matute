@@ -4,6 +4,7 @@
 #include "client/background_switcher.h"
 #include "client/code_editor.h"
 #include "client/controls.h"
+#include "client/layouts_window.h"
 #include "client/main_window.h"
 #include "client/settings_store.h"
 #include "client/settings_window.h"
@@ -18,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPlainTextEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -52,6 +54,14 @@ private Q_SLOTS:
     void switcherTooltipsGoAbove();
     void titleBarFollowsTheSetting();
     void titleInfoSkipsRepeatedDirectory();
+
+    // The Layouts window.
+    void layoutsWindowEditsAndSaves();
+    void layoutsWindowDiagram();
+    void layoutsWindowPaneDetails();
+    void layoutsWindowListAndProblems();
+    void layoutsWindowBlockedAndOutsideChanges();
+    void layoutsWindowFromTheMainWindow();
 
 private:
     void write(const QString& text) const;
@@ -567,6 +577,423 @@ void TestSettingsWindow::titleInfoSkipsRepeatedDirectory()
     info = makeTitleInfo(pane, 1, 1);
     QCOMPARE(info.agentState, protocol::AgentState::None);
     QVERIFY(info.agentSummary.isEmpty());
+}
+
+namespace {
+
+// Types into a field as the user would (replacing what it holds).
+void typeInto(QLineEdit& field, const QString& text)
+{
+    field.selectAll();
+
+    if (text.isEmpty()) {
+        QTest::keyClick(&field, Qt::Key_Backspace);
+    } else {
+        QTest::keyClicks(&field, text);
+    }
+}
+
+const QString kLayoutsFile = QStringLiteral(
+    "[font]\n"
+    "size = 14\n"
+    "\n"
+    "# the one I use\n"
+    "[layouts.dev]\n"
+    "shape = \"editor:60 | (shell / logs)\"  # wide editor\n"
+    "focus = \"shell\"\n"
+    "\n"
+    "[layouts.dev.panes]\n"
+    "editor = { command = \"nvim .\" }\n"
+    "\n"
+    "[layouts.pair]\n"
+    "shape = \"_ | _\"\n"
+);
+
+} // namespace
+
+void TestSettingsWindow::layoutsWindowEditsAndSaves()
+{
+    write(kLayoutsFile);
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(window.isEditable());
+    QCOMPARE(window.layouts().size(), std::size_t{2});
+    QCOMPARE(window.layoutList().count(), 2);
+    QCOMPARE(window.currentLayout(), 0);
+    QCOMPARE(window.idField().text(), QStringLiteral("dev"));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("editor:60 | (shell / logs)"));
+    QCOMPARE(window.paneNameField().text(), QStringLiteral("editor"));
+    QCOMPARE(window.commandEdit().toPlainText(), QStringLiteral("nvim ."));
+    QVERIFY(!window.hasUnsavedChanges());
+    QVERIFY(!window.saveButton().isEnabled());
+
+    // The second layout gets a tab name and a directory; the first is left alone.
+    window.selectLayout(1);
+    QCOMPARE(window.idField().text(), QStringLiteral("pair"));
+    typeInto(window.tabNameField(), QStringLiteral("Pair"));
+    typeInto(window.directoryField(), QStringLiteral("~/code"));
+    QVERIFY(window.hasUnsavedChanges());
+    QVERIFY(window.saveButton().isEnabled());
+    QVERIFY(window.save());
+    QVERIFY(!window.hasUnsavedChanges());
+    QVERIFY(window.statusText().startsWith(QStringLiteral("Saved")));
+
+    // Only that layout was rewritten: the other keeps its comments, the
+    // settings around them stay, and the new layouts are in effect.
+    QCOMPARE(
+        read(),
+        QStringLiteral(
+            "[font]\n"
+            "size = 14\n"
+            "\n"
+            "# the one I use\n"
+            "[layouts.dev]\n"
+            "shape = \"editor:60 | (shell / logs)\"  # wide editor\n"
+            "focus = \"shell\"\n"
+            "\n"
+            "[layouts.dev.panes]\n"
+            "editor = { command = \"nvim .\" }\n"
+            "\n"
+            "[layouts.pair]\n"
+            "shape = \"_ | _\"\n"
+            "name = \"Pair\"\n"
+            "cwd = \"~/code\"\n"
+        )
+    );
+
+    QCOMPARE(store.settings().layouts.size(), std::size_t{2});
+    QCOMPARE(store.settings().layouts.at(1).name, QStringLiteral("Pair"));
+    QCOMPARE(store.settings().fontSize, 14.0);
+
+    // Revert drops unsaved edits.
+    typeInto(window.tabNameField(), QStringLiteral("Other"));
+    QVERIFY(window.hasUnsavedChanges());
+    window.revert();
+    QVERIFY(!window.hasUnsavedChanges());
+    QCOMPARE(window.currentLayout(), 1);
+    QCOMPARE(window.tabNameField().text(), QStringLiteral("Pair"));
+
+    // Removing every layout takes them out of the file.
+    window.removeLayout();
+    window.removeLayout();
+    QCOMPARE(window.currentLayout(), -1);
+    QVERIFY(window.save());
+    QCOMPARE(read(), QStringLiteral("[font]\nsize = 14\n"));
+    QVERIFY(store.settings().layouts.empty());
+}
+
+void TestSettingsWindow::layoutsWindowDiagram()
+{
+    // No file yet: the first layout starts from the template.
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(window.layouts().empty());
+    window.addLayout();
+    QCOMPARE(window.idField().text(), QStringLiteral("layout"));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("_"));
+    typeInto(window.idField(), QStringLiteral("work"));
+    QCOMPARE(window.layoutList().item(0)->text(), QStringLiteral("work"));
+
+    // Splits select the new pane; the shape text follows.
+    QVERIFY(window.splitPane(config::ShapeNode::Kind::SideBySide));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("_ | _"));
+    QCOMPARE(window.currentPane(), (config::ShapePath{1}));
+    QVERIFY(window.splitPane(config::ShapeNode::Kind::Stacked));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("_ | (_ / _)"));
+    QCOMPARE(window.currentPane(), (config::ShapePath{1, 1}));
+
+    // A click on a pane selects it.
+    ShapeDiagram& diagram = window.diagram();
+    QTest::mouseClick(&diagram, Qt::LeftButton, {}, diagram.paneRect({0}).center());
+    QCOMPARE(window.currentPane(), (config::ShapePath{0}));
+
+    // Dragging the gap between the two columns to the left gives sizes.
+    const QPoint gap = diagram.dividerCenter({}, 0);
+    QVERIFY(!gap.isNull());
+    QTest::mousePress(&diagram, Qt::LeftButton, {}, gap);
+    QTest::mouseMove(&diagram, gap - QPoint(diagram.width() / 5, 0));
+    QTest::mouseRelease(&diagram, Qt::LeftButton, {}, gap - QPoint(diagram.width() / 5, 0));
+    const config::ShapeNode& shape = window.layouts().front().shape;
+    QVERIFY(shape.children.at(0).size.has_value());
+    QVERIFY(*shape.children.at(0).size < 45);
+    QCOMPARE(*shape.children.at(0).size + *shape.children.at(1).size, 100.0);
+    QVERIFY(window.shapeField().text().contains(QLatin1Char(':')));
+
+    // A double-click on it evens the group out again.
+    QTest::mouseDClick(&diagram, Qt::LeftButton, {}, diagram.dividerCenter({}, 0));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("_ | (_ / _)"));
+
+    // The shape as text draws the same diagram; a broken one is explained
+    // and can't be saved, and the last good shape stays shown.
+    typeInto(window.shapeField(), QStringLiteral("main:70 / (a | b"));
+    QVERIFY(window.shapeMessage().contains(QStringLiteral("never closed")));
+    QVERIFY(!window.saveButton().isEnabled());
+    QVERIFY(!window.save());
+    typeInto(window.shapeField(), QStringLiteral("main:70 / (a | b)"));
+    QVERIFY(window.shapeMessage().isEmpty());
+    QCOMPARE(window.layouts().front().shape.kind, config::ShapeNode::Kind::Stacked);
+    QVERIFY(!diagram.paneRect({1, 1}).isEmpty());
+
+    // Removing a pane collapses its group.
+    window.selectPane({1, 0});
+    QCOMPARE(window.paneNameField().text(), QStringLiteral("a"));
+    QVERIFY(window.removePane());
+    QCOMPARE(window.shapeField().text(), QStringLiteral("main:70 / b"));
+    QCOMPARE(window.currentPane(), (config::ShapePath{1}));
+
+    // More panes than a layout may have: refused, with the reason.
+    for (int i = 0; i < config::kMaxLayoutPanes - 2; ++i) {
+        QVERIFY(window.splitPane(config::ShapeNode::Kind::Stacked));
+    }
+
+    QVERIFY(!window.splitPane(config::ShapeNode::Kind::Stacked));
+    QVERIFY(window.shapeMessage().contains(QStringLiteral("too many panes"), Qt::CaseInsensitive));
+    QCOMPARE(config::shapePanes(window.layouts().front().shape).size(), static_cast<std::size_t>(config::kMaxLayoutPanes));
+
+    // Saved into a file that didn't exist.
+    typeInto(window.shapeField(), QStringLiteral("main:70 / b"));
+    QVERIFY(window.save());
+    QVERIFY(read().startsWith(config::newFileTemplate()));
+    QVERIFY(read().endsWith(QStringLiteral("\n[layouts.work]\nshape = \"main:70 / b\"\n")));
+    QCOMPARE(store.settings().layouts.size(), std::size_t{1});
+}
+
+void TestSettingsWindow::layoutsWindowPaneDetails()
+{
+    write(QStringLiteral("[layouts.dev]\nshape = \"_ | side\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // A command on an unnamed pane names it (details belong to a name).
+    QVERIFY(window.paneNameField().text().isEmpty());
+    QVERIFY(!window.execBox().isEnabled());
+    window.commandEdit().setPlainText(QStringLiteral("make watch"));
+    QCOMPARE(window.paneNameField().text(), QStringLiteral("pane"));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("pane | side"));
+    QCOMPARE(window.layouts().front().panes.at(QStringLiteral("pane")).command, QStringLiteral("make watch"));
+
+    // Several lines are several commands; empty lines at the end don't count.
+    window.commandEdit().setPlainText(QStringLiteral("cd src\nmake watch\n\n"));
+    QCOMPARE(window.layouts().front().panes.at(QStringLiteral("pane")).command, QStringLiteral("cd src\nmake watch"));
+
+    // exec needs the command, hold needs exec.
+    QVERIFY(window.execBox().isEnabled());
+    QVERIFY(!window.holdBox().isEnabled());
+    window.execBox().click();
+    QVERIFY(window.holdBox().isEnabled());
+    window.holdBox().click();
+    QVERIFY(window.layouts().front().panes.at(QStringLiteral("pane")).hold);
+    typeInto(window.paneDirectoryField(), QStringLiteral("build"));
+
+    // Renaming keeps the details, as it is typed. A name another pane has
+    // is refused: the layout keeps the last good one ("sid"), and the field
+    // goes back to it when it is left.
+    typeInto(window.paneNameField(), QStringLiteral("watch"));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("watch | side"));
+    QVERIFY(window.layouts().front().panes.contains(QStringLiteral("watch")));
+    QVERIFY(!window.layouts().front().panes.contains(QStringLiteral("pane")));
+    typeInto(window.paneNameField(), QStringLiteral("side"));
+    QVERIFY(window.shapeMessage().contains(QStringLiteral("already named")));
+    QCOMPARE(window.paneNameField().text(), QStringLiteral("side"));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("sid | side"));
+    Q_EMIT window.paneNameField().editingFinished();
+    QCOMPARE(window.paneNameField().text(), QStringLiteral("sid"));
+    QVERIFY(window.shapeMessage().isEmpty());
+
+    // A pane with details can't lose its name.
+    typeInto(window.paneNameField(), QString());
+    QVERIFY(window.shapeMessage().contains(QStringLiteral("needs a name")));
+    Q_EMIT window.paneNameField().editingFinished();
+    QCOMPARE(window.paneNameField().text(), QStringLiteral("sid"));
+    typeInto(window.paneNameField(), QStringLiteral("watch"));
+    QVERIFY(window.layouts().front().panes.at(QStringLiteral("watch")).hold);
+
+    // The first pane has the focus unless another takes it.
+    QVERIFY(window.focusBox().isChecked());
+    window.selectPane({1});
+    QVERIFY(!window.focusBox().isChecked());
+    QVERIFY(window.commandEdit().toPlainText().isEmpty());
+    window.focusBox().click();
+    QCOMPARE(window.layouts().front().focus, QStringLiteral("side"));
+    window.selectPane({0});
+    QVERIFY(!window.focusBox().isChecked());
+    window.focusBox().click();
+    QVERIFY(window.layouts().front().focus.isEmpty());
+
+    // Unchecking exec drops hold with it.
+    window.execBox().click();
+    QVERIFY(!window.holdBox().isChecked());
+    window.execBox().click();
+    window.selectPane({1});
+    window.focusBox().click();
+    QVERIFY(window.save());
+
+    QCOMPARE(
+        read(),
+        QStringLiteral(
+            "[layouts.dev]\n"
+            "shape = \"watch | side\"\n"
+            "focus = \"side\"\n"
+            "\n"
+            "[layouts.dev.panes]\n"
+            "watch = { command = [\"cd src\", \"make watch\"], cwd = \"build\", exec = true }\n"
+        )
+    );
+
+    // A removed pane takes its details and the focus along.
+    QVERIFY(window.removePane());
+    QCOMPARE(window.shapeField().text(), QStringLiteral("watch"));
+    QVERIFY(window.layouts().front().focus.isEmpty());
+    window.selectPane({});
+    QVERIFY(window.removePane() == false);
+}
+
+void TestSettingsWindow::layoutsWindowListAndProblems()
+{
+    write(kLayoutsFile);
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // A copy sits after its original, under a name of its own.
+    window.duplicateLayout();
+    QCOMPARE(window.currentLayout(), 1);
+    QCOMPARE(window.idField().text(), QStringLiteral("dev-copy"));
+    QCOMPARE(window.commandEdit().toPlainText(), QStringLiteral("nvim ."));
+    QCOMPARE(window.layoutList().count(), 3);
+
+    // Two layouts can't share a name, and one needs a name at all.
+    typeInto(window.idField(), QStringLiteral("pair"));
+    QVERIFY(window.statusText().contains(QStringLiteral("Two layouts are named")));
+    QVERIFY(!window.saveButton().isEnabled());
+    QVERIFY(!window.save());
+    typeInto(window.idField(), QString());
+    QVERIFY(window.statusText().contains(QStringLiteral("needs a name")));
+    QCOMPARE(window.layoutList().item(1)->text(), QStringLiteral("(no name)"));
+    typeInto(window.idField(), QStringLiteral("dev 2"));
+    QVERIFY(window.saveButton().isEnabled());
+
+    // Moving changes the order in the file; the list's rows select.
+    window.moveLayout(1);
+    QCOMPARE(window.currentLayout(), 2);
+    window.moveLayout(1);
+    QCOMPARE(window.currentLayout(), 2);
+    window.layoutList().setCurrentRow(0);
+    QCOMPARE(window.idField().text(), QStringLiteral("dev"));
+    window.addLayout();
+    QCOMPARE(window.currentLayout(), 3);
+    QCOMPARE(window.idField().text(), QStringLiteral("layout"));
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().layouts.size(), std::size_t{4});
+    QCOMPARE(store.settings().layouts.at(0).id, QStringLiteral("dev"));
+    QCOMPARE(store.settings().layouts.at(1).id, QStringLiteral("pair"));
+    QCOMPARE(store.settings().layouts.at(2).id, QStringLiteral("dev 2"));
+    QCOMPARE(store.settings().layouts.at(2).panes.at(QStringLiteral("editor")).command, QStringLiteral("nvim ."));
+    QCOMPARE(store.settings().layouts.at(3).id, QStringLiteral("layout"));
+    QVERIFY(read().contains(QStringLiteral("# the one I use\n[layouts.dev]\nshape = \"editor:60 | (shell / logs)\"  # wide editor\n")));
+    QVERIFY(read().contains(QStringLiteral("[layouts.\"dev 2\"]\n")));
+}
+
+void TestSettingsWindow::layoutsWindowBlockedAndOutsideChanges()
+{
+    // A file with errors: nothing to edit, and the reason shown.
+    write(QStringLiteral("[font]\nsize = \"huge\"\n\n[layouts.dev]\nshape = \"a | b\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QVERIFY(!window.isEditable());
+    QVERIFY(window.blockedReason().contains(QStringLiteral("errors")));
+    QVERIFY(window.layouts().empty());
+    window.addLayout();
+    QVERIFY(window.layouts().empty());
+    QVERIFY(!window.save());
+    QSignalSpy settingsRequested(&window, &LayoutsWindow::settingsRequested);
+    const QList<TextButton*> buttons = window.findChildren<TextButton*>();
+
+    const auto openSettings = std::ranges::find_if(buttons, [&window](const TextButton* button) {
+        return button->text() == QStringLiteral("Open Settings") && button->isVisibleTo(&window);
+    });
+
+    QVERIFY(openSettings != buttons.end());
+    (*openSettings)->click();
+    QCOMPARE(settingsRequested.count(), 1);
+
+    // Fixed from outside: the layouts show up.
+    write(QStringLiteral("[font]\nsize = 14\n\n[layouts.dev]\nshape = \"a | b\"\n"));
+    QTRY_VERIFY(window.isEditable());
+    QCOMPARE(window.layouts().size(), std::size_t{1});
+
+    // Nothing unsaved: outside changes are taken.
+    write(QStringLiteral("[font]\nsize = 14\n\n[layouts.dev]\nshape = \"a | b | c\"\n"));
+    QTRY_COMPARE(window.shapeField().text(), QStringLiteral("a | b | c"));
+
+    // Unsaved edits stay, and the status says the file changed.
+    typeInto(window.tabNameField(), QStringLiteral("Mine"));
+    write(QStringLiteral("[font]\nsize = 15\n\n[layouts.dev]\nshape = \"a / b\"\n"));
+    QTRY_VERIFY(window.statusText().contains(QStringLiteral("changed on disk")));
+    QCOMPARE(window.shapeField().text(), QStringLiteral("a | b | c"));
+    QCOMPARE(window.tabNameField().text(), QStringLiteral("Mine"));
+
+    // Save replaces the file's layouts and keeps its other settings.
+    QVERIFY(window.save());
+    QCOMPARE(read(), QStringLiteral("[font]\nsize = 15\n\n[layouts.dev]\nshape = \"a | b | c\"\nname = \"Mine\"\n"));
+
+    // Layouts written in a form that can't be replaced are left to Settings.
+    write(QStringLiteral("[layouts]\ndev = { shape = \"a | b\" }\n"));
+    QTRY_VERIFY(!window.isEditable());
+    QVERIFY(window.blockedReason().contains(QStringLiteral("inline table")));
+    QCOMPARE(store.settings().layouts.size(), std::size_t{1});
+}
+
+void TestSettingsWindow::layoutsWindowFromTheMainWindow()
+{
+    const QByteArray saved = qgetenv("MATUTE_CONFIG_DIR");
+    qputenv("MATUTE_CONFIG_DIR", m_dir->path().toLocal8Bit());
+    write(kLayoutsFile);
+
+    {
+        MainWindow window;
+        window.settingsStore().load();
+        QVERIFY(window.layoutsWindow() == nullptr);
+        window.runAction(Action::Layouts);
+        LayoutsWindow* layouts = window.layoutsWindow();
+        QVERIFY(layouts != nullptr);
+        QVERIFY(layouts->isVisible());
+        QCOMPARE(layouts->layouts().size(), std::size_t{2});
+
+        // One window: asking again raises it.
+        window.openLayouts();
+        QCOMPARE(window.layoutsWindow(), layouts);
+
+        // A save is in effect at once (the New Tab picker reads these).
+        layouts->selectLayout(1);
+        layouts->removeLayout();
+        QVERIFY(layouts->save());
+        QCOMPARE(theme::settings().layouts.size(), std::size_t{1});
+
+        // "Open Settings" shows the same file as text.
+        Q_EMIT layouts->settingsRequested();
+        QVERIFY(window.settingsWindow() != nullptr);
+        QVERIFY(window.settingsWindow()->fileEditor().toPlainText().contains(QStringLiteral("[layouts.dev]")));
+        window.settingsWindow()->close();
+        layouts->close();
+    }
+
+    theme::setSettings(config::Settings{});
+    qputenv("MATUTE_CONFIG_DIR", saved);
 }
 
 QTEST_MAIN(TestSettingsWindow)

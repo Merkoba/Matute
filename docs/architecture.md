@@ -588,7 +588,10 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 - Main menu: New Tab, Split Right/Down, Toggle Sidebar, Fullscreen,
   Color Theme… (a second menu of `colors.theme` values, one submenu per
   group; the highlighted theme is previewed in the terminals, the chosen
-  one written to the user's file), Settings…, Install/Remove Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
+  one written to the user's file), Layouts… (the `LayoutsWindow`: tab
+  layouts added, edited and removed with a diagram of the shape; Save
+  rewrites only the changed `[layouts.<name>]` sections of the user's file,
+  `config::setLayouts`), Settings…, Install/Remove Claude Code Hooks…, About, Minimize, Maximize/Restore, Close Window, Quit
   and Kill All Sessions… (confirmation, `daemon.shutdown`,
   `DaemonClient::stop()` so no new daemon starts, then the window closes).
 - The hook items run the same plan/apply code as `matutectl install-hooks`

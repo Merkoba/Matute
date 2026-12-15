@@ -5,6 +5,7 @@
 
 #include "client/about.h"
 #include "client/background_switcher.h"
+#include "client/layouts_window.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
@@ -587,6 +588,27 @@ SettingsWindow* MainWindow::settingsWindow() const
     return m_settingsWindow;
 }
 
+void MainWindow::openLayouts()
+{
+    if (m_layoutsWindow == nullptr) {
+        m_layoutsWindow = new LayoutsWindow(*m_settings, this);
+        m_layoutsWindow->setAttribute(Qt::WA_DeleteOnClose);
+
+        connect(m_layoutsWindow, &LayoutsWindow::settingsRequested, this, [this] {
+            openSettings();
+        });
+    }
+
+    m_layoutsWindow->show();
+    m_layoutsWindow->raise();
+    m_layoutsWindow->activateWindow();
+}
+
+LayoutsWindow* MainWindow::layoutsWindow() const
+{
+    return m_layoutsWindow;
+}
+
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_area && event->type() == QEvent::Resize) {
@@ -1119,6 +1141,9 @@ void MainWindow::runAction(Action action)
     case Action::ColorTheme:
         openColorThemeMenu();
         break;
+    case Action::Layouts:
+        openLayouts();
+        break;
     case Action::Settings:
         openSettings();
         break;
@@ -1329,6 +1354,7 @@ void MainWindow::openMainMenu(bool animate)
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
         item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
         item(QStringLiteral("Color Theme…"), Action::ColorTheme),
+        item(QStringLiteral("Layouts…"), Action::Layouts),
         item(QStringLiteral("Settings…"), Action::Settings),
         item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
@@ -1632,6 +1658,18 @@ void MainWindow::openNewTab(bool animate)
                 },
         });
     }
+
+    // Last: where the layouts themselves are added, changed and removed.
+    items.push_back(MenuItem::line());
+
+    items.push_back(MenuItem{
+        .label = QStringLiteral("Edit Layouts…"),
+        .shortcut = shortcutText(Action::Layouts),
+        .run =
+            [this] {
+                openLayouts();
+            },
+    });
 
     m_menu->setItems(std::move(items));
     m_menu->setDoubleClickZone({});

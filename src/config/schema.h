@@ -82,6 +82,9 @@ const SettingSpec* findSetting(QStringView table, QStringView key);
 // "a number from 4 to 96", "a color (\"#rrggbb\" or \"#rrggbbaa\")", ...
 QString describeType(const SettingSpec& spec);
 
+// text as a TOML basic string: quoted, with the escapes it needs.
+QString tomlString(const QString& text);
+
 // The setting's value in settings as a TOML literal ("13.0", "\"Iosevka\"",
 // a multi-line array for the palette).
 QString formatValue(const SettingSpec& spec, const Settings& settings);

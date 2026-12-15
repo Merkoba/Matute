@@ -70,6 +70,7 @@ enum class Action {
     ToggleFullScreen,
     MainMenu,
     ColorTheme,
+    Layouts,
     Settings,
 
     // Keep last (kActionCount).

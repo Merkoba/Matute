@@ -25,6 +25,11 @@ constexpr int kButtonHeight = 32;
 constexpr int kButtonPadding = 14;
 constexpr int kIconTextGap = 8;
 
+// A check box: the box's side, and what a disabled control fades to.
+constexpr int kCheckBoxSize = 16;
+constexpr int kCheckBoxHeight = 24;
+constexpr qreal kDisabledOpacity = 0.45;
+
 // Hover fill strength on top of the button's base color.
 constexpr qreal kHoverLighten = 0.12;
 
@@ -374,8 +379,9 @@ void TextButton::paintEvent(QPaintEvent* /*event*/)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+    painter.setOpacity(isEnabled() ? 1.0 : kDisabledOpacity);
     const QRectF area = rect();
-    const qreal hover = m_hover->value();
+    const qreal hover = isEnabled() ? m_hover->value() : 0.0;
     QColor fill;
     QColor textColor = theme::color(theme::kText);
 
@@ -433,6 +439,61 @@ void TextButton::enterEvent(QEnterEvent* event)
 }
 
 void TextButton::leaveEvent(QEvent* event)
+{
+    m_hover->setHovered(false);
+    QAbstractButton::leaveEvent(event);
+}
+
+CheckBox::CheckBox(const QString& text, QWidget* parent)
+    : QAbstractButton(parent)
+    , m_hover(new HoverFader(this))
+{
+    setText(text);
+    setCheckable(true);
+    setCursor(Qt::PointingHandCursor);
+    setFont(theme::uiFont(theme::kUiTextPx));
+    setAttribute(Qt::WA_Hover);
+    setFocusPolicy(Qt::StrongFocus);
+}
+
+CheckBox::~CheckBox() = default;
+
+QSize CheckBox::sizeHint() const
+{
+    const QFontMetrics metrics(font());
+    return {kCheckBoxSize + kIconTextGap + metrics.horizontalAdvance(text()) + 2, kCheckBoxHeight};
+}
+
+void CheckBox::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setOpacity(isEnabled() ? 1.0 : kDisabledOpacity);
+    const qreal hover = isEnabled() ? m_hover->value() : 0.0;
+    const QRectF box(0.5, ((height() - kCheckBoxSize) / 2.0) + 0.5, kCheckBoxSize - 1, kCheckBoxSize - 1);
+    const QColor accent = theme::color(theme::kAccent);
+    const QColor border = hasFocus() ? accent : mix(theme::color(theme::kBorder), theme::color(theme::kTextMuted), 0.35 + (hover * 0.4));
+    painter.setPen(QPen(isChecked() ? accent : border, 1));
+    painter.setBrush(isChecked() ? accent : theme::color(theme::kBgCard));
+    painter.drawRoundedRect(box, 4, 4);
+
+    if (isChecked()) {
+        paintIcon(painter, box.adjusted(-0.5, -0.5, 0.5, 0.5), Icon::Check, kCheckBoxSize - 4, theme::color(theme::kBgTerminal));
+    }
+
+    painter.setPen(theme::color(theme::kText));
+    painter.setFont(font());
+    const int x = kCheckBoxSize + kIconTextGap;
+    painter.drawText(QRect(x, 0, width() - x, height()), Qt::AlignVCenter | Qt::AlignLeft, text());
+}
+
+void CheckBox::enterEvent(QEnterEvent* event)
+{
+    m_hover->setHovered(true);
+    QAbstractButton::enterEvent(event);
+}
+
+void CheckBox::leaveEvent(QEvent* event)
 {
     m_hover->setHovered(false);
     QAbstractButton::leaveEvent(event);

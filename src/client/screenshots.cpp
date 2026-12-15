@@ -9,6 +9,7 @@
 #include "client/code_editor.h"
 #include "client/controls.h"
 #include "client/icons.h"
+#include "client/layouts_window.h"
 #include "client/main_window.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
@@ -54,6 +55,7 @@ namespace flag = protocol::styleflag;
 
 // The settings window's screenshot size.
 constexpr QSize kSettingsWindowSize(900, 640);
+constexpr QSize kLayoutsWindowSize(940, 700);
 
 // Logical size of the terminal screenshots.
 constexpr QSize kScreenshotSize(820, 420);
@@ -483,6 +485,59 @@ int renderWindowScreenshots(const QString& dir)
         fillViews(window, layout);
         failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-settings-banner-1x.png"));
         window.settingsBanner().hide();
+    }
+
+    // The Layouts window: a layout with details selected, and with no
+    // layouts yet.
+    {
+        const QTemporaryDir configDir;
+        const QString path = configDir.filePath(QStringLiteral("config.toml"));
+
+        const QString sample = QStringLiteral(
+            "[font]\n"
+            "size = 13.0\n"
+            "\n"
+            "[layouts.dev]\n"
+            "shape = \"editor:60 | (shell / logs / monitor)\"\n"
+            "name = \"Dev\"\n"
+            "cwd = \"~/code/app\"\n"
+            "focus = \"shell\"\n"
+            "\n"
+            "[layouts.dev.panes]\n"
+            "editor = { command = \"nvim .\" }\n"
+            "logs = { command = \"tail -f dev.log\", cwd = \"log\" }\n"
+            "monitor = { command = \"htop\", exec = true, hold = true }\n"
+            "\n"
+            "[layouts.servers]\n"
+            "shape = \"api | web | db\"\n"
+            "\n"
+            "[layouts.notes]\n"
+            "shape = \"_ / _:30\"\n"
+        );
+
+        if (auto written = config::writeConfigText(path, sample); !written) {
+            qWarning().noquote() << "screenshots: cannot write the sample layouts:" << written.error();
+            ++failures;
+        }
+
+        SettingsStore store(path);
+        store.load();
+        LayoutsWindow layouts(store);
+        layouts.resize(kLayoutsWindowSize);
+        layouts.show();
+        layouts.selectPane({1, 1});
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(layouts, 1.0), dir + QStringLiteral("/layouts-window-1x.png"));
+        failures += saveImage(grabWidget(layouts, 2.0), dir + QStringLiteral("/layouts-window-2x.png"));
+
+        while (!layouts.layouts().empty()) {
+            layouts.removeLayout();
+        }
+
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(layouts, 1.0), dir + QStringLiteral("/layouts-window-empty-1x.png"));
+        layouts.revert();
+        layouts.close();
     }
 
     // The connection cards (the window keeps its last terminals behind them).
