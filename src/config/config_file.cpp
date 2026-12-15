@@ -840,7 +840,10 @@ private:
 
             const QString text = fromToml(value->get());
 
-            // A setting with choices takes only those (exact case).
+            // A setting with choices takes only those (exact case). Any
+            // other value is ignored with a warning, not an error: a preset
+            // or theme a later version dropped must not make the whole file
+            // unusable.
             const bool allowed = spec.choices.empty() || std::ranges::any_of(spec.choices, [&](QLatin1StringView choice) {
                 return text == choice;
             });
@@ -855,10 +858,11 @@ private:
                 const QString guess = closestMatch(text, choices);
 
                 if (guess.isEmpty()) {
-                    invalid(spec, node, QStringLiteral("not “%1”").arg(text));
+                    const QString message = QStringLiteral("%1 has no “%2”, so it is ignored (it takes %3)").arg(spec.name(), text, describeType(spec));
+                    add(Severity::Warning, node.source(), message);
                 } else {
-                    const QString message = QStringLiteral("%1 must be %2 (did you mean “%3”?)").arg(spec.name(), describeType(spec), guess);
-                    add(Severity::Error, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
+                    const QString message = QStringLiteral("%1 has no “%2”, so it is ignored. Did you mean “%3”?").arg(spec.name(), text, guess);
+                    add(Severity::Warning, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
                 }
 
                 return false;

@@ -127,6 +127,11 @@ inline constexpr std::array kBackgroundAnimations = {
     QLatin1StringView("stars"),
     QLatin1StringView("kaleido"),
     QLatin1StringView("horizon"),
+    QLatin1StringView("aurora"),
+    QLatin1StringView("rain"),
+    QLatin1StringView("mist"),
+    QLatin1StringView("mandala"),
+    QLatin1StringView("acid"),
 };
 
 // "#rrggbb" or "#rrggbbaa" (case-insensitive) to a color; nullopt otherwise.

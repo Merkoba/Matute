@@ -113,6 +113,21 @@ float fbm(vec2 p)
 
     return value;
 }
+
+// color with its hue turned by angle radians (a rotation around the grey
+// axis); feedback presets apply a little every frame so trails run through
+// the rainbow as they age.
+vec3 hueShift(vec3 color, float angle)
+{
+    const vec3 kGrey = vec3(0.57735);
+    return color * cos(angle) + cross(kGrey, color) * sin(angle) + kGrey * dot(kGrey, color) * (1.0 - cos(angle));
+}
+
+// A rotation by angle radians.
+mat2 turn(float angle)
+{
+    return mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+}
 )";
 
 constexpr const char* kPresetMain = R"(
@@ -291,6 +306,172 @@ vec3 frame(vec2 uv)
 }
 )";
 
+// Northern lights: three curtains of green light fading up into violet,
+// their lower edges waving and their rays shimmering, over a night sky with
+// a few twinkling stars.
+constexpr const char* kAurora = R"(
+vec3 frame(vec2 uv)
+{
+    float aspect = uResolution.x / uResolution.y;
+    vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
+    float t = uTime * 0.06;
+    vec3 color = mix(vec3(0.01, 0.02, 0.05), vec3(0.02, 0.01, 0.06), uv.y);
+
+    // Stars: one per grid cell at most, each twinkling at its own pace.
+    vec2 grid = p * 60.0;
+    float h = hash(floor(grid));
+    vec2 d = fract(grid) - 0.5 - (vec2(h, fract(h * 34.7)) - 0.5) * 0.6;
+    float twinkle = 0.6 + 0.4 * sin(uTime * (0.5 + h * 2.0) + h * 40.0);
+    color += vec3(0.7, 0.8, 1.0) * exp(-dot(d, d) * 90.0) * step(0.8, fract(h * 7.1)) * twinkle * 0.5;
+
+    for (int i = 0; i < 3; ++i) {
+        float fi = float(i);
+        float x = p.x * (0.9 + 0.3 * fi) + fi * 3.7;
+
+        // The curtain's lower edge: sharp below, a long fade above.
+        float edge = 0.3 + 0.12 * fi + 0.36 * (fbm(vec2(x * 0.8 + t * (1.0 + 0.3 * fi), t * 0.7 + fi * 5.0)) - 0.5);
+        float above = uv.y - edge;
+        float curtain = smoothstep(0.0, 0.04, above) * exp(-max(above, 0.0) * (2.6 - 0.4 * fi));
+
+        // Rays: noise stretched along the height, wide bands and fine ones.
+        float rays = 0.45 + 0.55 * noise(vec2(x * 9.0 + t * 3.0, above * 1.5 + t * 2.0 + fi * 9.0));
+        rays *= 0.6 + 0.4 * noise(vec2(x * 30.0 - t * 4.0, fi * 3.0));
+        vec3 tint = mix(vec3(0.1, 0.85, 0.5), vec3(0.45, 0.2, 0.8), smoothstep(0.0, 0.45, above));
+        color += tint * curtain * rays * (0.95 - 0.15 * fi);
+    }
+
+    return color;
+}
+)";
+
+// Rain on a dark pond: drops land at random spots and their rings spread
+// and fade. Two grids of cells, each cell with one drop that lands somewhere
+// new every cycle; a point sums the rings of its own cell and its neighbors.
+constexpr const char* kRain = R"(
+vec3 frame(vec2 uv)
+{
+    vec2 p = (uv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0) * 3.0;
+    float height = 0.0;
+
+    for (int layer = 0; layer < 2; ++layer) {
+        float fl = float(layer);
+        vec2 q = p * (1.0 + 0.35 * fl) + fl * 17.3;
+        vec2 cell = floor(q);
+
+        for (int j = -1; j <= 1; ++j) {
+            for (int i = -1; i <= 1; ++i) {
+                vec2 id = cell + vec2(float(i), float(j));
+                float h = hash(id + fl * 31.0);
+                float clock = uTime / (4.0 + 4.0 * h) + h * 10.0;
+                float cycle = floor(clock);
+                float age = fract(clock);
+                vec2 center = id + 0.5 + (vec2(hash(id + cycle * 1.7), hash(id.yx + cycle * 2.3 + 5.0)) - 0.5) * 0.8;
+
+                // A ring never grows past the neighboring cells, and is
+                // gone by the time its drop lands again.
+                float w = length(q - center) - age;
+                float fade = smoothstep(0.0, 0.05, age) * (1.0 - age) * (1.0 - age);
+                height += cos(w * 30.0) * exp(-w * w * 60.0) * fade;
+            }
+        }
+    }
+
+    // Still water with a slow shimmer; crests catch the light.
+    vec3 color = mix(vec3(0.01, 0.04, 0.07), vec3(0.03, 0.1, 0.14), fbm(p * 0.6 + uTime * 0.02));
+    color *= 1.0 + height * 0.8;
+    float crest = max(height, 0.0);
+    return color + vec3(0.35, 0.6, 0.7) * crest * crest * 0.6;
+}
+)";
+
+// Misty mountains at dusk: five ridges drifting sideways at different
+// speeds (the near ones faster), darker toward the front, with mist pooled
+// in the valleys between them and a pale moon in the sky.
+constexpr const char* kMist = R"(
+vec3 frame(vec2 uv)
+{
+    float aspect = uResolution.x / uResolution.y;
+    float x = (uv.x - 0.5) * aspect;
+    float t = uTime * 0.02;
+    vec3 color = mix(vec3(0.42, 0.2, 0.3), vec3(0.03, 0.04, 0.12), smoothstep(0.35, 1.0, uv.y));
+
+    // The moon: a disc and its halo.
+    float moon = length(vec2(x - 0.28 * aspect, uv.y - 0.74));
+    color += vec3(0.9, 0.8, 0.7) * (1.0 - smoothstep(0.045, 0.05, moon)) * 0.5;
+    color += vec3(0.5, 0.3, 0.35) * exp(-moon * 7.0) * 0.25;
+
+    for (int i = 0; i < 5; ++i) {
+        float fi = float(i);
+        float depth = fi / 4.0;
+        float along = x * mix(2.2, 0.9, depth) + t * (0.3 + depth * 1.2) + fi * 11.0;
+        float ridge = mix(0.56, 0.12, depth) + mix(0.2, 0.32, depth) * (fbm(vec2(along, fi * 3.1)) - 0.5);
+        vec3 layer = mix(vec3(0.3, 0.16, 0.3), vec3(0.015, 0.02, 0.05), depth);
+        layer += vec3(0.25, 0.15, 0.22) * (1.0 - depth) * smoothstep(0.0, 0.25, ridge - uv.y) * 0.5;
+        color = mix(color, layer, 1.0 - smoothstep(0.0, 0.004, uv.y - ridge));
+    }
+
+    return color;
+}
+)";
+
+// A fractal mandala texture from video feedback: the plane is folded into
+// mirrored wedges, and each frame shows the previous one inside every wedge,
+// smaller, turned and hue-shifted. Rings, spokes and a lattice of cells seed
+// it across the whole plane, and lookups that fall off the screen mirror
+// back in, so copies of copies fill the background with lace that reshapes
+// as the fold's parameters drift.
+constexpr const char* kMandala = R"(
+vec3 frame(vec2 uv)
+{
+    // Below 1 shows the middle of the pattern enlarged.
+    const float kZoom = 0.6;
+    vec2 extent = vec2(uResolution.x / uResolution.y, 1.0) * kZoom;
+    vec2 c = (uv - 0.5) * extent;
+    float t = uTime;
+    float r = length(c);
+    float wedge = kTau / 8.0;
+    float a = abs(mod(atan(c.y, c.x) + t * 0.05, wedge) - wedge * 0.5);
+    vec2 k = vec2(cos(a), sin(a)) * r;
+
+    // Where this point looks in the previous frame: scaling up from a
+    // point along the wedge shows the whole picture again, smaller.
+    vec2 w = turn(0.6 + 0.3 * sin(t * 0.07)) * (k - vec2(0.22 + 0.06 * sin(t * 0.11), 0.0)) * (1.6 + 0.25 * sin(t * 0.09));
+    vec2 s = abs(mod(w / extent + 1.5, 2.0) - 1.0);
+    vec3 nested = hueShift(texture2D(uPrev, s).rgb, 0.9) * 0.74;
+
+    // The seed: breathing rings every 0.3, a spoke down the middle of each
+    // wedge and a lattice of soft cells.
+    float off = (fract(r / 0.3 - 0.15 * sin(t * 0.5)) - 0.5) * 0.3 * 40.0;
+    float spoke = exp(-k.y * k.y * 20000.0) * smoothstep(0.02, 0.1, r);
+    float cells = smoothstep(0.45, 1.0, sin(k.x * 24.0 - t * 0.8) * cos(k.y * 24.0 + t * 0.5));
+    vec3 color = hue(t * 0.04 + r * 0.8) * (exp(-off * off) * 0.5 + spoke * 0.35) + hue(t * 0.04 + r * 0.8 + 0.4) * cells * 0.22 + nested;
+
+    // Eased toward the new picture, so changes ripple down the levels.
+    return min(mix(color, texture2D(uPrev, uv).rgb, pow(0.7, uStep)), vec3(0.95));
+}
+)";
+
+// Liquid acid: the previous frame is carried along a swirling flow (its
+// direction from slowly changing noise), its hue turning as it goes, while
+// the nodes of three interfering waves keep injecting thin neon lines that
+// smear into marbling.
+constexpr const char* kAcid = R"(
+vec3 frame(vec2 uv)
+{
+    float aspect = uResolution.x / uResolution.y;
+    vec2 c = (uv - 0.5) * vec2(aspect, 1.0);
+    vec2 p = c * 2.5;
+    float t = uTime;
+    float direction = fbm(p + vec2(t * 0.04, -t * 0.03)) * kTau * 2.0;
+    vec2 w = c * pow(0.997, uStep) - vec2(cos(direction), sin(direction)) * 0.004 * uStep;
+    vec3 color = hueShift(texture2D(uPrev, w / vec2(aspect, 1.0) + 0.5).rgb, 0.03 * uStep);
+    color = max(color * pow(0.965, uStep) - 0.001 * uStep, 0.0);
+    float v = sin(p.x * 4.0 + t * 0.5) + sin(p.y * 5.0 - t * 0.65) + sin(length(p) * 8.0 - t);
+    color += hue(fbm(p * 0.8 - t * 0.02) * 1.5 + t * 0.05) * exp(-v * v * 40.0) * 0.07 * uStep;
+    return min(color, vec3(0.9));
+}
+)";
+
 // Scales the latest frame up to the widget, with brightness and dithering
 // (dark gradients band visibly on 8-bit screens without it).
 constexpr const char* kDisplayShader = R"(
@@ -320,6 +501,11 @@ constexpr std::array kPresets = {
     Preset{QLatin1StringView("stars"), kStars},
     Preset{QLatin1StringView("kaleido"), kKaleido},
     Preset{QLatin1StringView("horizon"), kHorizon},
+    Preset{QLatin1StringView("aurora"), kAurora},
+    Preset{QLatin1StringView("rain"), kRain},
+    Preset{QLatin1StringView("mist"), kMist},
+    Preset{QLatin1StringView("mandala"), kMandala},
+    Preset{QLatin1StringView("acid"), kAcid},
 };
 
 static_assert(kPresets.size() + 1 == config::kBackgroundAnimations.size(), "one shader per background.animation value except \"off\"");

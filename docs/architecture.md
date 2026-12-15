@@ -670,7 +670,8 @@ state, not settings, and never ends up in the file people edit.
 - **Parsing** (`config/config_file.cpp`, the only toml++ user, header-only
   with exceptions off): TOML 1.0 syntax first, then every table, key and
   value against the schema. Errors (syntax, type, range, bad color) make a
-  file unusable; warnings (unknown table or key) only skip that line; hints
+  file unusable; warnings (unknown table or key, a value that isn't one of a
+  setting's choices, e.g. a removed animation or theme) only skip that line; hints
   (a value equal to its default) are informational. Unknown names get the
   closest known one (edit distance with transpositions, `_` = `-`, prefixes)
   in the same table first, with an in-place fix, then from other tables.

@@ -422,7 +422,8 @@ is saved to your settings like any other value:
 
 ```toml
 [background]
-animation = "drift"       # off (default), plasma, drift, ink, stars, kaleido, horizon
+animation = "drift"       # off (default), plasma, drift, ink, stars, kaleido, horizon,
+                          # aurora, rain, mist, mandala, acid
 opacity = 0.7             # the terminals' background over it: lower shows more
 speed = 1.0
 brightness = 0.7
@@ -472,7 +473,9 @@ are underlined in the settings editor like any other setting.
 
 You can also edit the file with any editor: Matute notices the change and
 applies it. A file with errors is not applied (Matute keeps the previous
-settings, or the defaults at startup) and a banner says why. Most settings
+settings, or the defaults at startup) and a banner says why. A name Matute
+doesn't know (an animation or theme that no longer exists, a misspelled key)
+is only a warning: that one setting is ignored and the rest applies. Most settings
 apply at once; `terminal.shell` and `terminal.scrollback-lines` apply to
 new panes. From the command line:
 

@@ -110,7 +110,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
   config_file.h/.cpp    The only toml++ user (header-only, TOML_EXCEPTIONS 0). Severity Error/Warning/Hint, Diagnostic {line,
                         column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
                         diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys,
-                        types, ranges, choices (closest-match fix), colors, palette, same-as-default hints (against
+                        types, ranges, choices (unknown value = Warning, ignored; closest-match fix), colors, palette, same-as-default hints (against
                         m_baseline: defaults + the file's colors.theme, applied first by applyTheme; "Same as the theme's"); checkLayouts/checkLayout/checkShape (shape
                         errors mapped into the string)/checkLayoutPanes (layoutCommand: string or list; layoutFlag: exec, hold)/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
                         checkActionKeys (string/list/"", parse errors, unsuitable keys, missing Shift warning + fix,
@@ -320,8 +320,8 @@ src/client/   (library matute_client + executable matute)
                         current ✓); animationRequested -> MainWindow::setBackgroundAnimation; refresh(); kSwatches colors;
                         tips() (TipAbove on the three buttons), previousButton().
   background_view.h/.cpp  BackgroundView (QOpenGLWidget): animated background presets (kPresets: plasma, drift, ink,
-                        stars, kaleido, horizon; GLSL 1.20/ES 1.00 fragment shaders over kPresetPrelude:
-                        hue, hash, noise, fbm; uStep scales the feedback presets' per-frame warp/fade by step length), feedback between two half-resolution
+                        stars, kaleido, horizon, aurora, rain, mist, mandala, acid; GLSL 1.20/ES 1.00 fragment shaders over kPresetPrelude:
+                        hue, hash, noise, fbm, hueShift, turn; uStep scales the feedback presets' per-frame warp/fade by step length), feedback between two half-resolution
                         FBOs (RGBA16F on desktop GL 3+), display pass (brightness, dither); 30 fps timer while visible
                         (updateRunning), tick skips steps and slows to a kPausedPollMs poll while the window isn't exposed
                         (or unfocused, with pause-unfocused); a resize recreates the FBOs at bufferSize() with the latest

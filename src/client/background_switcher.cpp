@@ -39,6 +39,11 @@ constexpr std::array kSwatches = {
     Swatch{QLatin1StringView("stars"), 0xFFD8E0FF, 0xFF283A70},
     Swatch{QLatin1StringView("kaleido"), 0xFFE05AD0, 0xFF30B0E0},
     Swatch{QLatin1StringView("horizon"), 0xFFFF5A8C, 0xFFFFBE4D},
+    Swatch{QLatin1StringView("aurora"), 0xFF2CD98A, 0xFF7038C8},
+    Swatch{QLatin1StringView("rain"), 0xFF8CC8D8, 0xFF1A5A70},
+    Swatch{QLatin1StringView("mist"), 0xFFC06080, 0xFF1A2050},
+    Swatch{QLatin1StringView("mandala"), 0xFFFFC030, 0xFF9030FF},
+    Swatch{QLatin1StringView("acid"), 0xFF7CFF3C, 0xFFFF3090},
 };
 
 static_assert(kSwatches.size() + 1 == config::kBackgroundAnimations.size(), "one swatch per background.animation value except \"off\"");

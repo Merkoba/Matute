@@ -601,26 +601,37 @@ void TestConfig::choicesAreChecked()
     QVERIFY(!good.hasErrors());
     QCOMPARE(good.settings.backgroundAnimation, QStringLiteral("drift"));
 
-    // A near miss suggests the value as a quick fix.
-    const ParseResult typo = parseSettings(QStringLiteral("[background]\nanimation = \"plasm\"\n"));
-    QCOMPARE(typo.count(Severity::Error), 1);
-    const Diagnostic* error = findDiagnostic(typo, Severity::Error, 2);
-    QVERIFY(error != nullptr);
-    QVERIFY(error->message.contains(QStringLiteral("one of \"off\", \"plasma\", \"drift\", ")));
-    QCOMPARE(error->replacement, QStringLiteral("\"plasma\""));
+    // An unknown value is only a warning (a preset a later version dropped
+    // must not make the file unusable): it is ignored, the rest applies. A
+    // near miss suggests the value as a quick fix.
+    const ParseResult typo = parseSettings(QStringLiteral("[background]\nanimation = \"plasm\"\nopacity = 0.5\n"));
+    QVERIFY(!typo.hasErrors());
+    QCOMPARE(typo.count(Severity::Warning), 1);
+    const Diagnostic* warning = findDiagnostic(typo, Severity::Warning, 2);
+    QVERIFY(warning != nullptr);
+    QVERIFY(warning->message.contains(QStringLiteral("background.animation has no “plasm”")));
+    QCOMPARE(warning->replacement, QStringLiteral("\"plasma\""));
     QCOMPARE(typo.settings.backgroundAnimation, QStringLiteral("off"));
+    QCOMPARE(typo.settings.backgroundOpacity, 0.5);
 
-    // Something unrelated just lists the choices; case matters.
+    // Something unrelated lists the choices instead; case matters.
     const ParseResult unknown = parseSettings(QStringLiteral("[background]\nanimation = \"fireworks\"\n"));
-    QCOMPARE(unknown.count(Severity::Error), 1);
+    QVERIFY(!unknown.hasErrors());
+    QCOMPARE(unknown.count(Severity::Warning), 1);
     QVERIFY(unknown.diagnostics.front().replacement.isEmpty());
-    QVERIFY(parseSettings(QStringLiteral("[background]\nanimation = \"Drift\"\n")).hasErrors());
+    QVERIFY(unknown.diagnostics.front().message.contains(QStringLiteral("one of \"off\", \"plasma\", \"drift\", ")));
+    QCOMPARE(parseSettings(QStringLiteral("[background]\nanimation = \"Drift\"\n")).count(Severity::Warning), 1);
+
+    // The wrong type is still an error.
+    QVERIFY(parseSettings(QStringLiteral("[background]\nanimation = 3\n")).hasErrors());
 
     // The reference documents the choices.
     QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"plasma\", \"drift\", ")));
     QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"flash\", \"sticky\".")));
     QCOMPARE(parseSettings(QStringLiteral("[tabs]\nbell = \"off\"\n")).settings.tabBell, QStringLiteral("off"));
-    QVERIFY(parseSettings(QStringLiteral("[tabs]\nbell = \"loud\"\n")).hasErrors());
+    const ParseResult loud = parseSettings(QStringLiteral("[tabs]\nbell = \"loud\"\n"));
+    QCOMPARE(loud.count(Severity::Warning), 1);
+    QCOMPARE(loud.settings.tabBell, Settings{}.tabBell);
 }
 
 void TestConfig::paletteChecks()
@@ -722,9 +733,10 @@ void TestConfig::colorThemes()
     QCOMPARE(same.count(Severity::Hint), 1);
     QVERIFY(same.settings == defaults);
 
-    // An unknown theme is an error with a suggestion, and the colors stay.
+    // An unknown theme is a warning with a suggestion, and the colors stay.
     const ParseResult typo = parseSettings(QStringLiteral("[colors]\ntheme = \"dracla\"\n"));
-    QCOMPARE(typo.count(Severity::Error), 1);
+    QVERIFY(!typo.hasErrors());
+    QCOMPARE(typo.count(Severity::Warning), 1);
     QCOMPARE(typo.diagnostics.front().replacement, QStringLiteral("\"dracula\""));
     QCOMPARE(typo.settings.background, defaults.background);
 }

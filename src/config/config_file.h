@@ -23,7 +23,9 @@ enum class Severity {
     // The file can't be used (syntax, wrong type, out of range).
     Error,
 
-    // Something is ignored (an unknown table or key, usually a typo).
+    // Something is ignored (an unknown table or key, usually a typo; a
+    // value that isn't one of a setting's choices, such as an animation or
+    // theme that no longer exists).
     Warning,
 
     // Harmless, e.g. a value equal to its default.
