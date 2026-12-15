@@ -266,8 +266,15 @@ void setShapeSizes(ShapeNode& group, std::span<const double> shares)
         sum += percents.back();
     }
 
+    const auto largest = std::ranges::max_element(percents);
+
+    // Never empty here, but the compiler can't prove it (-Wnull-dereference).
+    if (largest == percents.end()) {
+        return;
+    }
+
     // Rounding leaves a percent or two over or missing: the largest absorbs it.
-    *std::ranges::max_element(percents) += 100 - sum;
+    *largest += 100 - sum;
 
     for (std::size_t i = 0; i < group.children.size(); ++i) {
         group.children.at(i).size = percents.at(i);
