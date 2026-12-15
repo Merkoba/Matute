@@ -30,7 +30,7 @@ constexpr int kWriteDelayMs = 1000;
 constexpr int kExitWriteDelayMs = 3000;
 
 // Far more than the largest session (1024 tabs) serializes to.
-constexpr qint64 kMaxSessionFileBytes = 64 * 1024 * 1024;
+constexpr qint64 kMaxSessionFileBytes = qint64{64} * 1024 * 1024;
 
 // Longest tab name kept.
 constexpr qsizetype kMaxTabName = 4096;

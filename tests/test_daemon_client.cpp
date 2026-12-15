@@ -241,6 +241,7 @@ private Q_SLOTS:
     void tabKeysAndFontZoom();
     void renameTabAndRebindKeys();
     void paneHeaders();
+    void paneHeaderZoom();
     void dividerMenu();
     void sidebarDoubleClicks();
     void tabFilter();
@@ -1256,8 +1257,7 @@ void TestDaemonClient::splitRefusedWithoutRoom()
 
 // Pane headers: shown only while the tab is split, labeled from pane.meta;
 // a press focuses the pane, the x closes it (a shell: no question); a
-// vertical drag on a header moves the divider above it, a double-click
-// zooms the pane or ends its zoom.
+// vertical drag on a header moves the divider above it.
 void TestDaemonClient::paneHeaders()
 {
     using matute::client::Action;
@@ -1332,6 +1332,36 @@ void TestDaemonClient::paneHeaders()
     send(QEvent::MouseButtonRelease, start - QPointF(0, 120), Qt::LeftButton, Qt::NoButton);
     QTRY_VERIFY_WITH_TIMEOUT(activeRoot().ratios.at(0) < 0.4, 5000);
     QVERIFY(std::abs(splitter->ratios().at(0) - activeRoot().ratios.at(0)) < 1e-6);
+    shutdownDaemon(window.daemon());
+}
+
+// A double-click on a pane header zooms the pane or ends its zoom, and
+// panes.headers swaps the headers for visible dividers.
+void TestDaemonClient::paneHeaderZoom()
+{
+    using matute::client::Action;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& area = window.terminalArea();
+    const auto& layout = window.currentLayout();
+    const PaneId right = area.focusedPane();
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    window.runAction(Action::SplitDown);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId bottom = activeRoot().children.at(1).pane;
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(bottom) != nullptr && area.frameFor(bottom)->header()->isVisible(), 5000);
+    matute::client::Splitter* splitter = area.splitterFor(activeRoot().id);
+    QVERIFY(splitter != nullptr);
+    matute::client::PaneHeader* header = area.frameFor(bottom)->header();
 
     // Double-clicking the bottom (focused) header zooms that pane: the top
     // one hides, the header stays, with nothing left above it to drag.

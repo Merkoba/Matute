@@ -203,7 +203,7 @@ void ShapeDiagram::rebuild()
     config::ShapePath path;
     place(m_layout.shape, path, QRectF(rect()).adjusted(kDiagramPadding, kDiagramPadding, -kDiagramPadding, -kDiagramPadding));
 
-    if (m_hovered >= static_cast<int>(m_dividers.size())) {
+    if (std::cmp_greater_equal(m_hovered, m_dividers.size())) {
         m_hovered = -1;
     }
 }
@@ -276,7 +276,7 @@ void ShapeDiagram::paintEvent(QPaintEvent* /*event*/)
         }
     }
 
-    if (active >= 0 && active < static_cast<int>(m_dividers.size())) {
+    if (active >= 0 && std::cmp_less(active, m_dividers.size())) {
         const QRectF gap = m_dividers.at(static_cast<std::size_t>(active)).rect;
         const bool sideBySide = m_dividers.at(static_cast<std::size_t>(active)).sideBySide;
         painter.setPen(Qt::NoPen);
@@ -891,7 +891,11 @@ void LayoutsWindow::loadFromStore()
 
     // The layout that was shown, if the file still has it.
     const auto found = std::ranges::find(m_layouts, previous, &config::LayoutDefinition::id);
-    m_current = m_layouts.empty() ? -1 : (found != m_layouts.end() ? static_cast<int>(found - m_layouts.begin()) : 0);
+    m_current = found != m_layouts.end() ? static_cast<int>(found - m_layouts.begin()) : 0;
+
+    if (m_layouts.empty()) {
+        m_current = -1;
+    }
 
     // Read again with nothing new: the selected pane stays selected.
     m_pane = m_layouts == shown ? pane : config::ShapePath{};
@@ -1359,7 +1363,12 @@ void LayoutsWindow::refresh()
 
     m_diagram->showLayout(*layout, m_pane);
     const auto shape = config::parseShape(layout->shapeText);
-    const QString message = !m_shapeNotice.isEmpty() ? m_shapeNotice : (shape ? QString() : sentence(shape.error().message));
+    QString message = m_shapeNotice;
+
+    if (message.isEmpty() && !shape) {
+        message = sentence(shape.error().message);
+    }
+
     m_shapeMessage->setText(message);
     m_shapeMessage->setVisible(!message.isEmpty());
     m_removePane->setEnabled(!m_pane.empty());

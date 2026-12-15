@@ -296,7 +296,7 @@ void paintBraille(QPainter& painter, char32_t codepoint, const QRect& cell, qrea
 {
     // Bit index of the dot at [row][column].
     constexpr std::array<std::array<unsigned, 2>, 4> kDotBits = {{{0, 3}, {1, 4}, {2, 5}, {6, 7}}};
-    const unsigned dots = static_cast<unsigned>(codepoint - kBrailleFirst);
+    const auto dots = static_cast<unsigned>(codepoint - kBrailleFirst);
 
     // Dots take three fifths of the tighter pitch, leaving a visible gap.
     const int pitch = std::min(cell.width() / 2, cell.height() / 4);

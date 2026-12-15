@@ -569,6 +569,10 @@ void TestIntegration::newTabFromLayout()
 
     TestClient gui;
     QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+
+    // Only the attached GUI may type into panes.
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+
     matute::protocol::KeyInput key;
     key.pane = static_cast<matute::protocol::PaneId>(held);
     key.code = QStringLiteral("KeyX");

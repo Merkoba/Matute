@@ -841,7 +841,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.interfaceScale, 1.25);
     QCOMPARE(result.settings.confirmTabClose, true);
     QCOMPARE(result.settings.tabBell, QStringLiteral("flash"));
-    QCOMPARE(result.present.size(), std::size_t{15});
+    QCOMPARE(result.present.size(), std::size_t{16});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));

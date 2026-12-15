@@ -85,6 +85,7 @@ void TestSessionStore::keepsTabsBiggerThanALayoutTemplate()
     // Splitting by hand goes past what tab.create accepts for a layout
     // (16 panes, 8 levels); such a tab still has to come back.
     std::vector<LayoutTemplate> row;
+    row.reserve(40);
 
     for (int i = 0; i < 40; ++i) {
         row.push_back(pane(QStringLiteral("/row/%1").arg(i), i == 7));

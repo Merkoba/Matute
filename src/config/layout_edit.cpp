@@ -84,6 +84,8 @@ void appendShape(const ShapeNode& node, bool nested, QString& out)
 void fitSizes(ShapeNode& group)
 {
     double total = 0;
+    std::vector<double> shares;
+    shares.reserve(group.children.size());
 
     for (const ShapeNode& child : group.children) {
         if (!child.size) {
@@ -91,16 +93,11 @@ void fitSizes(ShapeNode& group)
         }
 
         total += *child.size;
+        shares.push_back(*child.size);
     }
 
     if (std::abs(total - 100) <= kSizeTolerance) {
         return;
-    }
-
-    std::vector<double> shares;
-
-    for (const ShapeNode& child : group.children) {
-        shares.push_back(*child.size);
     }
 
     setShapeSizes(group, shares);
