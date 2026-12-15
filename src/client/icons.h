@@ -20,6 +20,7 @@ enum class Icon {
     ChevronRight,
     Check,
     GoBack,
+    Filter,
     SplitRight,
     SplitDown,
     Minimize,

@@ -6,6 +6,7 @@
 #include "client/background_switcher.h"
 #include "client/controls.h"
 #include "client/key_bindings.h"
+#include "client/popup_menu.h"
 #include "client/tab_list.h"
 #include "client/theme.h"
 
@@ -18,8 +19,11 @@
 #include <QPainter>
 #include <QWindow>
 
+#include <array>
 #include <cmath>
 #include <memory>
+#include <utility>
+#include <vector>
 
 namespace matute::client {
 
@@ -31,6 +35,27 @@ constexpr int kHeaderInset = 6;
 // The menu button's vertical inset inside the title bar.
 constexpr int kCompactInset = 6;
 constexpr int kActionGap = 4;
+
+// An item of the filter button's menu: its label and the
+// TabList filter mode it types after ">". An empty label is a line.
+struct FilterChoice {
+    QLatin1StringView label;
+    QLatin1StringView mode;
+};
+
+constexpr std::array kFilterChoices = {
+    FilterChoice{.label = QLatin1StringView("Working"), .mode = QLatin1StringView("working")},
+    FilterChoice{.label = QLatin1StringView("Done"), .mode = QLatin1StringView("done")},
+    FilterChoice{.label = QLatin1StringView("Needs Input"), .mode = QLatin1StringView("input")},
+    FilterChoice{.label = QLatin1StringView("Tasks"), .mode = QLatin1StringView("tasks")},
+    FilterChoice{.label = {}, .mode = {}},
+    FilterChoice{.label = QLatin1StringView("Idle"), .mode = QLatin1StringView("idle")},
+    FilterChoice{.label = QLatin1StringView("Agents"), .mode = QLatin1StringView("agents")},
+    FilterChoice{.label = {}, .mode = {}},
+    FilterChoice{.label = QLatin1StringView("Split"), .mode = QLatin1StringView("split")},
+    FilterChoice{.label = QLatin1StringView("Remote"), .mode = QLatin1StringView("remote")},
+    FilterChoice{.label = QLatin1StringView("Bell"), .mode = QLatin1StringView("bell")},
+};
 
 } // namespace
 
@@ -161,6 +186,7 @@ Sidebar::Sidebar(QWidget* parent)
     : QWidget(parent)
     , m_header(new AppHeader(false, this))
     , m_filter(new QLineEdit(this))
+    , m_filterMenu(new PopupMenu(this))
     , m_switcher(new BackgroundSwitcher(this))
 {
     setMinimumWidth(theme::kSidebarMinWidth);
@@ -218,7 +244,16 @@ Sidebar::Sidebar(QWidget* parent)
 
     auto* filterRow = new QHBoxLayout();
     filterRow->setContentsMargins(theme::kSidebarPadding - 2, 0, theme::kSidebarPadding - 2, 4);
+    filterRow->setSpacing(kActionGap);
     filterRow->addWidget(m_filter);
+
+    // The menu of ">mode" filters: as tall as the field and as wide as the
+    // action buttons, so its icon lines up with Split Down above it.
+    auto* filterButton = new IconButton(Icon::Filter, this);
+    filterButton->setAction(QStringLiteral("Filter Menu"), {}, QStringLiteral("Tabs by what is going on in them"));
+    filterButton->setFixedSize(theme::kActionRowHeight, m_filter->sizeHint().height());
+    filterButton->setFocusPolicy(Qt::NoFocus);
+    filterRow->addWidget(filterButton);
     layout->addLayout(filterRow);
     layout->addStretch(1);
     layout->addWidget(m_switcher);
@@ -229,6 +264,7 @@ Sidebar::Sidebar(QWidget* parent)
     connect(splitDown, &QAbstractButton::clicked, this, &Sidebar::splitDownClicked);
     connect(splitRight, &IconButton::middleClicked, this, &Sidebar::splitLeftClicked);
     connect(splitDown, &IconButton::middleClicked, this, &Sidebar::splitUpClicked);
+    connect(filterButton, &QAbstractButton::clicked, this, &Sidebar::showFilterMenu);
 }
 
 Sidebar::~Sidebar() = default;
@@ -253,6 +289,48 @@ void Sidebar::refreshShortcuts()
 void Sidebar::setGoBackEnabled(bool enabled)
 {
     m_goBack->setEnabled(enabled);
+}
+
+void Sidebar::showFilterMenu()
+{
+    std::vector<MenuItem> items;
+
+    for (const FilterChoice& choice : kFilterChoices) {
+        if (choice.label.isEmpty()) {
+            items.push_back(MenuItem::line());
+            continue;
+        }
+
+        const QString text = QLatin1Char('>') + choice.mode;
+
+        // Focused, so Up/Down/Enter pick a tab and Escape clears it.
+        items.push_back(MenuItem{
+            .label = choice.label,
+            .shortcut = text,
+            .run = [this, text] {
+                m_filter->setText(text);
+                m_filter->setFocus();
+            },
+        });
+    }
+
+    items.push_back(MenuItem::line());
+
+    // Like Escape in the field: the focus goes back to the terminal.
+    items.push_back(MenuItem{
+        .label = QStringLiteral("Clear Filter"),
+        .run = [this] {
+            m_filter->clear();
+
+            if (m_list != nullptr) {
+                m_list->finishFilter(false);
+            }
+        },
+        .enabled = !m_filter->text().isEmpty(),
+    });
+
+    m_filterMenu->setItems(std::move(items));
+    m_filterMenu->popup(m_filter->mapToGlobal(QPoint(0, m_filter->height() + 4)));
 }
 
 void Sidebar::setTabList(TabList* list)

@@ -34,6 +34,8 @@ QString resourcePath(Icon icon)
         return QStringLiteral(":/icons/check.svg");
     case Icon::GoBack:
         return QStringLiteral(":/icons/go-back.svg");
+    case Icon::Filter:
+        return QStringLiteral(":/icons/filter.svg");
     case Icon::SplitRight:
         return QStringLiteral(":/icons/split-right.svg");
     case Icon::SplitDown:

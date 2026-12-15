@@ -87,7 +87,11 @@ public:
     void setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes);
 
     // Shows only the tabs whose name, pane titles or directories contain
-    // every word of `text` (case-insensitive); empty shows them all. A new
+    // every word of `text` (case-insensitive); empty shows them all. A first
+    // word starting with ">" is a mode that keeps tabs by what their panes
+    // are doing instead (">working", ">done", ">tasks", ">input", ">idle",
+    // ">agents", ">split", ">remote", ">bell"; a prefix such as ">w" is enough, an
+    // unknown mode shows nothing); the words after it filter as usual. A new
     // filter clears the selection, so hidden tabs are never closed with it.
     void setFilter(const QString& text);
     [[nodiscard]] const QString& filter() const { return m_filter; }
@@ -165,7 +169,8 @@ Q_SIGNALS:
     void moveRequested(protocol::TabId tab, int index);
     void splitRequested(protocol::TabId tab, bool right);
 
-    // Double-click on the empty space below the last row.
+    // Double-click on the empty space below the last row (an overflowing
+    // list keeps a row's worth of it at the end).
     void newTabRequested();
 
 protected:
@@ -193,6 +198,10 @@ private:
     [[nodiscard]] int visibleCount() const;
     [[nodiscard]] QRect rowRectAt(int index) const;
     [[nodiscard]] QRect titleRect(const QRect& row) const;
+    // Height of the rows and their gaps alone.
+    [[nodiscard]] int rowsHeight() const;
+    // Scrollable height: the rows plus an empty tail below the last one, so
+    // there is always room to double-click for a new tab.
     [[nodiscard]] int contentHeight() const;
     [[nodiscard]] int maxScroll() const;
 
@@ -222,6 +231,9 @@ private:
 
     // Recomputes m_visible from the filter.
     void applyFilter();
+
+    // The sticky bells changed: a ">bell" filter follows them.
+    void bellsChanged();
     [[nodiscard]] bool matchesFilter(const protocol::TabLayout& tab, const QStringList& words) const;
 
     // Shift+click: the visible tabs from the anchor to `tab`. Ctrl+click:

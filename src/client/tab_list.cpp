@@ -22,7 +22,10 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <optional>
 
 namespace matute::client {
 
@@ -52,6 +55,10 @@ constexpr int kIndicatorHoldMs = 800;
 // One wheel notch scrolls this many pixels.
 constexpr int kWheelStep = 40;
 
+// Empty space kept below the last row, so a list that overflows still ends
+// in room to double-click for a new tab.
+constexpr int kTailSpace = theme::kTabRowHeight;
+
 // Bell flash strength (alpha of the accent fill at its peak) and sticky bell
 // row tint (alpha of the attention wash on inactive tabs with an unread bell).
 constexpr qreal kBellAlpha = 0.28;
@@ -65,6 +72,96 @@ constexpr float kSelectedOutlineAlpha = 0.45F;
 constexpr float kHighlightOutlineAlpha = 0.6F;
 
 constexpr int kFrameMs = 16;
+
+// What a ">mode" filter keeps.
+enum class FilterMode : std::uint8_t {
+    Working,
+    Done,
+    Tasks,
+    Input,
+    Idle,
+    Agents,
+    Split,
+    Remote,
+    Bell,
+};
+
+struct FilterModeName {
+    QLatin1StringView name;
+    FilterMode mode;
+};
+
+// The mode names, matched by prefix in this order (">i" is ">input").
+constexpr std::array kFilterModes = {
+    FilterModeName{.name = QLatin1StringView("working"), .mode = FilterMode::Working},
+    FilterModeName{.name = QLatin1StringView("done"), .mode = FilterMode::Done},
+    FilterModeName{.name = QLatin1StringView("tasks"), .mode = FilterMode::Tasks},
+    FilterModeName{.name = QLatin1StringView("input"), .mode = FilterMode::Input},
+    FilterModeName{.name = QLatin1StringView("idle"), .mode = FilterMode::Idle},
+    FilterModeName{.name = QLatin1StringView("agents"), .mode = FilterMode::Agents},
+    FilterModeName{.name = QLatin1StringView("split"), .mode = FilterMode::Split},
+    FilterModeName{.name = QLatin1StringView("remote"), .mode = FilterMode::Remote},
+    FilterModeName{.name = QLatin1StringView("bell"), .mode = FilterMode::Bell},
+};
+
+// The mode `name` (the word after ">", possibly still being typed) stands
+// for: the first one it is a prefix of, case-insensitive.
+std::optional<FilterMode> filterModeFor(QStringView name)
+{
+    const auto* const found = std::ranges::find_if(kFilterModes, [name](const FilterModeName& entry) {
+        return entry.name.startsWith(name, Qt::CaseInsensitive);
+    });
+
+    return found == kFilterModes.end() ? std::nullopt : std::optional{found->mode};
+}
+
+// Whether a pane in `state` counts for an agent mode.
+bool stateMatchesMode(protocol::AgentState state, FilterMode mode)
+{
+    switch (mode) {
+    case FilterMode::Working:
+        return state == protocol::AgentState::Working;
+    case FilterMode::Done:
+        return state == protocol::AgentState::Done;
+    case FilterMode::Tasks:
+        return state == protocol::AgentState::Working || state == protocol::AgentState::NeedsInput || state == protocol::AgentState::Done;
+    case FilterMode::Input:
+        return state == protocol::AgentState::NeedsInput;
+    case FilterMode::Idle:
+        return state == protocol::AgentState::Idle;
+    case FilterMode::Agents:
+        return state != protocol::AgentState::None;
+    case FilterMode::Split:
+    case FilterMode::Remote:
+    case FilterMode::Bell:
+        return false;
+    }
+
+    return false;
+}
+
+// Whether `mode` keeps the tab (every mode but Bell, which the list itself
+// answers from its sticky bells). The agent modes look at every pane, not
+// just the one whose state the row shows: a tab with one agent done and
+// another still working is in both ">done" and ">working".
+bool tabMatchesMode(const protocol::TabLayout& tab, const std::map<protocol::PaneId, PaneInfo>& panes, FilterMode mode)
+{
+    const std::vector<protocol::PaneId> ids = protocol::panesInOrder(tab.root);
+
+    if (mode == FilterMode::Split) {
+        return ids.size() > 1;
+    }
+
+    return std::ranges::any_of(ids, [&panes, mode](protocol::PaneId pane) {
+        const auto found = panes.find(pane);
+
+        if (found == panes.end()) {
+            return false;
+        }
+
+        return mode == FilterMode::Remote ? !found->second.remoteHost.isEmpty() : stateMatchesMode(found->second.agentState, mode);
+    });
+}
 
 } // namespace
 
@@ -237,7 +334,10 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         return std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id) == m_layout.tabs.end();
     });
 
-    m_bells.erase(m_layout.activeTab);
+    // A ">bell" filter lets go of the tab whose bell this clears.
+    if (m_bells.erase(m_layout.activeTab) > 0 && !m_filter.isEmpty()) {
+        applyFilter();
+    }
 
     // Nothing left to act on: typing goes back to the terminal (queued, as
     // this runs inside MainWindow's layout update).
@@ -277,7 +377,7 @@ void TabList::setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes)
 {
     m_panes = panes;
 
-    // Titles and directories are part of what the filter matches.
+    // Titles, directories and agent states are what the filter matches.
     if (!m_filter.isEmpty()) {
         applyFilter();
     }
@@ -320,10 +420,26 @@ void TabList::setFilter(const QString& text)
 void TabList::applyFilter()
 {
     m_visible.clear();
-    const QStringList words = m_filter.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QStringList words = m_filter.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    std::optional<FilterMode> mode;
+    bool unknownMode = false;
 
-    for (std::size_t i = 0; i < m_layout.tabs.size(); ++i) {
-        if (words.isEmpty() || matchesFilter(m_layout.tabs.at(i), words)) {
+    // A leading ">mode" word narrows by pane state; a bare ">" (the mode not
+    // typed yet) narrows nothing, and an unknown mode matches no tab.
+    if (!words.isEmpty() && words.constFirst().startsWith(QLatin1Char('>'))) {
+        const QString name = words.takeFirst().mid(1);
+        mode = name.isEmpty() ? std::nullopt : filterModeFor(name);
+        unknownMode = !name.isEmpty() && !mode;
+    }
+
+    for (std::size_t i = 0; i < m_layout.tabs.size() && !unknownMode; ++i) {
+        const protocol::TabLayout& tab = m_layout.tabs.at(i);
+
+        if (mode && !(*mode == FilterMode::Bell ? m_bells.contains(tab.id) : tabMatchesMode(tab, m_panes, *mode))) {
+            continue;
+        }
+
+        if (words.isEmpty() || matchesFilter(tab, words)) {
             m_visible.push_back(i);
         }
     }
@@ -632,7 +748,7 @@ void TabList::markBell(protocol::TabId tab)
     }
 
     if (m_bells.insert(tab).second) {
-        update();
+        bellsChanged();
     }
 }
 
@@ -640,8 +756,17 @@ void TabList::clearBells()
 {
     if (!m_bells.empty()) {
         m_bells.clear();
-        update();
+        bellsChanged();
     }
+}
+
+void TabList::bellsChanged()
+{
+    if (!m_filter.isEmpty()) {
+        applyFilter();
+    }
+
+    update();
 }
 
 bool TabList::hasBell(protocol::TabId tab) const
@@ -710,10 +835,15 @@ int TabList::indexAt(QPoint position) const
     return -1;
 }
 
-int TabList::contentHeight() const
+int TabList::rowsHeight() const
 {
     const int count = visibleCount();
     return kRowGap + (count * (theme::kTabRowHeight + kRowGap));
+}
+
+int TabList::contentHeight() const
+{
+    return rowsHeight() + kTailSpace;
 }
 
 int TabList::maxScroll() const
@@ -745,10 +875,13 @@ void TabList::ensureVisible(int index)
 
     const QRect row = rowRectAt(index);
 
+    // The last row brings the empty tail below it into view too.
+    const int below = index == visibleCount() - 1 ? kRowGap + kTailSpace : kRowGap;
+
     if (row.top() < 0) {
         scrollBy(row.top() - kRowGap);
-    } else if (row.bottom() >= height()) {
-        scrollBy(row.bottom() - height() + 1 + kRowGap);
+    } else if (row.bottom() + below >= height()) {
+        scrollBy(row.bottom() - height() + 1 + below);
     }
 }
 
@@ -1190,7 +1323,7 @@ void TabList::mouseDoubleClickEvent(QMouseEvent* event)
     // The empty space below the last row opens a new tab (the gaps between
     // rows don't count).
     if (index < 0) {
-        if (position.y() + m_scroll >= contentHeight() - kRowGap) {
+        if (position.y() + m_scroll >= rowsHeight() - kRowGap) {
             Q_EMIT newTabRequested();
         }
 

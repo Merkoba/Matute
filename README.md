@@ -256,13 +256,23 @@ there haven't changed). In the tab list: click switches, double-click renames
 (empty = automatic name), drag reorders, the ✕ closes (asking only if something is
 running, or always with `confirm-close = true` under `[tabs]`),
 middle-click closes (asking only if something is running), right-click opens
-a menu, and double-clicking the empty space below the tabs opens a new one.
+a menu, and double-clicking the empty space below the tabs opens a new one
+(a list too long to fit still scrolls to a strip of empty space at its end).
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
 on a selected tab, or Delete, closes the whole selection after one
 confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Up and Down
 highlight a tab, Enter jumps to the highlighted one (the first match until
-you move it), Escape clears it, and clicking a tab resets it. Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
+you move it), Escape clears it, and clicking a tab resets it. A filter that
+starts with `>` picks tabs by what is going on in them instead: `>working`
+(an agent is working, the spinner), `>done` (an agent finished, the check),
+`>input` (an agent waits for you), `>tasks` (any of those three), `>idle`
+(an agent with nothing to do), `>agents` (any agent at all), `>split` (more
+than one pane), `>remote` (a pane on another machine) and `>bell` (an unread
+bell). The first letters
+are enough (`>w`), more words narrow it further (`>tasks api`), and the list
+keeps up as agents start and finish. The button to the right of the field opens a
+menu of these filters (Working, Done, Needs Input, …, and Clear Filter). Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
 Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
 URL opens it in your browser. Scrolling back into history shows a thin overlay
 scroll indicator on the pane's right edge. In a split tab every pane has a

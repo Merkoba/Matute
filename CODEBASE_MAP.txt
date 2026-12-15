@@ -61,7 +61,7 @@ resources/
   fonts/*.ttf           Bundled fonts (:/fonts/, list in src/client/CMakeLists.txt + src/client/fonts.cpp): JetBrains Mono 2.304
                         (Regular/Bold/Italic/BoldItalic), Inter 4.1 (Regular/Medium/SemiBold), Symbols Nerd Font Mono 3.5.1.
   icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down/left/right, check,
-                        go-back, split-right, split-down.
+                        go-back, filter, split-right, split-down.
                         Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
   icons/app-icon.png    Application icon, 1024 px source (README logo). Scaled to the hicolor PNGs at build time; the
                         256 px render is compiled in as :/app/app-icon.png (window icon; Icon::AppIcon, drawn in the
@@ -242,7 +242,7 @@ src/client/   (library matute_client + executable matute)
                         startSystemMove, double-click -> toggle maximize); Sidebar (header (setHeaderVisible: off while
                         the title bar has the menu), action row New Tab/Go Back (goBackClicked; setGoBackEnabled: dimmed with a single tab)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
                         (filterField: textChanged -> TabList::setFilter, Up/Down -> moveHighlight, focus out -> clearHighlight, Enter -> finishFilter(true), Escape clears or
-                        finishFilter(false), filterResetRequested -> clear), tab list, BackgroundSwitcher at the bottom);
+                        finishFilter(false), filterResetRequested -> clear) + filter button (Icon::Filter -> showFilterMenu: filterMenu() PopupMenu of kFilterChoices below the field, an item types ">mode" into it, Clear Filter), tab list, BackgroundSwitcher at the bottom);
                         newTabButton() (picker anchor), backgroundSwitcher().
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         else sticky bell icon when marked; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
@@ -251,12 +251,12 @@ src/client/   (library matute_client + executable matute)
                         x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
                         quickCloseRequested, double-click or startRename -> inline QLineEdit rename (Enter/Escape/focus-out; renameFinished),
                         filter (setFilter/applyFilter -> m_visible slots; matchesFilter: every word in name, pane titles,
-                        cwds; "No matching tabs"; drag off while filtered; m_highlighted: first match, moveHighlight/clearHighlight/highlightedTab,
+                        cwds; a leading ">mode" word: tabMatchesMode, see "Tab filter" below; "No matching tabs"; drag off while filtered; m_highlighted: first match, moveHighlight/clearHighlight/highlightedTab,
                         hover fill + accent outline), selection (Shift+click selectRange from
                         m_anchor/active, Ctrl+click toggleSelected, accent wash + outline, selectedTabs/clearSelection;
                         plain click or new filter clears it; focusForSelection: 2+ selected -> list takes focus, keyPressEvent
                         Delete -> closeSelectedRequested, Escape -> clear + focus terminal), visibleTabs,
-                        double-click below the last row -> newTabRequested (MainWindow -> NewTab),
+                        double-click below the last row -> newTabRequested (MainWindow -> NewTab; contentHeight = rowsHeight + kTailSpace, so an overflowing list keeps empty space at its end),
                         drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Split/Close Tab or Close N Tabs),
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, agentState,
                         agentName, agentMessage, hooked}.
@@ -470,8 +470,8 @@ tests/
                         goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
                         round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
-                        sidebarDoubleClicks (below the rows -> new tab, divider -> default width);
-                        tabFilter (filter + Enter/click reset, Up/Down highlight + Enter); tabSelectionAndClose (Shift+click range,
+                        sidebarDoubleClicks (below the rows -> new tab, also in the tail of an overflowing list, divider -> default width);
+                        tabFilter (filter + Enter/click reset, Up/Down highlight + Enter); tabFilterModes (">working"/">done"/">tasks"/... by agent state, prefix, live updates, ">bell", filter button menu); tabSelectionAndClose (Shift+click range,
                         multi-close confirm, filter drops the selection, x / middle-click idle close); openNamedTabs helper; newTabPicker (no layouts = single pane, picker, last choice
                         preselected); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
@@ -693,6 +693,10 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Up/Down -> moveHighlight (m_highlighted,
   wraps; starts on the first match, or from the active tab without a filter); Enter -> finishFilter(true) -> highlighted tab (else first match)
   activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
+  Modes: a first word ">name" (kFilterModes in tab_list.cpp: working, done, tasks, input, idle, agents, split, remote, bell;
+  filterModeFor matches a prefix) -> applyFilter keeps tabs by tabMatchesMode (any pane's agent state / pane count /
+  remoteHost) or m_bells (bell), reapplied on every setPaneInfo and bellsChanged; the filter button beside the field ->
+  Sidebar::showFilterMenu (labels + modes in kFilterChoices, sidebar.cpp).
 Split: sidebar buttons (middle click: left/up) / pane or tab menu / Split* action -> MainWindow::splitPane (logs to matute.ui;
   TerminalArea::hasRoomToSplit false -> refused, tab row flashBell) -> pane.split (right/down/left/up) -> Session::splitPane
   -> protocol::splitPane (before: new pane first) (new pane

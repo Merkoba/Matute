@@ -241,6 +241,7 @@ private Q_SLOTS:
     void paneHeaders();
     void sidebarDoubleClicks();
     void tabFilter();
+    void tabFilterModes();
     void tabSelectionAndClose();
     void newTabPicker();
     void agentBadgesAndAttention();
@@ -1258,6 +1259,21 @@ void TestDaemonClient::sidebarDoubleClicks()
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
     QCOMPARE(layout.activeTab, layout.tabs.back().id);
 
+    // A list that overflows still ends in empty space to double-click: the
+    // new (active, last) tab scrolls into view with the tail below it.
+    while (tabs.rowRect(layout.tabs.front().id).top() >= 0) {
+        const std::size_t wanted = layout.tabs.size() + 1;
+        window.runAction(matute::client::Action::NewTab);
+        QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), wanted, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.back().id, 5000);
+    }
+
+    const std::size_t overflowing = layout.tabs.size();
+    const QRect last = tabs.rowRect(layout.tabs.back().id);
+    QVERIFY(tabs.height() - last.bottom() > matute::client::theme::kTabRowHeight / 2);
+    QTest::mouseDClick(&tabs, Qt::LeftButton, {}, QPoint(last.center().x(), tabs.height() - 8));
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), overflowing + 1, 10000);
+
     auto* splitter = qobject_cast<matute::client::Splitter*>(window.sidebar().parentWidget());
     QVERIFY(splitter != nullptr);
     splitter->setSizes({matute::client::theme::kSidebarMaxWidth, splitter->width() - matute::client::theme::kSidebarMaxWidth});
@@ -1330,6 +1346,129 @@ void TestDaemonClient::tabFilter()
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(alpha).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
     QVERIFY(filter->text().isEmpty());
+    shutdownDaemon(window.daemon());
+}
+
+// A filter starting with ">" keeps tabs by what their agents are doing, and
+// the button beside the field offers them in a menu.
+void TestDaemonClient::tabFilterModes()
+{
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    QLineEdit* filter = window.sidebar().filterField();
+
+    const std::array names = {QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("gamma"), QStringLiteral("delta")};
+    QVERIFY(openNamedTabs(window, names));
+    const TabId alpha = layout.tabs.at(0).id;
+    const TabId beta = layout.tabs.at(1).id;
+    const TabId gamma = layout.tabs.at(2).id;
+    const TabId delta = layout.tabs.at(3).id;
+
+    // The agents sit in background tabs: a done pane that has the focus is
+    // acknowledged (back to idle) at once.
+    Q_EMIT tabs.activateRequested(delta);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, delta, 5000);
+
+    const auto paneOf = [&layout](std::size_t index) {
+        return matute::protocol::panesInOrder(layout.tabs.at(index).root).front();
+    };
+
+    const auto notify = [&window](PaneId pane, const char* state) {
+        window.daemon().request(
+            QStringLiteral("agent.notify"),
+            {{QStringLiteral("pane"), static_cast<qint64>(pane)}, {QStringLiteral("state"), QLatin1String(state)}, {QStringLiteral("agent"), QStringLiteral("claude")}}
+        );
+    };
+
+    const auto stateOf = [&window](PaneId pane) {
+        const auto found = window.paneInfo().find(pane);
+        return found == window.paneInfo().end() ? AgentState::None : found->second.agentState;
+    };
+
+    notify(paneOf(0), "working");
+    notify(paneOf(1), "done");
+    notify(paneOf(2), "needs_input");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(0)), AgentState::Working, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(1)), AgentState::Done, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(2)), AgentState::NeedsInput, 5000);
+
+    filter->setText(QStringLiteral(">working"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{alpha});
+    filter->setText(QStringLiteral(">done"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
+    filter->setText(QStringLiteral(">input"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{gamma});
+    filter->setText(QStringLiteral(">tasks"));
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{alpha, beta, gamma}));
+    filter->setText(QStringLiteral(">agents"));
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{alpha, beta, gamma}));
+    filter->setText(QStringLiteral(">split"));
+    QVERIFY(tabs.visibleTabs().empty());
+
+    // A prefix is enough while typing (any case), a bare ">" hides nothing,
+    // an unknown mode shows nothing, and more words filter as usual.
+    filter->setText(QStringLiteral(">W"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{alpha});
+    filter->setText(QStringLiteral(">"));
+    QCOMPARE(tabs.visibleTabs().size(), std::size_t{4});
+    filter->setText(QStringLiteral(">nope"));
+    QVERIFY(tabs.visibleTabs().empty());
+    filter->setText(QStringLiteral(">tasks bet"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
+
+    // The list follows the agents while the filter stays.
+    filter->setText(QStringLiteral(">working"));
+    notify(paneOf(2), "working");
+    QTRY_COMPARE_WITH_TIMEOUT(tabs.visibleTabs(), (std::vector<TabId>{alpha, gamma}), 5000);
+    notify(paneOf(0), "none");
+    QTRY_COMPARE_WITH_TIMEOUT(tabs.visibleTabs(), std::vector<TabId>{gamma}, 5000);
+    filter->clear();
+
+    // ">bell": the tabs holding a sticky bell, until they are opened.
+    tabs.markBell(beta);
+    filter->setText(QStringLiteral(">bell"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
+    tabs.markBell(alpha);
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{alpha, beta}));
+    tabs.clearBells();
+    QVERIFY(tabs.visibleTabs().empty());
+    filter->clear();
+
+    // The button beside the field opens the menu of modes: the first item,
+    // Working, types ">working"; Clear Filter (the last) takes it away.
+    matute::client::IconButton* filterButton = nullptr;
+
+    for (auto* button : window.sidebar().findChildren<matute::client::IconButton*>()) {
+        if (button->accessibleName() == QLatin1String("Filter Menu")) {
+            filterButton = button;
+        }
+    }
+
+    QVERIFY(filterButton != nullptr);
+    matute::client::PopupMenu& menu = window.sidebar().filterMenu();
+    QTest::mouseClick(filterButton, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QTest::keyClick(&menu, Qt::Key_Down);
+    QTest::keyClick(&menu, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(filter->text(), QStringLiteral(">working"), 5000);
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{gamma});
+    QCOMPARE(layout.activeTab, delta);
+    QTest::mouseClick(filterButton, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.isVisible(), 5000);
+    QTest::keyClick(&menu, Qt::Key_Up);
+    QTest::keyClick(&menu, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(filter->text().isEmpty(), 5000);
+    QCOMPARE(tabs.visibleTabs().size(), std::size_t{4});
+    QCOMPARE(layout.activeTab, delta);
     shutdownDaemon(window.daemon());
 }
 

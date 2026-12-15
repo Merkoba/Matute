@@ -15,6 +15,7 @@ namespace matute::client {
 class BackgroundSwitcher;
 class HoverFader;
 class IconButton;
+class PopupMenu;
 class TabList;
 
 // The main menu button: app icon, "Matute" and a chevron, painted as one
@@ -65,7 +66,7 @@ private:
 };
 
 // The left sidebar: header (unless the title bar has the menu), the action row (New Tab, Go Back, Split Right,
-// Split Down), the tab filter field, the tab list and, at the bottom, the
+// Split Down), the tab filter field with its menu button, the tab list and, at the bottom, the
 // background switcher, on bg.sidebar. Typing in the
 // field filters the list; Up/Down highlight a tab, Enter goes to the
 // highlighted one (the first match until the arrows move it), Escape clears the
@@ -93,6 +94,9 @@ public:
 
     [[nodiscard]] QLineEdit* filterField() const { return m_filter; }
 
+    // The filter button's menu of filter modes.
+    [[nodiscard]] PopupMenu& filterMenu() const { return *m_filterMenu; }
+
     // Dims the Go Back button while there is no other tab to go back to.
     void setGoBackEnabled(bool enabled);
 
@@ -116,11 +120,16 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    // The button right of the filter field: a menu of the ">mode" filters
+    // (Working, Done, ...) below the field; an item types its filter there.
+    void showFilterMenu();
+
     AppHeader* m_header;
     QBoxLayout* m_actions;
     QLineEdit* m_filter;
     QWidget* m_newTab = nullptr;
     IconButton* m_goBack = nullptr;
+    PopupMenu* m_filterMenu;
     IconButton* m_splitRight = nullptr;
     IconButton* m_splitDown = nullptr;
     TabList* m_list = nullptr;
