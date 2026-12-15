@@ -123,6 +123,18 @@ protected:
         }
     }
 
+    // A right press asks for the divider menu; QSplitterHandle only knows
+    // the left button.
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event->button() == Qt::RightButton) {
+            Q_EMIT m_splitter->handleMenuRequested(m_splitter->indexOf(this), event->globalPosition().toPoint());
+            return;
+        }
+
+        QSplitterHandle::mousePressEvent(event);
+    }
+
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         QSplitterHandle::mouseReleaseEvent(event);
@@ -252,8 +264,16 @@ QSplitterHandle* Splitter::handleAbove(QWidget* widget)
         }
 
         const int index = splitter->indexOf(child);
+        bool above = false;
 
-        if (splitter->orientation() == Qt::Vertical && index > 0) {
+        // Children hidden by a zoom don't count: the branch is then on top.
+        if (splitter->orientation() == Qt::Vertical) {
+            for (int i = 0; i < index; ++i) {
+                above = above || !splitter->widget(i)->isHidden();
+            }
+        }
+
+        if (above) {
             return splitter->handle(index);
         }
 

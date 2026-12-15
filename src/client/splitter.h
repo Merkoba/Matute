@@ -54,7 +54,8 @@ public:
 
     // The handle of the divider right on top of `widget`: the nearest
     // vertical Splitter ancestor in which the branch holding `widget` is not
-    // the first child. Null when nothing lies above it (top of its tab).
+    // the first shown child. Null when nothing lies above it (top of its
+    // tab, or everything above is hidden by a zoom).
     [[nodiscard]] static QSplitterHandle* handleAbove(QWidget* widget);
 
 Q_SIGNALS:
@@ -64,6 +65,9 @@ Q_SIGNALS:
     // A handle was double-clicked; `index` is the handle's index (that of
     // the widget right after it).
     void handleDoubleClicked(int index);
+
+    // A handle was right-clicked (also through its grab strip); `index` as above.
+    void handleMenuRequested(int index, QPoint globalPosition);
 
 protected:
     QSplitterHandle* createHandle() override;

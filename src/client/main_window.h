@@ -91,6 +91,14 @@ public:
     // Opens the context menu for a terminal pane at globalPosition.
     void openPaneContextMenu(protocol::PaneId pane, QPoint globalPosition, bool animate = true);
 
+    // Opens the menu of a split divider (the one before child `index` of
+    // split `node` of the active tab; `node` 0: none) at globalPosition:
+    // Reset, Reset All and three places for it (Left/Top, Half,
+    // Right/Bottom). Opened from the header of `pane` (not 0) it ends with
+    // Zoom, or Restore while that pane is zoomed. Shown in the pane menu's
+    // popup; nothing opens when there would be no item.
+    void openDividerMenu(protocol::NodeId node, int index, protocol::PaneId pane, QPoint globalPosition, bool animate = true);
+
     // The New Tab button: a single-pane tab, or with layouts configured a
     // picker below the button (Single Pane first, then the layouts by last
     // use, the last choice highlighted).

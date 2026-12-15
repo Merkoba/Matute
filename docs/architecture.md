@@ -384,6 +384,23 @@ MainWindow (frameless QWidget)                        main_window.cpp
   dragging it up or down (past the drag distance) moves the divider right
   above the pane (`Splitter::handleAbove`), by replaying the press and the
   moves to that handle, so a plain click never sends `split.set_ratios`.
+  A double-click toggles the pane's zoom (`TerminalArea::toggleZoomOf`; if
+  the first click's `pane.focus` isn't back yet, the zoom starts with the
+  next layout, provided it focuses that pane). A zoomed pane keeps its
+  header, so the same double-click ends the zoom; nothing lies above it
+  then, so it neither drags nor shows the resize cursor.
+- Divider menu: a right press on a divider (through its grab strip too:
+  `Splitter::handleMenuRequested`) or on a pane header
+  (`PaneFrame::headerMenuRequested`; `TerminalArea` looks up the divider
+  above it) emits `TerminalArea::dividerMenuRequested`, and
+  `MainWindow::openDividerMenu` shows it in the pane menu's popup: Reset
+  (`resetSplit`), Reset All (`resetAllSplits`, every split of the active
+  tab) and three places for the divider (Left/Top = 1/4, Half, Right/Bottom
+  = 3/4 of the space its two sides hold together; `setDividerShare`). From a
+  header it ends with Zoom for that header's pane, or Restore while it is
+  zoomed (`toggleZoomOf`); a header with no divider above it (top pane,
+  zoomed pane) gets that item alone. Sizes only send `split.set_ratios`;
+  zoom stays client-only.
   A tab with one pane has no header, so it loses no height. With
   `panes.headers = false` no pane has one, and the stacked dividers become
   double lines like the side-by-side ones (`Splitter::refreshDividers`).

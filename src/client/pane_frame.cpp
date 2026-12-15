@@ -103,6 +103,8 @@ void PaneHeader::mousePressEvent(QMouseEvent* event)
         m_press.reset(event->clone());
         m_dragHandle = nullptr;
         Q_EMIT pressed();
+    } else if (event->button() == Qt::RightButton) {
+        Q_EMIT menuRequested(event->globalPosition().toPoint());
     }
 
     QWidget::mousePressEvent(event);
@@ -165,23 +167,22 @@ void PaneHeader::mouseDoubleClickEvent(QMouseEvent* event)
     m_press.reset();
     m_dragHandle = nullptr;
     Q_EMIT pressed();
-
-    if (QSplitterHandle* handle = Splitter::handleAbove(parentWidget())) {
-        forwardMouseEvent(*handle, *event);
-    }
+    Q_EMIT doubleClicked();
 }
 
-void PaneHeader::enterEvent(QEnterEvent* event)
+void PaneHeader::refreshCursor()
 {
-    // The bar drags the divider above it, so it shows the resize cursor,
-    // unless nothing lies above (the pane sits at the top of its tab). The
-    // split tree can change any time, so this is checked on every entry.
     if (Splitter::handleAbove(parentWidget()) != nullptr) {
         setCursor(Qt::SplitVCursor);
     } else {
         unsetCursor();
     }
+}
 
+void PaneHeader::enterEvent(QEnterEvent* event)
+{
+    // The split tree can change any time, so this is checked on every entry.
+    refreshCursor();
     QWidget::enterEvent(event);
 }
 
@@ -214,6 +215,14 @@ PaneFrame::PaneFrame(DaemonClient& daemon, protocol::PaneId pane, QWidget* paren
 
     connect(m_header, &PaneHeader::closeClicked, this, [this] {
         Q_EMIT closeRequested(m_view->pane());
+    });
+
+    connect(m_header, &PaneHeader::doubleClicked, this, [this] {
+        Q_EMIT zoomRequested(m_view->pane());
+    });
+
+    connect(m_header, &PaneHeader::menuRequested, this, [this](QPoint globalPosition) {
+        Q_EMIT headerMenuRequested(m_view->pane(), globalPosition);
     });
 }
 

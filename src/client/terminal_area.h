@@ -110,12 +110,27 @@ public:
     // False if there is no such split.
     bool resetSplit(protocol::NodeId node);
 
+    // The divider menu's Reset All: resetSplit for every split of the active tab.
+    void resetAllSplits();
+
+    // The divider menu's sizes: the two children next to divider `index` of
+    // split `node` (those at index - 1 and index) share the space they have
+    // together as `first` : 1 - `first`; ratiosChanged reports the result.
+    // False if there is no such divider or `first` is not inside (0, 1).
+    bool setDividerShare(protocol::NodeId node, int index, double first);
+
     // ToggleZoom: the focused pane of the active split tab fills the tab
     // (the other panes are only hidden; their programs keep their size), or
     // the tab shows its split again. A zoom ends by itself when another pane
     // of the tab gets the focus or the tab is down to one pane. Client-only:
     // the daemon's layout doesn't change. False if there was nothing to do.
     bool toggleZoom();
+
+    // Double-click on a pane header, or the divider menu's Zoom items:
+    // toggleZoom for that pane of the active tab. A pane that isn't the
+    // focused one is focused first (focusRequested); the zoom then starts
+    // with the next layout, if that one focuses the pane.
+    void toggleZoomOf(protocol::PaneId pane);
 
     // The zoomed pane of a tab (0: none).
     [[nodiscard]] protocol::PaneId zoomedPane(protocol::TabId tab) const;
@@ -131,7 +146,8 @@ public:
 Q_SIGNALS:
     void actionRequested(matute::client::Action action);
 
-    // The user clicked into a pane that isn't the focused one.
+    // The user clicked into a pane that isn't the focused one (or asked to
+    // zoom one, see toggleZoomOf).
     void focusRequested(matute::protocol::PaneId pane);
 
     // The user clicked a pane header's close button.
@@ -140,6 +156,12 @@ Q_SIGNALS:
     // The user finished dragging a split divider, reset it (double-click) or
     // moved it with the keyboard.
     void ratiosChanged(matute::protocol::NodeId node, const std::vector<double>& ratios);
+
+    // Right-click on a split divider (`pane` is 0), or on the header of
+    // `pane`: then `node` and `index` name the divider right above that
+    // header (Splitter::handleAbove), `node` being 0 if there is none.
+    // `index` is that of the child after the divider.
+    void dividerMenuRequested(matute::protocol::NodeId node, int index, matute::protocol::PaneId pane, QPoint globalPosition);
 
     // A tab was zoomed or unzoomed (toggleZoom, or the zoom ended).
     void zoomChanged();
@@ -169,7 +191,8 @@ private:
     // Creates or removes the animated background for background.animation.
     void updateBackground();
 
-    // Shows headers, dims unfocused panes and marks attention panes in split tabs.
+    // Shows headers (a zoomed pane keeps its own), dims unfocused panes and
+    // marks attention panes in split tabs.
     void updatePaneDecorations();
 
     // Drops zooms that ended (see toggleZoom), shows what earlier zooms hid
@@ -202,6 +225,9 @@ private:
     // Zoomed pane per tab, and the widgets the zooms hid (to show again).
     std::map<protocol::TabId, protocol::PaneId> m_zoomed;
     std::vector<QPointer<QWidget>> m_zoomHidden;
+
+    // The pane toggleZoomOf zooms once the daemon reports it focused (0: none).
+    protocol::PaneId m_pendingZoom = 0;
 
     protocol::Layout m_layout;
     QString m_status;

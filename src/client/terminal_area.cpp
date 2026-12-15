@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace matute::client {
 
@@ -68,6 +69,20 @@ private:
     TextButton* m_button;
 };
 
+// Appends the ids of every split in the tree under `node`.
+void collectSplits(const protocol::LayoutNode& node, std::vector<protocol::NodeId>& splits)
+{
+    if (node.isLeaf()) {
+        return;
+    }
+
+    splits.push_back(node.id);
+
+    for (const protocol::LayoutNode& child : node.children) {
+        collectSplits(child, splits);
+    }
+}
+
 protocol::PaneId focusedPaneOf(const protocol::Layout& layout)
 {
     const auto active = std::ranges::find(layout.tabs, layout.activeTab, &protocol::TabLayout::id);
@@ -110,6 +125,23 @@ PaneFrame* TerminalArea::ensureFrame(protocol::PaneId pane)
         connect(view, &TerminalView::urlActivated, this, &TerminalArea::urlActivated);
         connect(view, &TerminalView::contextMenuRequested, this, &TerminalArea::contextMenuRequested);
         connect(frame, &PaneFrame::closeRequested, this, &TerminalArea::closeRequested);
+        connect(frame, &PaneFrame::zoomRequested, this, &TerminalArea::toggleZoomOf);
+
+        // The header menu is the menu of the divider above it, plus zoom.
+        connect(frame, &PaneFrame::headerMenuRequested, this, [this, frame](protocol::PaneId clicked, QPoint globalPosition) {
+            QSplitterHandle* handle = Splitter::handleAbove(frame);
+            const QSplitter* owner = handle == nullptr ? nullptr : handle->splitter();
+
+            const auto split = std::ranges::find_if(m_splits, [owner](const auto& entry) {
+                return owner != nullptr && entry.second == owner;
+            });
+
+            if (split == m_splits.end()) {
+                Q_EMIT dividerMenuRequested(0, 0, clicked, globalPosition);
+            } else {
+                Q_EMIT dividerMenuRequested(split->first, owner->indexOf(handle), clicked, globalPosition);
+            }
+        });
 
         connect(view, &TerminalView::clickedToFocus, this, [this](protocol::PaneId clicked) {
             if (clicked != focusedPaneOf(m_layout)) {
@@ -140,6 +172,45 @@ bool TerminalArea::resetSplit(protocol::NodeId node)
     return false;
 }
 
+void TerminalArea::resetAllSplits()
+{
+    const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+
+    if (active == m_layout.tabs.end()) {
+        return;
+    }
+
+    std::vector<protocol::NodeId> splits;
+    collectSplits(active->root, splits);
+
+    for (const protocol::NodeId node : splits) {
+        resetSplit(node);
+    }
+}
+
+bool TerminalArea::setDividerShare(protocol::NodeId node, int index, double first)
+{
+    const auto splitter = m_splits.find(node);
+
+    if (splitter == m_splits.end() || first <= 0 || first >= 1) {
+        return false;
+    }
+
+    std::vector<double> ratios = splitter->second->ratios();
+
+    if (index < 1 || std::cmp_greater_equal(index, ratios.size())) {
+        return false;
+    }
+
+    const auto after = static_cast<std::size_t>(index);
+    const double both = ratios.at(after - 1) + ratios.at(after);
+    ratios.at(after - 1) = both * first;
+    ratios.at(after) = both - ratios.at(after - 1);
+    splitter->second->setRatios(std::move(ratios));
+    Q_EMIT ratiosChanged(node, splitter->second->ratios());
+    return true;
+}
+
 bool TerminalArea::toggleZoom()
 {
     const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
@@ -159,6 +230,17 @@ bool TerminalArea::toggleZoom()
     focusTerminal();
     Q_EMIT zoomChanged();
     return true;
+}
+
+void TerminalArea::toggleZoomOf(protocol::PaneId pane)
+{
+    if (pane == focusedPaneOf(m_layout)) {
+        toggleZoom();
+    } else {
+        // A header click has asked for the focus already; asking twice is harmless.
+        m_pendingZoom = pane;
+        Q_EMIT focusRequested(pane);
+    }
 }
 
 protocol::PaneId TerminalArea::zoomedPane(protocol::TabId tab) const
@@ -328,6 +410,10 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
         connect(splitter, &Splitter::handleDoubleClicked, this, [this, id] {
             resetSplit(id);
         });
+
+        connect(splitter, &Splitter::handleMenuRequested, this, [this, id](int index, QPoint globalPosition) {
+            Q_EMIT dividerMenuRequested(id, index, 0, globalPosition);
+        });
     }
 
     splitter->setSplitOrientation(orientation);
@@ -435,9 +521,23 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
         m_stack->setCurrentWidget(active->second);
     }
 
+    // A header double-click that waited for its pane to get the focus. Any
+    // other layout arriving first drops it, so it can't fire much later.
+    const protocol::PaneId pending = std::exchange(m_pendingZoom, 0);
+    const auto current = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+    const bool zoomStarted = pending != 0 && current != m_layout.tabs.end() && !current->root.isLeaf() && current->focusedPane == pending;
+
+    if (zoomStarted) {
+        m_zoomed[current->id] = pending;
+    }
+
     updateZoom();
     updatePaneDecorations();
     updateVisibility();
+
+    if (zoomStarted) {
+        Q_EMIT zoomChanged();
+    }
 }
 
 void TerminalArea::removeStale(const std::set<protocol::PaneId>& panes, const std::set<protocol::TabId>& tabs)
@@ -499,8 +599,10 @@ void TerminalArea::updatePaneDecorations()
     for (const protocol::TabLayout& tab : m_layout.tabs) {
         const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab.root);
 
-        // A zoomed tab looks like a single pane.
-        const bool split = panes.size() > 1 && !m_zoomed.contains(tab.id);
+        // A zoomed tab looks like a single pane, except that the pane keeps
+        // its header (the others are hidden), which a double-click unzooms.
+        const bool several = panes.size() > 1;
+        const bool split = several && !m_zoomed.contains(tab.id);
 
         for (const protocol::PaneId pane : panes) {
             PaneFrame* frame = frameFor(pane);
@@ -513,7 +615,8 @@ void TerminalArea::updatePaneDecorations()
             const bool hasTitle = label != m_labels.end() && !label->second.first.isEmpty();
             frame->header()->setLabels(hasTitle ? label->second.first : QStringLiteral("Terminal"), label != m_labels.end() ? label->second.second : QString());
             frame->header()->setFocused(pane == tab.focusedPane);
-            frame->header()->setVisible(split && headers);
+            frame->header()->setVisible(several && headers);
+            frame->header()->refreshCursor();
             frame->view()->setDimmed(split && pane != tab.focusedPane);
             frame->view()->setAttention(split && m_attention.contains(pane));
         }

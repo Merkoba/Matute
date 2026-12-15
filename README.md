@@ -250,10 +250,14 @@ Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
-its default width; double-clicking a split divider, or the header of the
-pane below it, evens that split out again,
+its default width; double-clicking a split divider evens that split out again,
 or restores the layout's sizes for a tab opened from a layout whose panes
-there haven't changed). In the tab list: click switches, double-click renames
+there haven't changed; right-clicking a divider opens a menu with Reset, Reset All (every
+split of the tab) and three places for it (Left, Half, Right, or Top, Half,
+Bottom between stacked panes; Left and Top leave that side a quarter);
+right-clicking a pane's header opens the same menu for the divider above it,
+plus Zoom for that pane (Restore while it is zoomed); double-clicking a
+pane's header zooms that pane, and again to show the split). In the tab list: click switches, double-click renames
 (empty = automatic name), drag reorders, the ✕ closes (asking only if something is
 running, or always with `confirm-close = true` under `[tabs]`),
 middle-click closes (asking only if something is running), right-click opens
