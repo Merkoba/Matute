@@ -120,6 +120,13 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
 
     // A leading '-' in argv[0] makes the shell a login shell.
     spec.arguments = {QLatin1Char('-') + QFileInfo(shell).fileName()};
+
+    // A layout's exec pane: still a login shell, so the command sees the same
+    // profile environment (PATH) as one typed into a pane.
+    if (!options.command.isEmpty()) {
+        spec.arguments.append({QStringLiteral("-c"), options.command});
+    }
+
     spec.environment = shellEnvironment(options.id, options.socketPath);
     spec.workingDirectory = options.workingDirectory.isEmpty() ? QDir::homePath() : options.workingDirectory;
     spec.size = options.size;
@@ -132,6 +139,7 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
     // make_unique can't reach the private constructor.
     std::unique_ptr<Pane> pane(new Pane(options.id, std::move(*process), options.size));
     pane->m_shellName = QFileInfo(shell).fileName();
+    pane->m_runsCommand = !options.command.isEmpty();
 
     // No pane will own the shell: kill it rather than rely on the hangup from
     // ~Pane (a shell may ignore SIGHUP), as PtyProcess::spawn does.
@@ -284,7 +292,7 @@ QString Pane::foregroundCommand() const
 bool Pane::foregroundIsShell() const
 {
     const auto group = m_process.foregroundProcessGroup();
-    return !group || *group == m_process.pid();
+    return !m_runsCommand && (!group || *group == m_process.pid());
 }
 
 protocol::PaneMeta Pane::meta() const
@@ -346,14 +354,14 @@ void Pane::handleText(const QString& text)
 
 void Pane::typeCommand(const QString& command)
 {
-    QString line = command;
+    for (QString line : command.split(QLatin1Char('\n'))) {
+        line.removeIf([](QChar c) {
+            return c.unicode() < 0x20 || c.unicode() == 0x7F;
+        });
 
-    line.removeIf([](QChar c) {
-        return c.unicode() < 0x20 || c.unicode() == 0x7F;
-    });
-
-    if (!line.trimmed().isEmpty()) {
-        sendInput((line + QLatin1Char('\r')).toUtf8());
+        if (!line.trimmed().isEmpty()) {
+            sendInput((line + QLatin1Char('\r')).toUtf8());
+        }
     }
 }
 

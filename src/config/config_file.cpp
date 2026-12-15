@@ -441,6 +441,39 @@ private:
         return value;
     }
 
+    // A pane's command: a string, or a list of strings typed one after the
+    // other (joined with "\n", which is how the daemon takes several lines).
+    std::optional<QString> layoutCommand(const QString& what, const toml::node& node)
+    {
+        const toml::array* list = node.as_array();
+
+        if (list == nullptr) {
+            return layoutString(what, node);
+        }
+
+        QStringList lines;
+
+        for (const toml::node& item : *list) {
+            const auto* text = item.as_string();
+
+            if (text == nullptr) {
+                add(Severity::Error, item.source(), QStringLiteral("%1 must be a string or a list of strings").arg(what));
+                return std::nullopt;
+            }
+
+            lines.append(fromToml(text->get()));
+        }
+
+        QString value = lines.join(QLatin1Char('\n'));
+
+        if (value.size() > kMaxLayoutText) {
+            add(Severity::Error, node.source(), QStringLiteral("%1 is too long (over %2 characters)").arg(what).arg(kMaxLayoutText));
+            return std::nullopt;
+        }
+
+        return value;
+    }
+
     void checkLayout(const QString& id, const toml::source_region& where, const toml::table& table)
     {
         static const QStringList keys = {
@@ -545,7 +578,7 @@ private:
 
     void checkLayoutPanes(const QString& prefix, const toml::table& panes, const QStringList& names, std::map<QString, LayoutPane>& out)
     {
-        static const QStringList keys = {QStringLiteral("command"), QStringLiteral("cwd")};
+        static const QStringList keys = {QStringLiteral("command"), QStringLiteral("cwd"), QStringLiteral("exec")};
 
         for (auto&& [key, node] : panes) {
             const QString name = fromToml(key.str());
@@ -565,18 +598,34 @@ private:
             }
 
             LayoutPane pane;
+            const toml::node* execNode = nullptr;
 
             for (auto&& [field, value] : *table) {
                 const QString fieldName = fromToml(field.str());
                 const QString fieldWhat = what + QLatin1Char('.') + fieldName;
 
                 if (fieldName == QLatin1String("command")) {
-                    pane.command = layoutString(fieldWhat, value).value_or(QString());
+                    pane.command = layoutCommand(fieldWhat, value).value_or(QString());
                 } else if (fieldName == QLatin1String("cwd")) {
                     pane.cwd = layoutString(fieldWhat, value).value_or(QString());
+                } else if (fieldName == QLatin1String("exec")) {
+                    const auto* flag = value.as_boolean();
+
+                    if (flag == nullptr) {
+                        add(Severity::Error, value.source(), QStringLiteral("%1 must be true or false").arg(fieldWhat));
+                    } else {
+                        pane.exec = flag->get();
+                        execNode = &value;
+                    }
                 } else {
                     unknownLayoutKey(fieldWhat, fieldName, keys, field.source());
                 }
+            }
+
+            // Nothing to run in place of the shell: it stays a plain shell.
+            if (pane.exec && pane.command.trimmed().isEmpty()) {
+                add(Severity::Warning, execNode->source(), QStringLiteral("%1.exec needs a command to run; the pane opens a shell").arg(what));
+                pane.exec = false;
             }
 
             out.insert_or_assign(name, std::move(pane));

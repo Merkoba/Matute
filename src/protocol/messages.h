@@ -17,7 +17,7 @@ namespace matute::protocol {
 // binary frames (milestone 2 changed what attach means but kept 1, so an old
 // daemon attached and never sent a screen). 3: tab.create layouts.
 // 4: history_dropped in screen updates (a field in the binary header).
-inline constexpr int kProtocolVersion = 4;
+inline constexpr int kProtocolVersion = 5;
 
 using PaneId = std::uint64_t;
 using TabId = std::uint64_t;

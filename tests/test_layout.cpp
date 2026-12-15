@@ -49,6 +49,8 @@ void TestLayout::templateRoundTrip()
     editor.focus = true;
     LayoutTemplate logs;
     logs.cwd = QStringLiteral("log");
+    logs.command = QStringLiteral("cd x\ntail -f y");
+    logs.exec = true;
     LayoutTemplate row;
     row.orientation = Orientation::Horizontal;
     row.children = {LayoutTemplate{}, logs};
@@ -94,6 +96,9 @@ void TestLayout::templateRejectsBadInput()
     QJsonObject badCwd = pane;
     badCwd.insert(QStringLiteral("cwd"), 5);
     QVERIFY(!layoutTemplateFromJson(badCwd));
+    QJsonObject badExec = pane;
+    badExec.insert(QStringLiteral("exec"), QStringLiteral("yes"));
+    QVERIFY(!layoutTemplateFromJson(badExec));
     QJsonObject longCommand = pane;
     longCommand.insert(QStringLiteral("command"), QString(kMaxTemplateText + 1, QLatin1Char('x')));
     QVERIFY(!layoutTemplateFromJson(longCommand));

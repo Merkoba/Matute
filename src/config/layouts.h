@@ -81,8 +81,13 @@ std::vector<const ShapeNode*> shapePanes(const ShapeNode& root);
 
 // [layouts.<id>.panes.<name>]
 struct LayoutPane {
-    // Typed into the pane's shell once it starts.
+    // Typed into the pane's shell once it starts. A list of commands (or a
+    // multi-line string) is kept as lines separated by "\n", typed one by one.
     QString command;
+
+    // Run the command in place of the pane's shell: the pane closes when it
+    // ends. Needs a command.
+    bool exec = false;
 
     // Where the pane starts; relative paths are under the layout's cwd.
     QString cwd;

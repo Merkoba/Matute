@@ -432,7 +432,7 @@ there's no precedence to remember.
 
 ```toml
 [layouts.dev]
-shape = "editor:60 / (shell | logs | tests)"   # editor on top, three panes below
+shape = "editor:60 / (shell | logs | tests | monitor)"   # editor on top, four panes below
 cwd = "~/code/app"      # where panes start (default: the current tab's directory)
 name = "app"            # tab name (optional)
 focus = "editor"        # pane with the cursor (default: the first)
@@ -440,8 +440,14 @@ focus = "editor"        # pane with the cursor (default: the first)
 [layouts.dev.panes]
 editor = { command = "nvim ." }                    # typed into the pane's shell
 logs = { command = "tail -f dev.log", cwd = "log" } # relative to the layout's cwd
-tests = { command = "make test" }
+tests = { command = ["source .venv/bin/activate", "make test"] } # typed one after the other
+monitor = { command = "htop", exec = true }        # runs instead of the shell
 ```
+
+A `command` is typed into the pane's shell, so you are back at a prompt
+when it ends; a list types several lines in order (a program started by one
+line receives the lines after it). With `exec = true` the command runs in
+place of the shell (`$SHELL -c`), and the pane closes when it ends.
 
 With layouts defined, the **New Tab** button opens a picker: **Single
 Pane** first, then your layouts by last use, with your last choice

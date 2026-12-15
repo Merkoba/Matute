@@ -290,7 +290,8 @@ void TestConfig::layoutsParseInFileOrder()
         "\n"
         "[layouts.alpha.panes]\n"
         "editor = { command = \"nvim .\" }\n"
-        "logs = { command = \"tail -f x.log\", cwd = \"log\" }\n"
+        "logs = { command = \"tail -f x.log\", cwd = \"log\", exec = true }\n"
+        "shell = { command = [\"cd src\", \"ls\"] }\n"
     ));
 
     QVERIFY2(result.diagnostics.empty(), result.diagnostics.empty() ? "" : qPrintable(result.diagnostics.front().message));
@@ -304,6 +305,15 @@ void TestConfig::layoutsParseInFileOrder()
     QCOMPARE(alpha.focus, QStringLiteral("editor"));
     QCOMPARE(alpha.panes.at(QStringLiteral("editor")).command, QStringLiteral("nvim ."));
     QCOMPARE(alpha.panes.at(QStringLiteral("logs")).cwd, QStringLiteral("log"));
+
+    // exec is per pane; a list of commands is kept as lines.
+    QVERIFY(alpha.panes.at(QStringLiteral("logs")).exec);
+    QVERIFY(!alpha.panes.at(QStringLiteral("editor")).exec);
+    QCOMPARE(alpha.panes.at(QStringLiteral("shell")).command, QStringLiteral("cd src\nls"));
+    const matute::protocol::LayoutTemplate built = matute::ctl::layoutTemplate(alpha);
+    QVERIFY(built.children.at(1).children.at(1).exec);
+    QCOMPARE(built.children.at(1).children.at(0).command, QStringLiteral("cd src\nls"));
+
     QCOMPARE(expandHome(QStringLiteral("~/code")), QDir::homePath() + QStringLiteral("/code"));
     QCOMPARE(expandHome(QStringLiteral("/tmp")), QStringLiteral("/tmp"));
 }
@@ -353,6 +363,21 @@ void TestConfig::layoutDiagnostics()
     const Diagnostic* error = findDiagnostic(tooLong, Severity::Error, 3);
     QVERIFY(error != nullptr);
     QVERIFY(error->message.contains(QStringLiteral("too long")));
+
+    // exec needs a command and a boolean; a command list holds strings only.
+    const ParseResult exec = parseSettings(QStringLiteral(
+        "[layouts.dev]\n"
+        "shape = \"a | b | c\"\n"
+        "panes.a.exec = true\n"
+        "panes.b = { command = \"x\", exec = \"yes\" }\n"
+        "panes.c.command = [\"x\", 5]\n"
+    ));
+
+    QVERIFY(findDiagnostic(exec, Severity::Warning, 3)->message.contains(QStringLiteral("needs a command")));
+    QVERIFY(findDiagnostic(exec, Severity::Error, 4)->message.contains(QStringLiteral("true or false")));
+    QVERIFY(findDiagnostic(exec, Severity::Error, 5)->message.contains(QStringLiteral("list of strings")));
+    QVERIFY(!exec.settings.layouts.front().panes.at(QStringLiteral("a")).exec);
+    QVERIFY(!exec.settings.layouts.front().panes.at(QStringLiteral("b")).exec);
 }
 
 void TestConfig::emptyFileIsDefaults()

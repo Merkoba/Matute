@@ -1,6 +1,6 @@
 # Matute protocol
 
-Protocol version: **4** (`src/protocol/messages.h`, `kProtocolVersion`).
+Protocol version: **5** (`src/protocol/messages.h`, `kProtocolVersion`).
 Typed encoders/decoders for everything in §5.2 and §5.3 live in
 `src/protocol/screen.h` (shared by the daemon and the GUI).
 This file is the single reference for everything that crosses the socket.
@@ -206,10 +206,13 @@ children per split, 1024 tabs): `pane.split` and `tab.create` fail with
 shell: the §4.1 node shapes without ids. A split is
 `{"type": "split", "orientation": "horizontal" | "vertical", "children": [...],
 "ratios": [...]}` (2+ children, positive ratios, rescaled to sum 1); a pane is
-`{"type": "pane", "cwd"?: "...", "command"?: "...", "focus"?: bool}`. `cwd` is
-absolute or relative to the tab's directory (a missing directory falls back to
-it); `command` is typed into the pane's shell followed by Enter (control
-characters dropped); at most one pane has `focus` (default: the first).
+`{"type": "pane", "cwd"?: "...", "command"?: "...", "exec"?: bool, "focus"?: bool}`.
+`cwd` is absolute or relative to the tab's directory (a missing directory
+falls back to it); `command` is typed into the pane's shell line by line,
+each followed by Enter (`\n` separates lines, other control characters are
+dropped); with `exec` the command is run in place of the shell instead
+(`shell -c command`, still a login shell), so the pane closes when it ends
+(ignored without a command); at most one pane has `focus` (default: the first).
 Bounds: 16 panes, nesting depth 8, 4096 characters per string. If any pane
 fails to start, the ones already started are closed and the request fails.
 The GUI builds templates from `[layouts.<name>]` in config.toml. `name` sets
@@ -532,4 +535,6 @@ matcher group per event above, appended to any existing groups:
   updates, input, `read_rows`, binary frames); 3 = `tab.create` builds
   layouts (`layout`, `name`); an older daemon would ignore them and open a
   single pane. 4 = `history_dropped` in screen updates and `read_rows` pages (a new
-  field in the binary header, which older decoders reject).
+  field in the binary header, which older decoders reject). 5 = template
+  panes take `exec` and multi-line `command`s; an older daemon would type an
+  exec command into a shell and run the lines of a list as one.

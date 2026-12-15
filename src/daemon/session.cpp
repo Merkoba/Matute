@@ -40,13 +40,14 @@ Session::Session(QString socketPath, QObject* parent)
 
 Session::~Session() = default;
 
-std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory)
+std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory, const QString& command)
 {
     PaneSpawnOptions options;
     options.id = m_nextId++;
     options.workingDirectory = workingDirectory;
     options.socketPath = m_socketPath;
     options.shell = m_shell;
+    options.command = command;
     options.scrollbackLines = m_scrollbackLines;
     auto created = Pane::spawn(options);
 
@@ -154,7 +155,10 @@ std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
             directory = tabDirectory;
         }
 
-        auto created = spawnPane(QDir::cleanPath(directory));
+        // An exec pane runs its command in place of the shell (with nothing
+        // to run it is a plain shell); otherwise the command is typed in.
+        const bool exec = node.exec && !node.command.trimmed().isEmpty();
+        auto created = spawnPane(QDir::cleanPath(directory), exec ? node.command : QString());
 
         if (!created) {
             return std::unexpected(created.error());
@@ -163,7 +167,7 @@ std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
         Pane* pane = *created;
         spawned.push_back(pane->id());
 
-        if (!node.command.isEmpty()) {
+        if (!exec && !node.command.isEmpty()) {
             pane->typeCommand(node.command);
         }
 

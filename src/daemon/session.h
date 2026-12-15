@@ -113,7 +113,9 @@ private:
         protocol::PaneId focusedPane = 0;
     };
 
-    std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory);
+    // A new pane: a shell, or `command` run in its place (a layout's exec
+    // pane, which ends with the command).
+    std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory, const QString& command = QString());
 
     // Starts a template's panes depth-first and returns the matching tree
     // (fresh split ids). Started panes are appended to `spawned`; `focus` is

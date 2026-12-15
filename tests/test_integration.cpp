@@ -83,13 +83,15 @@ void TestIntegration::initTestCase()
     QVERIFY(::chmod(runtime.toLocal8Bit().constData(), 0700) == 0);
 
     // A predictable "shell": prints a marker, then echoes lines until "exit".
-    // "run <command>" also runs the command (layouts type real commands).
+    // "run <command>" also runs the command (layouts type real commands),
+    // and "-c <command>" runs it in place of the loop (a layout's exec pane).
     const QString shell = m_dir.filePath(QStringLiteral("shell.sh"));
     QFile script(shell);
     QVERIFY(script.open(QIODevice::WriteOnly));
 
     script.write(
         "#!/bin/sh\n"
+        "if [ \"$1\" = -c ]; then eval \"$2\"; exit; fi\n"
         "echo \"ready pane=$MATUTE_PANE_ID term=$TERM program=$TERM_PROGRAM\"\n"
         "while IFS= read -r line; do\n"
         "  if [ \"$line\" = exit ]; then exit 0; fi\n"
@@ -479,14 +481,15 @@ void TestIntegration::newTabFromLayout()
     QVERIFY(file.open(QIODevice::WriteOnly));
 
     file.write(QStringLiteral("[layouts.dev]\n"
-                              "shape = \"top:60 / (left | right | _)\"\n"
+                              "shape = \"top:60 / (left | right | _ | once)\"\n"
                               "name = \"dev tab\"\n"
                               "cwd = \"%1\"\n"
                               "focus = \"right\"\n"
                               "\n"
                               "[layouts.dev.panes]\n"
-                              "top = { command = \"run echo layout-$((40 + 2))\" }\n"
-                              "right = { cwd = \"sub\", command = \"run pwd\" }\n")
+                              "top = { command = [\"run echo layout-$((40 + 2))\", \"run echo second-$((1 + 1))\"] }\n"
+                              "right = { cwd = \"sub\", command = \"run pwd\" }\n"
+                              "once = { cwd = \"sub\", command = \"pwd > exec-ran\", exec = true }\n")
                    .arg(work)
                    .toUtf8());
 
@@ -514,7 +517,7 @@ void TestIntegration::newTabFromLayout()
     QCOMPARE(tab.value(QLatin1String("name")).toString(), QStringLiteral("dev tab"));
     QVERIFY(tab.value(QLatin1String("custom_name")).toBool());
 
-    // A 60/40 stack over a row of three.
+    // A 60/40 stack over a row (the exec pane may already be gone from it).
     const QJsonObject root = tab.value(QLatin1String("root")).toObject();
     QCOMPARE(root.value(QLatin1String("orientation")).toString(), QStringLiteral("vertical"));
     QVERIFY(std::abs(root.value(QLatin1String("ratios")).toArray().at(0).toDouble() - 0.6) < 1e-6);
@@ -523,7 +526,7 @@ void TestIntegration::newTabFromLayout()
     QVERIFY(std::abs(root.value(QLatin1String("default_ratios")).toArray().at(0).toDouble() - 0.6) < 1e-6);
     const QJsonObject row = root.value(QLatin1String("children")).toArray().at(1).toObject();
     QCOMPARE(row.value(QLatin1String("orientation")).toString(), QStringLiteral("horizontal"));
-    QCOMPARE(row.value(QLatin1String("children")).toArray().size(), 3);
+    QVERIFY(row.value(QLatin1String("children")).toArray().size() >= 3);
     const qint64 top = root.value(QLatin1String("children")).toArray().at(0).toObject().value(QLatin1String("pane")).toInteger();
     const qint64 right = row.value(QLatin1String("children")).toArray().at(1).toObject().value(QLatin1String("pane")).toInteger();
 
@@ -533,7 +536,28 @@ void TestIntegration::newTabFromLayout()
 
     // Commands ran in their shells, in their directories.
     QVERIFY(waitForDump(top, QStringLiteral("layout-42")));
+    QVERIFY(waitForDump(top, QStringLiteral("second-2")));
     QVERIFY(waitForDump(right, work + QStringLiteral("/sub")));
+
+    // The exec pane ran its command instead of a shell, in its directory,
+    // and closed with it: three panes are left in the row.
+    QTRY_VERIFY(QFile::exists(work + QStringLiteral("/sub/exec-ran")));
+    QFile ran(work + QStringLiteral("/sub/exec-ran"));
+    QVERIFY(ran.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(ran.readAll()).trimmed(), work + QStringLiteral("/sub"));
+
+    const auto rowSize = [this, tabId] {
+        for (const auto& value : listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray()) {
+            if (value.toObject().value(QLatin1String("id")).toInteger() == tabId) {
+                const QJsonArray halves = value.toObject().value(QLatin1String("root")).toObject().value(QLatin1String("children")).toArray();
+                return halves.at(1).toObject().value(QLatin1String("children")).toArray().size();
+            }
+        }
+
+        return qsizetype{-1};
+    };
+
+    QTRY_COMPARE(rowSize(), qsizetype{3});
 
     TestClient gui;
     QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));

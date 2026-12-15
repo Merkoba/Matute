@@ -72,7 +72,8 @@ struct Layout {
 
 // What tab.create builds from its "layout" param (docs/protocol.md §5.1):
 // a split tree without ids, each pane with an optional start directory,
-// a command typed into its shell, and a focus flag. Splits have 2 or more
+// a command (typed into its shell, or run in its place), and a focus flag.
+// Splits have 2 or more
 // children; ratios match them (rescaled to sum 1 when parsed).
 struct LayoutTemplate {
     Orientation orientation = Orientation::Horizontal;
@@ -80,9 +81,12 @@ struct LayoutTemplate {
     std::vector<double> ratios;
 
     // Panes only. cwd: absolute, or relative to the tab's directory (empty:
-    // the tab's directory). command: typed into the shell, then Enter.
+    // the tab's directory). command: typed into the shell line by line
+    // ("\n" separates lines), each followed by Enter. exec: the command runs
+    // in place of the pane's shell instead, so the pane closes when it ends.
     QString cwd;
     QString command;
+    bool exec = false;
     bool focus = false;
 
     [[nodiscard]] bool isPane() const { return children.empty(); }

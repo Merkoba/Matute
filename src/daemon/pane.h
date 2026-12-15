@@ -34,6 +34,11 @@ struct PaneSpawnOptions {
     // From the GUI's settings: the shell (empty: the login shell) and the
     // scrollback length.
     QString shell;
+
+    // Run this with the shell ("shell -c command") instead of an interactive
+    // shell: the pane ends when the command does. Empty: a plain shell.
+    QString command;
+
     std::size_t scrollbackLines = VtTerminal::kDefaultScrollbackLines;
 };
 
@@ -84,7 +89,8 @@ public:
     void handleText(const QString& text);
 
     // Types a command into the shell and presses Enter (a layout's pane
-    // command). Control characters are dropped, so it is one line. Not user
+    // command), once per line ("\n" separates them; blank lines are skipped).
+    // Other control characters are dropped. Not user
     // input: it doesn't acknowledge agent states.
     void typeCommand(const QString& command);
     void handlePaste(const QString& text, bool primary);
@@ -149,6 +155,11 @@ private:
     std::vector<char> m_readBuffer;
     AgentStatus m_agent;
     QString m_shellName;
+
+    // Spawned with a command instead of an interactive shell (a layout's
+    // exec pane): its process is never an idle shell.
+    bool m_runsCommand = false;
+
     bool m_exited = false;
 };
 
