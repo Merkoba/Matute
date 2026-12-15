@@ -53,6 +53,12 @@ ActionButtons::ActionButtons(bool compact, QWidget* parent)
     }
 
     m_goBack->setEnabled(false);
+
+    // Qt hands a disabled widget's mouse events to its parent: without this,
+    // clicks on the dimmed Go Back reach the title bar, where a double-click
+    // maximizes the window and a drag moves it.
+    m_goBack->setAttribute(Qt::WA_NoMousePropagation);
+
     layout->addWidget(m_newTab);
     layout->addWidget(m_goBack);
     layout->addWidget(m_splitRight);

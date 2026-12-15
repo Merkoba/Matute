@@ -821,6 +821,16 @@ void TestDaemonClient::goBackFollowsFilter()
     // No other tab is shown: the button dims, and Go Back and the tab
     // cycling stay put.
     QVERIFY(!window.titleBar().actions().goBackEnabled());
+
+    // Clicks on the dimmed button don't fall through to the title bar (a
+    // double-click there maximizes the window).
+    for (auto* button : window.titleBar().actions().findChildren<matute::client::IconButton*>()) {
+        if (button->accessibleName() == QLatin1String("Go Back")) {
+            QTest::mouseDClick(button, Qt::LeftButton);
+        }
+    }
+
+    QVERIFY(!window.isMaximized());
     window.runAction(Action::GoBack);
     window.runAction(Action::NextTab);
     window.runAction(Action::PreviousTab);
