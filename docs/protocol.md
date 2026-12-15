@@ -108,6 +108,7 @@ params: {
   },
   "shell": "",                     // optional: program for new panes ("" = login shell)
   "scrollback_lines": 10000,       // optional: history of new panes (0..1000000)
+  "restore_session": true,         // optional: keep the session file and restore from it
   "create_tab_if_empty": true,
   "screen_encoding": "binary"      // optional: "json" (default) or "binary" (§5.3)
 }
@@ -128,10 +129,20 @@ panes get the login shell and 10000 lines. `$MATUTE_SHELL` (tests) wins
 over `shell`; a `shell` that isn't an executable falls back to the login
 shell.
 
+`restore_session` (the GUI's `session.restore` setting) turns the session
+file on or off (docs/architecture.md §2.2.1): while on, the daemon saves
+its tabs (names, splits, ratios, directories), and the first attach of a
+new daemon's life opens the saved tabs before answering, so they are in the
+result's `layout`; `create_tab_if_empty` then only applies if nothing was
+restored. Absent leaves it as it is, which is off until a client sends
+`true`. A daemon from before this field ignores it and restores nothing.
+
 ### `session.configure` (gui → daemon, request)
 
-The GUI's settings changed: the same optional `theme`, `shell` and
-`scrollback_lines` fields as `session.attach`, validated the same way. The
+The GUI's settings changed: the same optional `theme`, `shell`,
+`scrollback_lines` and `restore_session` fields as `session.attach`,
+validated the same way (`restore_session` only starts or stops the saving
+here; tabs are restored at an attach). The
 theme applies to every pane at once, and when it differs from the current
 one the visible panes get a full `screen.update` right away (hidden panes when
 they show; scrollback rows a client cached keep their old colors until it reads

@@ -177,6 +177,7 @@ QJsonObject sessionSettings()
         {QStringLiteral("theme"), terminalTheme().toJson()},
         {QStringLiteral("shell"), current().shell},
         {QStringLiteral("scrollback_lines"), current().scrollbackLines},
+        {QStringLiteral("restore_session"), current().restoreSession},
     };
 }
 

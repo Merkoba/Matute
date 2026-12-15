@@ -4,6 +4,7 @@
 #pragma once
 
 #include "daemon/pane.h"
+#include "daemon/session_store.h"
 #include "protocol/layout.h"
 #include "protocol/rpc.h"
 #include "protocol/screen.h"
@@ -93,6 +94,16 @@ public:
 
     [[nodiscard]] bool empty() const { return m_tabs.empty(); }
 
+    // The tabs as the session file keeps them: names, split trees with
+    // their ratios, each pane's directory, and what has focus.
+    [[nodiscard]] SavedSession snapshot() const;
+
+    // Opens saved tabs after the existing ones, with new shells in the saved
+    // directories (exec panes run their command again). The saved active tab
+    // becomes active if there were no tabs before. A tab that fails to start
+    // is left out; returns how many were opened.
+    std::size_t restore(const SavedSession& saved);
+
 Q_SIGNALS:
     void layoutChanged();
     void paneMetaChanged(protocol::PaneId pane);
@@ -104,6 +115,10 @@ Q_SIGNALS:
 
     // A pane was destroyed (closed or its shell exited).
     void paneRemoved(protocol::PaneId pane);
+
+    // A pane's process ended by itself (not closed by a client); sent before
+    // the pane is removed.
+    void paneExited(protocol::PaneId pane);
 
 private:
     struct Tab {
@@ -126,6 +141,14 @@ private:
         std::vector<protocol::PaneId>& spawned,
         protocol::PaneId& focus
     );
+
+    // Appends a tab built from `layout` (see createTab) whose panes start in
+    // `directory` unless they name their own, and makes it active.
+    std::expected<NewTab, protocol::RpcError> addTab(const QString& directory, const protocol::LayoutTemplate& layout, const QString& name);
+
+    // A saved pane or split for this part of a tab's tree.
+    [[nodiscard]] protocol::LayoutTemplate snapshotNode(const protocol::LayoutNode& node, protocol::PaneId focusedPane) const;
+
     Tab* findTab(protocol::TabId id);
     [[nodiscard]] const Tab* findTab(protocol::TabId id) const;
     Tab* findTabOfPane(protocol::PaneId pane);

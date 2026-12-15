@@ -19,6 +19,8 @@ add_library(matute_daemon STATIC
     server.h
     session.cpp
     session.h
+    session_store.cpp
+    session_store.h
     signal_pipe.cpp
     signal_pipe.h
     vt_terminal.cpp

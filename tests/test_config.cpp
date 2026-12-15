@@ -406,6 +406,9 @@ void TestConfig::validValuesApply()
         "shell = \"fish\"\n"
         "copy-on-select = true\n"
         "\n"
+        "[session]\n"
+        "restore = false\n"
+        "\n"
         "[colors]\n"
         "background = \"#000000\"\n"
         "selection = \"#ffffff40\"\n"
@@ -435,6 +438,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.scrollbackLines, 50000);
     QCOMPARE(result.settings.shell, QStringLiteral("fish"));
     QCOMPARE(result.settings.copyOnSelect, true);
+    QCOMPARE(result.settings.restoreSession, false);
+    QCOMPARE(Settings{}.restoreSession, true);
     QCOMPARE(result.settings.background, Rgba{0xFF000000});
     QCOMPARE(result.settings.selection, Rgba{0x40FFFFFF});
     QCOMPARE(result.settings.cursorBlink, false);

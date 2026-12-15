@@ -8,6 +8,7 @@
 #include "daemon/lifecycle.h"
 #include "daemon/server.h"
 #include "daemon/session.h"
+#include "daemon/session_store.h"
 #include "daemon/signal_pipe.h"
 
 #include <QCoreApplication>
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <optional>
 #include <print>
 #include <span>
 #include <string_view>
@@ -33,7 +35,7 @@ void printUsage()
     std::println("  --detach    run in the background (new session, stdio closed)");
     std::println("  --version   print the version and exit");
     std::println();
-    std::println("Environment: MATUTE_RUNTIME_DIR, MATUTE_LOG, MATUTE_LOG_FILE (see README).");
+    std::println("Environment: MATUTE_RUNTIME_DIR, MATUTE_STATE_DIR, MATUTE_LOG, MATUTE_LOG_FILE (see README).");
 }
 
 // Reaps every exited child and hands shell exits to the session.
@@ -128,7 +130,16 @@ int run(int argc, char** argv)
 
     const QString socketPath = daemonSocketPath();
     daemon::Session session(socketPath);
-    daemon::Server server(session);
+
+    // MATUTE_SESSION_RESTORE=0 keeps this daemon away from the session file
+    // whatever the GUI's settings say (tests that restart their daemon).
+    std::optional<daemon::SessionStore> store;
+
+    if (qEnvironmentVariable("MATUTE_SESSION_RESTORE") != QLatin1String("0")) {
+        store.emplace(session, sessionFilePath());
+    }
+
+    daemon::Server server(session, store ? &*store : nullptr);
 
     if (auto listening = server.listen(socketPath); !listening) {
         qCCritical(lcDaemon) << listening.error();

@@ -298,6 +298,11 @@ void TestDaemonClient::initTestCase()
     qputenv("MATUTE_RUNTIME_DIR", runtime.toLocal8Bit());
     qputenv("MATUTE_DAEMON", MATUTED_PATH);
     qputenv("MATUTE_SHELL", shell.toLocal8Bit());
+
+    // Every test starts a daemon anew in the same runtime directory: none
+    // may get the previous test's tabs back.
+    qputenv("MATUTE_SESSION_RESTORE", "0");
+
     qunsetenv("MATUTE_SOCKET");
     qunsetenv("MATUTE_LOG_FILE");
 

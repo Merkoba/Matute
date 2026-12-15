@@ -99,6 +99,16 @@ constexpr std::array kSpecs = {
         .doc = "Copy selected text to the clipboard as soon as you release the mouse button, "
                "in addition to the primary (middle-click) selection."_L1,
     },
+    // [session]
+    SettingSpec{
+        .table = "session"_L1,
+        .key = "restore"_L1,
+        .field = &Settings::restoreSession,
+        .doc = "Remember the open tabs (order, names, splits and their sizes, each pane's directory) and open them "
+               "again when the daemon had to start anew: after a reboot, a crash, Quit and Kill All Sessions, or an "
+               "update that needs a new daemon. Shells start fresh in their directories; what was running in them "
+               "and their history are not kept. false stops saving and never restores."_L1,
+    },
     // [colors]
     SettingSpec{
         .table = "colors"_L1,

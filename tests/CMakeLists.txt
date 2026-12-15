@@ -36,6 +36,7 @@ matute_add_test(test_hooks SOURCES test_hooks.cpp LIBS matute_ctl)
 matute_add_test(test_config SOURCES test_config.cpp LIBS matute_ctl)
 matute_add_test(test_json_document SOURCES test_json_document.cpp LIBS matute_ctl)
 matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
+matute_add_test(test_session_store SOURCES test_session_store.cpp LIBS matute_daemon)
 
 # Drives a real daemon through matutectl and a raw protocol client (test_client.h).
 matute_add_test(test_integration SOURCES test_integration.cpp test_client.cpp test_client.h LIBS matute_common matute_protocol Qt6::Network)

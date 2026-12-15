@@ -42,6 +42,9 @@ struct Settings {
     QString shell;
     bool copyOnSelect = false;
 
+    // [session]
+    bool restoreSession = true;
+
     // [colors]
     // A built-in scheme (config/color_themes.h); the color keys below that
     // the file doesn't set come from it.

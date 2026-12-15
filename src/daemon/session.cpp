@@ -72,6 +72,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     connect(pane, &Pane::renderHoldChanged, this, &Session::paneRenderHold);
 
     connect(pane, &Pane::exited, this, [this](protocol::PaneId exitedPane) {
+        Q_EMIT paneExited(exitedPane);
         removePane(exitedPane);
     });
 
@@ -89,11 +90,6 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
 
 std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protocol::PaneId> cwdFromPane, const protocol::LayoutTemplate* layout, const QString& name)
 {
-    // The GUI's layout parser rejects more tabs than this.
-    if (std::cmp_greater_equal(m_tabs.size(), protocol::kMaxLayoutTabs)) {
-        return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("too many tabs")));
-    }
-
     QString cwd;
     Pane* source = nullptr;
 
@@ -107,11 +103,20 @@ std::expected<Session::NewTab, RpcError> Session::createTab(std::optional<protoc
         cwd = source->currentDirectory();
     }
 
-    const QString directory = cwd.isEmpty() ? QDir::homePath() : cwd;
     const protocol::LayoutTemplate single;
+    return addTab(cwd.isEmpty() ? QDir::homePath() : cwd, layout != nullptr ? *layout : single, name);
+}
+
+std::expected<Session::NewTab, RpcError> Session::addTab(const QString& directory, const protocol::LayoutTemplate& layout, const QString& name)
+{
+    // The GUI's layout parser rejects more tabs than this.
+    if (std::cmp_greater_equal(m_tabs.size(), protocol::kMaxLayoutTabs)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("too many tabs")));
+    }
+
     std::vector<protocol::PaneId> spawned;
     protocol::PaneId focus = 0;
-    auto root = buildTemplate(layout != nullptr ? *layout : single, directory, spawned, focus);
+    auto root = buildTemplate(layout, directory, spawned, focus);
 
     // Half a layout is worse than none: close what did start.
     if (!root) {
@@ -370,6 +375,81 @@ protocol::Layout Session::layout() const
     }
 
     return out;
+}
+
+SavedSession Session::snapshot() const
+{
+    SavedSession out;
+
+    for (const Tab& tab : m_tabs) {
+        if (tab.id == m_activeTab) {
+            out.activeTab = out.tabs.size();
+        }
+
+        out.tabs.push_back(SavedTab{.name = tab.customName, .layout = snapshotNode(tab.root, tab.focusedPane)});
+    }
+
+    return out;
+}
+
+protocol::LayoutTemplate Session::snapshotNode(const protocol::LayoutNode& node, protocol::PaneId focusedPane) const
+{
+    protocol::LayoutTemplate out;
+
+    if (node.isLeaf()) {
+        out.focus = node.pane == focusedPane;
+
+        if (const Pane* source = pane(node.pane)) {
+            out.cwd = source->currentDirectory();
+            out.command = source->command();
+            out.exec = !out.command.isEmpty();
+            out.hold = source->holds();
+        }
+
+        return out;
+    }
+
+    out.orientation = node.orientation;
+    out.ratios = node.ratios;
+
+    for (const protocol::LayoutNode& child : node.children) {
+        out.children.push_back(snapshotNode(child, focusedPane));
+    }
+
+    return out;
+}
+
+std::size_t Session::restore(const SavedSession& saved)
+{
+    const bool wasEmpty = m_tabs.empty();
+    std::size_t restored = 0;
+    protocol::TabId active = 0;
+
+    for (std::size_t i = 0; i < saved.tabs.size(); ++i) {
+        const SavedTab& tab = saved.tabs[i];
+
+        // Saved directories are absolute; $HOME stands in for one that is gone.
+        const auto created = addTab(QDir::homePath(), tab.layout, tab.name);
+
+        if (!created) {
+            qCWarning(lcDaemon) << "restoring tab" << i << "failed:" << created.error().message;
+            continue;
+        }
+
+        restored += 1;
+
+        if (i == saved.activeTab) {
+            active = created->tab;
+        }
+    }
+
+    // addTab() left the last tab active.
+    if (wasEmpty && active != 0 && active != m_activeTab) {
+        m_activeTab = active;
+        Q_EMIT layoutChanged();
+    }
+
+    return restored;
 }
 
 Pane* Session::pane(protocol::PaneId id) const

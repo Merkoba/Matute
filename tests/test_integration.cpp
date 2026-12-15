@@ -46,6 +46,7 @@ private Q_SLOTS:
     void notifyClaudeHook();
     void installAndUninstallHooks();
     void interruptedHookedTurnEndsViaOsc7501();
+    void sessionRestore();
     void shellExitClosesTab();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
@@ -943,6 +944,158 @@ void TestIntegration::interruptedHookedTurnEndsViaOsc7501()
     QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), true);
 
     ctl({QStringLiteral("notify"), QStringLiteral("--state"), QStringLiteral("none")}, inPane);
+}
+
+void TestIntegration::sessionRestore()
+{
+    // A daemon of its own, restarted twice: the session file is what carries
+    // the tabs from one to the next.
+    const QString runtime = m_dir.filePath(QStringLiteral("restore-runtime"));
+    const QString state = m_dir.filePath(QStringLiteral("restore-state"));
+    const QString workPath = m_dir.filePath(QStringLiteral("restore-work"));
+    const QString socket = runtime + QStringLiteral("/matuted.sock");
+    const QString sessionFile = state + QStringLiteral("/session.json");
+    const QString rocket = QStringLiteral("\U0001F680 deploy");
+    QVERIFY(QDir().mkpath(runtime));
+    QVERIFY(QDir().mkpath(workPath));
+    QVERIFY(::chmod(runtime.toLocal8Bit().constData(), 0700) == 0);
+
+    // As the daemon reports it (the temporary directory may be behind a symlink).
+    const QString work = QFileInfo(workPath).canonicalFilePath();
+
+    QProcessEnvironment env = m_env;
+    env.insert(QStringLiteral("MATUTE_RUNTIME_DIR"), runtime);
+    env.insert(QStringLiteral("MATUTE_STATE_DIR"), state);
+    QProcessEnvironment override;
+    override.insert(QStringLiteral("MATUTE_RUNTIME_DIR"), runtime);
+
+    const QJsonObject attachParams{
+        {QStringLiteral("create_tab_if_empty"), true},
+        {QStringLiteral("restore_session"), true},
+    };
+
+    const auto start = [&](QProcess& daemon, const QProcessEnvironment& daemonEnv) {
+        daemon.setProcessEnvironment(daemonEnv);
+        daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        daemon.start(QStringLiteral(MATUTED_PATH), {});
+        QDeadlineTimer deadline(10000);
+
+        while (!QFile::exists(socket) && !deadline.hasExpired()) {
+            QThread::msleep(20);
+        }
+
+        return QFile::exists(socket);
+    };
+
+    const auto stop = [&](QProcess& daemon) {
+        return ctl({QStringLiteral("shutdown")}, override).exitCode == 0 && daemon.waitForFinished(10000);
+    };
+
+    const auto tabsOf = [](const QJsonValue& attached) {
+        return attached.toObject().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray();
+    };
+
+    {
+        QProcess first;
+        QVERIFY(start(first, env));
+        TestClient gui;
+        QVERIFY(gui.connect(socket, QStringLiteral("gui")));
+        const auto attached = gui.call(QStringLiteral("session.attach"), attachParams);
+        QVERIFY(attached.has_value());
+        QCOMPARE(tabsOf(*attached).size(), 1);
+        const QJsonObject tab = tabsOf(*attached).at(0).toObject();
+        const qint64 tabId = tab.value(QLatin1String("id")).toInteger();
+        const qint64 pane = tab.value(QLatin1String("focused_pane")).toInteger();
+
+        // A named tab with a split whose first pane moved to another
+        // directory, then a second tab left with its automatic name.
+        QVERIFY(gui.call(QStringLiteral("tab.rename"), {{QStringLiteral("tab"), tabId}, {QStringLiteral("name"), rocket}}).has_value());
+        QVERIFY(gui.call(QStringLiteral("pane.split"), {{QStringLiteral("pane"), pane}, {QStringLiteral("direction"), QStringLiteral("down")}}).has_value());
+        QCOMPARE(ctl({QStringLiteral("send-text"), QString::number(pane), QStringLiteral("run cd %1\\n").arg(work)}, override).exitCode, 0);
+
+        QTRY_COMPARE_WITH_TIMEOUT(
+            gui.call(QStringLiteral("pane.info"), {{QStringLiteral("pane"), pane}}).value_or(QJsonValue()).toObject().value(QLatin1String("cwd")).toString(),
+            work,
+            10000
+        );
+
+        QVERIFY(gui.call(QStringLiteral("tab.create"), {}).has_value());
+        QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), tabId}}).has_value());
+        QVERIFY(gui.call(QStringLiteral("pane.focus"), {{QStringLiteral("pane"), pane}}).has_value());
+
+        // The file follows the session by itself, well before any shutdown.
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(sessionFile), 10000);
+        gui.disconnect();
+        QVERIFY(stop(first));
+    }
+
+    // Killing the panes at shutdown didn't empty the file.
+    QFile file(sessionFile);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QCOMPARE(saved.value(QLatin1String("tabs")).toArray().size(), 2);
+    QCOMPARE(saved.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("name")).toString(), rocket);
+    QCOMPARE(QFile::permissions(sessionFile) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+
+    {
+        QProcess second;
+        QVERIFY(start(second, env));
+        TestClient gui;
+        QVERIFY(gui.connect(socket, QStringLiteral("gui")));
+        const auto attached = gui.call(QStringLiteral("session.attach"), attachParams);
+        QVERIFY(attached.has_value());
+        const QJsonObject layout = attached->toObject().value(QLatin1String("layout")).toObject();
+        const QJsonArray tabs = layout.value(QLatin1String("tabs")).toArray();
+        QCOMPARE(tabs.size(), 2);
+        const QJsonObject named = tabs.at(0).toObject();
+        QCOMPARE(named.value(QLatin1String("name")).toString(), rocket);
+        QVERIFY(named.value(QLatin1String("custom_name")).toBool());
+        QVERIFY(!tabs.at(1).toObject().value(QLatin1String("custom_name")).toBool());
+        QCOMPARE(layout.value(QLatin1String("active_tab")).toInteger(), named.value(QLatin1String("id")).toInteger());
+
+        // The split came back stacked, focus on its first pane, which starts
+        // in the directory it was left in.
+        const QJsonObject root = named.value(QLatin1String("root")).toObject();
+        QCOMPARE(root.value(QLatin1String("type")).toString(), QStringLiteral("split"));
+        QCOMPARE(root.value(QLatin1String("orientation")).toString(), QStringLiteral("vertical"));
+        const QJsonArray children = root.value(QLatin1String("children")).toArray();
+        QCOMPARE(children.size(), 2);
+        const qint64 pane = children.at(0).toObject().value(QLatin1String("pane")).toInteger();
+        QCOMPARE(named.value(QLatin1String("focused_pane")).toInteger(), pane);
+        const auto info = gui.call(QStringLiteral("pane.info"), {{QStringLiteral("pane"), pane}});
+        QVERIFY(info.has_value());
+        QCOMPARE(info->toObject().value(QLatin1String("cwd")).toString(), work);
+
+        // Only a new daemon restores: attaching again doesn't add the tabs twice.
+        const auto again = gui.call(QStringLiteral("session.attach"), attachParams);
+        QVERIFY(again.has_value());
+        QCOMPARE(tabsOf(*again).size(), 2);
+        gui.disconnect();
+        QVERIFY(stop(second));
+    }
+
+    // MATUTE_SESSION_RESTORE=0: the file is neither read nor written.
+    {
+        QFile before(sessionFile);
+        QVERIFY(before.open(QIODevice::ReadOnly));
+        const QByteArray contents = before.readAll();
+        before.close();
+        QProcessEnvironment off = env;
+        off.insert(QStringLiteral("MATUTE_SESSION_RESTORE"), QStringLiteral("0"));
+        QProcess third;
+        QVERIFY(start(third, off));
+        TestClient gui;
+        QVERIFY(gui.connect(socket, QStringLiteral("gui")));
+        const auto attached = gui.call(QStringLiteral("session.attach"), attachParams);
+        QVERIFY(attached.has_value());
+        QCOMPARE(tabsOf(*attached).size(), 1);
+        QVERIFY(!tabsOf(*attached).at(0).toObject().value(QLatin1String("custom_name")).toBool());
+        gui.disconnect();
+        QVERIFY(stop(third));
+        QVERIFY(before.open(QIODevice::ReadOnly));
+        QCOMPARE(before.readAll(), contents);
+    }
 }
 
 void TestIntegration::shellExitClosesTab()

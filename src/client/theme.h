@@ -153,7 +153,7 @@ QString toolTipStyle();
 // The terminal colors sent to the daemon with session.attach.
 protocol::TerminalTheme terminalTheme();
 
-// What the daemon needs from the settings (theme, shell, scrollback), as
+// What the daemon needs from the settings (theme, shell, scrollback, session restore), as
 // session.attach / session.configure params.
 QJsonObject sessionSettings();
 

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "daemon/session_store.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTest>
+
+using namespace matute::daemon;
+using matute::protocol::LayoutTemplate;
+using matute::protocol::Orientation;
+
+// The session file's format (the daemon restart itself: test_integration
+// sessionRestore).
+class TestSessionStore : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void roundTrip();
+    void keepsTabsBiggerThanALayoutTemplate();
+    void skipsBrokenTabs();
+    void rejectsUnusableFiles();
+};
+
+static LayoutTemplate pane(const QString& cwd, bool focus = false)
+{
+    LayoutTemplate out;
+    out.cwd = cwd;
+    out.focus = focus;
+    return out;
+}
+
+static LayoutTemplate split(Orientation orientation, std::vector<LayoutTemplate> children, std::vector<double> ratios)
+{
+    LayoutTemplate out;
+    out.orientation = orientation;
+    out.children = std::move(children);
+    out.ratios = std::move(ratios);
+    return out;
+}
+
+// The file's JSON with its tab list replaced.
+static QByteArray withTabs(const QJsonArray& tabs, int activeTab = 0)
+{
+    const QJsonObject root{
+        {QStringLiteral("version"), kSessionFileVersion},
+        {QStringLiteral("active_tab"), activeTab},
+        {QStringLiteral("tabs"), tabs},
+    };
+
+    return QJsonDocument(root).toJson();
+}
+
+void TestSessionStore::roundTrip()
+{
+    LayoutTemplate exec = pane(QStringLiteral("/srv/app"));
+    exec.command = QStringLiteral("make watch\nsecond line");
+    exec.exec = true;
+    exec.hold = true;
+    SavedSession session;
+    session.activeTab = 1;
+
+    session.tabs = {
+        SavedTab{.name = QStringLiteral("\U0001F680 deploy ñ"), .layout = pane(QStringLiteral("/home/me/code"), true)},
+        SavedTab{
+            .name = QString(),
+            .layout = split(Orientation::Vertical, {pane(QStringLiteral("/tmp"), true), exec}, {0.25, 0.75}),
+        },
+    };
+
+    const auto parsed = parseSession(serializeSession(session));
+    QVERIFY2(parsed.has_value(), qPrintable(parsed ? QString() : parsed.error()));
+    QCOMPARE(*parsed, session);
+
+    // No tabs is a session too (everything was closed by hand).
+    const auto empty = parseSession(serializeSession(SavedSession{}));
+    QVERIFY(empty.has_value());
+    QVERIFY(empty->tabs.empty());
+}
+
+void TestSessionStore::keepsTabsBiggerThanALayoutTemplate()
+{
+    // Splitting by hand goes past what tab.create accepts for a layout
+    // (16 panes, 8 levels); such a tab still has to come back.
+    std::vector<LayoutTemplate> row;
+
+    for (int i = 0; i < 40; ++i) {
+        row.push_back(pane(QStringLiteral("/row/%1").arg(i), i == 7));
+    }
+
+    LayoutTemplate deep = split(Orientation::Horizontal, row, std::vector<double>(row.size(), 1.0 / 40));
+
+    for (int level = 0; level < 20; ++level) {
+        const Orientation orientation = level % 2 == 0 ? Orientation::Vertical : Orientation::Horizontal;
+        deep = split(orientation, {pane(QStringLiteral("/level/%1").arg(level)), deep}, {0.5, 0.5});
+    }
+
+    QVERIFY(!matute::protocol::layoutTemplateFromJson(matute::protocol::toJson(deep)).has_value());
+    SavedSession session;
+    session.tabs = {SavedTab{.name = QStringLiteral("big"), .layout = deep}};
+    const auto parsed = parseSession(serializeSession(session));
+    QVERIFY2(parsed.has_value(), qPrintable(parsed ? QString() : parsed.error()));
+    QCOMPARE(parsed->tabs.size(), std::size_t{1});
+    QCOMPARE(parsed->tabs.front().layout.children.size(), std::size_t{2});
+    QCOMPARE(parsed->skippedTabs, std::size_t{0});
+}
+
+void TestSessionStore::skipsBrokenTabs()
+{
+    const QJsonObject good{{QStringLiteral("type"), QStringLiteral("pane")}, {QStringLiteral("cwd"), QStringLiteral("/ok")}};
+    const QJsonObject noChildren{{QStringLiteral("type"), QStringLiteral("split")}, {QStringLiteral("orientation"), QStringLiteral("vertical")}};
+
+    const QJsonArray tabs{
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("first")}, {QStringLiteral("layout"), good}},
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("broken")}, {QStringLiteral("layout"), noChildren}},
+        QJsonValue(42),
+        QJsonObject{{QStringLiteral("name"), 7}, {QStringLiteral("layout"), good}},
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("last")}, {QStringLiteral("layout"), good}},
+    };
+
+    // The active tab is the last one: its index moves up by the three skipped.
+    const auto parsed = parseSession(withTabs(tabs, 4));
+    QVERIFY2(parsed.has_value(), qPrintable(parsed ? QString() : parsed.error()));
+    QCOMPARE(parsed->tabs.size(), std::size_t{2});
+    QCOMPARE(parsed->skippedTabs, std::size_t{3});
+    QCOMPARE(parsed->tabs.at(0).name, QStringLiteral("first"));
+    QCOMPARE(parsed->tabs.at(1).name, QStringLiteral("last"));
+    QCOMPARE(parsed->activeTab, std::size_t{1});
+
+    // An active tab that was skipped, or an index out of range: the first.
+    QCOMPARE(parseSession(withTabs(tabs, 1))->activeTab, std::size_t{0});
+    QCOMPARE(parseSession(withTabs(tabs, 99))->activeTab, std::size_t{0});
+    QCOMPARE(parseSession(withTabs(tabs, -3))->activeTab, std::size_t{0});
+}
+
+void TestSessionStore::rejectsUnusableFiles()
+{
+    QVERIFY(!parseSession(QByteArray()).has_value());
+    QVERIFY(!parseSession(QByteArrayLiteral("not json {")).has_value());
+    QVERIFY(!parseSession(QByteArrayLiteral("[1, 2]")).has_value());
+    QVERIFY(!parseSession(QByteArrayLiteral("{\"tabs\": []}")).has_value());
+    QVERIFY(!parseSession(QByteArrayLiteral("{\"version\": 1, \"tabs\": {}}")).has_value());
+    QVERIFY(!parseSession(QByteArrayLiteral("{\"version\": 0, \"tabs\": []}")).has_value());
+
+    // A newer format is left alone rather than half understood.
+    const auto newer = parseSession(QByteArrayLiteral("{\"version\": 999, \"tabs\": []}"));
+    QVERIFY(!newer.has_value());
+    QVERIFY(newer.error().contains(QStringLiteral("newer")));
+    QVERIFY(parseSession(QByteArrayLiteral("{\"version\": 1, \"tabs\": []}")).has_value());
+}
+
+QTEST_GUILESS_MAIN(TestSessionStore)
+#include "test_session_store.moc"

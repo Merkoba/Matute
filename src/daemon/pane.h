@@ -71,6 +71,12 @@ public:
     // reused by then).
     [[nodiscard]] bool hasExited() const { return m_exited; }
 
+    // The command an exec pane runs in place of a shell (empty: a plain
+    // shell) and whether it holds afterwards: what starts the pane again
+    // when the session is restored.
+    [[nodiscard]] const QString& command() const { return m_command; }
+    [[nodiscard]] bool holds() const { return m_hold; }
+
     [[nodiscard]] VtTerminal& terminal() { return *m_terminal; }
     [[nodiscard]] PtySize size() const { return m_size; }
 
@@ -169,6 +175,7 @@ private:
     // Spawned with a command instead of an interactive shell (a layout's
     // exec pane): its process is never an idle shell.
     bool m_runsCommand = false;
+    QString m_command;
 
     // Where the pane started: its directory once the process is gone.
     QString m_startDirectory;

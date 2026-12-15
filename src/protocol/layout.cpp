@@ -627,9 +627,9 @@ QString orientationName(Orientation orientation)
     return orientation == Orientation::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical");
 }
 
-std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, int depth, int& panes, int& focused)
+std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, const TemplateLimits& limits, int depth, int& panes, int& focused)
 {
-    if (depth > kMaxTemplateDepth) {
+    if (depth > limits.depth) {
         return std::unexpected(QStringLiteral("layout nested too deeply"));
     }
 
@@ -663,7 +663,7 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
             return std::unexpected(focus.error());
         }
 
-        if (++panes > kMaxTemplatePanes) {
+        if (++panes > limits.panes) {
             return std::unexpected(QStringLiteral("too many panes in layout"));
         }
 
@@ -696,7 +696,7 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
     const QJsonArray children = object.value(QLatin1String("children")).toArray();
     const QJsonArray ratios = object.value(QLatin1String("ratios")).toArray();
 
-    if (children.size() < 2 || children.size() > kMaxTemplatePanes || ratios.size() != children.size()) {
+    if (children.size() < 2 || children.size() > limits.children || ratios.size() != children.size()) {
         return std::unexpected(QStringLiteral("invalid split children"));
     }
 
@@ -707,7 +707,7 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
             return std::unexpected(QStringLiteral("invalid split children"));
         }
 
-        auto child = parseTemplate(children.at(i).toObject(), depth + 1, panes, focused);
+        auto child = parseTemplate(children.at(i).toObject(), limits, depth + 1, panes, focused);
 
         if (!child) {
             return std::unexpected(child.error());
@@ -767,11 +767,11 @@ QJsonObject toJson(const LayoutTemplate& layout)
     };
 }
 
-std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object)
+std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object, const TemplateLimits& limits)
 {
     int panes = 0;
     int focused = 0;
-    return parseTemplate(object, 0, panes, focused);
+    return parseTemplate(object, limits, 0, panes, focused);
 }
 
 } // namespace matute::protocol

@@ -101,16 +101,33 @@ inline constexpr int kMaxTemplatePanes = 16;
 inline constexpr int kMaxTemplateDepth = 8;
 inline constexpr qsizetype kMaxTemplateText = 4096;
 
-QJsonObject toJson(const LayoutTemplate& layout);
-
-// Validates the whole tree (bounds, ratios, at most one focused pane).
-std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object);
-
 // Bounds the layout parsers accept. The daemon must never build a layout
 // beyond them, or the GUI would reject it.
 inline constexpr int kMaxLayoutDepth = 32;
 inline constexpr qsizetype kMaxSplitChildren = 64;
 inline constexpr qsizetype kMaxLayoutTabs = 1024;
+
+// How big a template tree its parser accepts: panes in total, nesting, and
+// children of one split.
+struct TemplateLimits {
+    int panes = kMaxTemplatePanes;
+    int depth = kMaxTemplateDepth;
+    qsizetype children = kMaxTemplatePanes;
+};
+
+// For a tab the daemon saved itself (daemon/session_store.h): whatever a tab
+// can grow to by splitting, which is more than tab.create accepts.
+inline constexpr TemplateLimits kSavedTabLimits{
+    .panes = 1024,
+    .depth = kMaxLayoutDepth,
+    .children = kMaxSplitChildren,
+};
+
+QJsonObject toJson(const LayoutTemplate& layout);
+
+// Validates the whole tree (bounds, ratios, at most one focused pane).
+// The default limits are those of tab.create.
+std::expected<LayoutTemplate, QString> layoutTemplateFromJson(const QJsonObject& object, const TemplateLimits& limits = {});
 
 // JSON (docs/protocol.md §4.1). The parsers validate structure, ids, ratios
 // and nesting depth, and never trust the input.

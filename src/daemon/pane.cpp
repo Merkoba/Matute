@@ -141,6 +141,7 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
     std::unique_ptr<Pane> pane(new Pane(options.id, std::move(*process), options.size));
     pane->m_shellName = QFileInfo(shell).fileName();
     pane->m_runsCommand = !options.command.isEmpty();
+    pane->m_command = options.command;
     pane->m_hold = pane->m_runsCommand && options.hold;
     pane->m_startDirectory = spec.workingDirectory;
 

@@ -1717,10 +1717,15 @@ void MainWindow::confirmQuitAll()
         });
     };
 
+    // With session.restore the daemon saves the tabs before it kills them.
+    const QString restored = theme::settings().restoreSession
+        ? QStringLiteral(" The tabs open again the next time Matute starts, with new shells in the same directories.")
+        : QString();
+
     showOverlay(createConfirmation(
         QStringLiteral("Quit and kill all sessions?"),
         QStringLiteral("Every program in every tab is ended (SIGHUP, then SIGKILL after a second), the Matute daemon stops and "
-                       "this window closes. To keep the sessions running, use Close Window instead."),
+                       "this window closes.%1 To keep the sessions running, use Close Window instead.").arg(restored),
         QStringLiteral("Kill All Sessions"),
         quit
     ));

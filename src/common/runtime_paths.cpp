@@ -5,6 +5,8 @@
 
 #include "common/sys_error.h"
 
+#include <QDir>
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -48,6 +50,29 @@ QString daemonSocketPath()
 QString lockFilePath()
 {
     return runtimeDir() + QStringLiteral("/matuted.lock");
+}
+
+QString sessionFilePath()
+{
+    const QString name = QStringLiteral("/session.json");
+    const QString overridden = qEnvironmentVariable("MATUTE_STATE_DIR");
+
+    if (!overridden.isEmpty()) {
+        return overridden + name;
+    }
+
+    if (!qEnvironmentVariableIsEmpty("MATUTE_RUNTIME_DIR")) {
+        return runtimeDir() + name;
+    }
+
+    QString base = qEnvironmentVariable("XDG_STATE_HOME");
+
+    // The XDG spec ignores relative paths.
+    if (!QDir::isAbsolutePath(base)) {
+        base = QDir::homePath() + QStringLiteral("/.local/state");
+    }
+
+    return base + QStringLiteral("/matute") + name;
 }
 
 std::expected<void, QString> ensureRuntimeDir()

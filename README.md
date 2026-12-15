@@ -35,7 +35,8 @@ from the command line.
 
 - **`matuted`** — headless daemon. Owns every PTY, shell and terminal state
   (via [libghostty-vt](https://github.com/ghostty-org/ghostty)). Sessions
-  survive the GUI closing.
+  survive the GUI closing, and the tabs themselves (names, splits,
+  directories) come back after the daemon had to restart.
 - **`matute`** — Qt 6 GUI that attaches to the daemon (starting it if
   needed), renders panes and sends input: a frameless window with vertical
   tabs in a sidebar and split panes. Closing it detaches; reopening it
@@ -293,6 +294,16 @@ next `matute` shows the same tabs and splits. To end everything, use
 If an older daemon is still running after an update (a different protocol
 version), the window says so and offers to restart it (its sessions end).
 
+**Tabs come back after a restart.** The daemon keeps a small file
+(`~/.local/state/matute/session.json`) up to date with your tabs: their
+order and names, the splits and their sizes, and each pane's directory.
+When it has to start anew (after a reboot, a crash, Quit and Kill All
+Sessions, or that restart after an update) the first window gets the same
+tabs back, with fresh shells in the same directories. What was running in
+them and their scrollback are not kept; an exec pane of a layout runs its
+command again. Tabs you closed yourself stay closed. Set `restore = false`
+under `[session]` to turn this off.
+
 ### Settings
 
 Settings live in `~/.config/matute/config.toml` (TOML), and the file holds
@@ -488,6 +499,8 @@ MATUTE_PANE_ID=1 ./run.sh --ctl notify --state needs_input --agent claude   # ba
 - `run.sh` sets `MATUTE_RUNTIME_DIR=$XDG_RUNTIME_DIR/matute-dev`, so the dev
   socket and lock live apart from an installed Matute.
 - The detached dev daemon logs to `build/matuted.log` (`MATUTE_LOG_FILE`).
+- The dev daemon saves its tabs to `build/state/session.json`
+  (`MATUTE_STATE_DIR`), never to your real `~/.local/state/matute`.
 - The dev GUI keeps its settings (window size, sidebar width and visibility,
   and `config.toml`) in `build/config/` (`MATUTE_CONFIG_DIR`), never in your
   real `~/.config/Merkoba/Matute.conf` or `~/.config/matute/config.toml`.
@@ -566,6 +579,8 @@ Scripts can set a pane's state too: `matutectl notify --state working
 | Variable | Meaning |
 |----------|---------|
 | `MATUTE_RUNTIME_DIR` | Directory for the socket and lock (default `$XDG_RUNTIME_DIR/matute`) |
+| `MATUTE_STATE_DIR` | Directory of `session.json`, the saved tabs (default `$XDG_STATE_HOME/matute`, i.e. `~/.local/state/matute`; a daemon with its own `MATUTE_RUNTIME_DIR` keeps it there instead; `run.sh` uses `build/state`) |
+| `MATUTE_SESSION_RESTORE` | `0`: the daemon never saves or restores tabs, whatever `session.restore` says (used by tests) |
 | `MATUTE_SOCKET` | Set inside every pane: the daemon socket |
 | `MATUTE_PANE_ID` | Set inside every pane: its pane id (used by `matutectl notify`) |
 | `MATUTE_LOG` | Debug log filter (see above) |

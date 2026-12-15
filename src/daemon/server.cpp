@@ -33,6 +33,9 @@ struct SessionSettings {
     std::optional<protocol::TerminalTheme> theme;
     std::optional<QString> shell;
     std::optional<std::int64_t> scrollbackLines;
+
+    // Keep the session file and restore from it (SessionStore).
+    std::optional<bool> restoreSession;
 };
 
 namespace {
@@ -67,6 +70,15 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
         return std::unexpected(!shell ? shell.error() : scrollback.error());
     }
 
+    // Absent leaves the session file as it is: off, until a GUI turns it on.
+    if (const QJsonValue value = params.value(QLatin1String("restore_session")); !value.isUndefined() && !value.isNull()) {
+        if (!value.isBool()) {
+            return std::unexpected(QStringLiteral("'restore_session' must be a boolean"));
+        }
+
+        out.restoreSession = value.toBool();
+    }
+
     out.shell = *shell;
     out.scrollbackLines = *scrollback;
     return out;
@@ -86,9 +98,10 @@ bool peerIsSameUser(qintptr descriptor)
 
 } // namespace
 
-Server::Server(Session& session, QObject* parent)
+Server::Server(Session& session, SessionStore* store, QObject* parent)
     : QObject(parent)
     , m_session(session)
+    , m_store(store)
     , m_server(new QLocalServer(this))
     , m_flusher(new ScreenFlusher(session, this))
     , m_killTimer(new QTimer(this))
@@ -187,6 +200,12 @@ void Server::shutdown()
 
     m_shuttingDown = true;
     qCInfo(lcDaemon) << "shutting down, killing all sessions";
+
+    // Before any pane dies: the tabs as they are now are what comes back.
+    if (m_store != nullptr) {
+        m_store->finish();
+    }
+
     m_server->close();
     notifyAttached(method::kSessionDetached, QJsonObject{{QStringLiteral("reason"), QStringLiteral("shutdown")}});
 
@@ -553,6 +572,10 @@ bool Server::applySessionSettings(const SessionSettings& settings)
         m_session.setScrollbackLines(static_cast<std::size_t>(*settings.scrollbackLines));
     }
 
+    if (settings.restoreSession && m_store != nullptr) {
+        m_store->setEnabled(*settings.restoreSession);
+    }
+
     return recolored;
 }
 
@@ -581,6 +604,12 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
     }
 
     applySessionSettings(*settings);
+
+    // The first GUI of a new daemon gets the saved tabs back; now that its
+    // shell and scrollback settings are known, and before the fallback tab.
+    if (m_store != nullptr) {
+        m_store->restoreOnce();
+    }
 
     // Before taking the attach slot: a failed attach leaves the previous GUI attached.
     if (*createIfEmpty && m_session.empty()) {

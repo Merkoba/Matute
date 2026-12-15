@@ -68,6 +68,60 @@ Pane           { id, Pty, VtTerminal, title, cwd, agent state, size, ... }
   becomes empty the tab is removed. The client is told via `layout.changed`.
   No confirmation (a shell exiting on its own never asks).
 
+### 2.2.1 Session file (`session_store.h`)
+
+Everything above lives in the daemon's memory, so it survives the GUI but
+not the daemon: a reboot, a crash, Quit and Kill All Sessions, or an
+upgrade whose protocol the running daemon doesn't speak. `SessionStore`
+keeps a copy of what is needed to open the tabs again and rebuilds them in
+the next daemon. It is on when the GUI's `session.restore` setting is
+(default on; the GUI sends it as `restore_session` with `session.attach`
+and `session.configure`). Until a client sends `true`, and for a daemon
+started with `MATUTE_SESSION_RESTORE=0`, the file is neither read nor
+written.
+
+- **What is saved**: tabs in order, custom names, each split tree with its
+  current ratios, every pane's directory, the focused pane of each tab and
+  the active tab. Exec panes of a layout also keep their command and
+  `hold`. Not saved: running programs, scrollback, agent state, commands a
+  layout typed into a shell, and a split's `default_ratios` (the restored
+  ratios become the ones a double-click on the divider goes back to).
+- **Where**: `session.json` in `$MATUTE_STATE_DIR`; else, when
+  `MATUTE_RUNTIME_DIR` is set (tests, `run.sh`), in that directory, so a
+  daemon with its own runtime directory can never write over the installed
+  one's tabs; else `$XDG_STATE_HOME/matute` (`~/.local/state/matute`). Mode
+  0600: it names directories.
+- **Format**: indented JSON, `{"version": 1, "active_tab": <index>, "tabs":
+  [{"name"?: "...", "layout": <template>}]}`, where a template is the
+  `tab.create` layout template (docs/protocol.md §5.1) with absolute `cwd`s
+  and wider bounds (`kSavedTabLimits`: a tab can be split past what
+  `tab.create` accepts). `version` is the file's own (`kSessionFileVersion`),
+  deliberately not the protocol version: the file is what carries the tabs
+  from an old daemon to a new, incompatible one.
+- **Writing**: `layoutChanged` and `paneMetaChanged` start a 1 s timer;
+  the write serializes `Session::snapshot()` and is skipped when the bytes
+  are the ones already on disk (titles change constantly, the file rarely).
+  `QSaveFile` replaces the file atomically. The write is synchronous on the
+  daemon's loop: a few kilobytes, at most once a second.
+- **Shutdown**: `Server::shutdown` calls `finish()` before it signals any
+  pane, which writes one last time and then stops, so the panes dying
+  doesn't empty the file. When the system goes down, shells can be killed
+  moments before the daemon gets its own SIGTERM; a pane whose process ends
+  by itself (`Session::paneExited`) therefore delays the write to 3 s after
+  the last such exit, and `finish()` keeps the file as it was if one is
+  still pending. The price: a shell you `exit` less than 3 s before Quit and
+  Kill All Sessions comes back as a tab.
+- **Restoring**: at the first `session.attach` of a daemon's life that has
+  the setting on, after the client's shell and scrollback settings are
+  applied and before the `create_tab_if_empty` tab. `Session::restore` opens
+  each saved tab through the same `buildTemplate` as a layout (new shells
+  in the saved directories, `$HOME` for one that is gone, exec panes run
+  their command again) after any tabs that exist already. It never happens
+  twice, and never after this daemon wrote the file itself. The parser
+  trusts nothing: a tab that doesn't parse is skipped, and a file that is
+  unusable or only partly restored is copied to `session.json.bad` before
+  the next write replaces it.
+
 ### 2.3 PTY and child process (`pty.h`)
 
 - `forkpty()` with the initial window size. Before forking, the parent
@@ -253,6 +307,7 @@ and we don't notify twice for one event).
   process group, after 1 s SIGKILL the remaining ones, unlink socket, exit.
   Note: plain SIGTERM to the daemon also ends the sessions (their PTY master
   goes away). That is inherent; there is nothing else to keep them alive.
+  The tabs themselves come back with the next daemon (§2.2.1).
 
 ## 3. Protocol layer (`src/protocol/`)
 
@@ -708,7 +763,7 @@ third_party/ghostty/CMakeLists.txt
 src/common/      UniqueFd, logging categories, runtime paths, version
 src/config/      settings schema + defaults, config.toml parsing/checking (toml++), reference
 src/protocol/    frame codec, message types, protocol version
-src/daemon/      main, Server, Session, Layout, Pane, Pty, VtTerminal, AgentState, SignalPipe
+src/daemon/      main, Server, Session, SessionStore, Layout, Pane, Pty, VtTerminal, AgentState, SignalPipe
 src/client/      main, MainWindow, Sidebar, TabList, TerminalArea, Splitter, TerminalView, ScreenModel,
                  DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots,
                  SettingsStore, SettingsWindow, CodeEditor

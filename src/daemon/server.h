@@ -23,6 +23,7 @@ class QTimer;
 namespace matute::daemon {
 
 class ScreenFlusher;
+class SessionStore;
 struct SessionSettings;
 
 // Accepts clients on the Unix socket, answers requests against the Session and
@@ -32,7 +33,9 @@ class Server : public QObject {
     Q_DISABLE_COPY_MOVE(Server)
 
 public:
-    Server(Session& session, QObject* parent = nullptr);
+    // `store` (optional, not owned, must outlive the server) saves and
+    // restores the session's tabs when the GUI's settings ask for it.
+    explicit Server(Session& session, SessionStore* store = nullptr, QObject* parent = nullptr);
     ~Server() override;
 
     // Removes a stale socket file, listens, and restricts it to mode 0600.
@@ -57,8 +60,8 @@ private:
     void onNotification(ClientConnection* connection, const protocol::Notification& notification);
     void onClosed(ClientConnection* connection);
 
-    // Theme, shell and scrollback from session.attach / session.configure.
-    // True if the panes got different colors.
+    // Theme, shell, scrollback and session saving from session.attach /
+    // session.configure. True if the panes got different colors.
     bool applySessionSettings(const SessionSettings& settings);
 
     // Request handlers (one per method, see registerHandlers()).
@@ -93,6 +96,7 @@ private:
     void sendPaneMetaIfChanged(protocol::PaneId pane);
 
     Session& m_session;
+    SessionStore* m_store = nullptr;
     QLocalServer* m_server = nullptr;
     QString m_socketPath;
     QHash<QString, Handler> m_handlers;

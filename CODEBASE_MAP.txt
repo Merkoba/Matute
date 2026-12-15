@@ -77,7 +77,8 @@ src/common/   (library matute_common)
   sys_error.h           SysError {what, errno}: error type for std::expected on syscalls.
   peer_credentials.h/.cpp  peerCredentials(fd) -> {pid, uid} via SO_PEERCRED (daemon uid check, GUI daemon pid).
   logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty (matute.*), installLogging() (MATUTE_LOG, forces stderr).
-  runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), ensureRuntimeDir() (0700, owner check).
+  runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), sessionFilePath() (MATUTE_STATE_DIR >
+                        an explicit MATUTE_RUNTIME_DIR > $XDG_STATE_HOME/matute), ensureRuntimeDir() (0700, owner check).
 
 src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found uncached + version-checked; linked by matute_ctl, so GUI + matutectl)
   settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
@@ -131,7 +132,7 @@ src/protocol/ (library matute_protocol)
                         setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
                         containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
                         bounds the daemon must stay inside) (pure, unit-tested); LayoutTemplate (tab.create "layout":
-                        split tree without ids, pane cwd/command ("\n" = lines)/exec/hold/focus) + toJson/layoutTemplateFromJson (kMaxTemplatePanes,
+                        split tree without ids, pane cwd/command ("\n" = lines)/exec/hold/focus) + toJson/layoutTemplateFromJson (TemplateLimits: tab.create's by default, kSavedTabLimits for the session file; kMaxTemplatePanes,
                         kMaxTemplateDepth, kMaxTemplateText, one focus).
   screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
                         ScreenUpdate, RowsPage, TerminalTheme, KeyInput (mods::), TextInput, MouseInput, FocusInput,
@@ -139,7 +140,8 @@ src/protocol/ (library matute_protocol)
                         ScreenUpdate::toBinary/fromBinary (kind 0x02 payload, BinaryWriter/BinaryReader, Latin-1 runs).
 
 src/daemon/   (library matute_daemon + executable matuted)
-  main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, Server, reapChildren().
+  main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, SessionStore (none with
+                        MATUTE_SESSION_RESTORE=0), Server, reapChildren().
   lifecycle.h/.cpp      detach() (double fork, setsid, close fds, readiness pipe), reportReady(), acquireInstanceLock() (flock).
   signal_pipe.h/.cpp    SignalPipe: self-pipe for SIGCHLD/TERM/INT/HUP -> childStateChanged/terminationRequested; ignores SIGPIPE.
   pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
@@ -154,7 +156,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI; command = "shell -c", a layout's exec pane, m_runsCommand; hold = stays after the command ended until Enter, m_held, hasExited); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
                         notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), typeCommand (layout
-                        command lines + Enter), meta()/title()/
+                        command lines + Enter), command()/holds() (what restarts an exec pane on restore), meta()/title()/
                         currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path(), decodeOsc7Remote()
                         (PaneMeta.remote when OSC 7 names another host).
   agent_state.h/.cpp    AgentStatus + pure transitions: applyHookReport/UserInput/FocusArrived/ProgramStatus (hooked panes:
@@ -164,7 +166,16 @@ src/daemon/   (library matute_daemon + executable matuted)
                         depth-first, rolls back on failure, normalize; name -> customName)/splitPane/closePane/closeTab/renameTab/moveTab/activateTab/
                         focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
                         setScrollbackLines (new panes); owns panes (retired
-                        panes destroyed next loop turn).
+                        panes destroyed next loop turn). addTab (shared by createTab and restore), snapshot()/snapshotNode
+                        (tabs -> SavedSession: names, trees + ratios, pane cwd, exec command/hold, focus), restore(SavedSession)
+                        (tabs appended, saved active tab if the session was empty), paneExited (a process ended by itself).
+  session_store.h/.cpp  The session file (saved tabs): SavedTab {name, LayoutTemplate}, SavedSession {tabs, activeTab, skippedTabs},
+                        kSessionFileVersion (independent of the protocol version), serializeSession/parseSession (indented JSON;
+                        protocol::kSavedTabLimits, broken tabs skipped). SessionStore (QObject): setEnabled (session.restore from
+                        the GUI; off = file untouched), scheduleWrite (layoutChanged/paneMetaChanged, 1 s) / onPaneExited (3 s,
+                        m_paneExited) -> write (QSaveFile, 0600, skipped when unchanged), restoreOnce (first attach of a daemon,
+                        never after its own first write; unusable or partly restored file -> keepAside ".bad"), finish (shutdown:
+                        last write before the panes are killed, skipped when a pane just exited).
   client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, sendBinary (kind 0x02),
                         backpressure (4 MiB/1 MiB).
   screen_flusher.h/.cpp ScreenFlusher: screen.update to the attached client. Per pane ScreenDamage + touched + render hold
@@ -173,9 +184,10 @@ src/daemon/   (library matute_daemon + executable matuted)
                         visible panes at once); skips while congested, resumes on drained;
                         binary or JSON per client (setClient(client, binary)).
   server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, SessionSettings +
-                        parseSessionSettings/applySessionSettings (attach + session.configure), input notification handlers
+                        parseSessionSettings/applySessionSettings (attach + session.configure; restore_session -> SessionStore::setEnabled),
+                        handleAttach -> SessionStore::restoreOnce (before the create_tab_if_empty tab), input notification handlers
                         (registerInputHandlers, inputTarget: attached client only), attach slot (takeover),
-                        layout/meta/bell/notification/clipboard notifications, shutdown (SIGHUP -> 1 s -> SIGKILL).
+                        layout/meta/bell/notification/clipboard notifications, shutdown (SessionStore::finish, SIGHUP -> 1 s -> SIGKILL).
 
 src/client/   (library matute_client + executable matute)
   main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet, TipGuard), MATUTE_CONFIG_DIR
@@ -377,7 +389,7 @@ src/client/   (library matute_client + executable matute)
                         font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
                         font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont() (font.family, bundled JetBrains Mono, monospace, Symbols Nerd Font Mono; empty family -> monospace), uiFont() (Inter); both load the bundled fonts (fonts.h), applicationStyleSheet() (tooltips, scroll
                         bars), toolTipStyle(), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
-                        terminalTheme() + sessionSettings() (theme, shell, scrollback_lines) for attach/configure.
+                        terminalTheme() + sessionSettings() (theme, shell, scrollback_lines, restore_session = session.restore) for attach/configure.
   settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
                         QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
                         lastResult/rejected/readError/text.
@@ -426,6 +438,8 @@ tests/
   test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds.
+  test_session_store.cpp  Session file format: round trip (emoji names, exec panes), tabs beyond the tab.create template limits,
+                        broken tabs skipped (active index follows), unusable files and newer versions rejected.
   test_agent_state.cpp  Agent state transitions, OSC 7501 fallback (+ hooked interrupt recovery), prompt start, sanitizing.
   test_hooks.cpp        Claude hook mapping (every row of the table), payload parsing, truncated payloads; merge
                         (empty file, others kept + order, idempotent, moved binary, duplicates/obsolete events,
@@ -453,7 +467,8 @@ tests/
                         render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
                         stdin never closed, outside a pane), install/uninstall-hooks (CLAUDE_CONFIG_DIR = temp dir:
                         decline, accept, idempotent, --settings + backup, usage errors), OSC 7501 idle ending a
-                        hooked turn (interruptedHookedTurnEndsViaOsc7501), newTabFromLayout (new-tab --layout: tree,
+                        hooked turn (interruptedHookedTurnEndsViaOsc7501), sessionRestore (own daemon restarted twice: named tab, split,
+                        cwd, focus and active tab come back, no duplicate on reattach, MATUTE_SESSION_RESTORE=0 leaves the file alone), newTabFromLayout (new-tab --layout: tree,
                         ratios, name, focus, cwd, commands), selectionTextFollowsDroppedRows (2000-line scrollback flooded
                         with seq: stale numbering still copies the same row, clipped/empty when dropped), shell exit, second daemon,
                         shutdown.
@@ -683,7 +698,12 @@ GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail
 Lost daemon: DaemonClient::onDisconnected -> Disconnected -> MainWindow::updateConnectionCard ("Daemon disconnected",
   Reconnect = DaemonClient::reconnect) -> 1 s retries (autostart) -> Attached -> card dismissed, full screen updates.
 Takeover: second GUI session.attach -> session.detached {takeover} -> TakenOver card -> Reattach Here -> reconnect.
-Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
+Session save: Session::layoutChanged / paneMetaChanged -> SessionStore::scheduleWrite (1 s; pane exit: onPaneExited, 3 s)
+  -> write: Session::snapshot -> serializeSession -> QSaveFile sessionFilePath() (only if the bytes changed).
+Session restore: new daemon, first session.attach with restore_session (config session.restore, theme::sessionSettings)
+  -> Server::applySessionSettings -> SessionStore::setEnabled -> Server::handleAttach -> SessionStore::restoreOnce
+  -> parseSession -> Session::restore -> addTab per saved tab (buildTemplate: new shells in the saved directories).
+Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> SessionStore::finish (last write) -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
 Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
 Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
@@ -759,6 +779,8 @@ WHERE TO CHANGE THINGS
 ENV VARS AND PATHS
 ------------------
   MATUTE_RUNTIME_DIR   socket/lock dir override (run.sh: $XDG_RUNTIME_DIR/matute-dev)   common/runtime_paths.cpp
+  MATUTE_STATE_DIR     directory of session.json, the saved tabs (run.sh: build/state)  common/runtime_paths.cpp sessionFilePath
+  MATUTE_SESSION_RESTORE  "0": the daemon never reads or writes session.json (test_daemon_client)  daemon/main.cpp
   MATUTE_SOCKET        set in panes; clients use it unless MATUTE_RUNTIME_DIR is set    pane.cpp, runtime_paths.cpp
   MATUTE_PANE_ID       set in panes; matutectl notify target                            pane.cpp, commands.cpp
   MATUTE_LOG           debug log category filter                                        common/logging.cpp
@@ -779,6 +801,8 @@ ENV VARS AND PATHS
                        (started inside the devShell already: build/outer-env-derived, the current env
                        minus what `nix print-dev-env` says the devShell sets)    run.sh derive_outer_env
   Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
+  Session file  $XDG_STATE_HOME/matute/session.json (~/.local/state; 0600), or session.json in MATUTE_STATE_DIR, or in an
+           explicit MATUTE_RUNTIME_DIR; "session.json.bad" = a copy of one that could not be (fully) restored
   Settings ~/.config/matute/config.toml (only what the user changed; reference generated, never written there)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
   QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized, sidebar/width, sidebar/visible,

@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "daemon/session_store.h"
+
+#include "common/logging.h"
+#include "daemon/session.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+
+#include <utility>
+
+namespace matute::daemon {
+
+namespace {
+
+// How long after a change the file is written; changes in between share
+// the write.
+constexpr int kWriteDelayMs = 1000;
+
+// The same after a pane's process ended, counted from the last such exit.
+// Longer, so that shells dying one after another at system shutdown don't
+// get saved as closed tabs before the daemon's own SIGTERM arrives.
+constexpr int kExitWriteDelayMs = 3000;
+
+// Far more than the largest session (1024 tabs) serializes to.
+constexpr qint64 kMaxSessionFileBytes = 64 * 1024 * 1024;
+
+// Longest tab name kept.
+constexpr qsizetype kMaxTabName = 4096;
+
+} // namespace
+
+QByteArray serializeSession(const SavedSession& session)
+{
+    QJsonArray tabs;
+
+    for (const SavedTab& tab : session.tabs) {
+        QJsonObject object{{QStringLiteral("layout"), protocol::toJson(tab.layout)}};
+
+        if (!tab.name.isEmpty()) {
+            object.insert(QStringLiteral("name"), tab.name);
+        }
+
+        tabs.append(object);
+    }
+
+    const QJsonObject root{
+        {QStringLiteral("version"), kSessionFileVersion},
+        {QStringLiteral("active_tab"), static_cast<qint64>(session.activeTab)},
+        {QStringLiteral("tabs"), tabs},
+    };
+
+    // Indented: the file is meant to be readable (and fixable) by hand.
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
+std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
+{
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(bytes, &error);
+
+    if (!document.isObject()) {
+        return std::unexpected(error.error != QJsonParseError::NoError ? error.errorString() : QStringLiteral("not a JSON object"));
+    }
+
+    const QJsonObject root = document.object();
+    const int version = root.value(QLatin1String("version")).toInt(0);
+
+    if (version < 1) {
+        return std::unexpected(QStringLiteral("no 'version'"));
+    }
+
+    if (version > kSessionFileVersion) {
+        return std::unexpected(QStringLiteral("written by a newer Matute (format %1, this one reads %2)").arg(version).arg(kSessionFileVersion));
+    }
+
+    const QJsonValue tabsValue = root.value(QLatin1String("tabs"));
+
+    if (!tabsValue.isArray()) {
+        return std::unexpected(QStringLiteral("no 'tabs' list"));
+    }
+
+    const QJsonArray tabs = tabsValue.toArray();
+
+    if (tabs.size() > protocol::kMaxLayoutTabs) {
+        return std::unexpected(QStringLiteral("too many tabs"));
+    }
+
+    const qint64 active = root.value(QLatin1String("active_tab")).toInteger(0);
+    SavedSession out;
+
+    for (qsizetype i = 0; i < tabs.size(); ++i) {
+        const QJsonObject object = tabs.at(i).toObject();
+        const QJsonValue name = object.value(QLatin1String("name"));
+        auto layout = protocol::layoutTemplateFromJson(object.value(QLatin1String("layout")).toObject(), protocol::kSavedTabLimits);
+
+        if (!layout || !(name.isUndefined() || name.isString()) || name.toString().size() > kMaxTabName) {
+            qCWarning(lcDaemon) << "session file: skipping tab" << i << (layout ? QStringLiteral("invalid name") : layout.error());
+            out.skippedTabs += 1;
+            continue;
+        }
+
+        // Indexes shift when a tab before the active one was skipped.
+        if (i == active) {
+            out.activeTab = out.tabs.size();
+        }
+
+        out.tabs.push_back(SavedTab{.name = name.toString(), .layout = std::move(*layout)});
+    }
+
+    return out;
+}
+
+SessionStore::SessionStore(Session& session, QString path, QObject* parent)
+    : QObject(parent)
+    , m_session(session)
+    , m_path(std::move(path))
+{
+    m_timer.setSingleShot(true);
+    connect(&m_timer, &QTimer::timeout, this, &SessionStore::write);
+
+    // Names, splits, ratios, focus and tab order all arrive as layout
+    // changes; a pane's directory as a meta change.
+    connect(&m_session, &Session::layoutChanged, this, &SessionStore::scheduleWrite);
+    connect(&m_session, &Session::paneMetaChanged, this, &SessionStore::scheduleWrite);
+    connect(&m_session, &Session::paneExited, this, &SessionStore::onPaneExited);
+}
+
+SessionStore::~SessionStore() = default;
+
+void SessionStore::setEnabled(bool enabled)
+{
+    if (m_enabled == enabled || m_finished) {
+        return;
+    }
+
+    m_enabled = enabled;
+    qCInfo(lcDaemon) << "session file" << m_path << (enabled ? "on" : "off");
+
+    if (enabled) {
+        scheduleWrite();
+    } else {
+        m_timer.stop();
+        m_paneExited = false;
+    }
+}
+
+void SessionStore::restoreOnce()
+{
+    if (!m_enabled || m_restoreDone || m_finished) {
+        return;
+    }
+
+    m_restoreDone = true;
+    QFile file(m_path);
+
+    if (!file.exists()) {
+        return;
+    }
+
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCWarning(lcDaemon) << "cannot read the session file" << m_path << file.errorString();
+        return;
+    }
+
+    const QByteArray bytes = file.read(kMaxSessionFileBytes + 1);
+    file.close();
+    std::expected<SavedSession, QString> saved = std::unexpected(QStringLiteral("too large"));
+
+    if (bytes.size() <= kMaxSessionFileBytes) {
+        saved = parseSession(bytes);
+    }
+
+    if (!saved) {
+        qCWarning(lcDaemon) << "the session file" << m_path << "is unusable:" << saved.error();
+        keepAside();
+        return;
+    }
+
+    const std::size_t restored = m_session.restore(*saved);
+    qCInfo(lcDaemon) << "restored" << restored << "of" << saved->tabs.size() + saved->skippedTabs << "saved tabs from" << m_path;
+
+    // Something was lost on the way: the next write drops it from the file.
+    if (saved->skippedTabs > 0 || restored < saved->tabs.size()) {
+        keepAside();
+    }
+}
+
+void SessionStore::finish()
+{
+    if (m_finished) {
+        return;
+    }
+
+    if (m_enabled && m_paneExited) {
+        qCInfo(lcDaemon) << "panes exited just before the shutdown: keeping the session file as it was";
+    } else if (m_enabled) {
+        // Also without a pending change: a directory can change unannounced
+        // (no OSC 7, no new title).
+        write();
+    }
+
+    m_finished = true;
+    m_timer.stop();
+}
+
+void SessionStore::scheduleWrite()
+{
+    if (!m_enabled || m_finished || m_timer.isActive()) {
+        return;
+    }
+
+    m_timer.start(kWriteDelayMs);
+}
+
+void SessionStore::onPaneExited()
+{
+    if (!m_enabled || m_finished) {
+        return;
+    }
+
+    m_paneExited = true;
+    m_timer.start(kExitWriteDelayMs);
+}
+
+void SessionStore::write()
+{
+    m_timer.stop();
+    m_paneExited = false;
+
+    // From here on the file is this daemon's session (see restoreOnce()).
+    m_restoreDone = true;
+
+    const QByteArray bytes = serializeSession(m_session.snapshot());
+
+    if (bytes == m_written) {
+        return;
+    }
+
+    // The file names directories and tabs: readable by the user only.
+    // QSaveFile replaces it atomically, so a crash mid-write leaves the
+    // previous one.
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    QSaveFile file(m_path);
+
+    const bool saved = file.open(QIODevice::WriteOnly)
+        && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        && file.write(bytes) == bytes.size()
+        && file.commit();
+
+    if (!saved) {
+        qCWarning(lcDaemon) << "cannot write the session file" << m_path << file.errorString();
+        return;
+    }
+
+    m_written = bytes;
+}
+
+void SessionStore::keepAside() const
+{
+    const QString aside = m_path + QStringLiteral(".bad");
+    QFile::remove(aside);
+
+    if (QFile::copy(m_path, aside)) {
+        qCWarning(lcDaemon) << "kept a copy of the session file as" << aside;
+    }
+}
+
+} // namespace matute::daemon

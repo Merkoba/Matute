@@ -23,6 +23,13 @@ QString daemonSocketPath();
 // Single-instance lock file: runtimeDir()/matuted.lock.
 QString lockFilePath();
 
+// Where the daemon saves the session's tabs (daemon/session_store.h):
+// $MATUTE_STATE_DIR/session.json; else, when MATUTE_RUNTIME_DIR names a
+// daemon of its own (tests, run.sh), that directory's session.json, so such
+// a daemon never touches the installed one's file; else
+// $XDG_STATE_HOME/matute/session.json (~/.local/state/matute).
+QString sessionFilePath();
+
 // Creates runtimeDir() with mode 0700 if needed and verifies that it is owned
 // by us and not accessible to anyone else.
 std::expected<void, QString> ensureRuntimeDir();

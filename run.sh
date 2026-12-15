@@ -102,6 +102,9 @@ export MATUTE_LOG_FILE="$repo/build/matuted.log"
 # the installed app's, unless MATUTE_CONFIG_DIR is set already (e.g. to
 # ~/.config to try the real settings file).
 export MATUTE_CONFIG_DIR="${MATUTE_CONFIG_DIR:-$repo/build/config}"
+# The dev daemon's saved tabs (session.json), kept across reboots like the
+# installed daemon's but never in its place.
+export MATUTE_STATE_DIR="${MATUTE_STATE_DIR:-$repo/build/state}"
 export LSAN_OPTIONS="suppressions=$repo/tests/lsan.supp:print_suppressions=0"
 export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 export ASAN_OPTIONS="detect_leaks=1:abort_on_error=1"
@@ -255,6 +258,7 @@ with_outer_env() {
 
     env -i "${outer[@]}" \
         MATUTE_RUNTIME_DIR="$MATUTE_RUNTIME_DIR" \
+        MATUTE_STATE_DIR="$MATUTE_STATE_DIR" \
         ${MATUTE_LOG_FILE:+MATUTE_LOG_FILE="$MATUTE_LOG_FILE"} \
         LSAN_OPTIONS="$LSAN_OPTIONS" \
         UBSAN_OPTIONS="$UBSAN_OPTIONS" \
