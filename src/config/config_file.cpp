@@ -1368,8 +1368,30 @@ std::expected<QString, QString> setLayouts(const QString& text, const std::vecto
             return start;
         };
 
+        const auto isBlank = [&lines](int line) {
+            return lines.text(line).trimmed().isEmpty();
+        };
+
+        const auto isComment = [&lines](int line) {
+            return lines.text(line).trimmed().startsWith(QLatin1Char('#'));
+        };
+
+        // The layout owns the section up to its last value and the comments
+        // right under it. Blank lines and loose comments after that (often
+        // settings commented out at the end of the file) aren't its own:
+        // they stay where they are.
         const int start = sectionStart(i);
-        const int end = i + 1 < headers.size() ? sectionStart(i + 1) : lines.count() + 1;
+        const int limit = i + 1 < headers.size() ? sectionStart(i + 1) : lines.count() + 1;
+        int end = limit;
+
+        while (end - 1 > headers.at(i) && (isBlank(end - 1) || isComment(end - 1))) {
+            --end;
+        }
+
+        while (end < limit && isComment(end)) {
+            ++end;
+        }
+
         const QString& id = owner->second;
         QStringList& block = written[id];
 
@@ -1410,6 +1432,7 @@ std::expected<QString, QString> setLayouts(const QString& text, const std::vecto
     QStringList out;
     bool placed = false;
     bool justPlaced = false;
+    bool afterLayout = false;
 
     for (int line = 1; line <= lines.count(); ++line) {
         if (line == firstOwned) {
@@ -1419,15 +1442,25 @@ std::expected<QString, QString> setLayouts(const QString& text, const std::vecto
         }
 
         if (!lineOwner.at(static_cast<std::size_t>(line)).isEmpty()) {
+            afterLayout = true;
+            continue;
+        }
+
+        const bool blank = lines.text(line).trimmed().isEmpty();
+
+        // The blank lines that were around a layout's sections don't pile up
+        // where it used to be.
+        if (blank && afterLayout && (out.isEmpty() || out.back().trimmed().isEmpty())) {
             continue;
         }
 
         // Right after the layouts: one blank line before what follows.
-        if (justPlaced && !lines.text(line).trimmed().isEmpty()) {
+        if (justPlaced && !blank) {
             out.append(QString());
         }
 
         justPlaced = false;
+        afterLayout = afterLayout && blank;
         out.append(lines.text(line));
     }
 

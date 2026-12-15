@@ -671,6 +671,27 @@ void TestConfig::setLayoutsHandlesOddFiles()
     QVERIFY2(removed.has_value(), qPrintable(removed.error_or(QString())));
     QCOMPARE(*removed, QStringLiteral("[font]\nsize = 13\n"));
 
+    // Loose comments after a layout's values (settings commented out at the
+    // end of the file) aren't the layout's: they survive its rewrite and
+    // its removal.
+    const QString trailing = QStringLiteral(
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+        "# two panes\n"
+        "\n"
+        "# [font]\n"
+        "# size = 12\n"
+    );
+
+    QCOMPARE(setLayouts(trailing, parseSettings(trailing).settings.layouts).value_or(QString()), trailing);
+
+    QCOMPARE(
+        setLayouts(trailing, {makeLayout(QStringLiteral("dev"), QStringLiteral("a / b"))}).value_or(QString()),
+        QStringLiteral("[layouts.dev]\nshape = \"a / b\"\n\n# [font]\n# size = 12\n")
+    );
+
+    QCOMPARE(setLayouts(trailing, {}).value_or(QString()), QStringLiteral("# [font]\n# size = 12\n"));
+
     // Layouts that aren't [layouts.name] sections can't be replaced.
     const std::vector<LayoutDefinition> one = {makeLayout(QStringLiteral("dev"), QStringLiteral("a | b"))};
     const auto inlineTable = setLayouts(QStringLiteral("[layouts]\ndev = { shape = \"a | b\" }\n"), one);

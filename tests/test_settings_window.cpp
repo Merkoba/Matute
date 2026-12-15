@@ -630,6 +630,10 @@ void TestSettingsWindow::layoutsWindowEditsAndSaves()
     QVERIFY(!window.hasUnsavedChanges());
     QVERIFY(!window.saveButton().isEnabled());
 
+    // Nothing to save: the file isn't touched.
+    QVERIFY(!window.save());
+    QCOMPARE(read(), kLayoutsFile);
+
     // The second layout gets a tab name and a directory; the first is left alone.
     window.selectLayout(1);
     QCOMPARE(window.idField().text(), QStringLiteral("pair"));

@@ -392,7 +392,11 @@ void ShapeDiagram::mousePressEvent(QMouseEvent* event)
 
     for (const Box& box : m_boxes) {
         if (box.rect.contains(position)) {
-            Q_EMIT paneClicked(box.path);
+            // A copy: the window answers by showing the layout again, which
+            // rebuilds m_boxes.
+            const config::ShapePath path = box.path;
+
+            Q_EMIT paneClicked(path);
             return;
         }
     }
@@ -420,7 +424,7 @@ void ShapeDiagram::mouseMoveEvent(QMouseEvent* event)
     }
 
     // The two neighbors of the gap trade share; the others keep theirs.
-    const Divider& divider = m_drag->divider;
+    const Divider divider = m_drag->divider;
     const auto first = static_cast<std::size_t>(divider.index);
 
     if (divider.extent <= 0 || first + 1 >= m_drag->shares.size()) {
@@ -451,8 +455,11 @@ void ShapeDiagram::mouseDoubleClickEvent(QMouseEvent* event)
     }
 
     if (const int index = dividerAt(event->position()); index >= 0) {
+        // A copy, as in mousePressEvent (m_dividers is rebuilt meanwhile).
+        const config::ShapePath group = m_dividers.at(static_cast<std::size_t>(index)).group;
+
         m_drag.reset();
-        Q_EMIT sizesReset(m_dividers.at(static_cast<std::size_t>(index)).group);
+        Q_EMIT sizesReset(group);
         return;
     }
 
@@ -916,6 +923,9 @@ void LayoutsWindow::onFileReloaded()
     } else if (onDisk != m_baseline) {
         m_baseline = onDisk;
         setMessage(QStringLiteral("The layouts in config.toml changed on disk. Revert takes them; Save replaces them."), theme::kStateAttention);
+    } else {
+        // Nothing to say (any more, if it had errors a moment ago).
+        m_message.clear();
     }
 
     refresh();
@@ -1199,7 +1209,10 @@ void LayoutsWindow::renamePane(const QString& text)
         return;
     }
 
-    // Its details and the focus follow the name.
+    // Its details and the focus follow the name (nothing left over from an
+    // earlier pane of that name gets in their way).
+    layout->panes.erase(name);
+
     if (auto details = layout->panes.extract(old); !details.empty()) {
         details.key() = name;
         layout->panes.insert(std::move(details));
@@ -1424,6 +1437,12 @@ bool LayoutsWindow::save()
             selectLayout(broken);
         }
 
+        return false;
+    }
+
+    // Nothing to write (Ctrl+S works while the button is off): the file is
+    // left exactly as it is.
+    if (!hasUnsavedChanges()) {
         return false;
     }
 
