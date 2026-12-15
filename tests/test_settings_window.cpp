@@ -565,6 +565,27 @@ void TestSettingsWindow::titleInfoSkipsRepeatedDirectory()
     pane.title = QStringLiteral("dev@box: ~/code/matute-old");
     QCOMPARE(makeTitleInfo(pane, 1, 1).location, QStringLiteral("~/code/matute"));
 
+    // The home directory itself shows in full, unless the title already shows it as "~".
+    pane.cwd = home;
+    pane.title = QStringLiteral("htop");
+    QCOMPARE(makeTitleInfo(pane, 1, 1).location, home);
+    pane.title = QStringLiteral("dev@box: ~");
+    QVERIFY(makeTitleInfo(pane, 1, 1).location.isEmpty());
+    QCOMPARE(displayDirectory(home + QStringLiteral("/code")), QStringLiteral("~/code"));
+    QCOMPARE(displayDirectory(QStringLiteral("/srv/builds")), QStringLiteral("/srv/builds"));
+
+    // With interface.shorten-home off every directory shows in full; a
+    // title with either form still hides it.
+    config::Settings full;
+    full.shortenHome = false;
+    theme::setSettings(full);
+    pane.cwd = home + QStringLiteral("/code/matute");
+    pane.title = QStringLiteral("htop");
+    QCOMPARE(makeTitleInfo(pane, 1, 1).location, pane.cwd);
+    pane.title = QStringLiteral("dev@box: ~/code/matute");
+    QVERIFY(makeTitleInfo(pane, 1, 1).location.isEmpty());
+    theme::setSettings(config::Settings{});
+
     // Inside ssh the remote host and directory replace the local one.
     pane.title = QStringLiteral("htop");
     pane.remoteHost = QStringLiteral("buildbox");

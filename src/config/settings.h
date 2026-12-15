@@ -28,6 +28,7 @@ struct Settings {
     // [interface]
     double interfaceScale = 1.0;
     bool titleBar = true;
+    bool shortenHome = true;
 
     // [font]
     QString fontFamily = QStringLiteral("JetBrains Mono");

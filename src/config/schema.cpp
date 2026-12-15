@@ -42,6 +42,14 @@ constexpr std::array kSpecs = {
                "minimize, maximize and close buttons. false moves the menu back to the top of the sidebar, which then "
                "also moves the window when dragged."_L1,
     },
+    SettingSpec{
+        .table = "interface"_L1,
+        .key = "shorten-home"_L1,
+        .field = &Settings::shortenHome,
+        .doc = "Show directories inside your home directory with a ~ in the sidebar, the title bar and pane headers, "
+               "as in ~/code. false shows every directory as its full path. The home directory itself is always "
+               "shown in full."_L1,
+    },
     // [font]
     SettingSpec{
         .table = "font"_L1,

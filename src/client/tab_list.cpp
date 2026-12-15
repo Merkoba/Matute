@@ -228,6 +228,16 @@ QString shortenHome(const QString& path)
     return path;
 }
 
+QString displayDirectory(const QString& path)
+{
+    if (!theme::settings().shortenHome) {
+        return path;
+    }
+
+    const QString shortened = shortenHome(path);
+    return shortened == QLatin1String("~") ? path : shortened;
+}
+
 TabList::TabList(QWidget* parent)
     : QWidget(parent)
     , m_hoverAnimation(new QVariantAnimation(this))
@@ -1062,7 +1072,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     // Directory line: the focused pane's cwd, elided from the left so the
     // last segment stays visible.
     const auto pane = m_panes.find(tab.focusedPane);
-    const QString cwd = pane == m_panes.end() ? QString() : shortenHome(pane->second.cwd);
+    const QString cwd = pane == m_panes.end() ? QString() : displayDirectory(pane->second.cwd);
 
     if (!cwd.isEmpty()) {
         painter.setFont(smallFont);

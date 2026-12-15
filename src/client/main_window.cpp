@@ -390,6 +390,10 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
         m_tabs->clearBells();
     }
 
+    // interface.shorten-home changes the directories shown everywhere.
+    paneInfoChanged();
+    updateTitle();
+
     updateTitleBar();
     configureSession(previous);
 }
@@ -773,7 +777,7 @@ void MainWindow::paneInfoChanged()
     std::map<protocol::PaneId, std::pair<QString, QString>> labels;
 
     for (const auto& [pane, info] : m_panes) {
-        labels.emplace(pane, std::pair{info.title, shortenHome(info.cwd)});
+        labels.emplace(pane, std::pair{info.title, displayDirectory(info.cwd)});
 
         if (info.agentState == protocol::AgentState::NeedsInput) {
             attention.insert(pane);

@@ -311,4 +311,10 @@ private:
 // "~/code/matute" for a directory under home.
 QString shortenHome(const QString& path);
 
+// A directory as the sidebar, title bar and pane headers show it:
+// shortenHome with interface.shorten-home on, else the full path. The home
+// directory itself always stays in full, since a lone "~" is a speck in
+// the small UI fonts.
+QString displayDirectory(const QString& path);
+
 } // namespace matute::client

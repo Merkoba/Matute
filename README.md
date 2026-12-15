@@ -386,6 +386,15 @@ turn it off:
 titlebar = false
 ```
 
+Directories inside your home directory show with a `~` (as in `~/code`) in
+the sidebar, the title bar and pane headers; the home directory itself is
+always shown in full. To show every directory as its full path:
+
+```toml
+[interface]
+shorten-home = false
+```
+
 To control how terminal bells (and background OSC 9/777 notifications) show up
 on tabs in the sidebar, set `bell` under `[tabs]` (`"sticky"` by default:
 flashes the row and keeps a bell indicator on inactive tabs until you switch to

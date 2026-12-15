@@ -821,6 +821,7 @@ void TestConfig::validValuesApply()
         "[interface]\n"
         "scale = 1.25\n"
         "titlebar = false\n"
+        "shorten-home = false\n"
     ));
 
     QVERIFY2(result.diagnostics.empty(), qPrintable(result.diagnostics.empty() ? QString() : result.diagnostics.front().message));
@@ -835,6 +836,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.selection, Rgba{0x40FFFFFF});
     QCOMPARE(result.settings.cursorBlink, false);
     QCOMPARE(result.settings.titleBar, false);
+    QCOMPARE(result.settings.shortenHome, false);
     QCOMPARE(result.settings.unfocusedDim, 0.3);
     QCOMPARE(result.settings.paneHeaders, false);
     QCOMPARE(result.settings.desktopNotifications, false);

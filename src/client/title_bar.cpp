@@ -121,10 +121,9 @@ TitleInfo makeTitleInfo(const PaneInfo& pane, int paneIndex, int paneCount)
             info.location = pane.remoteHost + QLatin1Char(':') + pane.remoteCwd;
         }
     } else {
-        const QString shortened = shortenHome(pane.cwd);
-
-        if (!mentionsPath(pane.title, pane.cwd) && !mentionsPath(pane.title, shortened)) {
-            info.location = shortened;
+        // The title is checked against both forms, whichever the label shows.
+        if (!mentionsPath(pane.title, pane.cwd) && !mentionsPath(pane.title, shortenHome(pane.cwd))) {
+            info.location = displayDirectory(pane.cwd);
         }
     }
 
