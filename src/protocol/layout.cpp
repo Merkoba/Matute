@@ -640,6 +640,7 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
         auto cwd = optionalString(object, QLatin1StringView("cwd"), kMaxTemplateText);
         auto command = optionalString(object, QLatin1StringView("command"), kMaxTemplateText);
         auto exec = optionalBool(object, QLatin1StringView("exec"), false);
+        auto hold = optionalBool(object, QLatin1StringView("hold"), false);
         auto focus = optionalBool(object, QLatin1StringView("focus"), false);
 
         if (!cwd) {
@@ -652,6 +653,10 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
 
         if (!exec) {
             return std::unexpected(exec.error());
+        }
+
+        if (!hold) {
+            return std::unexpected(hold.error());
         }
 
         if (!focus) {
@@ -669,6 +674,7 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
         node.cwd = cwd->value_or(QString());
         node.command = command->value_or(QString());
         node.exec = *exec;
+        node.hold = *hold;
         node.focus = *focus;
         return node;
     }
@@ -732,6 +738,10 @@ QJsonObject toJson(const LayoutTemplate& layout)
 
         if (layout.exec) {
             pane.insert(QStringLiteral("exec"), true);
+        }
+
+        if (layout.hold) {
+            pane.insert(QStringLiteral("hold"), true);
         }
 
         if (layout.focus) {

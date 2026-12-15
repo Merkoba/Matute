@@ -447,7 +447,10 @@ monitor = { command = "htop", exec = true }        # runs instead of the shell
 A `command` is typed into the pane's shell, so you are back at a prompt
 when it ends; a list types several lines in order (a program started by one
 line receives the lines after it). With `exec = true` the command runs in
-place of the shell (`$SHELL -c`), and the pane closes when it ends.
+place of the shell (`$SHELL -c`), and the pane closes when it ends. Add
+`hold = true` to keep such a pane open afterwards, showing the command's
+last output and exit status until you press Enter: handy when a command
+fails right away.
 
 With layouts defined, the **New Tab** button opens a picker: **Single
 Pane** first, then your layouts by last use, with your last choice

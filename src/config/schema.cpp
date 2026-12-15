@@ -616,7 +616,8 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         QStringLiteral("Optional: name (the tab's name), cwd (where panes start; default: the current tab's directory), "
         "focus (the pane with the cursor; default: the first), and per pane under [layouts.<name>.panes]: command "
         "(typed into its shell; a list types several, one after the other), cwd (relative paths are under the "
-        "layout's cwd) and exec (true runs the command in place of the shell, so the pane closes when it ends).")
+        "layout's cwd), exec (true runs the command in place of the shell, so the pane closes when it ends) and hold "
+        "(with exec: true keeps the pane, with the command's last output and exit status, until Enter is pressed).")
     );
     lines.append(QStringLiteral("#"));
     lines.append(QStringLiteral("# [layouts.dev]"));
@@ -628,7 +629,7 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# editor = { command = \"nvim .\" }"));
     lines.append(QStringLiteral("# logs = { command = \"tail -f dev.log\", cwd = \"log\" }"));
     lines.append(QStringLiteral("# tests = { command = [\"source .venv/bin/activate\", \"make test\"] }"));
-    lines.append(QStringLiteral("# monitor = { command = \"htop\", exec = true }"));
+    lines.append(QStringLiteral("# monitor = { command = \"htop\", exec = true, hold = true }"));
     lines.append(QString());
     return Reference{.text = lines.join(QLatin1Char('\n')), .entries = std::move(entries)};
 }

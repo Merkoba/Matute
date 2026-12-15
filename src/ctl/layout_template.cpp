@@ -45,6 +45,7 @@ protocol::LayoutTemplate convert(const config::ShapeNode& node, const config::La
         out.cwd = joinDirectory(layout.cwd, details.cwd);
         out.command = details.command;
         out.exec = details.exec;
+        out.hold = details.hold;
         out.focus = !node.name.isEmpty() && node.name == layout.focus;
         return out;
     }

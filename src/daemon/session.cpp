@@ -40,7 +40,7 @@ Session::Session(QString socketPath, QObject* parent)
 
 Session::~Session() = default;
 
-std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory, const QString& command)
+std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory, const QString& command, bool hold)
 {
     PaneSpawnOptions options;
     options.id = m_nextId++;
@@ -48,6 +48,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     options.socketPath = m_socketPath;
     options.shell = m_shell;
     options.command = command;
+    options.hold = hold;
     options.scrollbackLines = m_scrollbackLines;
     auto created = Pane::spawn(options);
 
@@ -158,7 +159,7 @@ std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
         // An exec pane runs its command in place of the shell (with nothing
         // to run it is a plain shell); otherwise the command is typed in.
         const bool exec = node.exec && !node.command.trimmed().isEmpty();
-        auto created = spawnPane(QDir::cleanPath(directory), exec ? node.command : QString());
+        auto created = spawnPane(QDir::cleanPath(directory), exec ? node.command : QString(), node.hold);
 
         if (!created) {
             return std::unexpected(created.error());
@@ -406,12 +407,13 @@ std::vector<protocol::PaneId> Session::panesOfTab(protocol::TabId tabId) const
     return tab == nullptr ? std::vector<protocol::PaneId>{} : protocol::panesInOrder(tab->root);
 }
 
-void Session::handleChildExit(pid_t pid)
+void Session::handleChildExit(pid_t pid, int waitStatus)
 {
     for (const auto& [id, pane] : m_panes) {
-        if (pane->pid() == pid) {
-            // Emits Pane::exited, which removes the pane.
-            pane->handleChildExit();
+        // A held pane's process was reaped before: its pid can be a new pane's.
+        if (pane->pid() == pid && !pane->hasExited()) {
+            // Emits Pane::exited, which removes the pane (unless it is held).
+            pane->handleChildExit(waitStatus);
             return;
         }
     }

@@ -206,13 +206,14 @@ children per split, 1024 tabs): `pane.split` and `tab.create` fail with
 shell: the §4.1 node shapes without ids. A split is
 `{"type": "split", "orientation": "horizontal" | "vertical", "children": [...],
 "ratios": [...]}` (2+ children, positive ratios, rescaled to sum 1); a pane is
-`{"type": "pane", "cwd"?: "...", "command"?: "...", "exec"?: bool, "focus"?: bool}`.
+`{"type": "pane", "cwd"?: "...", "command"?: "...", "exec"?: bool, "hold"?: bool, "focus"?: bool}`.
 `cwd` is absolute or relative to the tab's directory (a missing directory
 falls back to it); `command` is typed into the pane's shell line by line,
 each followed by Enter (`\n` separates lines, other control characters are
 dropped); with `exec` the command is run in place of the shell instead
 (`shell -c command`, still a login shell), so the pane closes when it ends
-(ignored without a command); at most one pane has `focus` (default: the first).
+(ignored without a command), and with `hold` too it stays after that, showing
+how the command ended, until Enter is pressed; at most one pane has `focus` (default: the first).
 Bounds: 16 panes, nesting depth 8, 4096 characters per string. If any pane
 fails to start, the ones already started are closed and the request fails.
 The GUI builds templates from `[layouts.<name>]` in config.toml. `name` sets
@@ -536,5 +537,5 @@ matcher group per event above, appended to any existing groups:
   layouts (`layout`, `name`); an older daemon would ignore them and open a
   single pane. 4 = `history_dropped` in screen updates and `read_rows` pages (a new
   field in the binary header, which older decoders reject). 5 = template
-  panes take `exec` and multi-line `command`s; an older daemon would type an
+  panes take `exec`, `hold` and multi-line `command`s; an older daemon would type an
   exec command into a shell and run the lines of a list as one.

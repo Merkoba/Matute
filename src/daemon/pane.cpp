@@ -15,6 +15,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace matute::daemon {
@@ -140,6 +141,8 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
     std::unique_ptr<Pane> pane(new Pane(options.id, std::move(*process), options.size));
     pane->m_shellName = QFileInfo(shell).fileName();
     pane->m_runsCommand = !options.command.isEmpty();
+    pane->m_hold = pane->m_runsCommand && options.hold;
+    pane->m_startDirectory = spec.workingDirectory;
 
     // No pane will own the shell: kill it rather than rely on the hangup from
     // ~Pane (a shell may ignore SIGHUP), as PtyProcess::spawn does.
@@ -272,6 +275,11 @@ QString Pane::currentDirectory() const
         return fromOsc7;
     }
 
+    // A held pane's process is gone, and its pid may belong to another by now.
+    if (m_exited) {
+        return m_startDirectory;
+    }
+
     if (const auto group = m_process.foregroundProcessGroup()) {
         const QString cwd = processWorkingDirectory(*group);
 
@@ -285,6 +293,10 @@ QString Pane::currentDirectory() const
 
 QString Pane::foregroundCommand() const
 {
+    if (m_exited) {
+        return {};
+    }
+
     const auto group = m_process.foregroundProcessGroup();
     return processName(group.value_or(m_process.pid()));
 }
@@ -326,6 +338,17 @@ void Pane::sendInput(QByteArrayView bytes)
 
 void Pane::handleKey(const protocol::KeyInput& key)
 {
+    // A held pane closes on Enter only, so keys typed at the program as it
+    // ended (or the release of the one that quit it) can't dismiss it unseen.
+    if (m_held) {
+        if (key.action == protocol::KeyAction::Press && (key.code == QLatin1String("Enter") || key.code == QLatin1String("NumpadEnter"))) {
+            m_held = false;
+            Q_EMIT exited(m_id);
+        }
+
+        return;
+    }
+
     const QByteArray bytes = m_terminal->encodeKey(key);
 
     // Modifier-only presses and releases encode to nothing; they aren't typing.
@@ -399,7 +422,9 @@ void Pane::resize(PtySize size)
     m_size = size;
     m_terminal->resize(size.cols, size.rows, size.cellWidth, size.cellHeight);
 
-    if (auto result = m_process.resize(size); !result) {
+    if (m_exited) {
+        // A held pane: only the terminal state is left to resize.
+    } else if (auto result = m_process.resize(size); !result) {
         qCWarning(lcPty) << "pane" << m_id << result.error().message();
     }
 
@@ -430,10 +455,13 @@ void Pane::acknowledgeFocus()
 
 void Pane::signalProcessGroup(int signalNumber) const
 {
-    m_process.signalGroup(signalNumber);
+    // Once reaped, the pid may be another process's.
+    if (!m_exited) {
+        m_process.signalGroup(signalNumber);
+    }
 }
 
-void Pane::handleChildExit()
+void Pane::handleChildExit(int waitStatus)
 {
     if (m_exited) {
         return;
@@ -445,7 +473,21 @@ void Pane::handleChildExit()
     m_readNotifier->setEnabled(false);
     m_writeNotifier->setEnabled(false);
     qCDebug(lcPty) << "pane" << m_id << "shell exited";
-    Q_EMIT exited(m_id);
+
+    if (!m_hold) {
+        Q_EMIT exited(m_id);
+        return;
+    }
+
+    // Held: say how the command ended under its last output (on a fresh line,
+    // dim, cursor hidden) and wait for Enter.
+    const QString outcome = WIFSIGNALED(waitStatus) ? QStringLiteral("Command killed by signal %1").arg(WTERMSIG(waitStatus))
+                                                    : QStringLiteral("Command exited with status %1").arg(WEXITSTATUS(waitStatus));
+
+    m_held = true;
+    m_terminal->write(QStringLiteral("\r\n\x1b[0;2m[%1. Press Enter to close.]\x1b[0m\x1b[?25l").arg(outcome).toUtf8());
+    Q_EMIT outputProcessed(m_id);
+    Q_EMIT metaChanged(m_id);
 }
 
 void Pane::onReadable()

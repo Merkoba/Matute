@@ -290,7 +290,7 @@ void TestConfig::layoutsParseInFileOrder()
         "\n"
         "[layouts.alpha.panes]\n"
         "editor = { command = \"nvim .\" }\n"
-        "logs = { command = \"tail -f x.log\", cwd = \"log\", exec = true }\n"
+        "logs = { command = \"tail -f x.log\", cwd = \"log\", exec = true, hold = true }\n"
         "shell = { command = [\"cd src\", \"ls\"] }\n"
     ));
 
@@ -308,10 +308,12 @@ void TestConfig::layoutsParseInFileOrder()
 
     // exec is per pane; a list of commands is kept as lines.
     QVERIFY(alpha.panes.at(QStringLiteral("logs")).exec);
+    QVERIFY(alpha.panes.at(QStringLiteral("logs")).hold);
     QVERIFY(!alpha.panes.at(QStringLiteral("editor")).exec);
     QCOMPARE(alpha.panes.at(QStringLiteral("shell")).command, QStringLiteral("cd src\nls"));
     const matute::protocol::LayoutTemplate built = matute::ctl::layoutTemplate(alpha);
     QVERIFY(built.children.at(1).children.at(1).exec);
+    QVERIFY(built.children.at(1).children.at(1).hold);
     QCOMPARE(built.children.at(1).children.at(0).command, QStringLiteral("cd src\nls"));
 
     QCOMPARE(expandHome(QStringLiteral("~/code")), QDir::homePath() + QStringLiteral("/code"));
@@ -371,11 +373,14 @@ void TestConfig::layoutDiagnostics()
         "panes.a.exec = true\n"
         "panes.b = { command = \"x\", exec = \"yes\" }\n"
         "panes.c.command = [\"x\", 5]\n"
+        "panes.c.hold = true\n"
     ));
 
     QVERIFY(findDiagnostic(exec, Severity::Warning, 3)->message.contains(QStringLiteral("needs a command")));
     QVERIFY(findDiagnostic(exec, Severity::Error, 4)->message.contains(QStringLiteral("true or false")));
     QVERIFY(findDiagnostic(exec, Severity::Error, 5)->message.contains(QStringLiteral("list of strings")));
+    QVERIFY(findDiagnostic(exec, Severity::Warning, 6)->message.contains(QStringLiteral("only applies with exec")));
+    QVERIFY(!exec.settings.layouts.front().panes.at(QStringLiteral("c")).hold);
     QVERIFY(!exec.settings.layouts.front().panes.at(QStringLiteral("a")).exec);
     QVERIFY(!exec.settings.layouts.front().panes.at(QStringLiteral("b")).exec);
 }

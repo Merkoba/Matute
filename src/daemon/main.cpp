@@ -47,7 +47,7 @@ void reapChildren(daemon::Session& session)
             break;
         }
 
-        session.handleChildExit(pid);
+        session.handleChildExit(pid, status);
     }
 }
 

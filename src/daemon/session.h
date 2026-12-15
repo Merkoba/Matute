@@ -76,7 +76,7 @@ public:
     [[nodiscard]] std::vector<protocol::PaneId> panesOfTab(protocol::TabId tab) const;
 
     // Called for every child reaped by waitpid().
-    void handleChildExit(pid_t pid);
+    void handleChildExit(pid_t pid, int waitStatus);
 
     // Sends a signal to every pane's process group.
     void signalAll(int signalNumber) const;
@@ -114,8 +114,8 @@ private:
     };
 
     // A new pane: a shell, or `command` run in its place (a layout's exec
-    // pane, which ends with the command).
-    std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory, const QString& command = QString());
+    // pane, which ends with the command, or with `hold` stays until Enter).
+    std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory, const QString& command = QString(), bool hold = false);
 
     // Starts a template's panes depth-first and returns the matching tree
     // (fresh split ids). Started panes are appended to `spawned`; `focus` is

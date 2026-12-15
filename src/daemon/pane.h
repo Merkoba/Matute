@@ -39,6 +39,10 @@ struct PaneSpawnOptions {
     // shell: the pane ends when the command does. Empty: a plain shell.
     QString command;
 
+    // With a command: keep the pane once the command ended, until Enter
+    // is pressed (see Pane::handleChildExit).
+    bool hold = false;
+
     std::size_t scrollbackLines = VtTerminal::kDefaultScrollbackLines;
 };
 
@@ -62,6 +66,11 @@ public:
 
     [[nodiscard]] protocol::PaneId id() const { return m_id; }
     [[nodiscard]] pid_t pid() const { return m_process.pid(); }
+
+    // The process ended (a held pane lives on after that; its pid may be
+    // reused by then).
+    [[nodiscard]] bool hasExited() const { return m_exited; }
+
     [[nodiscard]] VtTerminal& terminal() { return *m_terminal; }
     [[nodiscard]] PtySize size() const { return m_size; }
 
@@ -108,9 +117,10 @@ public:
     // Signals the shell's process group (SIGHUP to close, SIGKILL to force).
     void signalProcessGroup(int signalNumber) const;
 
-    // Called once waitpid() reported the shell's exit: processes remaining
-    // output, then emits exited().
-    void handleChildExit();
+    // Called once waitpid() reported the shell's exit with its wait status:
+    // processes remaining output, then emits exited(). A held pane instead
+    // prints how the command ended and emits exited() once Enter is pressed.
+    void handleChildExit(int waitStatus);
 
 Q_SIGNALS:
     // Terminal contents changed (output was processed).
@@ -159,6 +169,14 @@ private:
     // Spawned with a command instead of an interactive shell (a layout's
     // exec pane): its process is never an idle shell.
     bool m_runsCommand = false;
+
+    // Where the pane started: its directory once the process is gone.
+    QString m_startDirectory;
+
+    // m_hold: stay after the command ended. m_held: it ended, and the pane
+    // now waits for Enter to close.
+    bool m_hold = false;
+    bool m_held = false;
 
     bool m_exited = false;
 };

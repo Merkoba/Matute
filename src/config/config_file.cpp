@@ -441,6 +441,19 @@ private:
         return value;
     }
 
+    // A true/false value of a layout pane; false (with an error) for another type.
+    bool layoutFlag(const QString& what, const toml::node& node)
+    {
+        const auto* flag = node.as_boolean();
+
+        if (flag == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("%1 must be true or false").arg(what));
+            return false;
+        }
+
+        return flag->get();
+    }
+
     // A pane's command: a string, or a list of strings typed one after the
     // other (joined with "\n", which is how the daemon takes several lines).
     std::optional<QString> layoutCommand(const QString& what, const toml::node& node)
@@ -578,7 +591,7 @@ private:
 
     void checkLayoutPanes(const QString& prefix, const toml::table& panes, const QStringList& names, std::map<QString, LayoutPane>& out)
     {
-        static const QStringList keys = {QStringLiteral("command"), QStringLiteral("cwd"), QStringLiteral("exec")};
+        static const QStringList keys = {QStringLiteral("command"), QStringLiteral("cwd"), QStringLiteral("exec"), QStringLiteral("hold")};
 
         for (auto&& [key, node] : panes) {
             const QString name = fromToml(key.str());
@@ -599,6 +612,7 @@ private:
 
             LayoutPane pane;
             const toml::node* execNode = nullptr;
+            const toml::node* holdNode = nullptr;
 
             for (auto&& [field, value] : *table) {
                 const QString fieldName = fromToml(field.str());
@@ -609,14 +623,11 @@ private:
                 } else if (fieldName == QLatin1String("cwd")) {
                     pane.cwd = layoutString(fieldWhat, value).value_or(QString());
                 } else if (fieldName == QLatin1String("exec")) {
-                    const auto* flag = value.as_boolean();
-
-                    if (flag == nullptr) {
-                        add(Severity::Error, value.source(), QStringLiteral("%1 must be true or false").arg(fieldWhat));
-                    } else {
-                        pane.exec = flag->get();
-                        execNode = &value;
-                    }
+                    pane.exec = layoutFlag(fieldWhat, value);
+                    execNode = &value;
+                } else if (fieldName == QLatin1String("hold")) {
+                    pane.hold = layoutFlag(fieldWhat, value);
+                    holdNode = &value;
                 } else {
                     unknownLayoutKey(fieldWhat, fieldName, keys, field.source());
                 }
@@ -626,6 +637,12 @@ private:
             if (pane.exec && pane.command.trimmed().isEmpty()) {
                 add(Severity::Warning, execNode->source(), QStringLiteral("%1.exec needs a command to run; the pane opens a shell").arg(what));
                 pane.exec = false;
+            }
+
+            // A typed command ends back at the shell's prompt: nothing to hold.
+            if (pane.hold && !pane.exec) {
+                add(Severity::Warning, holdNode->source(), QStringLiteral("%1.hold only applies with exec = true").arg(what));
+                pane.hold = false;
             }
 
             out.insert_or_assign(name, std::move(pane));

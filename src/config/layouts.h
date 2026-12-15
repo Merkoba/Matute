@@ -89,6 +89,10 @@ struct LayoutPane {
     // ends. Needs a command.
     bool exec = false;
 
+    // With exec: keep the pane after the command ended (its last output and
+    // exit status stay visible) until Enter is pressed.
+    bool hold = false;
+
     // Where the pane starts; relative paths are under the layout's cwd.
     QString cwd;
 

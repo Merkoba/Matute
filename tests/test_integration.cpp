@@ -481,7 +481,7 @@ void TestIntegration::newTabFromLayout()
     QVERIFY(file.open(QIODevice::WriteOnly));
 
     file.write(QStringLiteral("[layouts.dev]\n"
-                              "shape = \"top:60 / (left | right | _ | once)\"\n"
+                              "shape = \"top:60 / (left | right | _ | held | once)\"\n"
                               "name = \"dev tab\"\n"
                               "cwd = \"%1\"\n"
                               "focus = \"right\"\n"
@@ -489,6 +489,7 @@ void TestIntegration::newTabFromLayout()
                               "[layouts.dev.panes]\n"
                               "top = { command = [\"run echo layout-$((40 + 2))\", \"run echo second-$((1 + 1))\"] }\n"
                               "right = { cwd = \"sub\", command = \"run pwd\" }\n"
+                              "held = { command = \"echo held-out; exit 3\", exec = true, hold = true }\n"
                               "once = { cwd = \"sub\", command = \"pwd > exec-ran\", exec = true }\n")
                    .arg(work)
                    .toUtf8());
@@ -528,6 +529,7 @@ void TestIntegration::newTabFromLayout()
     QCOMPARE(row.value(QLatin1String("orientation")).toString(), QStringLiteral("horizontal"));
     QVERIFY(row.value(QLatin1String("children")).toArray().size() >= 3);
     const qint64 top = root.value(QLatin1String("children")).toArray().at(0).toObject().value(QLatin1String("pane")).toInteger();
+    const qint64 held = row.value(QLatin1String("children")).toArray().at(3).toObject().value(QLatin1String("pane")).toInteger();
     const qint64 right = row.value(QLatin1String("children")).toArray().at(1).toObject().value(QLatin1String("pane")).toInteger();
 
     // The focus is on "right", and the reply names it.
@@ -540,7 +542,7 @@ void TestIntegration::newTabFromLayout()
     QVERIFY(waitForDump(right, work + QStringLiteral("/sub")));
 
     // The exec pane ran its command instead of a shell, in its directory,
-    // and closed with it: three panes are left in the row.
+    // and closed with it: four panes are left in the row.
     QTRY_VERIFY(QFile::exists(work + QStringLiteral("/sub/exec-ran")));
     QFile ran(work + QStringLiteral("/sub/exec-ran"));
     QVERIFY(ran.open(QIODevice::ReadOnly));
@@ -557,10 +559,25 @@ void TestIntegration::newTabFromLayout()
         return qsizetype{-1};
     };
 
-    QTRY_COMPARE(rowSize(), qsizetype{3});
+    QTRY_COMPARE(rowSize(), qsizetype{4});
+
+    // The held pane outlives its command, showing its output and status;
+    // typing doesn't close it, Enter does.
+    QVERIFY(waitForDump(held, QStringLiteral("held-out")));
+    QVERIFY(waitForDump(held, QStringLiteral("Command exited with status 3")));
 
     TestClient gui;
     QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    matute::protocol::KeyInput key;
+    key.pane = static_cast<matute::protocol::PaneId>(held);
+    key.code = QStringLiteral("KeyX");
+    key.text = QStringLiteral("x");
+    gui.notify(QStringLiteral("pane.input.key"), key.toJson());
+    QVERIFY(gui.call(QStringLiteral("pane.info"), {{QStringLiteral("pane"), held}}).has_value());
+    key.code = QStringLiteral("Enter");
+    key.text.clear();
+    gui.notify(QStringLiteral("pane.input.key"), key.toJson());
+    QTRY_COMPARE(rowSize(), qsizetype{3});
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tabId}}).has_value());
     gui.disconnect();
 }

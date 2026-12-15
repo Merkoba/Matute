@@ -84,9 +84,12 @@ struct LayoutTemplate {
     // the tab's directory). command: typed into the shell line by line
     // ("\n" separates lines), each followed by Enter. exec: the command runs
     // in place of the pane's shell instead, so the pane closes when it ends.
+    // hold (exec panes): the pane stays after the command ended, showing its
+    // last output and exit status, until Enter is pressed.
     QString cwd;
     QString command;
     bool exec = false;
+    bool hold = false;
     bool focus = false;
 
     [[nodiscard]] bool isPane() const { return children.empty(); }

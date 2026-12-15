@@ -51,6 +51,7 @@ void TestLayout::templateRoundTrip()
     logs.cwd = QStringLiteral("log");
     logs.command = QStringLiteral("cd x\ntail -f y");
     logs.exec = true;
+    logs.hold = true;
     LayoutTemplate row;
     row.orientation = Orientation::Horizontal;
     row.children = {LayoutTemplate{}, logs};
