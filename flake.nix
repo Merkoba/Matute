@@ -62,7 +62,7 @@
 
           matute = pkgs.stdenv.mkDerivation {
             pname = "matute";
-            version = "1.6.0";
+            version = "1.7.0";
             src = pkgs.lib.cleanSource ./.;
 
             nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config zig qt.wrapQtAppsHook ];
