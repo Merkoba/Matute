@@ -4,6 +4,7 @@
 #include "client/main_window.h"
 
 #include "client/about.h"
+#include "client/action_buttons.h"
 #include "client/background_switcher.h"
 #include "client/layouts_window.h"
 #include "client/notifier.h"
@@ -166,33 +167,37 @@ MainWindow::MainWindow(QWidget* parent)
         m_splitter->setSizes({m_sidebarWidth, std::max(0, m_splitter->width() - m_sidebarWidth)});
     });
 
-    connect(m_sidebar, &Sidebar::newTabClicked, this, [this] {
-        openNewTab();
-    });
-
     connect(m_tabs, &TabList::newTabRequested, this, [this] {
         runAction(Action::NewTab);
     });
 
-    connect(m_sidebar, &Sidebar::goBackClicked, this, [this] {
-        runAction(Action::GoBack);
-    });
+    // The same buttons twice: the title bar's and, for when it is off, the
+    // sidebar's.
+    for (const ActionButtons* actions : {&m_titleBar->actions(), &m_sidebar->actions()}) {
+        connect(actions, &ActionButtons::newTabClicked, this, [this] {
+            openNewTab();
+        });
 
-    connect(m_sidebar, &Sidebar::splitRightClicked, this, [this] {
-        runAction(Action::SplitRight);
-    });
+        connect(actions, &ActionButtons::goBackClicked, this, [this] {
+            runAction(Action::GoBack);
+        });
 
-    connect(m_sidebar, &Sidebar::splitDownClicked, this, [this] {
-        runAction(Action::SplitDown);
-    });
+        connect(actions, &ActionButtons::splitRightClicked, this, [this] {
+            runAction(Action::SplitRight);
+        });
 
-    connect(m_sidebar, &Sidebar::splitLeftClicked, this, [this] {
-        splitPane(m_area->focusedPane(), true, true);
-    });
+        connect(actions, &ActionButtons::splitDownClicked, this, [this] {
+            runAction(Action::SplitDown);
+        });
 
-    connect(m_sidebar, &Sidebar::splitUpClicked, this, [this] {
-        splitPane(m_area->focusedPane(), false, true);
-    });
+        connect(actions, &ActionButtons::splitLeftClicked, this, [this] {
+            splitPane(m_area->focusedPane(), true, true);
+        });
+
+        connect(actions, &ActionButtons::splitUpClicked, this, [this] {
+            splitPane(m_area->focusedPane(), false, true);
+        });
+    }
 
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
 
@@ -237,8 +242,11 @@ MainWindow::MainWindow(QWidget* parent)
     // or a filter showing no other tab. Every layout and filter change ends
     // up here.
     connect(m_tabs, &TabList::visibleTabsChanged, this, [this] {
-        m_sidebar->setGoBackEnabled(goBackTarget() != 0);
+        const bool enabled = goBackTarget() != 0;
+        m_titleBar->actions().setGoBackEnabled(enabled);
+        m_sidebar->actions().setGoBackEnabled(enabled);
     });
+
     // The x button and the tab menu always ask about running programs;
     // about idle tabs only while tabs.confirm-close is on.
     connect(m_tabs, &TabList::closeRequested, this, [this](protocol::TabId tab) {
@@ -374,7 +382,7 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     theme::setSettings(settings);
     setKeyBindings(settings);
     m_sidebar->refreshShortcuts();
-    m_titleBar->menuButton()->refreshShortcut();
+    m_titleBar->refreshShortcuts();
     m_area->applySettings();
     m_sidebar->backgroundSwitcher()->refresh();
 
@@ -1673,12 +1681,11 @@ void MainWindow::openNewTab(bool animate)
 
     m_menu->setItems(std::move(items));
     m_menu->setDoubleClickZone({});
-    QWidget* button = m_sidebar->newTabButton();
 
-    if (sidebarVisible()) {
+    if (const QWidget* button = newTabButton()) {
         m_menu->popup(button->mapToGlobal(QPoint(0, button->height() + 4)), animate);
     } else {
-        // Top-left of the terminals, under the title bar if shown.
+        // No title bar and the sidebar hidden: top-left of the terminals.
         m_menu->popup(m_area->mapToGlobal(QPoint(8, 8)), animate);
     }
 
@@ -2225,6 +2232,19 @@ void MainWindow::updateTitleBar()
     const bool enabled = theme::settings().titleBar;
     m_titleBar->setVisible(enabled);
     m_sidebar->setHeaderVisible(!enabled);
+}
+
+QWidget* MainWindow::newTabButton() const
+{
+    if (!m_titleBar->isHidden()) {
+        return m_titleBar->actions().newTabButton();
+    }
+
+    if (sidebarVisible() && !m_sidebar->actions().isHidden()) {
+        return m_sidebar->actions().newTabButton();
+    }
+
+    return nullptr;
 }
 
 AppHeader* MainWindow::menuButton() const

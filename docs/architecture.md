@@ -335,12 +335,14 @@ See `docs/protocol.md`.
 MainWindow (frameless QWidget)                        main_window.cpp
  ├─ TitleBar (interface.titlebar)                     title_bar.cpp
  │   ├─ AppHeader, compact (app icon + "Matute" + chevron → main menu)
+ │   ├─ ActionButtons, compact: New Tab | Go Back | Split Right | Split Down (IconButton)  action_buttons.cpp
  │   ├─ focused pane's title (centered)
  │   └─ minimize | maximize/restore | close
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
  │   ├─ Sidebar                                       sidebar.cpp
  │   │   ├─ AppHeader (only with interface.titlebar = false; drag handle)
- │   │   ├─ action row: New Tab | Go Back | Split Right | Split Down (TextButton, IconButton)
+ │   │   ├─ ActionButtons row (only with interface.titlebar = false; New Tab with its label)
+ │   │   ├─ tab filter field + filter menu button
  │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
  │       ├─ QStackedWidget: one page per tab = tree of Splitters with

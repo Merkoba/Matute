@@ -247,7 +247,8 @@ inside ssh when the remote shell reports it), its position when the tab is
 split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
-**Matute** button on its left opens the menu, the buttons on its right
+**Matute** button on its left opens the menu, the icons next to it are New
+Tab, Go Back, Split Right and Split Down, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,
@@ -376,8 +377,9 @@ scale = 1.25
 It takes effect the next time the window opens (closing the window keeps
 your sessions running); terminal text keeps its `font.size`.
 
-To drop the title bar (the menu button then goes back to the top of the
-sidebar, which also moves the window), turn it off:
+To drop the title bar (the menu button and the New Tab, Go Back and split
+buttons then go to the top of the sidebar, which also moves the window),
+turn it off:
 
 ```toml
 [interface]

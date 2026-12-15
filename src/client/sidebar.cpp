@@ -3,6 +3,7 @@
 
 #include "client/sidebar.h"
 
+#include "client/action_buttons.h"
 #include "client/background_switcher.h"
 #include "client/controls.h"
 #include "client/key_bindings.h"
@@ -185,6 +186,7 @@ void AppHeader::mouseDoubleClickEvent(QMouseEvent* event)
 Sidebar::Sidebar(QWidget* parent)
     : QWidget(parent)
     , m_header(new AppHeader(false, this))
+    , m_actions(new ActionButtons(false, this))
     , m_filter(new QLineEdit(this))
     , m_filterMenu(new PopupMenu(this))
     , m_switcher(new BackgroundSwitcher(this))
@@ -196,30 +198,10 @@ Sidebar::Sidebar(QWidget* parent)
     layout->setSpacing(0);
     layout->addWidget(m_header);
 
-    // Action row: New Tab fills the width, Go Back and the two split buttons are square.
-    auto* actions = new QHBoxLayout();
-    m_actions = actions;
-    actions->setContentsMargins(theme::kSidebarPadding - 2, 4, theme::kSidebarPadding - 2, 10);
-    actions->setSpacing(kActionGap);
-    auto* newTab = new TextButton(QStringLiteral("New Tab"), TextButton::Kind::Flat, this);
-    newTab->setIcon(Icon::Plus);
-    newTab->setTextAlignment(Qt::AlignLeft);
-    newTab->setFixedHeight(theme::kActionRowHeight);
-    newTab->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    m_newTab = newTab;
-    auto* goBack = new IconButton(Icon::GoBack, this);
-    m_goBack = goBack;
-    goBack->setEnabled(false);
-    auto* splitRight = new IconButton(Icon::SplitRight, this);
-    m_splitRight = splitRight;
-    auto* splitDown = new IconButton(Icon::SplitDown, this);
-    m_splitDown = splitDown;
-    refreshShortcuts();
-    actions->addWidget(newTab);
-    actions->addWidget(goBack);
-    actions->addWidget(splitRight);
-    actions->addWidget(splitDown);
-    layout->addLayout(actions);
+    // The action row's own margins, so they go away with it when hidden.
+    m_actions->layout()->setContentsMargins(theme::kSidebarPadding - 2, 4, theme::kSidebarPadding - 2, 10);
+
+    layout->addWidget(m_actions);
 
     // The tab filter, a quiet field until focused.
     m_filter->setPlaceholderText(QStringLiteral("Filter tabs"));
@@ -243,12 +225,14 @@ Sidebar::Sidebar(QWidget* parent)
                                 ));
 
     auto* filterRow = new QHBoxLayout();
+    m_filterRow = filterRow;
     filterRow->setContentsMargins(theme::kSidebarPadding - 2, 0, theme::kSidebarPadding - 2, 4);
     filterRow->setSpacing(kActionGap);
     filterRow->addWidget(m_filter);
 
     // The menu of ">mode" filters: as tall as the field and as wide as the
-    // action buttons, so its icon lines up with Split Down above it.
+    // action buttons, so its icon lines up with Split Down when the action
+    // row shows above it.
     auto* filterButton = new IconButton(Icon::Filter, this);
     filterButton->setAction(QStringLiteral("Filter Menu"), {}, QStringLiteral("Tabs by what is going on in them"));
     filterButton->setFixedSize(theme::kActionRowHeight, m_filter->sizeHint().height());
@@ -258,12 +242,6 @@ Sidebar::Sidebar(QWidget* parent)
     layout->addStretch(1);
     layout->addWidget(m_switcher);
 
-    connect(newTab, &QAbstractButton::clicked, this, &Sidebar::newTabClicked);
-    connect(goBack, &QAbstractButton::clicked, this, &Sidebar::goBackClicked);
-    connect(splitRight, &QAbstractButton::clicked, this, &Sidebar::splitRightClicked);
-    connect(splitDown, &QAbstractButton::clicked, this, &Sidebar::splitDownClicked);
-    connect(splitRight, &IconButton::middleClicked, this, &Sidebar::splitLeftClicked);
-    connect(splitDown, &IconButton::middleClicked, this, &Sidebar::splitUpClicked);
     connect(filterButton, &QAbstractButton::clicked, this, &Sidebar::showFilterMenu);
 }
 
@@ -272,28 +250,14 @@ Sidebar::~Sidebar() = default;
 void Sidebar::setHeaderVisible(bool visible)
 {
     m_header->setVisible(visible);
-    m_actions->setContentsMargins(theme::kSidebarPadding - 2, visible ? 4 : theme::kSidebarPadding, theme::kSidebarPadding - 2, 10);
+    m_actions->setVisible(visible);
+    m_filterRow->setContentsMargins(theme::kSidebarPadding - 2, visible ? 0 : theme::kSidebarPadding, theme::kSidebarPadding - 2, 4);
 }
 
 void Sidebar::refreshShortcuts()
 {
     m_header->refreshShortcut();
-    const QString muted = theme::color(theme::kTextMuted).name();
-    const QString newTab = shortcutText(Action::NewTab);
-    m_newTab->setToolTip(newTab.isEmpty() ? QStringLiteral("New Tab") : QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(muted, newTab.toHtmlEscaped()));
-    m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), QStringLiteral("To the tab used before; click again to go further back"));
-    m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
-    m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
-}
-
-void Sidebar::setGoBackEnabled(bool enabled)
-{
-    m_goBack->setEnabled(enabled);
-}
-
-bool Sidebar::goBackEnabled() const
-{
-    return m_goBack->isEnabled();
+    m_actions->refreshShortcuts();
 }
 
 void Sidebar::showFilterMenu()

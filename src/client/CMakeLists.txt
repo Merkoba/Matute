@@ -5,6 +5,8 @@
 add_library(matute_client STATIC
     about.cpp
     about.h
+    action_buttons.cpp
+    action_buttons.h
     background_switcher.cpp
     background_switcher.h
     background_view.cpp

@@ -227,6 +227,10 @@ private:
     // The visible main menu button (title bar or sidebar), or null.
     [[nodiscard]] AppHeader* menuButton() const;
 
+    // The visible New Tab button (title bar or sidebar; the layout picker
+    // opens below it), or null.
+    [[nodiscard]] QWidget* newTabButton() const;
+
     // Focuses the nearest pane in a direction (Action::FocusLeft/Right/Up/Down).
     void moveFocus(TerminalArea::Direction direction);
 

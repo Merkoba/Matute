@@ -12,9 +12,9 @@ class QWidget;
 
 namespace matute::client {
 
+class ActionButtons;
 class BackgroundSwitcher;
 class HoverFader;
-class IconButton;
 class PopupMenu;
 class TabList;
 
@@ -65,9 +65,10 @@ private:
     QPoint m_pressPosition;
 };
 
-// The left sidebar: header (unless the title bar has the menu), the action row (New Tab, Go Back, Split Right,
-// Split Down), the tab filter field with its menu button, the tab list and, at the bottom, the
-// background switcher, on bg.sidebar. Typing in the
+// The left sidebar: the header and the action row (New Tab, Go Back, Split
+// Right, Split Down; both only while the title bar is off, which otherwise
+// has them), the tab filter field with its menu button, the tab list and, at
+// the bottom, the background switcher, on bg.sidebar. Typing in the
 // field filters the list; Up/Down highlight a tab, Enter goes to the
 // highlighted one (the first match until the arrows move it), Escape clears the
 // field (or, when already empty, gives the terminal the focus back).
@@ -81,8 +82,12 @@ public:
 
     [[nodiscard]] AppHeader* header() const { return m_header; }
 
-    // Shows or hides the header (hidden while the title bar has the menu);
-    // the action row gets some room at the top instead.
+    // The action row under the header.
+    [[nodiscard]] ActionButtons& actions() const { return *m_actions; }
+
+    // Shows or hides the header and the action row (hidden while the title
+    // bar has the menu and the buttons); the filter field gets some room at
+    // the top instead.
     void setHeaderVisible(bool visible);
 
     // Tooltips again with the current keys (after keybindings change).
@@ -97,25 +102,7 @@ public:
     // The filter button's menu of filter modes.
     [[nodiscard]] PopupMenu& filterMenu() const { return *m_filterMenu; }
 
-    // Dims the Go Back button while there is no tab to go back to (a single
-    // tab, or a filter showing no other one).
-    void setGoBackEnabled(bool enabled);
-    [[nodiscard]] bool goBackEnabled() const;
-
-    // The New Tab button (the layout picker opens below it).
-    [[nodiscard]] QWidget* newTabButton() const { return m_newTab; }
-
     [[nodiscard]] BackgroundSwitcher* backgroundSwitcher() const { return m_switcher; }
-
-Q_SIGNALS:
-    void newTabClicked();
-    void goBackClicked();
-    void splitRightClicked();
-    void splitDownClicked();
-
-    // Middle clicks on the split buttons: the new pane goes left / above.
-    void splitLeftClicked();
-    void splitUpClicked();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -127,13 +114,10 @@ private:
     void showFilterMenu();
 
     AppHeader* m_header;
-    QBoxLayout* m_actions;
+    ActionButtons* m_actions;
+    QBoxLayout* m_filterRow = nullptr;
     QLineEdit* m_filter;
-    QWidget* m_newTab = nullptr;
-    IconButton* m_goBack = nullptr;
     PopupMenu* m_filterMenu;
-    IconButton* m_splitRight = nullptr;
-    IconButton* m_splitDown = nullptr;
     TabList* m_list = nullptr;
     BackgroundSwitcher* m_switcher;
 };

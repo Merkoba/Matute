@@ -13,6 +13,7 @@ class QAbstractButton;
 
 namespace matute::client {
 
+class ActionButtons;
 class AppHeader;
 class WindowButton;
 struct PaneInfo;
@@ -45,7 +46,8 @@ struct TitleInfo {
 TitleInfo makeTitleInfo(const PaneInfo& pane, int paneIndex, int paneCount);
 
 // The title bar across the top of the frameless window: the main menu button
-// (AppHeader) on the left, the focused pane's info centered (title, full
+// (AppHeader) and the action buttons (New Tab, Go Back, Split Right, Split
+// Down) on the left, the focused pane's info centered (title, full
 // directory, position in a split, agent status; the less important parts
 // elide or drop first when space is short), and minimize,
 // maximize/restore and close on the right. Dragging its empty part moves the
@@ -62,6 +64,12 @@ public:
     ~TitleBar() override;
 
     [[nodiscard]] AppHeader* menuButton() const { return m_header; }
+
+    // The icon buttons right of the menu button.
+    [[nodiscard]] ActionButtons& actions() const { return *m_actions; }
+
+    // Tooltips again with the current keys (after keybindings change).
+    void refreshShortcuts();
 
     // The centered info; an empty one shows nothing.
     void setInfo(const TitleInfo& info);
@@ -86,6 +94,7 @@ private:
 
     QWidget* m_window;
     AppHeader* m_header;
+    ActionButtons* m_actions;
     WindowButton* m_minimize;
     WindowButton* m_maximize;
     WindowButton* m_close;

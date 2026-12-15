@@ -5,6 +5,7 @@
 // screen update, requests, reconnecting after the daemon goes away, and
 // typing into a MainWindow (keys and IME commits) until the shell echoes it.
 
+#include "client/action_buttons.h"
 #include "client/controls.h"
 #include "client/daemon_client.h"
 #include "client/main_window.h"
@@ -809,7 +810,7 @@ void TestDaemonClient::goBackFollowsFilter()
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, zvTwo, 5000);
     filter->setText(QStringLiteral("zvth"));
     QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{zvThree});
-    QVERIFY(window.sidebar().goBackEnabled());
+    QVERIFY(window.titleBar().actions().goBackEnabled());
 
     // The active tab is hidden: Go Back lands on the only tab shown, and
     // the filter stays.
@@ -819,7 +820,7 @@ void TestDaemonClient::goBackFollowsFilter()
 
     // No other tab is shown: the button dims, and Go Back and the tab
     // cycling stay put.
-    QVERIFY(!window.sidebar().goBackEnabled());
+    QVERIFY(!window.titleBar().actions().goBackEnabled());
     window.runAction(Action::GoBack);
     window.runAction(Action::NextTab);
     window.runAction(Action::PreviousTab);
@@ -829,7 +830,7 @@ void TestDaemonClient::goBackFollowsFilter()
     // Two tabs shown: repeated Go Back only ever moves between them.
     filter->setText(QStringLiteral("qx"));
     QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{qxOne, qxFour}));
-    QVERIFY(window.sidebar().goBackEnabled());
+    QVERIFY(window.titleBar().actions().goBackEnabled());
     window.runAction(Action::GoBack);
     QTRY_VERIFY_WITH_TIMEOUT(layout.activeTab == qxOne || layout.activeTab == qxFour, 5000);
     const TabId landed = layout.activeTab;
@@ -867,7 +868,7 @@ void TestDaemonClient::goBackFollowsFilter()
     // A filter matching nothing leaves nowhere to go.
     filter->setText(QStringLiteral("zzz"));
     QVERIFY(tabs.visibleTabs().empty());
-    QVERIFY(!window.sidebar().goBackEnabled());
+    QVERIFY(!window.titleBar().actions().goBackEnabled());
     window.runAction(Action::GoBack);
     window.runAction(Action::NextTab);
     QTest::qWait(300);
@@ -875,7 +876,7 @@ void TestDaemonClient::goBackFollowsFilter()
 
     // Clearing the filter brings every tab, and the button, back.
     filter->clear();
-    QVERIFY(window.sidebar().goBackEnabled());
+    QVERIFY(window.titleBar().actions().goBackEnabled());
     shutdownDaemon(window.daemon());
 }
 
@@ -999,7 +1000,7 @@ void TestDaemonClient::middleClickSplitsUp()
 
     QAbstractButton* splitDownButton = nullptr;
 
-    for (auto* button : window.sidebar().findChildren<matute::client::IconButton*>()) {
+    for (auto* button : window.titleBar().actions().findChildren<matute::client::IconButton*>()) {
         if (button->accessibleName() == QLatin1String("Split Down")) {
             splitDownButton = button;
         }
@@ -1189,7 +1190,7 @@ void TestDaemonClient::renameTabAndRebindKeys()
     QVERIFY(window.settingsStore().save(QStringLiteral("[keybindings]\nrename-tab = \"f2\"\nnew-tab = \"\"\n")));
     QTRY_COMPARE_WITH_TIMEOUT(matute::client::shortcutText(Action::RenameTab), QStringLiteral("F2"), 5000);
     QVERIFY(matute::client::shortcutText(Action::NewTab).isEmpty());
-    QVERIFY(!window.sidebar().newTabButton()->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
+    QVERIFY(!window.titleBar().actions().newTabButton()->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
     view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QTest::keyClick(view, Qt::Key_F2);
@@ -1202,7 +1203,7 @@ void TestDaemonClient::renameTabAndRebindKeys()
     // Back to the defaults.
     QVERIFY(window.settingsStore().save(QString()));
     QTRY_COMPARE_WITH_TIMEOUT(matute::client::shortcutText(Action::NewTab), QStringLiteral("Ctrl+Shift+T"), 5000);
-    QVERIFY(window.sidebar().newTabButton()->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
+    QVERIFY(window.titleBar().actions().newTabButton()->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
     shutdownDaemon(window.daemon());
 }
 

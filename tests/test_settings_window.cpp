@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
+#include "client/action_buttons.h"
 #include "client/background_switcher.h"
 #include "client/code_editor.h"
 #include "client/controls.h"
@@ -510,15 +511,19 @@ void TestSettingsWindow::titleBarFollowsTheSetting()
         MainWindow window;
         window.settingsStore().load();
 
-        // On by default: the title bar has the menu, the sidebar header is gone.
+        // On by default: the title bar has the menu and the action buttons,
+        // the sidebar's header and action row are gone.
         QVERIFY(window.titleBar().isVisibleTo(&window));
+        QVERIFY(window.titleBar().actions().isVisibleTo(&window));
         QVERIFY(!window.sidebar().header()->isVisibleTo(&window));
+        QVERIFY(!window.sidebar().actions().isVisibleTo(&window));
 
-        // Off: the menu goes back to the top of the sidebar.
+        // Off: both go back to the top of the sidebar.
         write(QStringLiteral("[interface]\ntitlebar = false\n"));
         QTRY_VERIFY(!theme::settings().titleBar);
         QVERIFY(!window.titleBar().isVisibleTo(&window));
         QVERIFY(window.sidebar().header()->isVisibleTo(&window));
+        QVERIFY(window.sidebar().actions().isVisibleTo(&window));
 
         // Fullscreen keeps the title bar.
         write(QStringLiteral("[interface]\ntitlebar = true\n"));

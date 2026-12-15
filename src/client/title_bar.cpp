@@ -3,6 +3,7 @@
 
 #include "client/title_bar.h"
 
+#include "client/action_buttons.h"
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/sidebar.h"
@@ -29,6 +30,9 @@ namespace {
 
 // Space kept between the info and the widgets on either side.
 constexpr int kTitleGap = 16;
+
+// Space between the menu button's edge and the action buttons.
+constexpr int kActionsGap = 4;
 
 // Space between the info's parts.
 constexpr int kPartGap = 12;
@@ -182,6 +186,7 @@ TitleBar::TitleBar(QWidget* window)
     : QWidget(window)
     , m_window(window)
     , m_header(new AppHeader(true, this))
+    , m_actions(new ActionButtons(true, this))
     , m_minimize(new WindowButton(Icon::Minimize, false, this))
     , m_maximize(new WindowButton(Icon::Maximize, false, this))
     , m_close(new WindowButton(Icon::X, true, this))
@@ -192,6 +197,8 @@ TitleBar::TitleBar(QWidget* window)
     layout->setContentsMargins(2, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(m_header);
+    layout->addSpacing(kActionsGap);
+    layout->addWidget(m_actions);
     layout->addStretch(1);
     layout->addWidget(m_minimize);
     layout->addWidget(m_maximize);
@@ -215,6 +222,12 @@ TitleBar::TitleBar(QWidget* window)
 }
 
 TitleBar::~TitleBar() = default;
+
+void TitleBar::refreshShortcuts()
+{
+    m_header->refreshShortcut();
+    m_actions->refreshShortcuts();
+}
 
 void TitleBar::setInfo(const TitleInfo& info)
 {
@@ -255,8 +268,8 @@ void TitleBar::paintEvent(QPaintEvent* /*event*/)
     m_infoCut = false;
 
     // Centered on the whole bar when it fits, else pushed aside (and then
-    // cut) so it never runs under the menu button or the window buttons.
-    const int left = m_header->geometry().right() + kTitleGap;
+    // cut) so it never runs under the action buttons or the window buttons.
+    const int left = m_actions->geometry().right() + kTitleGap;
     const int right = m_minimize->geometry().left() - kTitleGap;
     const int available = right - left;
 
