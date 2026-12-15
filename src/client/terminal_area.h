@@ -126,10 +126,9 @@ public:
     // the daemon's layout doesn't change. False if there was nothing to do.
     bool toggleZoom();
 
-    // Double-click on a pane header, or the divider menu's Zoom items:
-    // toggleZoom for that pane of the active tab. A pane that isn't the
-    // focused one is focused first (focusRequested); the zoom then starts
-    // with the next layout, if that one focuses the pane.
+    // Double-click on a pane header: toggleZoom for that pane. The first
+    // click's focus request may still be on its way to the daemon; the zoom
+    // then starts with the next layout, if that one focuses the pane.
     void toggleZoomOf(protocol::PaneId pane);
 
     // The zoomed pane of a tab (0: none).
@@ -146,8 +145,7 @@ public:
 Q_SIGNALS:
     void actionRequested(matute::client::Action action);
 
-    // The user clicked into a pane that isn't the focused one (or asked to
-    // zoom one, see toggleZoomOf).
+    // The user clicked into a pane that isn't the focused one.
     void focusRequested(matute::protocol::PaneId pane);
 
     // The user clicked a pane header's close button.
@@ -157,11 +155,9 @@ Q_SIGNALS:
     // moved it with the keyboard.
     void ratiosChanged(matute::protocol::NodeId node, const std::vector<double>& ratios);
 
-    // Right-click on a split divider (`pane` is 0), or on the header of
-    // `pane`: then `node` and `index` name the divider right above that
-    // header (Splitter::handleAbove), `node` being 0 if there is none.
-    // `index` is that of the child after the divider.
-    void dividerMenuRequested(matute::protocol::NodeId node, int index, matute::protocol::PaneId pane, QPoint globalPosition);
+    // Right-click on a split divider (or on the pane header right below a
+    // stacked one); `index` is that of the child after the divider.
+    void dividerMenuRequested(matute::protocol::NodeId node, int index, QPoint globalPosition);
 
     // A tab was zoomed or unzoomed (toggleZoom, or the zoom ended).
     void zoomChanged();

@@ -127,22 +127,6 @@ PaneFrame* TerminalArea::ensureFrame(protocol::PaneId pane)
         connect(frame, &PaneFrame::closeRequested, this, &TerminalArea::closeRequested);
         connect(frame, &PaneFrame::zoomRequested, this, &TerminalArea::toggleZoomOf);
 
-        // The header menu is the menu of the divider above it, plus zoom.
-        connect(frame, &PaneFrame::headerMenuRequested, this, [this, frame](protocol::PaneId clicked, QPoint globalPosition) {
-            QSplitterHandle* handle = Splitter::handleAbove(frame);
-            const QSplitter* owner = handle == nullptr ? nullptr : handle->splitter();
-
-            const auto split = std::ranges::find_if(m_splits, [owner](const auto& entry) {
-                return owner != nullptr && entry.second == owner;
-            });
-
-            if (split == m_splits.end()) {
-                Q_EMIT dividerMenuRequested(0, 0, clicked, globalPosition);
-            } else {
-                Q_EMIT dividerMenuRequested(split->first, owner->indexOf(handle), clicked, globalPosition);
-            }
-        });
-
         connect(view, &TerminalView::clickedToFocus, this, [this](protocol::PaneId clicked) {
             if (clicked != focusedPaneOf(m_layout)) {
                 Q_EMIT focusRequested(clicked);
@@ -237,9 +221,7 @@ void TerminalArea::toggleZoomOf(protocol::PaneId pane)
     if (pane == focusedPaneOf(m_layout)) {
         toggleZoom();
     } else {
-        // A header click has asked for the focus already; asking twice is harmless.
         m_pendingZoom = pane;
-        Q_EMIT focusRequested(pane);
     }
 }
 
@@ -412,7 +394,7 @@ QWidget* TerminalArea::buildNode(const protocol::LayoutNode& node)
         });
 
         connect(splitter, &Splitter::handleMenuRequested, this, [this, id](int index, QPoint globalPosition) {
-            Q_EMIT dividerMenuRequested(id, index, 0, globalPosition);
+            Q_EMIT dividerMenuRequested(id, index, globalPosition);
         });
     }
 

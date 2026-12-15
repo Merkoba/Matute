@@ -21,9 +21,8 @@ class TerminalView;
 // directory on the left, a close button on the right. Pressing the bar
 // focuses the pane; dragging it up or down moves the split divider right
 // above it (Splitter::handleAbove), and the bar shows the resize cursor
-// whenever there is such a divider; a right-click asks for the header menu
-// (that divider's sizes, and zoom); double-clicking the bar zooms the pane
-// or ends its zoom. The close button asks for the pane to be closed.
+// whenever there is such a divider, and a right-click opens that divider's
+// menu; double-clicking the bar zooms the pane or ends its zoom. The close button asks for the pane to be closed.
 class PaneHeader : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(PaneHeader)
@@ -55,7 +54,6 @@ public:
 Q_SIGNALS:
     void pressed();
     void doubleClicked();
-    void menuRequested(QPoint globalPosition);
     void closeClicked();
 
 protected:
@@ -98,9 +96,6 @@ Q_SIGNALS:
 
     // The header was double-clicked.
     void zoomRequested(matute::protocol::PaneId pane);
-
-    // The header was right-clicked.
-    void headerMenuRequested(matute::protocol::PaneId pane, QPoint globalPosition);
 
 private:
     PaneHeader* m_header;

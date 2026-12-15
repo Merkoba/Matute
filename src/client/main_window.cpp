@@ -285,8 +285,8 @@ MainWindow::MainWindow(QWidget* parent)
         openPaneContextMenu(pane, globalPosition);
     });
 
-    connect(m_area, &TerminalArea::dividerMenuRequested, this, [this](protocol::NodeId node, int index, protocol::PaneId pane, QPoint globalPosition) {
-        openDividerMenu(node, index, pane, globalPosition);
+    connect(m_area, &TerminalArea::dividerMenuRequested, this, [this](protocol::NodeId node, int index, QPoint globalPosition) {
+        openDividerMenu(node, index, globalPosition);
     });
 
     connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
@@ -1518,68 +1518,49 @@ const protocol::LayoutNode* findSplit(const protocol::LayoutNode& node, protocol
 
 } // namespace
 
-void MainWindow::openDividerMenu(protocol::NodeId node, int index, protocol::PaneId pane, QPoint globalPosition, bool animate)
+void MainWindow::openDividerMenu(protocol::NodeId node, int index, QPoint globalPosition, bool animate)
 {
     const protocol::TabLayout* tab = findTab(m_layout.activeTab);
-    const protocol::LayoutNode* split = tab == nullptr || node == 0 ? nullptr : findSplit(tab->root, node);
-    std::vector<MenuItem> items;
+    const protocol::LayoutNode* split = tab == nullptr ? nullptr : findSplit(tab->root, node);
 
-    if (split != nullptr && index >= 1 && std::cmp_less(index, split->children.size())) {
-        const bool sideBySide = split->orientation == protocol::Orientation::Horizontal;
-
-        // Where the divider goes inside the space its two sides hold
-        // together: a quarter in from either end, or the middle.
-        const auto place = [this, node, index](const QString& label, double first) {
-            return MenuItem{
-                .label = label,
-                .run =
-                    [this, node, index, first] {
-                        m_area->setDividerShare(node, index, first);
-                    },
-            };
-        };
-
-        items = {
-            MenuItem{
-                .label = QStringLiteral("Reset"),
-                .run =
-                    [this, node] {
-                        m_area->resetSplit(node);
-                    },
-            },
-            MenuItem{
-                .label = QStringLiteral("Reset All"),
-                .run =
-                    [this] {
-                        m_area->resetAllSplits();
-                    },
-            },
-            MenuItem::line(),
-            place(sideBySide ? QStringLiteral("Left") : QStringLiteral("Top"), 0.25),
-            place(QStringLiteral("Half"), 0.5),
-            place(sideBySide ? QStringLiteral("Right") : QStringLiteral("Bottom"), 0.75),
-        };
-    }
-
-    // From a header: zoom the pane under it, or show the split again.
-    if (pane != 0 && tab != nullptr && !tab->root.isLeaf()) {
-        if (!items.empty()) {
-            items.push_back(MenuItem::line());
-        }
-
-        items.push_back(MenuItem{
-            .label = m_area->zoomedPane(tab->id) == pane ? QStringLiteral("Restore") : QStringLiteral("Zoom"),
-            .shortcut = shortcutText(Action::ToggleZoom),
-            .run =
-                [this, pane] {
-                    m_area->toggleZoomOf(pane);
-                },
-        });
-    }
-
-    if (items.empty()) {
+    if (split == nullptr || index < 1 || std::cmp_greater_equal(index, split->children.size())) {
         return;
     }
+
+    const bool sideBySide = split->orientation == protocol::Orientation::Horizontal;
+
+    // Where the divider goes inside the space its two sides hold together:
+    // a quarter in from either end, or the middle.
+    const auto place = [this, node, index](const QString& label, double first) {
+        return MenuItem{
+            .label = label,
+            .run =
+                [this, node, index, first] {
+                    m_area->setDividerShare(node, index, first);
+                },
+        };
+    };
+
+    std::vector<MenuItem> items = {
+        MenuItem{
+            .label = QStringLiteral("Reset"),
+            .run =
+                [this, node] {
+                    m_area->resetSplit(node);
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Reset All"),
+            .run =
+                [this] {
+                    m_area->resetAllSplits();
+                },
+        },
+        MenuItem::line(),
+        place(sideBySide ? QStringLiteral("Left") : QStringLiteral("Top"), 0.25),
+        place(QStringLiteral("Half"), 0.5),
+        place(sideBySide ? QStringLiteral("Right") : QStringLiteral("Bottom"), 0.75),
+    };
 
     m_paneMenu->setItems(std::move(items));
     m_paneMenu->popup(globalPosition, animate);

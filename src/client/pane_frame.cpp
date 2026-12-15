@@ -104,7 +104,10 @@ void PaneHeader::mousePressEvent(QMouseEvent* event)
         m_dragHandle = nullptr;
         Q_EMIT pressed();
     } else if (event->button() == Qt::RightButton) {
-        Q_EMIT menuRequested(event->globalPosition().toPoint());
+        // The bar stands in for the divider above it: its menu opens here.
+        if (QSplitterHandle* handle = Splitter::handleAbove(parentWidget())) {
+            forwardMouseEvent(*handle, *event);
+        }
     }
 
     QWidget::mousePressEvent(event);
@@ -219,10 +222,6 @@ PaneFrame::PaneFrame(DaemonClient& daemon, protocol::PaneId pane, QWidget* paren
 
     connect(m_header, &PaneHeader::doubleClicked, this, [this] {
         Q_EMIT zoomRequested(m_view->pane());
-    });
-
-    connect(m_header, &PaneHeader::menuRequested, this, [this](QPoint globalPosition) {
-        Q_EMIT headerMenuRequested(m_view->pane(), globalPosition);
     });
 }
 

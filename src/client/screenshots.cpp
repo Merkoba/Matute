@@ -525,11 +525,10 @@ int renderWindowScreenshots(const QString& dir)
     failures += saveImage(grabWidget(window.paneMenu(), 2.0), dir + QStringLiteral("/menu-pane-2x.png"));
     window.paneMenu().close();
 
-    // The divider menu (the same popup) as a pane header opens it, for the
-    // first divider of the tab's root split.
+    // The divider menu (the same popup), for the first divider of the tab's root split.
     const protocol::Layout& shown = window.currentLayout();
     const auto shownTab = std::ranges::find(shown.tabs, shown.activeTab, &protocol::TabLayout::id);
-    window.openDividerMenu(shownTab == shown.tabs.end() ? 0 : shownTab->root.id, 1, 1, window.mapToGlobal(QPoint(360, 180)), false);
+    window.openDividerMenu(shownTab == shown.tabs.end() ? 0 : shownTab->root.id, 1, window.mapToGlobal(QPoint(360, 180)), false);
     failures += saveImage(grabWidget(window.paneMenu(), 2.0), dir + QStringLiteral("/menu-divider-2x.png"));
     window.paneMenu().close();
 

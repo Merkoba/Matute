@@ -1371,8 +1371,8 @@ void TestDaemonClient::paneHeaders()
     shutdownDaemon(window.daemon());
 }
 
-// The divider menu: a right press on a divider or on a pane header opens it;
-// its items place the divider and reset the split, a header adds Zoom / Restore.
+// The divider menu: a right press on a divider (or on the pane header under
+// a stacked one) opens it; its items place the divider and reset the split.
 void TestDaemonClient::dividerMenu()
 {
     using matute::client::Action;
@@ -1417,7 +1417,7 @@ void TestDaemonClient::dividerMenu()
 
     // A stacked split inside the right half: its 0px divider can't be
     // clicked, the header of the pane below it opens the menu instead (Top,
-    // Half, Bottom there, then a line and Zoom).
+    // Half, Bottom there).
     window.runAction(Action::SplitDown);
     QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().children.at(1).isLeaf(), 10000);
     const matute::protocol::NodeId stacked = activeRoot().children.at(1).id;
@@ -1444,26 +1444,9 @@ void TestDaemonClient::dividerMenu()
     QTRY_VERIFY_WITH_TIMEOUT(std::abs(stackedRatios().at(0) - 0.5) < 1e-6, 5000);
     QCOMPARE(area.splitterFor(stacked)->ratios().size(), std::size_t{2});
 
-    // The top pane's header has no divider above it: its menu is Zoom
-    // alone. That pane isn't the focused one, so it is focused first and
-    // fills the tab once the daemon says so.
-    QVERIFY(area.focusedPane() != top);
+    // The top pane's header has no divider above it: no menu.
     QTest::mousePress(area.frameFor(top)->header(), Qt::RightButton, {}, QPoint(30, 10));
-    choose(0);
-    QTRY_COMPARE_WITH_TIMEOUT(area.zoomedPane(layout.activeTab), top, 5000);
-    QCOMPARE(area.focusedPane(), top);
-    QTRY_VERIFY_WITH_TIMEOUT(!area.frameFor(bottom)->isVisible(), 5000);
-
-    // The zoomed pane's header menu is Restore alone.
-    QTest::mousePress(area.frameFor(top)->header(), Qt::RightButton, {}, QPoint(30, 10));
-    choose(0);
-    QCOMPARE(area.zoomedPane(layout.activeTab), matute::protocol::PaneId{0});
-    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(bottom)->isVisible(), 5000);
-
-    // Zoom is the last row under a header that has a divider above it.
-    QTest::mousePress(area.frameFor(bottom)->header(), Qt::RightButton, {}, QPoint(30, 10));
-    choose(7);
-    QTRY_COMPARE_WITH_TIMEOUT(area.zoomedPane(layout.activeTab), bottom, 5000);
+    QVERIFY(!window.paneMenu().isVisible());
     shutdownDaemon(window.daemon());
 }
 

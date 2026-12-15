@@ -252,11 +252,10 @@ minimize, maximize and close), the window edges to resize it, the sidebar's edge
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,
 or restores the layout's sizes for a tab opened from a layout whose panes
-there haven't changed; right-clicking a divider opens a menu with Reset, Reset All (every
-split of the tab) and three places for it (Left, Half, Right, or Top, Half,
-Bottom between stacked panes; Left and Top leave that side a quarter);
-right-clicking a pane's header opens the same menu for the divider above it,
-plus Zoom for that pane (Restore while it is zoomed); double-clicking a
+there haven't changed; right-clicking a divider, or the header of the pane below a
+stacked one, opens a menu with Reset, Reset All (every split of the tab) and
+three places for it (Left, Half, Right, or Top, Half, Bottom between stacked
+panes; Left and Top leave that side a quarter); double-clicking a
 pane's header zooms that pane, and again to show the split). In the tab list: click switches, double-click renames
 (empty = automatic name), drag reorders, the ✕ closes (asking only if something is
 running, or always with `confirm-close = true` under `[tabs]`),

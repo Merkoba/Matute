@@ -66,7 +66,8 @@ Q_SIGNALS:
     // the widget right after it).
     void handleDoubleClicked(int index);
 
-    // A handle was right-clicked (also through its grab strip); `index` as above.
+    // A handle was right-clicked (also through its grab strip, or the pane
+    // header that stands in for a 0px handle); `index` as above.
     void handleMenuRequested(int index, QPoint globalPosition);
 
 protected:

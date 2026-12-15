@@ -229,7 +229,7 @@ src/client/   (library matute_client + executable matute)
                         applySettings + configureSession); m_colorThemeMenu: PopupMenu::highlightCleared or closed without
                         itemChosen -> previewColorTheme({})) -> setColorTheme;
                         configureSession(previous theme) (session.configure, then TerminalArea::refetchHistory if the colors changed);
-                        openPaneContextMenu (right-click pane menu: Copy/Paste/Split/Zoom/Close), openDividerMenu (right-click divider menu in m_paneMenu: Reset/Reset All/Left|Top, Half, Right|Bottom; from a pane header also Zoom/Restore for that pane, alone when no divider lies above; findSplit), showAbout, confirmQuitAll
+                        openPaneContextMenu (right-click pane menu: Copy/Paste/Split/Zoom/Close), openDividerMenu (right-click divider menu in m_paneMenu: Reset/Reset All/Left|Top, Half, Right|Bottom; findSplit), showAbout, confirmQuitAll
                         (daemon.shutdown {kill_sessions} -> DaemonClient::stop -> close); connection cards:
                         onStateChanged -> updateConnectionCard -> createConnectionCard(state, detail) (Disconnected: Reconnect,
                         retries continue; TakenOver: Reattach Here; Incompatible: Restart Daemon… -> confirmRestartDaemon ->
@@ -302,15 +302,15 @@ src/client/   (library matute_client + executable matute)
                         kPaneHeaderHeight bar: title + shortened cwd, setFocused brightens, press -> view focus with
                         MouseFocusReason, vertical drag -> divider above via Splitter::handleAbove, double-click -> doubleClicked ->
                         PaneFrame::zoomRequested(pane) -> TerminalArea::toggleZoomOf, refreshCursor (SplitVCursor when a divider
-                        lies above; on enter and from updatePaneDecorations), right press -> menuRequested -> PaneFrame::headerMenuRequested(pane, pos), IconButton X -> closeClicked).
+                        lies above; on enter and from updatePaneDecorations), right press forwarded to that divider (its menu), IconButton X -> closeClicked).
   terminal_area.h/.cpp  TerminalArea: applySettings (updateBackground + every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
                         reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
                         ratios that differ (re-applied once leaving children are parked), setCurrentWidget(active), updatePaneDecorations (split tabs + panes.headers: headers shown with
                         setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
                         frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
                         double-click -> protocol::resetRatios -> setRatios + ratiosChanged); resetAllSplits (collectSplits of the active tab),
-                        setDividerShare(node, index, first) (divider menu shares -> ratiosChanged); dividerMenuRequested(node, index, pane, pos) (Splitter::handleMenuRequested: pane 0; PaneFrame::headerMenuRequested: the divider above via handleAbove, node 0 if none); toggleZoom/zoomedPane/updateZoom (m_zoomed per tab,
-                        m_zoomHidden; zoomChanged; the zoomed pane keeps its header); toggleZoomOf(pane) (header double-click, divider menu Zoom; focusRequested +
+                        setDividerShare(node, index, first) (divider menu shares -> ratiosChanged); dividerMenuRequested (Splitter::handleMenuRequested); toggleZoom/zoomedPane/updateZoom (m_zoomed per tab,
+                        m_zoomHidden; zoomChanged; the zoomed pane keeps its header); toggleZoomOf(pane) (header double-click;
                         m_pendingZoom until applyLayout sees the pane focused); moveDivider (keyboard divider moves -> ratiosChanged);
                         applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); hasRoomToSplit
                         (both halves keep the view's minimum + header); EmptyState;
@@ -486,7 +486,7 @@ tests/
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay); goBackFollowsFilter (GoBack + Next/Previous Tab skip tabs the filter hides, filter kept, no match = stays, Go Back button dimmed);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, double-click zooms / unzooms (also an unfocused pane), dividerMenu (right press on a divider / header opens it, places, Reset, Reset All, header Zoom / Restore), 0px divider ignores the mouse, panes.headers off -> hidden + double line);
+                        round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, double-click zooms / unzooms (also an unfocused pane), dividerMenu (right press on a divider / header opens it, places, Reset, Reset All, none on the top header), 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, also in the tail of an overflowing list, divider -> default width);
                         tabFilter (filter + Enter/click reset, Up/Down highlight + Enter); tabFilterModes (">working"/">done"/">tasks"/... by agent state, prefix, live updates, ">bell", filter button menu); tabSelectionAndClose (Shift+click range,
                         multi-close confirm, filter drops the selection, x / middle-click idle close); openNamedTabs helper; newTabPicker (no layouts = single pane, picker, last choice
@@ -642,10 +642,9 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
                    drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios;
                    double-click it:
                    Splitter::handleDoubleClicked -> TerminalArea::resetSplit -> split.set_ratios;
-                   right-click it (DividerHandle::mousePressEvent; GrabStrip forwards the press) -> Splitter::handleMenuRequested,
-                   or right-click a pane header -> PaneHeader::menuRequested -> PaneFrame::headerMenuRequested:
-                   TerminalArea::dividerMenuRequested -> MainWindow::openDividerMenu
-                   -> resetSplit / resetAllSplits / setDividerShare -> split.set_ratios, or toggleZoomOf (header: Zoom / Restore).
+                   right-click it (DividerHandle::mousePressEvent; GrabStrip and PaneHeader forward the press):
+                   Splitter::handleMenuRequested -> TerminalArea::dividerMenuRequested -> MainWindow::openDividerMenu
+                   -> resetSplit / resetAllSplits / setDividerShare -> split.set_ratios.
   (mouse)          tab row: click activate (clears filter + selection), double-click rename, x close (asks if something
                    runs, always with tabs.confirm-close; the whole selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
                    right-click menu, Shift+click range select, Ctrl+click toggle select (2+ selected: Delete closes
