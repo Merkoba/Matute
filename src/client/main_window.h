@@ -217,17 +217,22 @@ private:
     // Focuses the nearest pane in a direction (Action::FocusLeft/Right/Up/Down).
     void moveFocus(TerminalArea::Direction direction);
 
-    // Moves to the previous (-1) or next (+1) tab, wrapping around.
+    // Moves to the previous (-1) or next (+1) tab, wrapping around. Tabs
+    // hidden by the sidebar filter are skipped (nothing when no other tab is
+    // shown).
     void cycleTab(int step);
 
     // Action::GoBack: activates the tab after the active one in m_recentTabs
     // (wrapping). The order only changes once a tab has stayed active for
-    // kTabVisitDelay, so repeating it quickly walks further back.
+    // kTabVisitDelay, so repeating it quickly walks further back. Tabs hidden
+    // by the sidebar filter are skipped (nothing when no other tab is shown).
     void goBack();
+
+    // The tab goBack would activate; 0 when there is nowhere to go.
+    [[nodiscard]] protocol::TabId goBackTarget() const;
 
     // Keeps m_recentTabs in step with a new layout: closed tabs leave, new
     // ones join at the end, and a changed active tab (re)starts m_visitTimer.
-    // The Go Back button is enabled only with a tab to go back to.
     void trackRecentTabs(protocol::TabId previousActive);
 
     // GoToTab1..8: activates the tab at that 1-based position; 0 (GoToLastTab)

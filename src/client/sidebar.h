@@ -97,8 +97,10 @@ public:
     // The filter button's menu of filter modes.
     [[nodiscard]] PopupMenu& filterMenu() const { return *m_filterMenu; }
 
-    // Dims the Go Back button while there is no other tab to go back to.
+    // Dims the Go Back button while there is no tab to go back to (a single
+    // tab, or a filter showing no other one).
     void setGoBackEnabled(bool enabled);
+    [[nodiscard]] bool goBackEnabled() const;
 
     // The New Tab button (the layout picker opens below it).
     [[nodiscard]] QWidget* newTabButton() const { return m_newTab; }

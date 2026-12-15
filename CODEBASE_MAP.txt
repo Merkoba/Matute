@@ -252,7 +252,7 @@ src/client/   (library matute_client + executable matute)
                         $PATH). matute_client links matute_ctl.
   sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
                         startSystemMove, double-click -> toggle maximize); Sidebar (header (setHeaderVisible: off while
-                        the title bar has the menu), action row New Tab/Go Back (goBackClicked; setGoBackEnabled: dimmed with a single tab)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
+                        the title bar has the menu), action row New Tab/Go Back (goBackClicked; setGoBackEnabled/goBackEnabled: dimmed with a single tab or a filter showing no other tab)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked), filter field
                         (filterField: textChanged -> TabList::setFilter, Up/Down -> moveHighlight, focus out -> clearHighlight, Enter -> finishFilter(true), Escape clears or
                         finishFilter(false), filterResetRequested -> clear) + filter button (Icon::Filter -> showFilterMenu: filterMenu() PopupMenu of kFilterChoices below the field, an item types ">mode" into it, Clear Filter), tab list, BackgroundSwitcher at the bottom);
                         newTabButton() (picker anchor), backgroundSwitcher().
@@ -482,7 +482,7 @@ tests/
                         MainWindow typing (keys + IME commit, dropped files as quoted paths, copy-only drops) until the shell echoes it; paste binding, wheel into fetched
                         scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
-                        goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay);
+                        goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay); goBackFollowsFilter (GoBack + Next/Previous Tab skip tabs the filter hides, filter kept, no match = stays, Go Back button dimmed);
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
                         round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, also in the tail of an overflowing list, divider -> default width);
@@ -606,8 +606,8 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   (unbound)        ToggleZoom    TerminalArea::toggleZoom (client-only: hides the sibling branches up to the root;
                                  updateZoom ends it on focus change / single pane) -> zoomChanged -> MainWindow::updateTitle
                                  (TitleInfo::zoomed); a single-pane tab flashes its row
-  (unbound)        PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps)
-  (unbound)        GoBack        MainWindow::goBack -> activateTab(next in m_recentTabs, wraps); also the Sidebar Go Back
+  (unbound)        PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps; nearest tab TabList::visibleTabs shows, filtered-out tabs skipped)
+  (unbound)        GoBack        MainWindow::goBack -> activateTab(goBackTarget: next in m_recentTabs that TabList::visibleTabs shows, wraps; filtered-out tabs skipped; 0 = nowhere, button dimmed via TabList::visibleTabsChanged); also the Sidebar Go Back
                                  button. trackRecentTabs (applyLayout) keeps the order; a tab moves to the front only
                                  after staying active kTabVisitDelay (1 s, m_visitTimer), so repeats walk further back
   (unbound)        MoveTabUp/Down   MainWindow::moveActiveTab -> tab.move (no wrap)
@@ -713,6 +713,7 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Up/Down -> moveHighlight (m_highlighted,
   wraps; starts on the first match, or from the active tab without a filter); Enter -> finishFilter(true) -> highlighted tab (else first match)
   activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
+  applyFilter ends with visibleTabsChanged (MainWindow: Go Back dimming); GoBack and Previous/NextTab walk only the tabs shown.
   Modes: a first word ">name" (kFilterModes in tab_list.cpp: working, done, tasks, input, idle, agents, split, remote, bell;
   filterModeFor matches a prefix) -> applyFilter keeps tabs by tabMatchesMode (any pane's agent state / pane count /
   remoteHost) or m_bells (bell), reapplied on every setPaneInfo and bellsChanged; the filter button beside the field ->

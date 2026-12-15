@@ -231,6 +231,13 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::activateRequested, this, &MainWindow::activateTab);
+
+    // The Go Back button is dimmed while it has nowhere to go: a single tab,
+    // or a filter showing no other tab. Every layout and filter change ends
+    // up here.
+    connect(m_tabs, &TabList::visibleTabsChanged, this, [this] {
+        m_sidebar->setGoBackEnabled(goBackTarget() != 0);
+    });
     // The x button and the tab menu always ask about running programs;
     // about idle tabs only while tabs.confirm-close is on.
     connect(m_tabs, &TabList::closeRequested, this, [this](protocol::TabId tab) {
@@ -1145,24 +1152,56 @@ void MainWindow::cycleTab(int step)
         return;
     }
 
+    // Walks the list in the step's direction to the nearest other tab the
+    // sidebar shows, so a filter narrows cycling to its matches (also when
+    // the active tab is not one of them). Nothing with no other tab shown.
+    const std::vector<protocol::TabId> shown = m_tabs->visibleTabs();
     const auto current = std::ranges::find(tabs, m_layout.activeTab, &protocol::TabLayout::id);
     const auto count = static_cast<std::ptrdiff_t>(tabs.size());
     const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
-    const std::ptrdiff_t next = (((index + step) % count) + count) % count;
-    m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tabs.at(static_cast<std::size_t>(next)).id)}});
+
+    for (std::ptrdiff_t moved = 1; moved < count; ++moved) {
+        const std::ptrdiff_t next = (((index + step * moved) % count) + count) % count;
+        const protocol::TabId tab = tabs.at(static_cast<std::size_t>(next)).id;
+
+        if (std::ranges::contains(shown, tab)) {
+            m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+            return;
+        }
+    }
 }
 
 void MainWindow::goBack()
 {
+    if (const protocol::TabId target = goBackTarget(); target != 0) {
+        activateTab(target);
+    }
+}
+
+protocol::TabId MainWindow::goBackTarget() const
+{
     if (m_recentTabs.size() < 2) {
-        return;
+        return 0;
     }
 
     // Tabs passed through quickly have not moved in the order, so the one
-    // after the active tab is always the next step back.
+    // after the active tab is always the next step back. A tab the sidebar
+    // filter hides is skipped, so going back stays among the tabs shown;
+    // with no other tab shown there is nowhere to go.
+    const std::vector<protocol::TabId> shown = m_tabs->visibleTabs();
     const auto current = std::ranges::find(m_recentTabs, m_layout.activeTab);
-    const auto next = current == m_recentTabs.end() || current + 1 == m_recentTabs.end() ? m_recentTabs.begin() : current + 1;
-    activateTab(*next);
+    const std::size_t count = m_recentTabs.size();
+    const std::size_t start = current == m_recentTabs.end() ? count - 1 : static_cast<std::size_t>(std::distance(m_recentTabs.begin(), current));
+
+    for (std::size_t step = 1; step <= count; ++step) {
+        const protocol::TabId tab = m_recentTabs.at((start + step) % count);
+
+        if (tab != m_layout.activeTab && std::ranges::contains(shown, tab)) {
+            return tab;
+        }
+    }
+
+    return 0;
 }
 
 void MainWindow::trackRecentTabs(protocol::TabId previousActive)
@@ -1185,8 +1224,6 @@ void MainWindow::trackRecentTabs(protocol::TabId previousActive)
     if (m_layout.activeTab != previousActive) {
         m_visitTimer->start();
     }
-
-    m_sidebar->setGoBackEnabled(m_recentTabs.size() > 1);
 }
 
 void MainWindow::goToTab(int number)

@@ -232,6 +232,7 @@ private Q_SLOTS:
     void scrollbackSelectionAndClipboard();
     void tabsFromTheSidebar();
     void goBackWalksRecentTabs();
+    void goBackFollowsFilter();
     void splitsFocusAndRatios();
     void middleClickSplitsUp();
     void splitRefusedWithoutRoom();
@@ -774,6 +775,106 @@ void TestDaemonClient::goBackWalksRecentTabs()
     QCOMPARE(window.recentTabs().at(1), last);
     window.runAction(Action::GoBack);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, last, 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// Go Back and Next/Previous Tab while the sidebar filter is set: they walk
+// only the tabs the filter shows, leave the filter alone, and do nothing with
+// no other tab shown (the Go Back button is dimmed then).
+void TestDaemonClient::goBackFollowsFilter()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    QLineEdit* filter = window.sidebar().filterField();
+
+    const std::array names = {QStringLiteral("qxone"), QStringLiteral("zvtwo"), QStringLiteral("zvthree"), QStringLiteral("qxfour")};
+    QVERIFY(openNamedTabs(window, names));
+    const TabId qxOne = layout.tabs.at(0).id;
+    const TabId zvTwo = layout.tabs.at(1).id;
+    const TabId zvThree = layout.tabs.at(2).id;
+    const TabId qxFour = layout.tabs.at(3).id;
+
+    // The names are unusual on purpose: the filter also looks at pane titles
+    // and directories, which must not match by accident.
+    window.runAction(Action::GoToTab2);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, zvTwo, 5000);
+    filter->setText(QStringLiteral("zvth"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{zvThree});
+    QVERIFY(window.sidebar().goBackEnabled());
+
+    // The active tab is hidden: Go Back lands on the only tab shown, and
+    // the filter stays.
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, zvThree, 5000);
+    QCOMPARE(filter->text(), QStringLiteral("zvth"));
+
+    // No other tab is shown: the button dims, and Go Back and the tab
+    // cycling stay put.
+    QVERIFY(!window.sidebar().goBackEnabled());
+    window.runAction(Action::GoBack);
+    window.runAction(Action::NextTab);
+    window.runAction(Action::PreviousTab);
+    QTest::qWait(300);
+    QCOMPARE(layout.activeTab, zvThree);
+
+    // Two tabs shown: repeated Go Back only ever moves between them.
+    filter->setText(QStringLiteral("qx"));
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{qxOne, qxFour}));
+    QVERIFY(window.sidebar().goBackEnabled());
+    window.runAction(Action::GoBack);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.activeTab == qxOne || layout.activeTab == qxFour, 5000);
+    const TabId landed = layout.activeTab;
+    const TabId other = landed == qxOne ? qxFour : qxOne;
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, other, 5000);
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, landed, 5000);
+    QCOMPARE(filter->text(), QStringLiteral("qx"));
+
+    // Next and Previous Tab cycle through the tabs shown too, wrapping past
+    // the hidden ones in list order.
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, other, 5000);
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, landed, 5000);
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, other, 5000);
+
+    // From a hidden tab they go to the nearest shown one in their direction.
+    filter->clear();
+    window.runAction(Action::GoToTab2);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, zvTwo, 5000);
+    filter->setText(QStringLiteral("qx"));
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, qxFour, 5000);
+    filter->clear();
+    window.runAction(Action::GoToTab3);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, zvThree, 5000);
+    filter->setText(QStringLiteral("qx"));
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, qxOne, 5000);
+    const TabId settled = layout.activeTab;
+
+    // A filter matching nothing leaves nowhere to go.
+    filter->setText(QStringLiteral("zzz"));
+    QVERIFY(tabs.visibleTabs().empty());
+    QVERIFY(!window.sidebar().goBackEnabled());
+    window.runAction(Action::GoBack);
+    window.runAction(Action::NextTab);
+    QTest::qWait(300);
+    QCOMPARE(layout.activeTab, settled);
+
+    // Clearing the filter brings every tab, and the button, back.
+    filter->clear();
+    QVERIFY(window.sidebar().goBackEnabled());
     shutdownDaemon(window.daemon());
 }
 

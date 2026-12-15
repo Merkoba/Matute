@@ -291,6 +291,11 @@ void Sidebar::setGoBackEnabled(bool enabled)
     m_goBack->setEnabled(enabled);
 }
 
+bool Sidebar::goBackEnabled() const
+{
+    return m_goBack->isEnabled();
+}
+
 void Sidebar::showFilterMenu()
 {
     std::vector<MenuItem> items;

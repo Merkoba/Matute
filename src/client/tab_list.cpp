@@ -455,6 +455,8 @@ void TabList::applyFilter()
     if (m_highlighted != 0 && indexOf(m_highlighted) < 0) {
         m_highlighted = m_filter.isEmpty() || m_visible.empty() ? 0 : tabAt(0).id;
     }
+
+    Q_EMIT visibleTabsChanged();
 }
 
 bool TabList::matchesFilter(const protocol::TabLayout& tab, const QStringList& words) const
