@@ -177,6 +177,14 @@ constexpr std::array kSpecs = {
                "until you switch to them, \"flash\" only flashes the row briefly, and \"off\" ignores "
                "terminal bells."_L1,
     },
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "sticky-filter"_L1,
+        .field = &Settings::stickyFilter,
+        .doc = "Keep the sidebar filter after going to one of its tabs with a click or Enter, so a filter "
+               "like >working stays until you clear it (Escape in the field, or Clear Filter in the filter "
+               "menu). false clears the filter as soon as a tab is picked."_L1,
+    },
     // [panes]
     SettingSpec{
         .table = "panes"_L1,

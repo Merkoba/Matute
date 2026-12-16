@@ -205,6 +205,15 @@ void setConfirmTabClose(bool on)
     matute::client::theme::setSettings(settings);
 }
 
+// Sets tabs.sticky-filter (on by default) in the GUI's settings; after
+// MainWindow::start, which applies the settings file.
+void setStickyFilter(bool on)
+{
+    matute::config::Settings settings = matute::client::theme::settings();
+    settings.stickyFilter = on;
+    matute::client::theme::setSettings(settings);
+}
+
 // The background the pane's screen has, as the daemon last sent it.
 matute::protocol::Rgb paneBackground(const matute::client::TerminalView& view)
 {
@@ -1554,8 +1563,9 @@ void TestDaemonClient::tabFilter()
     const TabId beta = layout.tabs.at(1).id;
     const TabId gamma = layout.tabs.at(2).id;
 
-    // Typing filters (case-insensitive); Enter activates the first match
-    // and clears the field.
+    // Typing filters (case-insensitive); with tabs.sticky-filter off, Enter
+    // activates the first match and clears the field.
+    setStickyFilter(false);
     filter->setText(QStringLiteral("BET"));
     QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
     QTest::keyClick(filter, Qt::Key_Return);
@@ -1595,6 +1605,24 @@ void TestDaemonClient::tabFilter()
     QVERIFY(tabs.visibleTabs().size() > 1);
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(alpha).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
+    QVERIFY(filter->text().isEmpty());
+
+    // tabs.sticky-filter (the default) keeps the filter through a click and
+    // through Enter; Escape still clears it.
+    setStickyFilter(true);
+    filter->setText(QStringLiteral("a"));
+    const std::vector<TabId> kept = tabs.visibleTabs();
+    QVERIFY(kept.size() > 1 && kept.front() == alpha);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(gamma).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, gamma, 5000);
+    QCOMPARE(filter->text(), QStringLiteral("a"));
+    QCOMPARE(tabs.visibleTabs(), kept);
+    filter->setFocus();
+    QTest::keyClick(filter, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
+    QCOMPARE(filter->text(), QStringLiteral("a"));
+    QCOMPARE(tabs.visibleTabs(), kept);
+    QTest::keyClick(filter, Qt::Key_Escape);
     QVERIFY(filter->text().isEmpty());
     shutdownDaemon(window.daemon());
 }
@@ -1681,6 +1709,21 @@ void TestDaemonClient::tabFilterModes()
     QTRY_COMPARE_WITH_TIMEOUT(tabs.visibleTabs(), (std::vector<TabId>{alpha, gamma}), 5000);
     notify(paneOf(0), "none");
     QTRY_COMPARE_WITH_TIMEOUT(tabs.visibleTabs(), std::vector<TabId>{gamma}, 5000);
+    filter->clear();
+
+    // A tab gone to keeps its row while it is active: opening the done tab
+    // acknowledges it (no longer ">done"), and it only leaves the list once
+    // another tab is active.
+    filter->setText(QStringLiteral(">done"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(beta).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, beta, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(stateOf(paneOf(1)) != AgentState::Done, 5000);
+    QCOMPARE(filter->text(), QStringLiteral(">done"));
+    QCOMPARE(tabs.visibleTabs(), std::vector<TabId>{beta});
+    Q_EMIT tabs.activateRequested(delta);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, delta, 5000);
+    QVERIFY(tabs.visibleTabs().empty());
     filter->clear();
 
     // ">bell": the tabs holding a sticky bell, until they are opened.

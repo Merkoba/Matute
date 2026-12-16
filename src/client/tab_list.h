@@ -91,7 +91,9 @@ public:
     // word starting with ">" is a mode that keeps tabs by what their panes
     // are doing instead (">working", ">done", ">tasks", ">input", ">idle",
     // ">agents", ">split", ">remote", ">bell"; a prefix such as ">w" is enough, an
-    // unknown mode shows nothing); the words after it filter as usual. A new
+    // unknown mode shows nothing); the words after it filter as usual. The
+    // active tab, once shown, stays in the list when it stops matching, until
+    // another tab is active or the filter changes. A new
     // filter clears the selection, so hidden tabs are never closed with it.
     void setFilter(const QString& text);
     [[nodiscard]] const QString& filter() const { return m_filter; }
@@ -99,7 +101,7 @@ public:
     // Ends filtering from the filter field: activates the highlighted tab,
     // else the first matching one (`pickFirst`, Enter), or the active one
     // (Escape), which gives the terminal the focus back, and asks for the
-    // filter to be cleared.
+    // filter to be cleared (kept with tabs.sticky-filter).
     void finishFilter(bool pickFirst);
 
     // Up/Down in the filter field: moves the keyboard highlight `delta` rows
@@ -162,8 +164,8 @@ Q_SIGNALS:
     // bell); also sent when the layout changed and they did not.
     void visibleTabsChanged();
 
-    // A tab was clicked while filtering: the filter field should clear
-    // (which comes back through setFilter).
+    // A tab was picked while filtering and tabs.sticky-filter is off: the
+    // filter field should clear (which comes back through setFilter).
     void filterResetRequested();
     void renameRequested(protocol::TabId tab, const QString& name);
 
@@ -200,6 +202,7 @@ private:
     [[nodiscard]] int indexAt(QPoint position) const;
     [[nodiscard]] const protocol::TabLayout& tabAt(int index) const;
     [[nodiscard]] int visibleCount() const;
+    void resetFilterAfterPick();
     [[nodiscard]] QRect rowRectAt(int index) const;
     [[nodiscard]] QRect titleRect(const QRect& row) const;
     // Height of the rows and their gaps alone.
@@ -261,6 +264,11 @@ private:
     // The filter and the indexes (into m_layout.tabs) of the tabs it shows.
     QString m_filter;
     std::vector<std::size_t> m_visible;
+
+    // The active tab, once the filter has shown it: it keeps its row when it
+    // stops matching, until another tab is active or the filter changes
+    // (0: the active tab is hidden, or there is none).
+    protocol::TabId m_kept = 0;
 
     // The row the filter field's arrows are on (0: none).
     protocol::TabId m_highlighted = 0;

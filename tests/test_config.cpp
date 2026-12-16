@@ -814,6 +814,7 @@ void TestConfig::validValuesApply()
         "[tabs]\n"
         "confirm-close = true\n"
         "bell = \"flash\"\n"
+        "sticky-filter = false\n"
         "\n"
         "[notifications]\n"
         "desktop = false\n"
@@ -837,13 +838,15 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.cursorBlink, false);
     QCOMPARE(result.settings.titleBar, false);
     QCOMPARE(result.settings.shortenHome, false);
+    QCOMPARE(result.settings.stickyFilter, false);
+    QCOMPARE(Settings{}.stickyFilter, true);
     QCOMPARE(result.settings.unfocusedDim, 0.3);
     QCOMPARE(result.settings.paneHeaders, false);
     QCOMPARE(result.settings.desktopNotifications, false);
     QCOMPARE(result.settings.interfaceScale, 1.25);
     QCOMPARE(result.settings.confirmTabClose, true);
     QCOMPARE(result.settings.tabBell, QStringLiteral("flash"));
-    QCOMPARE(result.present.size(), std::size_t{17});
+    QCOMPARE(result.present.size(), std::size_t{18});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));

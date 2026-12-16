@@ -268,7 +268,11 @@ on a selected tab, or Delete, closes the whole selection after one
 confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Up and Down
 highlight a tab, Enter jumps to the highlighted one (the first match until
-you move it), Escape clears it, and clicking a tab resets it. A filter that
+you move it) and Escape clears it. The filter stays after you click a tab or
+press Enter, until you clear it; with `sticky-filter = false` under `[tabs]`
+picking a tab resets it. The tab you are on never drops out of the list
+under you: if it stops matching (opening a `>done` tab acknowledges it), it
+stays until you go to another tab. A filter that
 starts with `>` picks tabs by what is going on in them instead: `>working`
 (an agent is working, the spinner), `>done` (an agent finished, the check),
 `>input` (an agent waits for you), `>tasks` (any of those three), `>idle`
@@ -403,6 +407,15 @@ them; `"flash"` only flashes briefly; `"off"` ignores terminal bells):
 ```toml
 [tabs]
 bell = "sticky"   # sticky (default), flash, off
+```
+
+The sidebar filter stays after you pick one of its tabs (so `>working` keeps
+showing the working tabs as you go through them). To have a click or Enter
+clear it instead:
+
+```toml
+[tabs]
+sticky-filter = false
 ```
 
 #### Keyboard shortcuts

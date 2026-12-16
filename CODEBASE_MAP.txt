@@ -529,7 +529,7 @@ tests/
                         splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
                         round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, header drag moves the divider); paneHeaderZoom (double-click zooms / unzooms, also an unfocused pane; panes.headers off -> visible dividers); dividerMenu (right press on a divider / header opens it, places, Reset, Reset All, none on the top header), 0px divider ignores the mouse, panes.headers off -> hidden + double line);
                         sidebarDoubleClicks (below the rows -> new tab, also in the tail of an overflowing list, divider -> default width);
-                        tabFilter (filter + Enter/click reset, Up/Down highlight + Enter); tabFilterModes (">working"/">done"/">tasks"/... by agent state, prefix, live updates, ">bell", filter button menu); tabSelectionAndClose (Shift+click range,
+                        tabFilter (filter + Enter/click reset with tabs.sticky-filter off, Up/Down highlight + Enter, sticky filter kept through click + Enter); tabFilterModes (">working"/">done"/">tasks"/... by agent state, prefix, live updates, ">bell", filter button menu); tabSelectionAndClose (Shift+click range,
                         multi-close confirm, filter drops the selection, x / middle-click idle close); openNamedTabs helper; newTabPicker (no layouts = single pane, picker, last choice
                         preselected); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
@@ -689,7 +689,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
                    right-click it (DividerHandle::mousePressEvent; GrabStrip and PaneHeader forward the press):
                    Splitter::handleMenuRequested -> TerminalArea::dividerMenuRequested -> MainWindow::openDividerMenu
                    -> resetSplit / resetAllSplits / setDividerShare -> split.set_ratios.
-  (mouse)          tab row: click activate (clears filter + selection), double-click rename, x close (asks if something
+  (mouse)          tab row: click activate (clears selection, and the filter with tabs.sticky-filter off), double-click rename, x close (asks if something
                    runs, always with tabs.confirm-close; the whole selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
                    right-click menu, Shift+click range select, Ctrl+click toggle select (2+ selected: Delete closes
                    them after one confirmation, Escape clears);
@@ -764,11 +764,14 @@ Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout
   middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Up/Down -> moveHighlight (m_highlighted,
   wraps; starts on the first match, or from the active tab without a filter); Enter -> finishFilter(true) -> highlighted tab (else first match)
-  activated + filterResetRequested -> field cleared; row click -> filterResetRequested too.
+  activated; row click activates too. Both end in TabList::resetFilterAfterPick: filterResetRequested -> field cleared only
+  with tabs.sticky-filter off (on by default: the filter stays until Escape / Clear Filter).
   applyFilter ends with visibleTabsChanged (MainWindow: Go Back dimming); GoBack and Previous/NextTab walk only the tabs shown.
   Modes: a first word ">name" (kFilterModes in tab_list.cpp: working, done, tasks, input, idle, agents, split, remote, bell;
   filterModeFor matches a prefix) -> applyFilter keeps tabs by tabMatchesMode (any pane's agent state / pane count /
-  remoteHost) or m_bells (bell), reapplied on every setPaneInfo and bellsChanged; the filter button beside the field ->
+  remoteHost) or m_bells (bell), reapplied on every setPaneInfo and bellsChanged; m_kept: the active tab, once shown,
+  keeps its row when it stops matching (a clicked ">done" tab is acknowledged), until another tab is active
+  (setSessionLayout) or the filter changes (setFilter); the filter button beside the field ->
   Sidebar::showFilterMenu (labels + modes in kFilterChoices, sidebar.cpp).
 Split: title bar (or sidebar) ActionButtons (middle click: left/up) / pane or tab menu / Split* action -> MainWindow::splitPane (logs to matute.ui;
   TerminalArea::hasRoomToSplit false -> refused, tab row flashBell) -> pane.split (right/down/left/up) -> Session::splitPane

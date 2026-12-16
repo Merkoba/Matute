@@ -331,6 +331,15 @@ TabList::~TabList() = default;
 void TabList::setSessionLayout(const protocol::Layout& layout)
 {
     const protocol::TabId previousActive = m_layout.activeTab;
+
+    // A tab gone to from the filtered list keeps its row while it stays
+    // active, even when being opened stops it matching (a ">done" agent is
+    // acknowledged, a bell cleared). Checked against the rows shown before
+    // this layout: a tab the filter was hiding stays hidden.
+    if (layout.activeTab != previousActive) {
+        m_kept = indexOf(layout.activeTab) >= 0 ? layout.activeTab : 0;
+    }
+
     m_layout = layout;
     applyFilter();
 
@@ -344,7 +353,8 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         return std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id) == m_layout.tabs.end();
     });
 
-    // A ">bell" filter lets go of the tab whose bell this clears.
+    // A ">bell" filter no longer matches the tab whose bell this clears (it
+    // stays listed while active only if it was showing: m_kept).
     if (m_bells.erase(m_layout.activeTab) > 0 && !m_filter.isEmpty()) {
         applyFilter();
     }
@@ -405,6 +415,7 @@ void TabList::setFilter(const QString& text)
     m_filter = text;
     m_selected.clear();
     m_anchor = 0;
+    m_kept = 0;
 
     // A drag can't drop into a filtered list; a rename of a tab that gets
     // hidden is committed.
@@ -445,6 +456,12 @@ void TabList::applyFilter()
     for (std::size_t i = 0; i < m_layout.tabs.size() && !unknownMode; ++i) {
         const protocol::TabLayout& tab = m_layout.tabs.at(i);
 
+        // The active tab that was showing stays, whatever it matches now.
+        if (tab.id == m_kept && tab.id == m_layout.activeTab) {
+            m_visible.push_back(i);
+            continue;
+        }
+
         if (mode && !(*mode == FilterMode::Bell ? m_bells.contains(tab.id) : tabMatchesMode(tab, m_panes, *mode))) {
             continue;
         }
@@ -453,6 +470,11 @@ void TabList::applyFilter()
             m_visible.push_back(i);
         }
     }
+
+    // An active tab that shows is kept from here on: it doesn't drop out of
+    // the list under the user, only once another tab is active or the
+    // filter changes.
+    m_kept = indexOf(m_layout.activeTab) >= 0 ? m_layout.activeTab : 0;
 
     m_scroll = std::clamp(m_scroll, 0, maxScroll());
 
@@ -490,6 +512,15 @@ bool TabList::matchesFilter(const protocol::TabLayout& tab, const QStringList& w
     });
 }
 
+// A tab was picked from the filtered list: asks for the filter field to be
+// cleared, unless tabs.sticky-filter keeps the filter.
+void TabList::resetFilterAfterPick()
+{
+    if (!m_filter.isEmpty() && !theme::settings().stickyFilter) {
+        Q_EMIT filterResetRequested();
+    }
+}
+
 void TabList::finishFilter(bool pickFirst)
 {
     protocol::TabId target = m_layout.activeTab;
@@ -501,10 +532,7 @@ void TabList::finishFilter(bool pickFirst)
     }
 
     clearHighlight();
-
-    if (!m_filter.isEmpty()) {
-        Q_EMIT filterResetRequested();
-    }
+    resetFilterAfterPick();
 
     if (target != 0) {
         Q_EMIT activateRequested(target);
@@ -1308,7 +1336,8 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    // A plain click ends selecting, filtering and any sticky bell on the tab.
+    // A plain click ends selecting, any sticky bell on the tab and (unless
+    // tabs.sticky-filter keeps it) filtering.
     clearSelection();
     m_anchor = tab;
 
@@ -1316,10 +1345,7 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
         update();
     }
 
-    if (!m_filter.isEmpty()) {
-        Q_EMIT filterResetRequested();
-    }
-
+    resetFilterAfterPick();
     Q_EMIT activateRequested(tab);
 }
 
