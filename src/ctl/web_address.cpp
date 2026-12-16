@@ -9,12 +9,11 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include <algorithm>
+
 namespace matute::ctl {
 
 namespace {
-
-// Tailscale's answer is local and immediate; this only bounds a stuck one.
-constexpr int kTailscaleTimeoutMs = 2000;
 
 // Far more than a serve configuration ever is.
 constexpr qsizetype kMaxStatusBytes = qsizetype{1024} * 1024;
@@ -30,62 +29,265 @@ bool forwardsTo(const QString& proxy, int port)
     return url.isValid() && local && url.port() == port;
 }
 
-} // namespace
+// One handler of the serve configuration: where it is, and its "Proxy"
+// target (empty for the ones that serve files or text).
+struct Handler {
+    ServeForward at;
+    QString proxy;
+};
 
-std::optional<QString> servedAddress(QByteArrayView serveStatusJson, int port)
+// Every web handler in `tailscale serve status --json`.
+std::vector<Handler> handlers(QByteArrayView serveStatusJson)
 {
+    std::vector<Handler> out;
+
     if (serveStatusJson.size() > kMaxStatusBytes) {
-        return std::nullopt;
+        return out;
     }
 
-    // {"Web": {"machine.tailnet.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}}
-    const QJsonObject web = QJsonDocument::fromJson(serveStatusJson.toByteArray()).object().value(QLatin1String("Web")).toObject();
+    // {"TCP": {"443": {"HTTPS": true}},
+    //  "Web": {"machine.tailnet.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}}
+    const QJsonObject root = QJsonDocument::fromJson(serveStatusJson.toByteArray()).object();
+    const QJsonObject tcp = root.value(QLatin1String("TCP")).toObject();
+    const QJsonObject web = root.value(QLatin1String("Web")).toObject();
 
     for (auto site = web.constBegin(); site != web.constEnd(); ++site) {
-        const QJsonObject handlers = site.value().toObject().value(QLatin1String("Handlers")).toObject();
+        // "host:port"; the port is always written.
+        const QString key = site.key();
+        const qsizetype colon = key.lastIndexOf(QLatin1Char(':'));
+        bool numeric = false;
+        const int sitePort = colon > 0 ? key.mid(colon + 1).toInt(&numeric) : 0;
 
-        for (auto handler = handlers.constBegin(); handler != handlers.constEnd(); ++handler) {
-            if (!forwardsTo(handler.value().toObject().value(QLatin1String("Proxy")).toString(), port)) {
+        if (!numeric || sitePort < 1 || sitePort > 65535) {
+            continue;
+        }
+
+        const bool plain = tcp.value(QString::number(sitePort)).toObject().value(QLatin1String("HTTP")).toBool();
+        const QJsonObject paths = site.value().toObject().value(QLatin1String("Handlers")).toObject();
+
+        for (auto handler = paths.constBegin(); handler != paths.constEnd(); ++handler) {
+            if (!handler.key().startsWith(QLatin1Char('/'))) {
                 continue;
             }
 
-            // "host:443" is the default https port and is left out.
-            QString host = site.key();
+            out.push_back(Handler{
+                .at = ServeForward{.host = key.left(colon), .port = sitePort, .path = handler.key(), .https = !plain},
+                .proxy = handler.value().toObject().value(QLatin1String("Proxy")).toString(),
+            });
+        }
+    }
 
-            if (host.endsWith(QLatin1String(":443"))) {
-                host.chop(4);
-            }
+    return out;
+}
 
-            return pageAddress(QStringLiteral("https://") + host + handler.key());
+// How a tailscale command went: its standard output on its own (the serve
+// configuration, when that was asked for) and everything it printed, for
+// telling the user why it failed.
+struct Ran {
+    bool ok = false;
+    bool timedOut = false;
+    QByteArray output;
+    QByteArray said;
+};
+
+// Runs tailscale and waits for it, for at most timeoutMs.
+Ran runTailscale(const QString& program, const QStringList& arguments, int timeoutMs)
+{
+    QProcess process;
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.start(program, arguments, QIODevice::ReadOnly);
+    const bool finished = process.waitForFinished(timeoutMs);
+    const bool timedOut = !finished && process.error() == QProcess::Timedout;
+
+    if (!finished) {
+        process.kill();
+        process.waitForFinished(kServeStatusTimeoutMs);
+    }
+
+    Ran ran;
+    ran.ok = finished && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    ran.timedOut = timedOut;
+    ran.output = process.readAllStandardOutput();
+    ran.said = ran.output + process.readAllStandardError();
+    return ran;
+}
+
+} // namespace
+
+std::vector<ServeForward> serveForwards(QByteArrayView serveStatusJson, int port)
+{
+    std::vector<ServeForward> out;
+
+    for (const Handler& handler : handlers(serveStatusJson)) {
+        if (forwardsTo(handler.proxy, port)) {
+            out.push_back(handler.at);
+        }
+    }
+
+    return out;
+}
+
+bool serveRootTaken(QByteArrayView serveStatusJson, int port)
+{
+    return std::ranges::any_of(handlers(serveStatusJson), [port](const Handler& handler) {
+        return handler.at.https && handler.at.port == 443 && handler.at.path == QLatin1String("/") && !forwardsTo(handler.proxy, port);
+    });
+}
+
+std::optional<QString> servedAddress(QByteArrayView serveStatusJson, int port)
+{
+    for (const ServeForward& forward : serveForwards(serveStatusJson, port)) {
+        // The scheme's own port is left out.
+        const bool standard = forward.port == (forward.https ? 443 : 80);
+        const QString scheme = forward.https ? QStringLiteral("https://") : QStringLiteral("http://");
+        const QString host = standard ? forward.host : forward.host + QLatin1Char(':') + QString::number(forward.port);
+
+        if (auto address = pageAddress(scheme + host + forward.path)) {
+            return address;
         }
     }
 
     return std::nullopt;
 }
 
+QStringList serveStatusArguments()
+{
+    return {QStringLiteral("serve"), QStringLiteral("status"), QStringLiteral("--json")};
+}
+
+QStringList serveStartArguments(int port)
+{
+    return {QStringLiteral("serve"), QStringLiteral("--bg"), QString::number(port)};
+}
+
+QStringList serveStopArguments(const ServeForward& forward)
+{
+    QStringList arguments{
+        QStringLiteral("serve"),
+        (forward.https ? QStringLiteral("--https=") : QStringLiteral("--http=")) + QString::number(forward.port),
+    };
+
+    if (forward.path != QLatin1String("/")) {
+        arguments.append(QStringLiteral("--set-path=") + forward.path);
+    }
+
+    arguments.append(QStringLiteral("off"));
+    return arguments;
+}
+
+QString tailscaleCommandLine(const QStringList& arguments)
+{
+    return QStringLiteral("tailscale ") + arguments.join(QLatin1Char(' '));
+}
+
+QString tailscaleProgram()
+{
+    if (qEnvironmentVariableIsSet("MATUTE_TAILSCALE")) {
+        return qEnvironmentVariable("MATUTE_TAILSCALE");
+    }
+
+    return QStandardPaths::findExecutable(QStringLiteral("tailscale"));
+}
+
+QString tailscaleFailure(const QByteArray& output, bool timedOut)
+{
+    const QString said = QString::fromUtf8(output).trimmed();
+
+    if (timedOut && said.isEmpty()) {
+        return QStringLiteral("Tailscale didn't answer.");
+    }
+
+    // Waiting is what it does when serving isn't enabled for the tailnet:
+    // what it printed says where to enable it.
+    if (timedOut) {
+        return QStringLiteral("Tailscale is waiting for something:\n\n%1").arg(said);
+    }
+
+    return said.isEmpty() ? QStringLiteral("The tailscale command failed without saying why.") : said;
+}
+
+QString serveRootTakenMessage(int port)
+{
+    return QStringLiteral(
+        "Tailscale already serves something else at this computer's address, and putting the page there would "
+        "replace it. `tailscale serve status` shows what; take that down first, or reach 127.0.0.1:%1 some other way."
+    ).arg(port);
+}
+
 std::optional<QString> tailnetAddress(int port)
 {
-    const QString tailscale = QStandardPaths::findExecutable(QStringLiteral("tailscale"));
+    const QString tailscale = tailscaleProgram();
 
     if (tailscale.isEmpty()) {
         return std::nullopt;
     }
 
-    QProcess process;
-    process.setProcessChannelMode(QProcess::SeparateChannels);
-    process.start(tailscale, {QStringLiteral("serve"), QStringLiteral("status"), QStringLiteral("--json")}, QIODevice::ReadOnly);
+    const Ran status = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
+    return status.ok ? servedAddress(status.output, port) : std::nullopt;
+}
 
-    if (!process.waitForFinished(kTailscaleTimeoutMs)) {
-        process.kill();
-        process.waitForFinished(kTailscaleTimeoutMs);
-        return std::nullopt;
+std::expected<QString, QString> startServing(int port)
+{
+    const QString tailscale = tailscaleProgram();
+
+    if (tailscale.isEmpty()) {
+        return std::unexpected(QStringLiteral("Tailscale isn't installed on this computer (the `tailscale` command wasn't found)."));
     }
 
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        return std::nullopt;
+    const Ran before = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
+
+    if (!before.ok) {
+        return std::unexpected(tailscaleFailure(before.said, before.timedOut));
     }
 
-    return servedAddress(process.readAllStandardOutput(), port);
+    if (auto address = servedAddress(before.output, port)) {
+        return *address;
+    }
+
+    if (serveRootTaken(before.output, port)) {
+        return std::unexpected(serveRootTakenMessage(port));
+    }
+
+    const Ran started = runTailscale(tailscale, serveStartArguments(port), kServeChangeTimeoutMs);
+
+    if (!started.ok) {
+        return std::unexpected(tailscaleFailure(started.said, started.timedOut));
+    }
+
+    if (auto address = tailnetAddress(port)) {
+        return *address;
+    }
+
+    return std::unexpected(QStringLiteral("Tailscale took the command but doesn't list the page: see `tailscale serve status`."));
+}
+
+std::expected<int, QString> stopServing(int port)
+{
+    const QString tailscale = tailscaleProgram();
+
+    if (tailscale.isEmpty()) {
+        return 0;
+    }
+
+    const Ran status = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
+
+    if (!status.ok) {
+        return std::unexpected(tailscaleFailure(status.said, status.timedOut));
+    }
+
+    int removed = 0;
+
+    for (const ServeForward& forward : serveForwards(status.output, port)) {
+        const Ran stopped = runTailscale(tailscale, serveStopArguments(forward), kServeChangeTimeoutMs);
+
+        if (!stopped.ok) {
+            return std::unexpected(tailscaleFailure(stopped.said, stopped.timedOut));
+        }
+
+        ++removed;
+    }
+
+    return removed;
 }
 
 std::optional<QString> pageAddress(const QString& given)

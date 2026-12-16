@@ -173,8 +173,9 @@ constexpr std::array kSpecs = {
         .doc = "Serve a web page that shows your panes and lets you type into them, for checking on things from a "
                "phone or another computer. It listens on this machine only (127.0.0.1) and asks for an access "
                "token: `matutectl web` prints the address and the token. To reach it from other devices, put it on "
-               "your tailnet with `tailscale serve`. Anyone who gets in can run commands as you, so keep the token "
-               "to yourself. It runs while the daemon does, also with the window closed."_L1,
+               "your tailnet: Web Access in the main menu, or `matutectl web --on --tailscale`. Anyone who gets in can "
+               "run commands as you, so keep the token to yourself. It runs while the daemon does, also with the "
+               "window closed: `matutectl web --off` stops it and takes it off the tailnet."_L1,
     },
     SettingSpec{
         .table = "web"_L1,

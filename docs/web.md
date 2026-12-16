@@ -6,33 +6,56 @@ waiting for an answer, stop that job. It is off by default.
 
 ## Using it
 
-1. Turn it on: **Web Access…** in the main menu has a Turn On button (or
-   set `web.enabled = true` in `config.toml`). The daemon starts `matute-web`, which serves the page on
-   `http://127.0.0.1:7717` (`web.port`), on this computer only.
+1. Turn it on: **Web Access…** in the main menu has a Turn On button, and
+   `matutectl web --on` does the same from a terminal (both set
+   `web.enabled = true` in `config.toml`). The daemon starts `matute-web`,
+   which serves the page on `http://127.0.0.1:7717` (`web.port`), on this
+   computer only.
 2. `matutectl web` prints the address with the access token in it, and the
    token on its own. Open the address in a browser on the computer to try it.
-3. To reach it from other devices, put it on your tailnet:
+3. To reach it from other devices, put it on your tailnet: **Put on
+   Tailscale** in the card, or `matutectl web --tailscale`. Both run
 
    ```
    tailscale serve --bg 7717
    ```
 
-   Tailscale prints an `https://<machine>.<tailnet>.ts.net` address that
+   which gives the page an `https://<machine>.<tailnet>.ts.net` address that
    only devices signed in to your tailnet can open (it needs HTTPS
    certificates enabled for the tailnet, and the Tailscale app on the phone).
-   `matutectl web` now prints that address (it asks Tailscale what it
-   serves the port at), and `matutectl web --qr` draws it, token included,
-   as a QR code in the terminal: scan it with the phone's camera and the page
-   opens signed in. **Web Access…** in the main menu shows the same code in
-   the window, with a Copy Link button; until the page is on the tailnet it
-   shows the command above instead. Or open the address and enter the token once; either
-   way the browser remembers it.
-   `tailscale serve --https=443 off` takes it down again.
+   The card then shows that address, token included, as a QR code with a
+   Copy Link button, and `matutectl web --qr` draws it in the terminal: scan
+   it with the phone's camera and the page opens signed in. Or open the
+   address and enter the token once; either way the browser remembers it.
+   `matutectl web --on --tailscale --qr` is all three steps at once.
+4. Turn it off: **Turn Off** in the card, or `matutectl web --off`. Both set
+   `web.enabled = false`, stop `matute-web`, and take the page off the
+   tailnet (`tailscale serve --https=443 off`). `matutectl web --off` also
+   works with no window open, when the daemon still serves a page that a
+   window turned on. To check by hand: `pgrep -a matute-web` shows a running
+   server, `tailscale serve status` what Tailscale forwards.
 
-Matute doesn't run Tailscale for you and isn't tied to it: anything that
-forwards to `127.0.0.1:7717` works (an SSH tunnel, `ssh -L 7717:127.0.0.1:7717
-host`, needs nothing else; `matutectl web --qr --url ADDRESS` makes the code
-for an address Matute can't find out by itself). Don't put it on the public internet (no
+What Matute asks of Tailscale is only ever about the page's own port:
+
+- Before putting the page on the tailnet it reads `tailscale serve status
+  --json`. If the page is there already, nothing is run; if the tailnet
+  address already serves something else at `/`, it refuses instead of
+  replacing it.
+- Turning off removes the forwards that lead to `127.0.0.1:<web.port>` and
+  no others. `tailscale serve reset`, which clears everything, is never run.
+- When Tailscale refuses (no permission: `tailscale set --operator=$USER`
+  lets your user change the serve configuration; serving not enabled for the
+  tailnet: it prints the address to enable it at), its own words are shown
+  in the card or printed.
+- Tailscale's forward outlives Matute: it is part of Tailscale's
+  configuration. Turning the page off by editing `config.toml` stops
+  `matute-web` but leaves the forward, pointing at a port nothing listens
+  on; the two switches above remove it.
+
+Matute isn't tied to Tailscale: anything that forwards to `127.0.0.1:7717`
+works (an SSH tunnel, `ssh -L 7717:127.0.0.1:7717 host`, needs nothing else;
+`matutectl web --qr --url ADDRESS` makes the code for an address Matute
+can't find out by itself). Don't put it on the public internet (no
 `tailscale funnel`, no port forward): the token would be all that stands
 between the world and a shell.
 
@@ -94,7 +117,19 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   with `--with-parent` (`PR_SET_PDEATHSIG`), so it never outlives the daemon.
   The setting reaches the daemon with a GUI's `session.attach` /
   `session.configure`: after a reboot the page is back once Matute's window
-  has been opened once.
+  has been opened once. The daemon never reads `config.toml`, so an edit made
+  while no window is open waits for the next one; `matutectl web --on` /
+  `--off` send the same `session.configure` themselves and don't wait.
+- **Tailscale** (`ctl/web_address.cpp`, shared by `matutectl` and the Web
+  Access card): `serveForwards` / `serveRootTaken` read `tailscale serve
+  status --json`, `serveStartArguments` / `serveStopArguments` are the only
+  commands that change anything. `matutectl` waits for them
+  (`startServing` / `stopServing`); the window runs them without blocking
+  (`putOnTailnet` / `takeOffTailnet` in `client/web_access.cpp`) behind a
+  card that says so. A command gets 10 s: Tailscale waits forever when
+  serving isn't enabled for the tailnet, after printing where to enable it.
+  A build with `-DMATUTE_BUILD_WEB=OFF` has no `matute-web` and hides all of
+  this.
 - **HTTP** (`web_server.cpp`, `http_request.cpp`): a `QTcpServer` on
   `127.0.0.1` only. The request head is peeked at (at most 16 KiB, 10 s),
   parsed by hand and answered from a fixed table of paths (`assets.cpp`: the

@@ -488,23 +488,39 @@ int renderWindowScreenshots(const QString& dir, bool light)
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-shortcuts-1x.png"));
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-shortcuts-2x.png"));
-    // The Web Access card in its three states: on the tailnet (a made-up
-    // address and token), only served here, and off.
+    // The Web Access card in its states: on the tailnet (a made-up address
+    // and token), only served here (with Tailscale to ask, without it, and
+    // after Tailscale refused), and off.
     WebAccess access;
     access.enabled = true;
     access.port = 7717;
+    access.tailscale = true;
     access.token = QStringLiteral("k7m2p-x9qtd-4hw8n-b3rvz");
     access.address = QStringLiteral("https://desk.tail1234.ts.net");
-    show(createWebAccessDialog(&window, access, {}, {}));
+    show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-web-access-1x.png"));
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-2x.png"));
     access.address.reset();
-    show(createWebAccessDialog(&window, access, {}, {}));
+    show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-local-2x.png"));
+
+    access.problem = QStringLiteral(
+        "Access denied: serve config denied\n\n"
+        "Use 'sudo tailscale serve --bg 7717' or 'tailscale up --operator=$USER' to not require root."
+    );
+
+    show(createWebAccessDialog(&window, access, {}));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-problem-2x.png"));
+    access.problem.clear();
+    access.tailscale = false;
+    show(createWebAccessDialog(&window, access, {}));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-no-tailscale-2x.png"));
     access.enabled = false;
-    show(createWebAccessDialog(&window, access, {}, {}));
+    show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-off-2x.png"));
     show(createLicenseViewer(&window, thirdPartyComponents().front(), show));

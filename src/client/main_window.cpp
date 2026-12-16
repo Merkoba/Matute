@@ -3,6 +3,7 @@
 
 #include "client/main_window.h"
 
+#include "version.h"
 #include "client/about.h"
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
@@ -27,6 +28,7 @@
 #include "config/color_themes.h"
 #include "ctl/hook_setup.h"
 #include "ctl/layout_template.h"
+#include "ctl/web_address.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -48,6 +50,7 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <expected>
 #include <memory>
 #include <set>
 #include <utility>
@@ -59,6 +62,10 @@ namespace method = protocol::method;
 namespace {
 
 constexpr QSize kDefaultSize(1100, 700);
+
+// False in a build without matute-web: Web Access is then left out of the
+// menu and the command palette.
+constexpr bool kHaveWebClient = MATUTE_BUILD_WEB != 0;
 
 const QString kSizeKey = QStringLiteral("window/size");
 const QString kMaximizedKey = QStringLiteral("window/maximized");
@@ -1415,6 +1422,13 @@ void MainWindow::openMainMenu(bool animate)
         MenuItem::line(),
     };
 
+    // A build without matute-web has nothing to turn on.
+    if (!kHaveWebClient) {
+        std::erase_if(items, [](const MenuItem& entry) {
+            return entry.label == QStringLiteral("Web Access…");
+        });
+    }
+
     // Minimize, Maximize and Close Window live in the title bar when it is
     // shown; only repeat them in the menu when the title bar is hidden.
     if (!theme::settings().titleBar) {
@@ -1535,14 +1549,16 @@ void MainWindow::openCommandPalette()
         });
     }
 
-    items.push_back(PaletteItem{
-        .label = QStringLiteral("Web Access"),
-        .detail = {},
-        .run =
-            [this] {
-                showWebAccess();
-            },
-    });
+    if (kHaveWebClient) {
+        items.push_back(PaletteItem{
+            .label = QStringLiteral("Web Access"),
+            .detail = {},
+            .run =
+                [this] {
+                    showWebAccess();
+                },
+        });
+    }
 
     items.push_back(PaletteItem{
         .label = QStringLiteral("About Matute"),
@@ -2010,26 +2026,37 @@ void MainWindow::showAbout()
     showOverlay(createAboutDialog(this, show));
 }
 
-void MainWindow::showWebAccess()
+void MainWindow::showWebAccess(const QString& problem, bool animate)
 {
     const config::Settings& settings = m_settings->settings();
     WebAccess access;
     access.enabled = settings.webEnabled;
     access.port = settings.webPort;
+    access.tailscale = !ctl::tailscaleProgram().isEmpty();
+    access.problem = problem;
+    WebAccessActions actions;
 
     // Turn On writes the setting (which starts the page through the
     // daemon) and comes back with what there is to show then.
-    const auto turnOn = [this] {
+    actions.turnOn = [this] {
         config::Settings changed = m_settings->settings();
         changed.webEnabled = true;
 
         if (writeSetting(u"web", u"enabled", changed, u"web access")) {
-            showWebAccess();
+            showWebAccess({}, false);
         }
     };
 
-    const auto checkAgain = [this] {
-        showWebAccess();
+    actions.turnOff = [this] {
+        turnWebAccessOff();
+    };
+
+    actions.share = [this] {
+        putWebAccessOnTailnet();
+    };
+
+    actions.checkAgain = [this] {
+        showWebAccess({}, false);
     };
 
     if (access.enabled) {
@@ -2040,14 +2067,64 @@ void MainWindow::showWebAccess()
 
     // Nothing to ask Tailscale about while there is no page or no token.
     if (!access.enabled || access.token.isEmpty()) {
-        showOverlay(createWebAccessDialog(this, access, turnOn, checkAgain));
+        showOverlay(createWebAccessDialog(this, access, actions), animate);
         return;
     }
 
-    findTailnetAddress(this, access.port, [this, access, turnOn, checkAgain](const std::optional<QString>& address) {
+    findTailnetAddress(this, access.port, [this, access, actions, animate](const std::optional<QString>& address) {
         WebAccess found = access;
         found.address = address;
-        showOverlay(createWebAccessDialog(this, found, turnOn, checkAgain));
+        showOverlay(createWebAccessDialog(this, found, actions), animate);
+    });
+}
+
+void MainWindow::turnWebAccessOff()
+{
+    const int port = m_settings->settings().webPort;
+    config::Settings changed = m_settings->settings();
+    changed.webEnabled = false;
+
+    // The page first: it stops whatever Tailscale then says.
+    if (!writeSetting(u"web", u"enabled", changed, u"web access")) {
+        showWebAccess(QStringLiteral("The setting could not be saved: the web client is still on."), false);
+        return;
+    }
+
+    // The card stays up while Tailscale is asked; closed meanwhile, the
+    // answer has no card to go to and is only logged.
+    const QPointer<Overlay> busy = createWebAccessBusyDialog(this, QStringLiteral("The web client is off. Taking the page off your Tailscale network…"));
+    showOverlay(busy, false);
+
+    takeOffTailnet(this, port, [this, busy, port](const std::optional<QString>& failure) {
+        if (failure) {
+            qCWarning(lcUi).noquote() << "web access: the page could not be taken off the tailnet:" << *failure;
+        }
+
+        if (busy.isNull()) {
+            return;
+        }
+
+        const QString problem = failure
+            ? QStringLiteral("Tailscale may still forward to port %1 (`tailscale serve status` shows it):\n\n%2").arg(port).arg(*failure)
+            : QString();
+
+        showWebAccess(problem, false);
+    });
+}
+
+void MainWindow::putWebAccessOnTailnet()
+{
+    const QPointer<Overlay> busy = createWebAccessBusyDialog(this, QStringLiteral("Asking Tailscale to put the page on your network…"));
+    showOverlay(busy, false);
+
+    putOnTailnet(this, m_settings->settings().webPort, [this, busy](const std::expected<QString, QString>& address) {
+        if (!address) {
+            qCWarning(lcUi).noquote() << "web access: the page could not be put on the tailnet:" << address.error();
+        }
+
+        if (!busy.isNull()) {
+            showWebAccess(address ? QString() : address.error(), false);
+        }
     });
 }
 

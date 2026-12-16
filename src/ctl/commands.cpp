@@ -46,6 +46,9 @@ namespace {
 constexpr int kCommandTimeoutMs = 3000;
 constexpr int kNotifyTimeoutMs = 200;
 
+// False in a build without matute-web: `matutectl web` then says so.
+constexpr bool kHaveWebClient = MATUTE_BUILD_WEB != 0;
+
 // notify --claude-hook: how long stdin may take out of that budget, the least
 // left for connecting, and how much of a payload is kept (tool payloads can
 // be megabytes; the fields we need come first).
@@ -180,8 +183,11 @@ void printUsage()
     std::println("  config check [PATH]               check the settings file (default: config path)");
     std::println("  config default                    print every setting with its default (the reference)");
     std::println("  config path                       print where the settings file is");
-    std::println("  web [--new-token] [--qr] [--url ADDRESS]");
+    std::println("  web [--on [--tailscale] | --off] [--new-token] [--qr] [--url ADDRESS]");
     std::println("                                    print the web client's address and access token;");
+    std::println("                                    --on turns it on (web.enabled, and the running daemon),");
+    std::println("                                    --tailscale puts it on your tailnet (tailscale serve),");
+    std::println("                                    --off turns it off and takes it off the tailnet;");
     std::println("                                    --qr draws the address as a code for a phone's camera,");
     std::println("                                    --new-token replaces the token, --url names the address");
     std::println("                                    when it isn't Tailscale's (found by itself)");
@@ -700,15 +706,125 @@ int runConfig(const QStringList& args)
     return 0;
 }
 
+namespace {
+
+// What `matutectl web --on` / `--off` did about the running daemon.
+enum class DaemonTold {
+    Yes,
+    // Nothing is running: nothing is served either.
+    NoDaemon,
+    // One is running but didn't take it (the reason was printed).
+    Failed,
+};
+
+// Tells a running daemon to start or stop serving the web client now, the
+// way a window does when it reads the settings file: without this the
+// change would wait for the next window to connect.
+DaemonTold tellDaemonAboutWeb(bool enabled, int port)
+{
+    if (!QFile::exists(clientSocketPath())) {
+        return DaemonTold::NoDaemon;
+    }
+
+    auto client = connectOrReport(kCommandTimeoutMs);
+
+    if (!client) {
+        return DaemonTold::Failed;
+    }
+
+    const QJsonObject params{
+        {QStringLiteral("web_enabled"), enabled},
+        {QStringLiteral("web_port"), port},
+    };
+
+    if (auto result = client->call(protocol::method::kSessionConfigure, params); !result) {
+        printError(result.error().message);
+        return DaemonTold::Failed;
+    }
+
+    return DaemonTold::Yes;
+}
+
+// Writes web.enabled to the settings file, leaving the rest of it as it is.
+std::expected<void, QString> writeWebEnabled(const QString& text, const config::Settings& settings, bool enabled)
+{
+    const config::SettingSpec* spec = config::findSetting(u"web", u"enabled");
+
+    if (spec == nullptr) {
+        return std::unexpected(QStringLiteral("this build has no web.enabled setting"));
+    }
+
+    config::Settings changed = settings;
+    changed.webEnabled = enabled;
+    const auto updated = config::setSetting(text.isEmpty() ? config::newFileTemplate() : text, *spec, changed);
+
+    if (!updated) {
+        return std::unexpected(QStringLiteral("can't change %1: %2").arg(config::configFilePath(), updated.error()));
+    }
+
+    return config::writeConfigText(config::configFilePath(), *updated);
+}
+
+// `matutectl web --off`: stops the page, takes it off the tailnet and
+// writes the setting, each of them whether or not the others worked.
+int turnWebOff(const QString& text, const config::Settings& settings)
+{
+    int status = 0;
+
+    // The setting first: whatever else fails, the next window to connect
+    // then turns the page off rather than back on.
+    if (settings.webEnabled) {
+        if (auto written = writeWebEnabled(text, settings, false); !written) {
+            printError(written.error());
+            status = 1;
+        }
+    }
+
+    const DaemonTold told = tellDaemonAboutWeb(false, settings.webPort);
+
+    if (told == DaemonTold::Failed) {
+        std::println("The running daemon wasn't told: if it serves the page, it does until a Matute window");
+        std::println("next connects to it (or it stops).");
+        status = 1;
+    } else if (status == 0) {
+        std::println("The web client is off.");
+    }
+
+    const auto removed = stopServing(settings.webPort);
+
+    if (!removed) {
+        printError(QStringLiteral("the page could not be taken off your tailnet: %1").arg(removed.error()));
+        std::println("`tailscale serve status` shows what Tailscale still forwards to port {}.", settings.webPort);
+        return 1;
+    }
+
+    if (*removed > 0) {
+        std::println("Taken off your tailnet (Tailscale no longer forwards to port {}).", settings.webPort);
+    }
+
+    return status;
+}
+
+} // namespace
+
 int runWeb(const QStringList& args)
 {
-    const QString usage = QStringLiteral("usage: matutectl web [--new-token] [--qr] [--url ADDRESS]");
+    const QString usage = QStringLiteral("usage: matutectl web [--on [--tailscale] | --off] [--new-token] [--qr] [--url ADDRESS]");
+    bool on = false;
+    bool off = false;
+    bool share = false;
     bool renew = false;
     bool qr = false;
     std::optional<QString> given;
 
     for (qsizetype i = 0; i < args.size(); ++i) {
-        if (args.at(i) == QLatin1String("--new-token")) {
+        if (args.at(i) == QLatin1String("--on")) {
+            on = true;
+        } else if (args.at(i) == QLatin1String("--off")) {
+            off = true;
+        } else if (args.at(i) == QLatin1String("--tailscale")) {
+            share = true;
+        } else if (args.at(i) == QLatin1String("--new-token")) {
             renew = true;
         } else if (args.at(i) == QLatin1String("--qr")) {
             qr = true;
@@ -725,6 +841,17 @@ int runWeb(const QStringList& args)
         }
     }
 
+    // --off is on its own: there is nothing to show of a page that is off.
+    if (off && (on || share || renew || qr || given)) {
+        printError(usage);
+        return 2;
+    }
+
+    if (!kHaveWebClient) {
+        printError(QStringLiteral("this Matute was built without the web client (MATUTE_BUILD_WEB=OFF)"));
+        return 1;
+    }
+
     // The settings file says whether the daemon serves it, and where.
     const auto text = config::readConfigText(config::configFilePath());
 
@@ -733,7 +860,55 @@ int runWeb(const QStringList& args)
         return 1;
     }
 
-    const config::Settings settings = config::parseSettings(*text).settings;
+    config::Settings settings = config::parseSettings(*text).settings;
+
+    if (off) {
+        return turnWebOff(*text, settings);
+    }
+
+    if (on && !settings.webEnabled) {
+        if (auto written = writeWebEnabled(*text, settings, true); !written) {
+            printError(written.error());
+            return 1;
+        }
+
+        settings.webEnabled = true;
+    }
+
+    if (share && !settings.webEnabled) {
+        printError(QStringLiteral("the web client is off: `matutectl web --on --tailscale` turns it on and puts it on your tailnet"));
+        return 1;
+    }
+
+    if (on) {
+        switch (tellDaemonAboutWeb(true, settings.webPort)) {
+        case DaemonTold::Yes:
+            std::println("The web client is on.");
+            break;
+        case DaemonTold::NoDaemon:
+            std::println("The web client is on: the page is served once Matute runs.");
+            break;
+        case DaemonTold::Failed:
+            std::println("The setting is written, but the running daemon wasn't told: the page is served once a");
+            std::println("Matute window next connects to it.");
+            break;
+        }
+
+        std::println();
+    }
+
+    if (share) {
+        const auto address = startServing(settings.webPort);
+
+        if (!address) {
+            printError(QStringLiteral("the page could not be put on your tailnet: %1").arg(address.error()));
+            return 1;
+        }
+
+        std::println("On your tailnet at {}", address->toStdString());
+        std::println();
+    }
+
     const auto token = renew ? createWebToken() : ensureWebToken();
 
     if (!token) {
@@ -763,10 +938,12 @@ int runWeb(const QStringList& args)
     std::println();
 
     if (!settings.webEnabled) {
-        std::println("The web client is off. Turn it on with this line in {}", config::configFilePath().toStdString());
-        std::println("(or in Settings in the Matute window):");
+        std::println("The web client is off. Turn it on with:");
         std::println();
-        std::println("  web.enabled = true");
+        std::println("  matutectl web --on");
+        std::println();
+        std::println("(or Web Access in the Matute window's menu, or web.enabled = true in");
+        std::println("{}).", config::configFilePath().toStdString());
         std::println();
     }
 
@@ -774,10 +951,10 @@ int runWeb(const QStringList& args)
         std::println("It is served on this computer only. To use it from your other devices, put it on");
         std::println("your tailnet (needs Tailscale with HTTPS enabled):");
         std::println();
-        std::println("  tailscale serve --bg {}", settings.webPort);
+        std::println("  matutectl web --on --tailscale --qr");
         std::println();
-        std::println("then run this again: it prints the address your devices open (--qr draws it as a");
-        std::println("code for a phone's camera).");
+        std::println("That runs `{}` for you and draws the address", tailscaleCommandLine(serveStartArguments(settings.webPort)).toStdString());
+        std::println("your devices open as a code for a phone's camera. `matutectl web --off` undoes both.");
         std::println();
     }
 

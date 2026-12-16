@@ -26,11 +26,16 @@ endif()
 option(MATUTE_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" ${MATUTE_SANITIZE_DEFAULT})
 option(MATUTE_BUILD_TESTS "Build the test suite" ON)
 option(MATUTE_BUILD_GUI "Build the matute GUI" ON)
+option(MATUTE_BUILD_WEB "Build matute-web, the web client's server (off: no network code is built, and the web client is hidden)" ON)
 option(MATUTE_BUILD_FUZZERS "Build libFuzzer targets (requires clang)" OFF)
 option(MATUTE_WERROR "Treat compiler warnings as errors (packagers building with other compilers may turn this off)" ON)
 set(MATUTE_BUILD_COMMIT "" CACHE STRING "Build commit shown in About (empty: ask git at build time)")
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Network WebSockets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Network)
+
+if(MATUTE_BUILD_WEB)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS WebSockets)
+endif()
 
 # Fuzz builds are Debug (asserts on) but want speed: -O1 is libFuzzer's
 # recommended level. Set before any of our targets so the code under test
@@ -105,7 +110,10 @@ add_subdirectory(src/protocol)
 add_subdirectory(src/config)
 add_subdirectory(src/daemon)
 add_subdirectory(src/ctl)
-add_subdirectory(src/web)
+
+if(MATUTE_BUILD_WEB)
+    add_subdirectory(src/web)
+endif()
 
 if(MATUTE_BUILD_GUI AND EXISTS ${CMAKE_SOURCE_DIR}/src/client/CMakeLists.txt)
     add_subdirectory(src/client)

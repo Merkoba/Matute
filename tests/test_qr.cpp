@@ -6,6 +6,8 @@
 
 #include <QTest>
 
+#include <vector>
+
 using namespace matute::ctl;
 
 // `matutectl web`: the QR code of the page's address and finding the
@@ -17,6 +19,7 @@ private Q_SLOTS:
     void encodes();
     void renders();
     void servedAddresses();
+    void serveForwardsAndCommands();
     void pageAddresses();
 };
 
@@ -131,6 +134,78 @@ void TestQr::servedAddresses()
                                    QByteArray(R"({"Web": {"a b:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}})")}) {
         QVERIFY2(!servedAddress(text, 7717).has_value(), text.constData());
     }
+}
+
+// What `matutectl web --tailscale` / `--off` and the Web Access card read out
+// of Tailscale's serve configuration, and the commands they run.
+void TestQr::serveForwardsAndCommands()
+{
+    const QByteArray served = R"({
+        "TCP": {"443": {"HTTPS": true}},
+        "Web": {"nixos.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}
+    })";
+
+    const ServeForward root{.host = QStringLiteral("nixos.tail1234.ts.net"), .port = 443, .path = QStringLiteral("/"), .https = true};
+    QCOMPARE(serveForwards(served, 7717), std::vector{root});
+    QVERIFY(serveForwards(served, 7718).empty());
+
+    // The root path is ours: putting the page there replaces nothing. For
+    // another port it is somebody else's.
+    QVERIFY(!serveRootTaken(served, 7717));
+    QVERIFY(serveRootTaken(served, 7718));
+    QVERIFY(!serveRootTaken("{}", 7717));
+    QVERIFY(!serveRootTaken("not json", 7717));
+
+    // Only our forwards are found, each with what it takes to remove it:
+    // another https port, a path, and one made with --http.
+    const QByteArray several = R"({
+        "TCP": {"80": {"HTTP": true}, "443": {"HTTPS": true}, "8443": {"HTTPS": true}},
+        "Web": {
+            "box.tail1234.ts.net:80": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}},
+            "box.tail1234.ts.net:443": {"Handlers": {"/": {"Path": "/srv/files"}}},
+            "box.tail1234.ts.net:8443": {"Handlers": {
+                "/other": {"Proxy": "http://127.0.0.1:3000"},
+                "/matute": {"Proxy": "http://localhost:7717"}
+            }}
+        }
+    })";
+
+    const std::vector<ServeForward> found = serveForwards(several, 7717);
+    QCOMPARE(found.size(), std::size_t{2});
+    QCOMPARE(found.at(0), (ServeForward{.host = QStringLiteral("box.tail1234.ts.net"), .port = 80, .path = QStringLiteral("/"), .https = false}));
+    QCOMPARE(found.at(1), (ServeForward{.host = QStringLiteral("box.tail1234.ts.net"), .port = 8443, .path = QStringLiteral("/matute"), .https = true}));
+    QCOMPARE(servedAddress(several, 7717), std::optional(QStringLiteral("http://box.tail1234.ts.net")));
+
+    // Files served at the root of 443 are in the way too.
+    QVERIFY(serveRootTaken(several, 7717));
+
+    // A site without a port, with one that isn't a port, or a handler that
+    // isn't a path: not what Tailscale prints. (Variables: moc can't read a
+    // raw string inside a macro's arguments.)
+    const QByteArray noPort = R"({"Web": {"a.ts.net": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}})";
+    const QByteArray badPort = R"({"Web": {"a.ts.net:99999": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}})";
+    const QByteArray noPath = R"({"Web": {"a.ts.net:443": {"Handlers": {"x": {"Proxy": "http://127.0.0.1:7717"}}}}})";
+    QVERIFY(serveForwards(noPort, 7717).empty());
+    QVERIFY(serveForwards(badPort, 7717).empty());
+    QVERIFY(serveForwards(noPath, 7717).empty());
+
+    QCOMPARE(serveStatusArguments(), (QStringList{QStringLiteral("serve"), QStringLiteral("status"), QStringLiteral("--json")}));
+    QCOMPARE(serveStartArguments(7717), (QStringList{QStringLiteral("serve"), QStringLiteral("--bg"), QStringLiteral("7717")}));
+    QCOMPARE(serveStopArguments(root), (QStringList{QStringLiteral("serve"), QStringLiteral("--https=443"), QStringLiteral("off")}));
+    QCOMPARE(serveStopArguments(found.at(0)), (QStringList{QStringLiteral("serve"), QStringLiteral("--http=80"), QStringLiteral("off")}));
+
+    QCOMPARE(
+        serveStopArguments(found.at(1)),
+        (QStringList{QStringLiteral("serve"), QStringLiteral("--https=8443"), QStringLiteral("--set-path=/matute"), QStringLiteral("off")})
+    );
+
+    QCOMPARE(tailscaleCommandLine(serveStartArguments(7717)), QStringLiteral("tailscale serve --bg 7717"));
+
+    // What the user is told: Tailscale's own words, or that it said nothing.
+    QCOMPARE(tailscaleFailure("Access denied: serve config denied\n", false), QStringLiteral("Access denied: serve config denied"));
+    QVERIFY(tailscaleFailure("To enable, visit:\n  https://login.tailscale.com/f/serve\n", true).contains(QStringLiteral("https://login.tailscale.com/f/serve")));
+    QVERIFY(!tailscaleFailure("", true).isEmpty());
+    QVERIFY(!tailscaleFailure("", false).isEmpty());
 }
 
 void TestQr::pageAddresses()

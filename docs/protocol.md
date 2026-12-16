@@ -194,9 +194,10 @@ the response. An unknown
 pane fails with `-32003` and leaves the list as it was; a connection that
 isn't a mirror gets `-32005`. A watched pane that closes just drops out.
 
-### `session.configure` (gui → daemon, request)
+### `session.configure` (gui / ctl → daemon, request)
 
-The GUI's settings changed: the same optional `theme`, `shell`,
+The GUI's settings changed (or `matutectl web --on` / `--off` sends `web_enabled` and `web_port`
+on its own, so that the page starts or stops with no window open): the same optional `theme`, `shell`,
 `scrollback_lines`, `restore_session`, `restore_scrollback`,
 `cursor_shape`, `web_enabled` and `web_port` fields as `session.attach`,
 validated the same way (`restore_session` only starts or stops the saving

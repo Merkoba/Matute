@@ -4,6 +4,7 @@
 // Starts a real matuted (foreground) in a temporary runtime directory with a
 // scripted shell, and drives it through matutectl and a raw protocol client.
 
+#include "version.h"
 #include "protocol/screen.h"
 #include "test_client.h"
 
@@ -12,11 +13,14 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -39,6 +43,7 @@ private Q_SLOTS:
     void mirrorsAttachBesideTheGui();
     void screenUpdates();
     void sessionConfigure();
+    void webClientOnAndOff();
     void configCommands();
     void newTabFromLayout();
     void selectionTextFollowsDroppedRows();
@@ -108,6 +113,10 @@ void TestIntegration::initTestCase()
     m_env = QProcessEnvironment::systemEnvironment();
     m_env.insert(QStringLiteral("MATUTE_RUNTIME_DIR"), runtime);
     m_env.insert(QStringLiteral("MATUTE_SHELL"), shell);
+
+    // The web client's token is made in the state directory: never the real one.
+    m_env.insert(QStringLiteral("MATUTE_STATE_DIR"), m_dir.filePath(QStringLiteral("state")));
+
     m_env.remove(QStringLiteral("MATUTE_SOCKET"));
     m_env.remove(QStringLiteral("MATUTE_PANE_ID"));
 
@@ -606,6 +615,164 @@ void TestIntegration::sessionConfigure()
     QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("scrollback_lines"), 2'000'000}}).has_value());
     QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("shell"), 3}}).has_value());
     QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("theme"), QJsonObject{}}}).has_value());
+}
+
+// The web client's switch (docs/web.md): `matutectl web --on` / `--off` and
+// a window's settings start and stop matute-web, a page left on outlives the
+// window, and Tailscale is only ever asked about the page's own forward. A
+// script stands in for tailscale ($MATUTE_TAILSCALE).
+void TestIntegration::webClientOnAndOff()
+{
+    if (MATUTE_BUILD_WEB == 0) {
+        QSKIP("built without the web client (MATUTE_BUILD_WEB=OFF)");
+    }
+
+    // A port nothing listens on.
+    QTcpServer probe;
+    QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+    const int port = probe.serverPort();
+    probe.close();
+
+    const auto serving = [port] {
+        QTcpSocket socket;
+        socket.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(port));
+        return socket.waitForConnected(500);
+    };
+
+    const QString configPath = m_dir.filePath(QStringLiteral("web-config/matute/config.toml"));
+    QVERIFY(QDir().mkpath(QFileInfo(configPath).absolutePath()));
+    QFile config(configPath);
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    config.write(QStringLiteral("# mine\nweb.port = %1\n").arg(port).toUtf8());
+    config.close();
+
+    const auto configText = [&configPath] {
+        QFile file(configPath);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    };
+
+    // The stand-in keeps "the forward" as a file holding the port it leads
+    // to, and logs what it was asked.
+    const QString forwardPath = m_dir.filePath(QStringLiteral("tailscale-forward"));
+    const QString logPath = m_dir.filePath(QStringLiteral("tailscale-log"));
+    const QString tailscale = m_dir.filePath(QStringLiteral("tailscale.sh"));
+    QFile script(tailscale);
+    QVERIFY(script.open(QIODevice::WriteOnly));
+
+    script.write(
+        QStringLiteral(
+            "#!/bin/sh\n"
+            "echo \"$*\" >> '%1'\n"
+            "case \"$*\" in\n"
+            "  'serve status --json')\n"
+            "    if [ -f '%2' ]; then\n"
+            "      printf '{\"TCP\":{\"443\":{\"HTTPS\":true}},\"Web\":{\"desk.tail1234.ts.net:443\":'\n"
+            "      printf '{\"Handlers\":{\"/\":{\"Proxy\":\"http://127.0.0.1:%s\"}}}}}\\n' \"$(cat '%2')\"\n"
+            "    else echo '{}'; fi ;;\n"
+            "  'serve --bg '*) echo \"$3\" > '%2' ;;\n"
+            "  'serve --https=443 off') rm '%2' ;;\n"
+            "  *) echo \"unexpected: $*\" >&2; exit 2 ;;\n"
+            "esac\n"
+        )
+            .arg(logPath, forwardPath)
+            .toUtf8()
+    );
+
+    script.close();
+    QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+    const auto asked = [&logPath](const QString& command) {
+        QFile file(logPath);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).split(QLatin1Char('\n')).count(command) : 0;
+    };
+
+    QProcessEnvironment env;
+    env.insert(QStringLiteral("MATUTE_CONFIG_DIR"), m_dir.filePath(QStringLiteral("web-config")));
+    env.insert(QStringLiteral("MATUTE_TAILSCALE"), tailscale);
+    const QString startCommand = QStringLiteral("serve --bg %1").arg(port);
+    const QString stopCommand = QStringLiteral("serve --https=443 off");
+
+    // Off, as it starts: nothing listens, and printing the address starts nothing.
+    QVERIFY(!serving());
+    Result result = ctl({QStringLiteral("web")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(result.out.contains(QStringLiteral("The web client is off")));
+    QVERIFY(!serving());
+
+    // --on: the setting, and the running daemon without a window to tell it.
+    result = ctl({QStringLiteral("web"), QStringLiteral("--on")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(configText().contains(QStringLiteral("web.enabled = true")));
+    QVERIFY(configText().startsWith(QStringLiteral("# mine\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(serving(), 10000);
+    QCOMPARE(asked(startCommand), 0);
+
+    // --tailscale: one `tailscale serve --bg PORT`, and its address printed.
+    result = ctl({QStringLiteral("web"), QStringLiteral("--tailscale")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY2(result.out.contains(QStringLiteral("https://desk.tail1234.ts.net/#token=")), qPrintable(result.out));
+    QCOMPARE(asked(startCommand), 1);
+
+    // Again: it is there already, so Tailscale isn't asked a second time.
+    result = ctl({QStringLiteral("web"), QStringLiteral("--tailscale")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(asked(startCommand), 1);
+
+    // --off: the setting, the page and the forward.
+    result = ctl({QStringLiteral("web"), QStringLiteral("--off")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QVERIFY(configText().contains(QStringLiteral("web.enabled = false")));
+    QVERIFY(!configText().contains(QStringLiteral("web.enabled = true")));
+    QCOMPARE(asked(stopCommand), 1);
+    QVERIFY(!QFile::exists(forwardPath));
+    QTRY_VERIFY_WITH_TIMEOUT(!serving(), 10000);
+
+    // --off shows nothing, so it takes no other option.
+    QCOMPARE(ctl({QStringLiteral("web"), QStringLiteral("--off"), QStringLiteral("--qr")}, env).exitCode, 2);
+
+    // Off, there is nothing to put on the tailnet.
+    result = ctl({QStringLiteral("web"), QStringLiteral("--tailscale")}, env);
+    QCOMPARE(result.exitCode, 1);
+    QCOMPARE(asked(startCommand), 1);
+
+    // Something else at the tailnet address: not replaced when turning on,
+    // not removed when turning off.
+    QFile other(forwardPath);
+    QVERIFY(other.open(QIODevice::WriteOnly));
+    other.write("3000\n");
+    other.close();
+    result = ctl({QStringLiteral("web"), QStringLiteral("--on"), QStringLiteral("--tailscale")}, env);
+    QCOMPARE(result.exitCode, 1);
+    QVERIFY2(result.err.contains(QStringLiteral("already serves something else")), qPrintable(result.err));
+    QCOMPARE(asked(startCommand), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(serving(), 10000);
+    result = ctl({QStringLiteral("web"), QStringLiteral("--off")}, env);
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(asked(stopCommand), 1);
+    QVERIFY(QFile::exists(forwardPath));
+    QTRY_VERIFY_WITH_TIMEOUT(!serving(), 10000);
+
+    // A window's settings do the same, and the page it turned on stays when
+    // the window goes: only a setting (or the daemon's end) stops it.
+    const QJsonObject on{{QStringLiteral("web_enabled"), true}, {QStringLiteral("web_port"), port}};
+    const QJsonObject off{{QStringLiteral("web_enabled"), false}, {QStringLiteral("web_port"), port}};
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.configure"), on).has_value());
+    QTRY_VERIFY_WITH_TIMEOUT(serving(), 10000);
+    gui.disconnect();
+    QTest::qWait(300);
+    QVERIFY(serving());
+
+    // Settings that don't mention it leave it as it is.
+    TestClient again;
+    QVERIFY(again.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(again.call(QStringLiteral("session.configure"), {{QStringLiteral("scrollback_lines"), 2000}}).has_value());
+    QTest::qWait(300);
+    QVERIFY(serving());
+    QVERIFY(again.call(QStringLiteral("session.configure"), off).has_value());
+    QTRY_VERIFY_WITH_TIMEOUT(!serving(), 10000);
+    again.disconnect();
 }
 
 // `matutectl new-tab --layout` builds the tab from config.toml in one

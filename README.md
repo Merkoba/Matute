@@ -178,6 +178,9 @@ ship 3.4.0. Options for packagers:
   only the build machine has.
 - `MATUTE_WERROR=OFF` keeps a newer compiler's new warnings from failing the
   build. Development builds leave it on.
+- `MATUTE_BUILD_WEB=OFF` leaves out `matute-web`, the [web client](#web-client)'s
+  server: no code that listens on a network port is built, Qt WebSockets isn't
+  needed, and Web Access is hidden in the window and refused by `matutectl web`.
 
 ### What gets installed
 
@@ -678,39 +681,43 @@ A page that shows your panes and lets you type into them, for checking on
 things from a phone or another computer: which agent is waiting, is the
 build done, stop that job. Off by default.
 
-```toml
-web.enabled = true     # config.toml, or Settings in the window
-```
+**Web Access…** in the main menu has the switch: **Turn On** starts the page,
+**Put on Tailscale** gives it an address your other devices can open, and the
+card then shows that address as a code for a phone's camera, with the token
+and a Copy Link button. **Turn Off** stops the page and takes it off
+Tailscale again.
 
-**Web Access…** in the main menu does the same (it has a Turn On button), and
-then shows what you need to open the page on a phone. The daemon serves it on
-`http://127.0.0.1:7717` (`web.port`), on this computer only, for as long as
-it runs (also with the window closed). `matutectl web` prints the address
-and the access token the page asks for.
-
-To open it on your other devices, put it on your
-[Tailscale](https://tailscale.com) network (devices signed in to your
-tailnet only, over HTTPS):
+The same from a terminal:
 
 ```
-tailscale serve --bg 7717
-```
+$ matutectl web --on --tailscale --qr
+The web client is on.
 
-`matutectl web` then finds the address Tailscale gave it, and `--qr` draws
-it in the terminal as a code for a phone's camera:
+On your tailnet at https://machine.tailnet.ts.net
 
-```
-$ matutectl web --qr
 Address:  https://machine.tailnet.ts.net/#token=k7m2p-x9qtd-4hw8n-b3rvz
 Here:     http://127.0.0.1:7717/#token=k7m2p-x9qtd-4hw8n-b3rvz
 Token:    k7m2p-x9qtd-4hw8n-b3rvz
 
 Point a phone's camera at this (it holds the token, so mind who sees the screen):
 ...
+$ matutectl web --off
+The web client is off.
+Taken off your tailnet (Tailscale no longer forwards to port 7717).
 ```
 
-**Web Access…** in the main menu shows the same code in the window, with the
-address, the token and a Copy Link button.
+- `--on` sets `web.enabled = true` in `config.toml` and tells the running
+  daemon, which serves the page on `http://127.0.0.1:7717` (`web.port`), on
+  this computer only, for as long as it runs (also with the window closed).
+- `--tailscale` puts it on your [Tailscale](https://tailscale.com) network
+  (devices signed in to your tailnet only, over HTTPS) by running
+  `tailscale serve --bg 7717` for you. It needs Tailscale with HTTPS enabled,
+  and leaves alone anything else you serve at that address.
+- `--off` undoes both, also with no window open, and only removes the
+  page's own forward. `pgrep -a matute-web` and `tailscale serve status`
+  show whether anything is still up.
+- `matutectl web` on its own prints the address and the token; `--qr` draws
+  the code.
 
 Scan it on a phone with the Tailscale app and the page opens signed in; the
 browser remembers the token. Or open the address and type the token once.
@@ -789,6 +796,7 @@ Scripts can set a pane's state too: `matutectl notify --state working
 | `MATUTE_STATE_DIR` | Directory of `session.json`, the saved tabs (default `$XDG_STATE_HOME/matute`, i.e. `~/.local/state/matute`; a daemon with its own `MATUTE_RUNTIME_DIR` keeps it there instead; `run.sh` uses `build/state`) |
 | `MATUTE_STATE_DIR` (also) | Where the web client's access token is kept (`web-token`, next to `session.json`) |
 | `MATUTE_SESSION_RESTORE` | `0`: the daemon never saves or restores tabs, whatever `session.restore` says (used by tests) |
+| `MATUTE_TAILSCALE` | The `tailscale` program the web client's switch runs instead of the one in `$PATH`; empty: none (used by tests) |
 | `MATUTE_SOCKET` | Set inside every pane: the daemon socket |
 | `MATUTE_PANE_ID` | Set inside every pane: its pane id (used by `matutectl notify`) |
 | `MATUTE_LOG` | Debug log filter (see above) |

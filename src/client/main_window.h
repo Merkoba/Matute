@@ -110,10 +110,20 @@ public:
 
     void showAbout();
 
-    // The Web Access card (web_access.h): how to open the web client on a
-    // phone, as a QR code once it is on the tailnet. Looks the address up
-    // first, so the card appears a moment later.
-    void showWebAccess();
+    // The Web Access card (web_access.h): turns the web client on and off,
+    // puts it on the tailnet, and shows how to open it on a phone (a QR code
+    // once it is there). Looks the address up first, so the card appears a
+    // moment later. problem: what Tailscale answered when it was just asked
+    // for something and refused. animate = false when it takes the place of
+    // the card that was open.
+    void showWebAccess(const QString& problem = {}, bool animate = true);
+
+    // The card's Turn Off: web.enabled = false (which stops the page through
+    // the daemon), then takes the page off the tailnet.
+    void turnWebAccessOff();
+
+    // The card's Put on Tailscale: `tailscale serve --bg PORT`.
+    void putWebAccessOnTailnet();
 
     // The command palette (Action::CommandPalette, main menu): every action,
     // tab and layout in one list to type into. Again while open: closes it.

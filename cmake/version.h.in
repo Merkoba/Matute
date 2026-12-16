@@ -5,3 +5,7 @@
 #pragma once
 
 #define MATUTE_VERSION "@PROJECT_VERSION@"
+
+// 1 when this build includes matute-web, the web client's server
+// (MATUTE_BUILD_WEB); 0 hides the web client from the window and matutectl.
+#cmakedefine01 MATUTE_BUILD_WEB

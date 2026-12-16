@@ -14,13 +14,13 @@
 #include <QLabel>
 #include <QPainter>
 #include <QProcess>
-#include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace matute::client {
 
@@ -34,9 +34,6 @@ constexpr int kQrSide = 236;
 
 // Light modules a scanner wants on every side of the code.
 constexpr int kQuietZone = 4;
-
-// Tailscale's answer is local and immediate; this only bounds a stuck one.
-constexpr int kTailscaleTimeoutMs = 2000;
 
 // How long a Copy button says that it copied.
 constexpr int kCopiedMs = 1500;
@@ -88,6 +85,102 @@ TextButton* copyButton(const QString& title, const QString& text)
     return button;
 }
 
+// How a tailscale command went: its standard output on its own (the serve
+// configuration, when that was asked for) and everything it printed.
+struct TailscaleAnswer {
+    bool ok = false;
+    bool timedOut = false;
+    QByteArray output;
+    QByteArray said;
+};
+
+// Runs tailscale without blocking and calls done once: when it finished,
+// could not be started, or was killed for taking longer than timeoutMs.
+// Nothing is called if context is destroyed first.
+void runTailscale(QObject* context, const QStringList& arguments, int timeoutMs, const std::function<void(const TailscaleAnswer&)>& done)
+{
+    auto* process = new QProcess(context);
+    const auto answered = std::make_shared<bool>(false);
+
+    const auto finish = [process, answered, done](bool ok, bool timedOut) {
+        if (*answered) {
+            return;
+        }
+
+        *answered = true;
+        TailscaleAnswer answer;
+        answer.ok = ok;
+        answer.timedOut = timedOut;
+        answer.output = process->readAllStandardOutput();
+        answer.said = answer.output + process->readAllStandardError();
+        process->deleteLater();
+        done(answer);
+    };
+
+    QObject::connect(process, &QProcess::finished, context, [finish](int exitCode, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit && exitCode == 0, false);
+    });
+
+    // Only a process that never started ends without `finished`.
+    QObject::connect(process, &QProcess::errorOccurred, context, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            finish(false, false);
+        }
+    });
+
+    QTimer::singleShot(timeoutMs, process, [process, finish] {
+        finish(false, true);
+        process->kill();
+    });
+
+    process->start(ctl::tailscaleProgram(), arguments, QIODevice::ReadOnly);
+}
+
+// Removes forwards one after the other, stopping at the first that fails.
+void removeForwards(QObject* context, std::vector<ctl::ServeForward> forwards, const std::function<void(const std::optional<QString>&)>& done)
+{
+    if (forwards.empty()) {
+        done(std::nullopt);
+        return;
+    }
+
+    const ctl::ServeForward next = forwards.back();
+    forwards.pop_back();
+
+    runTailscale(context, ctl::serveStopArguments(next), ctl::kServeChangeTimeoutMs, [context, forwards, done](const TailscaleAnswer& stopped) {
+        if (!stopped.ok) {
+            done(ctl::tailscaleFailure(stopped.said, stopped.timedOut));
+            return;
+        }
+
+        removeForwards(context, forwards, done);
+    });
+}
+
+// A column for extra content under the card's message.
+QVBoxLayout* contentColumn(Overlay* dialog)
+{
+    auto* content = new QWidget();
+    auto* column = new QVBoxLayout(content);
+    column->setContentsMargins(0, 12, 0, 0);
+    column->setSpacing(8);
+    dialog->addContent(content);
+    return column;
+}
+
+// What Tailscale said the last time, in the terminal font: it may hold an
+// address to open or a command to run.
+void addProblem(QVBoxLayout* column, const WebAccess& access)
+{
+    column->addWidget(codeLabel(access.problem));
+    column->addSpacing(6);
+}
+
+Overlay::Button closeButton(bool accept)
+{
+    return Overlay::Button{.label = QStringLiteral("Close"), .cancel = true, .accept = accept};
+}
+
 } // namespace
 
 QrView::QrView(ctl::QrMatrix matrix, QWidget* parent)
@@ -123,12 +216,13 @@ void QrView::paintEvent(QPaintEvent* /*event*/)
     }
 }
 
-Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const std::function<void()>& turnOn, const std::function<void()>& checkAgain)
+Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const WebAccessActions& actions)
 {
     auto* dialog = new Overlay(window);
     dialog->setCardWidth(kCardWidth);
     dialog->setTitle(QStringLiteral("Web Access"));
-    const Overlay::Button close{.label = QStringLiteral("Close"), .cancel = true, .accept = true};
+    const Overlay::Button turnOff{.label = QStringLiteral("Turn Off"), .run = actions.turnOff};
+    const bool problem = !access.problem.isEmpty();
 
     if (!access.enabled) {
         dialog->setMessage(QStringLiteral(
@@ -138,9 +232,13 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const s
             "other devices only through your Tailscale network."
         ));
 
+        if (problem) {
+            addProblem(contentColumn(dialog), access);
+        }
+
         dialog->setButtons({
-            Overlay::Button{.label = QStringLiteral("Close"), .cancel = true},
-            Overlay::Button{.label = QStringLiteral("Turn On"), .kind = TextButton::Kind::Primary, .run = turnOn, .accept = true},
+            closeButton(false),
+            Overlay::Button{.label = QStringLiteral("Turn On"), .kind = TextButton::Kind::Primary, .run = actions.turnOn, .accept = true},
         });
 
         return dialog;
@@ -148,37 +246,42 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const s
 
     if (access.token.isEmpty()) {
         dialog->setMessage(QStringLiteral("The access token could not be read:\n%1").arg(access.tokenError));
-        dialog->setButtons({close});
+        dialog->setButtons({turnOff, closeButton(true)});
         return dialog;
     }
 
-    auto* content = new QWidget();
-    auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(0, 12, 0, 0);
-    column->setSpacing(8);
+    QVBoxLayout* column = contentColumn(dialog);
+
+    if (problem) {
+        addProblem(column, access);
+    }
+
     const QString warning = QStringLiteral("Whoever has the token and can reach the page can type into your panes.");
 
     if (!access.address) {
-        // Served, but only here: what to run to change that.
-        const QString command = QStringLiteral("tailscale serve --bg %1").arg(access.port);
+        // Served, but only here: one button changes that, if Tailscale is
+        // there to ask.
+        const QString here = QStringLiteral("The page is served on this computer only (127.0.0.1:%1).\n\n").arg(access.port);
 
-        dialog->setMessage(QStringLiteral(
-            "The page is served on this computer only, at http://127.0.0.1:%1.\n\n"
-            "To open it on your other devices, put it on your Tailscale network with this command, then check again:"
-        ).arg(access.port));
+        const QString how = access.tailscale
+            ? QStringLiteral(
+                  "Put on Tailscale runs `%1`, which gives the page an address that only devices signed in to "
+                  "your Tailscale network can open."
+              ).arg(ctl::tailscaleCommandLine(ctl::serveStartArguments(access.port)))
+            : QStringLiteral(
+                  "To open it on your other devices, install Tailscale (tailscale.com) on this computer and on "
+                  "them, then check again."
+              );
 
-        column->addWidget(codeLabel(command));
-        column->addWidget(copyButton(QStringLiteral("Copy Command"), command), 0, Qt::AlignHCenter);
-        column->addSpacing(6);
+        dialog->setMessage(here + how);
         column->addWidget(label(QStringLiteral("Access token"), theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted), 0, Qt::AlignHCenter);
         column->addWidget(codeLabel(access.token));
-        dialog->addContent(content);
 
-        dialog->setButtons({
-            Overlay::Button{.label = QStringLiteral("Check Again"), .run = checkAgain},
-            close,
-        });
+        const Overlay::Button next = access.tailscale
+            ? Overlay::Button{.label = QStringLiteral("Put on Tailscale"), .kind = TextButton::Kind::Primary, .run = actions.share, .accept = true}
+            : Overlay::Button{.label = QStringLiteral("Check Again"), .run = actions.checkAgain};
 
+        dialog->setButtons({turnOff, next, closeButton(!access.tailscale)});
         return dialog;
     }
 
@@ -198,49 +301,90 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const s
     note->setWordWrap(true);
     note->setAlignment(Qt::AlignCenter);
     column->addWidget(note);
-    dialog->addContent(content);
-    dialog->setButtons({close});
+    dialog->setButtons({turnOff, closeButton(true)});
+    return dialog;
+}
+
+Overlay* createWebAccessBusyDialog(QWidget* window, const QString& message)
+{
+    auto* dialog = new Overlay(window);
+    dialog->setCardWidth(kCardWidth);
+    dialog->setTitle(QStringLiteral("Web Access"));
+    dialog->setMessage(message);
+    dialog->setButtons({closeButton(true)});
     return dialog;
 }
 
 void findTailnetAddress(QObject* context, int port, const std::function<void(std::optional<QString>)>& done)
 {
-    const QString tailscale = QStandardPaths::findExecutable(QStringLiteral("tailscale"));
-
-    if (tailscale.isEmpty()) {
+    if (ctl::tailscaleProgram().isEmpty()) {
         done(std::nullopt);
         return;
     }
 
-    // Answered once: by the process finishing, failing to start, or the timeout.
-    auto* process = new QProcess(context);
-    const auto answered = std::make_shared<bool>(false);
+    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [port, done](const TailscaleAnswer& status) {
+        done(status.ok ? ctl::servedAddress(status.output, port) : std::nullopt);
+    });
+}
 
-    const auto finish = [process, answered, done](const std::optional<QString>& address) {
-        if (*answered) {
+void putOnTailnet(QObject* context, int port, const std::function<void(const std::expected<QString, QString>&)>& done)
+{
+    if (ctl::tailscaleProgram().isEmpty()) {
+        done(std::unexpected(QStringLiteral("Tailscale isn't installed on this computer (the `tailscale` command wasn't found).")));
+        return;
+    }
+
+    // The same steps as ctl::startServing: look first, so that a page that
+    // is there already isn't put there again and nothing else is replaced.
+    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const TailscaleAnswer& before) {
+        if (!before.ok) {
+            done(std::unexpected(ctl::tailscaleFailure(before.said, before.timedOut)));
             return;
         }
 
-        *answered = true;
-        process->deleteLater();
-        done(address);
-    };
+        if (const auto address = ctl::servedAddress(before.output, port)) {
+            done(*address);
+            return;
+        }
 
-    QObject::connect(process, &QProcess::finished, context, [process, port, finish](int exitCode, QProcess::ExitStatus status) {
-        const bool ok = status == QProcess::NormalExit && exitCode == 0;
-        finish(ok ? ctl::servedAddress(process->readAllStandardOutput(), port) : std::nullopt);
+        if (ctl::serveRootTaken(before.output, port)) {
+            done(std::unexpected(ctl::serveRootTakenMessage(port)));
+            return;
+        }
+
+        runTailscale(context, ctl::serveStartArguments(port), ctl::kServeChangeTimeoutMs, [context, port, done](const TailscaleAnswer& started) {
+            if (!started.ok) {
+                done(std::unexpected(ctl::tailscaleFailure(started.said, started.timedOut)));
+                return;
+            }
+
+            findTailnetAddress(context, port, [done](const std::optional<QString>& address) {
+                if (address) {
+                    done(*address);
+                } else {
+                    done(std::unexpected(QStringLiteral("Tailscale took the command but doesn't list the page: see `tailscale serve status`.")));
+                }
+            });
+        });
     });
+}
 
-    QObject::connect(process, &QProcess::errorOccurred, context, [finish] {
-        finish(std::nullopt);
+void takeOffTailnet(QObject* context, int port, const std::function<void(const std::optional<QString>&)>& done)
+{
+    // Nothing forwards anywhere without Tailscale.
+    if (ctl::tailscaleProgram().isEmpty()) {
+        done(std::nullopt);
+        return;
+    }
+
+    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const TailscaleAnswer& status) {
+        if (!status.ok) {
+            done(ctl::tailscaleFailure(status.said, status.timedOut));
+            return;
+        }
+
+        removeForwards(context, ctl::serveForwards(status.output, port), done);
     });
-
-    QTimer::singleShot(kTailscaleTimeoutMs, process, [process, finish] {
-        process->kill();
-        finish(std::nullopt);
-    });
-
-    process->start(tailscale, {QStringLiteral("serve"), QStringLiteral("status"), QStringLiteral("--json")}, QIODevice::ReadOnly);
 }
 
 } // namespace matute::client
