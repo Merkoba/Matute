@@ -31,6 +31,9 @@ struct WebAccess {
     // port), without the token; nullopt while it is only served here.
     std::optional<QString> address;
 
+    // web.read_only: the page shows the panes but can't type into them.
+    bool readOnly = false;
+
     // Whether there is a tailscale command to run (Put on Tailscale).
     bool tailscale = false;
 

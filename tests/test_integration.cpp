@@ -41,6 +41,7 @@ private Q_SLOTS:
     void sendTextReachesShell();
     void guiInputReachesShell();
     void mirrorsAttachBesideTheGui();
+    void readOnlyMirrors();
     void screenUpdates();
     void sessionConfigure();
     void webClientOnAndOff();
@@ -407,6 +408,80 @@ void TestIntegration::mirrorsAttachBesideTheGui()
     QVERIFY(waitForDump(1, QStringLiteral("got:alone")));
     QVERIFY(!ctl({QStringLiteral("dump"), QString::number(1)}).out.contains(QStringLiteral("got:too-late")));
     mirror.disconnect();
+}
+
+// web.read_only: a mirror (the web client) still sees everything, but
+// nothing it sends as input reaches a pane, while the window types as
+// before. Changing the setting hangs up on the mirrors, which learn what
+// they may do when they attach again.
+void TestIntegration::readOnlyMirrors()
+{
+    using namespace matute::protocol;
+    const QJsonObject watchPane{{QStringLiteral("panes"), QJsonArray{1}}};
+
+    // True for an update whose rows hold the text (the test shell's echo).
+    const auto shows = [](const QString& text) {
+        return [text](const QJsonObject& update) {
+            return QJsonDocument(update).toJson().contains(text.toUtf8());
+        };
+    };
+
+    const auto type = [](TestClient& client, const QString& text) {
+        client.notify(QStringLiteral("pane.input.text"), TextInput{1, text}.toJson(false));
+        KeyInput enter;
+        enter.pane = 1;
+        enter.code = QStringLiteral("Enter");
+        client.notify(QStringLiteral("pane.input.key"), enter.toJson());
+    };
+
+    const QJsonObject readOnly{
+        {QStringLiteral("create_tab_if_empty"), false},
+        {QStringLiteral("web_read_only"), true},
+    };
+
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), readOnly).has_value());
+
+    // The mirror is told, and gets the screen like any other.
+    TestClient mirror;
+    QVERIFY(mirror.connect(socketPath(), QStringLiteral("web")));
+    auto attached = mirror.call(QStringLiteral("session.attach"), {{QStringLiteral("mirror"), true}});
+    QVERIFY(attached.has_value());
+    QCOMPARE(attached->toObject().value(QLatin1String("read_only")).toBool(), true);
+    QVERIFY(mirror.call(QStringLiteral("session.watch"), watchPane).has_value());
+
+    // What it types and pastes goes nowhere; the window's line, typed
+    // after it, arrives, and the mirror sees it.
+    type(mirror, QStringLiteral("locked-out"));
+    mirror.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("locked-paste\n")}.toJson(true));
+    type(gui, QStringLiteral("from-window"));
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:from-window"))).has_value());
+    QVERIFY(waitForDump(1, QStringLiteral("got:from-window")));
+    const QString screen = ctl({QStringLiteral("dump"), QStringLiteral("1")}).out;
+    QVERIFY2(!screen.contains(QStringLiteral("locked-")), qPrintable(screen));
+
+    // Reading is what it is for.
+    const QJsonObject rows{{QStringLiteral("pane"), 1}, {QStringLiteral("from"), 0}, {QStringLiteral("count"), 1}};
+    QVERIFY(mirror.call(QStringLiteral("pane.read_rows"), rows).has_value());
+
+    // Not a yes or no: refused, and nothing changes.
+    QVERIFY(!gui.call(QStringLiteral("session.configure"), {{QStringLiteral("web_read_only"), 3}}).has_value());
+    QVERIFY(mirror.call(QStringLiteral("pane.read_rows"), rows).has_value());
+
+    // Turned off: the mirror is hung up on, and the one that comes back may type.
+    QVERIFY(gui.call(QStringLiteral("session.configure"), {{QStringLiteral("web_read_only"), false}}).has_value());
+    QTest::qWait(300);
+    QVERIFY(!mirror.call(QStringLiteral("pane.read_rows"), rows, 500).has_value());
+    TestClient back;
+    QVERIFY(back.connect(socketPath(), QStringLiteral("web")));
+    attached = back.call(QStringLiteral("session.attach"), {{QStringLiteral("mirror"), true}});
+    QVERIFY(attached.has_value());
+    QCOMPARE(attached->toObject().value(QLatin1String("read_only")).toBool(), false);
+    type(back, QStringLiteral("let-in"));
+    QVERIFY(waitForDump(1, QStringLiteral("got:let-in")));
+    back.disconnect();
+    gui.disconnect();
 }
 
 void TestIntegration::screenUpdates()

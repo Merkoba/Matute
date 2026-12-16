@@ -17,6 +17,8 @@
         tabs: $('tabs'),
         infoPlace: $('info-place'),
         infoState: $('info-state'),
+        readOnly: $('read-only'),
+        controls: $('controls'),
         stage: $('stage'),
         term: $('term'),
         grid: $('grid'),
@@ -142,6 +144,11 @@
 
         ctrlArmed: false,
         history: null,
+
+        // web.read_only on the desktop: the daemon takes no input from this
+        // page, so it offers none (no keys, no text field, no wheel into
+        // programs). Looking, history and the page's own settings stay.
+        readOnly: false,
 
         // Whether the view keeps up with the cursor of a pane taller than
         // the screen: until the user scrolls it out of view.
@@ -316,15 +323,37 @@
     setInterval(checkConnection, PING_INTERVAL_MS);
 
     function notify(method, params) {
+        // Read-only: nothing that is input leaves the page (the daemon
+        // would drop it anyway).
+        if (state.readOnly && method.startsWith('pane.input.')) {
+            return;
+        }
+
         if (conn.ready) {
             conn.socket.send(JSON.stringify({ jsonrpc: '2.0', method, params }));
         }
+    }
+
+    // Shows or hides what types into a pane, as the daemon allows.
+    function setReadOnly(readOnly) {
+        if (state.readOnly === readOnly) {
+            return;
+        }
+
+        state.readOnly = readOnly;
+        el.readOnly.hidden = !readOnly;
+        el.controls.hidden = readOnly;
+        armCtrl(false);
+
+        // The terminal gets the room the controls had (or gives it back).
+        layoutGrid();
     }
 
     const notifications = {
         'web.ready'(params) {
             conn.ready = true;
             conn.attempt = 0;
+            setReadOnly(params.read_only === true);
             state.meta.clear();
 
             for (const meta of params.panes || []) {
@@ -1215,6 +1244,16 @@
             return;
         }
 
+        // Read-only, the wheel can't go to the program: it opens the
+        // history, as it does over a shell.
+        if (state.readOnly) {
+            if (direction < 0 && term.historyRows > 0) {
+                openHistory(3 * (parseFloat(el.term.style.getPropertyValue('--rh')) || 0));
+            }
+
+            return;
+        }
+
         if (term.modes.mouse_tracking && !shift) {
             const at = cellAt(point.x, point.y);
 
@@ -1374,7 +1413,8 @@
     }
 
     function sendKey(code, mods, text) {
-        if (!state.pane) {
+        // Read-only, a key does nothing at all: it doesn't leave the history either.
+        if (!state.pane || state.readOnly) {
             return;
         }
 
@@ -1398,7 +1438,7 @@
     }
 
     function sendText(text) {
-        if (state.pane && text) {
+        if (state.pane && text && !state.readOnly) {
             closeHistory();
             resumeFollowing();
             notify('pane.input.text', { pane: state.pane, text });
@@ -1543,7 +1583,7 @@
         event.preventDefault();
         const text = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
 
-        if (state.pane && text) {
+        if (state.pane && text && !state.readOnly) {
             closeHistory();
             resumeFollowing();
             notify('pane.input.paste', { pane: state.pane, text, source: 'clipboard' });

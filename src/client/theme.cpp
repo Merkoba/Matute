@@ -297,6 +297,7 @@ QJsonObject sessionSettings()
         {QStringLiteral("cursor_shape"), current().cursorShape},
         {QStringLiteral("web_enabled"), current().webEnabled},
         {QStringLiteral("web_port"), current().webPort},
+        {QStringLiteral("web_read_only"), current().webReadOnly},
     };
 }
 

@@ -889,6 +889,7 @@ void TestConfig::validValuesApply()
     // The web client: off unless asked for, on a port that needs no privileges.
     QCOMPARE(Settings{}.webEnabled, false);
     QCOMPARE(Settings{}.webPort, 7717);
+    QCOMPARE(Settings{}.webReadOnly, false);
     const ParseResult web = parseSettings(QStringLiteral("web.enabled = true\nweb.port = 8080\n"));
     QVERIFY(web.diagnostics.empty());
     QCOMPARE(web.settings.webEnabled, true);

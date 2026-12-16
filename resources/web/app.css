@@ -311,6 +311,15 @@ button {
     text-overflow: ellipsis;
 }
 
+/* web.read_only: says why there is nothing to type with. */
+.read-only {
+    flex: none;
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font-size: 11.5px;
+}
+
 .info-state[data-state="needs_input"] {
     color: var(--attention);
 }

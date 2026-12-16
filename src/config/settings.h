@@ -55,6 +55,7 @@ struct Settings {
     // [web]
     bool webEnabled = false;
     int webPort = 7717;
+    bool webReadOnly = false;
 
     // [colors]
     // A built-in scheme (config/color_themes.h); the color keys below that

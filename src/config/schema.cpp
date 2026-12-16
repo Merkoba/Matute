@@ -185,6 +185,13 @@ constexpr std::array kSpecs = {
         .maximum = 65535,
         .doc = "Port the web page is served on (on 127.0.0.1)."_L1,
     },
+    SettingSpec{
+        .table = "web"_L1,
+        .key = "read_only"_L1,
+        .field = &Settings::webReadOnly,
+        .doc = "The web page only shows your panes: it can read their screens and history, but not type, paste, "
+               "press keys or scroll inside programs. The daemon refuses that input, whatever the page sends."_L1,
+    },
     // [colors]
     SettingSpec{
         .table = "colors"_L1,

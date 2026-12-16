@@ -48,6 +48,9 @@ struct SessionSettings {
     // Whether matute-web runs, and on which port.
     std::optional<bool> webEnabled;
     std::optional<std::int64_t> webPort;
+
+    // Whether mirrors (the web client) may only look.
+    std::optional<bool> webReadOnly;
 };
 
 namespace {
@@ -100,6 +103,14 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
         }
 
         out.webEnabled = value.toBool();
+    }
+
+    if (const QJsonValue value = params.value(QLatin1String("web_read_only")); !value.isUndefined() && !value.isNull()) {
+        if (!value.isBool()) {
+            return std::unexpected(QStringLiteral("'web_read_only' must be a boolean"));
+        }
+
+        out.webReadOnly = value.toBool();
     }
 
     // Absent leaves the session file as it is: off, until a GUI turns it on.
@@ -528,6 +539,13 @@ Pane* Server::inputTarget(const ClientConnection& connection, protocol::PaneId p
         return nullptr;
     }
 
+    // web.read_only: every kind of input (keys, text, paste, the wheel,
+    // focus) comes through here, so a mirror's is dropped in one place.
+    if (m_webReadOnly && isMirror(connection)) {
+        qCDebug(lcIpc) << "mirror" << connection.id() << "sent input while the web client is read-only";
+        return nullptr;
+    }
+
     Pane* target = m_session.pane(pane);
 
     if (target == nullptr) {
@@ -681,6 +699,23 @@ bool Server::applySessionSettings(const SessionSettings& settings)
         m_store->setHistoryEnabled(*settings.restoreScrollback);
     }
 
+    if (settings.webReadOnly && *settings.webReadOnly != m_webReadOnly) {
+        m_webReadOnly = *settings.webReadOnly;
+        qCInfo(lcIpc) << "mirrors are now" << (m_webReadOnly ? "read-only" : "allowed to type");
+
+        // A mirror learns what it may do when it attaches: hang up, and the
+        // web client's browsers come back and are told. (The input itself
+        // is refused from this moment on, whatever they believe.)
+        // (A copy: a connection that closes leaves the list.)
+        const std::vector<QPointer<ClientConnection>> mirrors = m_mirrors;
+
+        for (const QPointer<ClientConnection>& mirror : mirrors) {
+            if (mirror) {
+                mirror->closeAfterFlush();
+            }
+        }
+    }
+
     const bool webEnabled = settings.webEnabled.value_or(m_webEnabled);
     const int webPort = settings.webPort ? static_cast<int>(*settings.webPort) : m_webPort;
 
@@ -785,7 +820,11 @@ Server::Result Server::attachMirror(ClientConnection& connection, bool binary)
     // Nothing is sent until it names panes with session.watch.
     m_flusher->addClient(&connection, binary, ScreenFlusher::Follow::Watched);
 
-    return attachResult();
+    // A mirror is also told whether its input is taken (web.read_only), so
+    // that the page can leave out what would do nothing.
+    QJsonObject result = attachResult();
+    result.insert(QStringLiteral("read_only"), m_webReadOnly);
+    return result;
 }
 
 Server::Result Server::handleWatch(ClientConnection& connection, const QJsonObject& params)

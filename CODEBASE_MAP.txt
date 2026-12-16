@@ -108,7 +108,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
                         LayoutDefinition, file order; not in kSpecs); keyBindings (map Action -> keys the file sets, not in
                         kSpecs) + keysFor(action) (own list or the default); colorTheme (colors.theme).
-                        webEnabled/webPort ([web]: the web client, docs/web.md).
+                        webEnabled/webPort/webReadOnly ([web]: the web client, docs/web.md).
   color_themes.h/.cpp   ColorTheme {name, title, group (picker submenu; empty = default, top level), foreground, background,
                         cursor, selection, palette}; kColorThemeCount + kColorThemeNames (colors.theme choices, derived from
                         the table); kInterfaceThemes (interface.theme) and kCursorShapes (cursor.shape) live in settings.h; kThemes data, group by group (Soft Dark, Vivid Dark, Light = published schemes; Colors,
@@ -252,7 +252,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         (registerInputHandlers, inputTarget: the GUI and mirrors only), GUI slot m_attached (takeover) +
                         m_mirrors (attachMirror, isMirror, handleWatch = session.watch -> ScreenFlusher::watch; pane.resize
                         refused), syncReceivers/attachResult (one sent-layout/meta cache for all attached clients),
-                        web_enabled/web_port -> webAccessChanged signal, hello's "mirrors",
+                        web_enabled/web_port -> webAccessChanged signal, web_read_only -> m_webReadOnly (inputTarget refuses mirrors; attachMirror "read_only"), hello's "mirrors",
                         layout/meta/bell/notification notifications to all (notifyAttached), clipboard to the GUI only, shutdown (SessionStore::finish, SIGHUP -> 1 s -> SIGKILL).
 
 src/client/   (library matute_client + executable matute)
@@ -562,7 +562,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
                         runSendText/runShutdown/runInstallHooks (install + uninstall, y/N prompt), runConfig (check/default/
                         path), runWeb (address + token from config.toml's web.port and common/web_token; the tailnet
                         address from web_address; --qr, --url, --new-token; --on / --off: writeWebEnabled (config::setSetting)
-                        + tellDaemonAboutWeb (session.configure web_enabled/web_port, so no window is needed), --tailscale:
+                        + tellDaemonAboutWeb (session.configure web_enabled/web_port/web_read_only, so no window is needed), --tailscale:
                         startServing, --off (turnWebOff): stopServing; refused when MATUTE_BUILD_WEB=OFF), printUsage.
   qr_code.h/.cpp        The ONLY QR library user: QrMatrix {size, modules, dark(x, y)}, encodeQr (level M; the library's
                         exception -> std::expected), renderQr (half blocks, black on white ANSI, kQuietZone).
@@ -649,6 +649,8 @@ tests/
                         ratios, name, focus, cwd, commands), selectionTextFollowsDroppedRows (2000-line scrollback flooded
                         with seq: stale numbering still copies the same row, clipped/empty when dropped), shell exit, second daemon,
                         shutdown.
+                        readOnlyMirrors (web_read_only: a mirror's text/keys/paste dropped, read_rows kept, the
+                        window still types, a change hangs up on mirrors, attach result read_only),
                         webClientOnAndOff (matutectl web --on/--tailscale/--off against a stand-in tailscale:
                         setting, listening port, only its own forward; a window's web_enabled outlives the window).
   test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
@@ -707,7 +709,7 @@ Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or ha
 Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser), D=daemon.
   hello               C/T/W->D  Server::handleHello (result "mirrors": true)   (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect / W: web_session.cpp)
   session.attach      C->D    Server::handleAttach (theme, shell, scrollback_lines, restore_session, restore_scrollback, cursor_shape,
-                              web_enabled, web_port, screen_encoding) -> applySessionSettings,
+                              web_enabled, web_port, web_read_only, screen_encoding) -> applySessionSettings,
                               ScreenFlusher::addClient(Follow::ActiveTab)
                               (C: DaemonClient::onConnected, asks for binary)
   session.attach      W->D    {"mirror": true} -> Server::attachMirror -> ScreenFlusher::addClient(Follow::Watched)   (W: WebSession::handleDaemonFrame)
@@ -914,6 +916,10 @@ Takeover: second GUI session.attach -> session.detached {takeover} -> TakenOver 
   (Mirrors are not taken over and take nothing over.)
 Web client: config web.enabled -> theme::sessionSettings (web_enabled, web_port) -> session.attach/configure ->
   Server::applySessionSettings -> webAccessChanged -> WebBridge::configure -> posix_spawn matute-web --port N --with-parent.
+  Read only: config web.read_only -> web_read_only (theme::sessionSettings, matutectl tellDaemonAboutWeb) ->
+  Server::applySessionSettings (m_webReadOnly; a change closes the mirrors) -> Server::inputTarget drops every
+  pane.input.* of a mirror; attachMirror result "read_only" -> web.ready -> app.js setReadOnly (hides #controls, shows
+  #read-only, notify() drops pane.input.*, scrollPast only opens the history).
   Switch: Web Access card Turn On/Off (MainWindow::showWebAccess / turnWebAccessOff -> writeSetting web.enabled -> the
   path above) or `matutectl web --on|--off` (writeWebEnabled + tellDaemonAboutWeb -> session.configure, no window needed).
   Tailnet: Put on Tailscale / --tailscale -> putOnTailnet / ctl::startServing (`tailscale serve --bg PORT`); Turn Off /

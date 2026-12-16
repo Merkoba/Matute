@@ -59,7 +59,24 @@ can't find out by itself). Don't put it on the public internet (no
 `tailscale funnel`, no port forward): the token would be all that stands
 between the world and a shell.
 
-**Whoever has the token and can reach the page can run commands as you.**
+### Read only
+
+```toml
+web.read_only = true
+```
+
+makes the page a window to look through: it shows the panes, their history
+and their agents' states, and that is all. The keys and the text field are
+gone, a "Read only" label takes their place, and the wheel only scrolls the
+history. It is the daemon that refuses the input (keys, text, paste, the
+wheel, focus), for every web client at once, so a page that was changed to
+send it anyway gets nowhere. Changing the setting takes effect at once:
+browsers that are connected are hung up on and come back in the new mode.
+With it on, someone who has the token can read your screens, which may hold
+secrets, but can't run anything.
+
+**Whoever has the token and can reach the page can run commands as you**
+(unless `web.read_only` is on: then they can read your panes).
 `matutectl web --new-token` replaces the token; every browser is asked
 again (ones that are connected within half a minute).
 
@@ -120,6 +137,14 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   has been opened once. The daemon never reads `config.toml`, so an edit made
   while no window is open waits for the next one; `matutectl web --on` /
   `--off` send the same `session.configure` themselves and don't wait.
+- **Read only** (`web.read_only` -> `web_read_only` in `session.attach` /
+  `session.configure`, also sent by `matutectl web --on`): the daemon drops
+  input from mirrors in `Server::inputTarget`, the one place all five
+  `pane.input.*` notifications pass, and a mirror's attach result says
+  `"read_only": true`, which reaches the page in `web.ready`. When the
+  setting changes the daemon closes its mirror connections; `matute-web`
+  then closes the browsers' sockets and the page reconnects. `matute-web`'s
+  own method filter is unchanged: the daemon is where it is enforced.
 - **Tailscale** (`ctl/web_address.cpp`, shared by `matutectl` and the Web
   Access card): `serveForwards` / `serveRootTaken` read `tailscale serve
   status --json`, `serveStartArguments` / `serveStopArguments` are the only

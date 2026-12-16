@@ -738,6 +738,15 @@ phone doesn't switch tabs on the desktop.
 Whoever has the token and can reach the page can run commands as you.
 `matutectl web --new-token` replaces it. The page can look and type; it
 can't open, close or resize panes, change settings or stop the daemon.
+
+To let it look but not type, set
+
+```toml
+web.read_only = true
+```
+
+The page then shows your panes and their history without the keys and the
+text field, and the daemon refuses any input from it.
 Details and design: [`docs/web.md`](docs/web.md).
 
 ## Claude Code hooks

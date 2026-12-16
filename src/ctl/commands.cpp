@@ -720,7 +720,7 @@ enum class DaemonTold {
 // Tells a running daemon to start or stop serving the web client now, the
 // way a window does when it reads the settings file: without this the
 // change would wait for the next window to connect.
-DaemonTold tellDaemonAboutWeb(bool enabled, int port)
+DaemonTold tellDaemonAboutWeb(bool enabled, const config::Settings& settings)
 {
     if (!QFile::exists(clientSocketPath())) {
         return DaemonTold::NoDaemon;
@@ -732,9 +732,12 @@ DaemonTold tellDaemonAboutWeb(bool enabled, int port)
         return DaemonTold::Failed;
     }
 
+    // Read-only goes with it: a page turned on from here must not be more
+    // open than the settings file says.
     const QJsonObject params{
         {QStringLiteral("web_enabled"), enabled},
-        {QStringLiteral("web_port"), port},
+        {QStringLiteral("web_port"), settings.webPort},
+        {QStringLiteral("web_read_only"), settings.webReadOnly},
     };
 
     if (auto result = client->call(protocol::method::kSessionConfigure, params); !result) {
@@ -780,7 +783,7 @@ int turnWebOff(const QString& text, const config::Settings& settings)
         }
     }
 
-    const DaemonTold told = tellDaemonAboutWeb(false, settings.webPort);
+    const DaemonTold told = tellDaemonAboutWeb(false, settings);
 
     if (told == DaemonTold::Failed) {
         std::println("The running daemon wasn't told: if it serves the page, it does until a Matute window");
@@ -881,7 +884,7 @@ int runWeb(const QStringList& args)
     }
 
     if (on) {
-        switch (tellDaemonAboutWeb(true, settings.webPort)) {
+        switch (tellDaemonAboutWeb(true, settings)) {
         case DaemonTold::Yes:
             std::println("The web client is on.");
             break;
@@ -935,6 +938,11 @@ int runWeb(const QStringList& args)
     }
 
     std::println("Token:    {}", token->toStdString());
+
+    if (settings.webReadOnly) {
+        std::println("Access:   read only (web.read_only): the page shows your panes but can't type into them");
+    }
+
     std::println();
 
     if (!settings.webEnabled) {
@@ -978,8 +986,13 @@ int runWeb(const QStringList& args)
         std::println();
     }
 
-    std::println("Whoever has the token and can reach the page can type into your panes: keep both");
-    std::println("to yourself.");
+    if (settings.webReadOnly) {
+        std::println("Whoever has the token and can reach the page can read your panes: keep both to yourself.");
+    } else {
+        std::println("Whoever has the token and can reach the page can type into your panes: keep both");
+        std::println("to yourself.");
+    }
+
     return 0;
 }
 

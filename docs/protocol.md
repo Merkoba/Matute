@@ -113,7 +113,8 @@ Makes this connection a screen client, in one of two roles:
 - **A mirror** (`"mirror": true`; the web bridge attaches one per browser).
   Any number, next to the GUI or without one, and neither takes anything
   from the other. A mirror gets the same result and the same notifications
-  (§5.4, except `pane.clipboard`) and can send input (§5.2), but is sent no
+  (§5.4, except `pane.clipboard`) plus `"read_only"` (below), and can send
+  input (§5.2) unless that is true, but is sent no
   screen until it names panes with `session.watch` (then at most one update
   per pane per 50 ms), and can't resize panes. The daemon doesn't otherwise
   limit what a mirror connection may request, any more than it does for
@@ -137,6 +138,7 @@ params: {
   "cursor_shape": "block",         // optional: "block" | "bar" | "underline", until a program picks one
   "web_enabled": false,            // optional: run matute-web (docs/web.md)...
   "web_port": 7717,                // optional: ...on this port of 127.0.0.1 (1024..65535)
+  "web_read_only": false,          // optional: mirrors may look but not send input
   "create_tab_if_empty": true,
   "screen_encoding": "binary",     // optional: "json" (default) or "binary" (§5.3)
   "mirror": false                  // optional: attach as a mirror instead of the GUI
@@ -180,6 +182,16 @@ web client (docs/web.md). Off until a GUI says otherwise; `web_enabled`
 without a port ever having been sent does nothing. Daemons from before the
 web client ignore both.
 
+`web_read_only` (the GUI's `web.read_only`) makes every mirror read-only:
+the daemon drops their `pane.input.*` notifications (keys, text, paste,
+mouse and focus alike), while `session.watch`, `pane.read_rows` and the
+notifications they receive stay. A mirror's attach result carries
+`"read_only": true | false`, so that the web page can leave out its typing
+controls. When the value changes, the daemon closes its mirror connections:
+they attach again and get the new one. Off until a client says otherwise;
+daemons from before it ignore the field and send no `read_only` (absent
+means input is taken).
+
 ### `session.watch` (mirror → daemon, request)
 
 ```jsonc
@@ -196,10 +208,10 @@ isn't a mirror gets `-32005`. A watched pane that closes just drops out.
 
 ### `session.configure` (gui / ctl → daemon, request)
 
-The GUI's settings changed (or `matutectl web --on` / `--off` sends `web_enabled` and `web_port`
-on its own, so that the page starts or stops with no window open): the same optional `theme`, `shell`,
+The GUI's settings changed (or `matutectl web --on` / `--off` sends `web_enabled`, `web_port` and
+`web_read_only` on its own, so that the page starts or stops with no window open): the same optional `theme`, `shell`,
 `scrollback_lines`, `restore_session`, `restore_scrollback`,
-`cursor_shape`, `web_enabled` and `web_port` fields as `session.attach`,
+`cursor_shape`, `web_enabled`, `web_port` and `web_read_only` fields as `session.attach`,
 validated the same way (`restore_session` only starts or stops the saving
 here; tabs are restored at an attach). The
 theme applies to every pane at once, and when it differs from the current
@@ -641,7 +653,7 @@ matcher group per event above, appended to any existing groups:
   with a 1.7 daemon, minus those features, so a daemon that survives the
   update keeps its sessions.
 - The web client added mirrors (`session.attach {"mirror"}`,
-  `session.watch`, `hello`'s `mirrors`) and the attach fields `web_enabled`
-  and `web_port` without a bump: the GUI works with an older daemon, minus
+  `session.watch`, `hello`'s `mirrors`) and the attach fields `web_enabled`,
+  `web_port` and `web_read_only` without a bump: the GUI works with an older daemon, minus
   the web client, and `matute-web` refuses a daemon whose `hello` doesn't
   say `mirrors`.

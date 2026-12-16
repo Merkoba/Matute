@@ -256,8 +256,6 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const W
         addProblem(column, access);
     }
 
-    const QString warning = QStringLiteral("Whoever has the token and can reach the page can type into your panes.");
-
     if (!access.address) {
         // Served, but only here: one button changes that, if Tailscale is
         // there to ask.
@@ -297,9 +295,15 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const W
     column->addWidget(label(QStringLiteral("Access token"), theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted), 0, Qt::AlignHCenter);
     column->addWidget(codeLabel(access.token));
     column->addWidget(copyButton(QStringLiteral("Copy Link"), link), 0, Qt::AlignHCenter);
-    QLabel* note = label(warning, theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted);
-    note->setWordWrap(true);
+
+    // Short enough for one line of the card, and set apart from Copy Link.
+    const QString reach = access.readOnly
+        ? QStringLiteral("Read only: anyone with the token can read your panes.")
+        : QStringLiteral("Anyone with the token can type into your panes.");
+
+    QLabel* note = label(reach, theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted);
     note->setAlignment(Qt::AlignCenter);
+    column->addSpacing(10);
     column->addWidget(note);
     dialog->setButtons({turnOff, closeButton(true)});
     return dialog;

@@ -147,6 +147,9 @@ private:
     // The web settings last received (off until a GUI says otherwise).
     bool m_webEnabled = false;
     int m_webPort = 0;
+
+    // web.read_only: mirrors (the web client's browsers) look but don't type.
+    bool m_webReadOnly = false;
 };
 
 } // namespace matute::daemon

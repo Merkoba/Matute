@@ -2032,6 +2032,7 @@ void MainWindow::showWebAccess(const QString& problem, bool animate)
     WebAccess access;
     access.enabled = settings.webEnabled;
     access.port = settings.webPort;
+    access.readOnly = settings.webReadOnly;
     access.tailscale = !ctl::tailscaleProgram().isEmpty();
     access.problem = problem;
     WebAccessActions actions;
