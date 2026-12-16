@@ -10,6 +10,7 @@ Q_LOGGING_CATEGORY(lcIpc, "matute.ipc")
 Q_LOGGING_CATEGORY(lcUi, "matute.ui")
 Q_LOGGING_CATEGORY(lcAgent, "matute.agent")
 Q_LOGGING_CATEGORY(lcPty, "matute.pty")
+Q_LOGGING_CATEGORY(lcWeb, "matute.web")
 
 namespace matute {
 

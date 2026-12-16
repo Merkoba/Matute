@@ -26,3 +26,6 @@ matute_add_fuzzer(fuzz_json fuzz_json.cpp matute_ctl)
 
 # Settings files: TOML parsing, schema checks and copying settings in.
 matute_add_fuzzer(fuzz_config fuzz_config.cpp matute_config)
+
+# What a network connection sends to matute-web: the HTTP request head.
+matute_add_fuzzer(fuzz_web fuzz_web.cpp matute_web)

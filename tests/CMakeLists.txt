@@ -47,6 +47,12 @@ target_compile_definitions(test_integration PRIVATE
     MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
 )
 
+# matute-web: request parsing, the token, and a WebSocket through an
+# in-process server to a real matuted.
+matute_add_test(test_web SOURCES test_web.cpp test_client.cpp test_client.h LIBS matute_web)
+add_dependencies(test_web matuted)
+target_compile_definitions(test_web PRIVATE MATUTED_PATH="$<TARGET_FILE:matuted>")
+
 # GUI: screen model + renderer (offscreen), and the daemon connection against
 # a real (auto-started) matuted.
 if(TARGET matute_client)

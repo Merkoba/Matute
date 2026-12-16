@@ -30,6 +30,7 @@ namespace method {
 inline constexpr QLatin1StringView kHello{"hello"};
 inline constexpr QLatin1StringView kSessionAttach{"session.attach"};
 inline constexpr QLatin1StringView kSessionConfigure{"session.configure"};
+inline constexpr QLatin1StringView kSessionWatch{"session.watch"};
 inline constexpr QLatin1StringView kSessionList{"session.list"};
 inline constexpr QLatin1StringView kDaemonShutdown{"daemon.shutdown"};
 

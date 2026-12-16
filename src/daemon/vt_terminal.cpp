@@ -1099,6 +1099,22 @@ void ScreenDamage::clear()
     std::ranges::fill(rows, false);
 }
 
+void ScreenDamage::merge(const ScreenDamage& other)
+{
+    if (rows.size() != other.rows.size()) {
+        rows.assign(other.rows.size(), false);
+        full = true;
+    }
+
+    full = full || other.full;
+
+    for (std::size_t y = 0; y < rows.size(); ++y) {
+        if (other.rows[y]) {
+            rows[y] = true;
+        }
+    }
+}
+
 QByteArray VtTerminal::encodeKey(const protocol::KeyInput& key)
 {
     Impl& impl = *m_impl;

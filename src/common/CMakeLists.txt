@@ -11,6 +11,8 @@ add_library(matute_common STATIC
     sys_error.h
     unique_fd.cpp
     unique_fd.h
+    web_token.cpp
+    web_token.h
 )
 
 target_include_directories(matute_common PUBLIC

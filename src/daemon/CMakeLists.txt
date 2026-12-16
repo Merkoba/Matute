@@ -25,6 +25,8 @@ add_library(matute_daemon STATIC
     signal_pipe.h
     vt_terminal.cpp
     vt_terminal.h
+    web_bridge.cpp
+    web_bridge.h
 )
 
 # The daemon links QtCore and QtNetwork only; nothing from QtGui/QtWidgets.

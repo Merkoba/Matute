@@ -885,6 +885,17 @@ void TestConfig::validValuesApply()
     QVERIFY(dotted.diagnostics.empty());
     QCOMPARE(dotted.settings.fontSize, 14.0);
     QCOMPARE(dotted.settings.cursor, Rgba{0xFFFF0000});
+
+    // The web client: off unless asked for, on a port that needs no privileges.
+    QCOMPARE(Settings{}.webEnabled, false);
+    QCOMPARE(Settings{}.webPort, 7717);
+    const ParseResult web = parseSettings(QStringLiteral("web.enabled = true\nweb.port = 8080\n"));
+    QVERIFY(web.diagnostics.empty());
+    QCOMPARE(web.settings.webEnabled, true);
+    QCOMPARE(web.settings.webPort, 8080);
+    const ParseResult privileged = parseSettings(QStringLiteral("web.port = 80\n"));
+    QCOMPARE(privileged.count(Severity::Error), 1);
+    QCOMPARE(privileged.settings.webPort, 7717);
 }
 
 void TestConfig::syntaxErrorHasPosition()

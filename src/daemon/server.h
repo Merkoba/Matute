@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <vector>
 
 class QLocalServer;
 class QTimer;
@@ -27,7 +28,9 @@ class SessionStore;
 struct SessionSettings;
 
 // Accepts clients on the Unix socket, answers requests against the Session and
-// pushes notifications to the attached GUI (docs/protocol.md).
+// pushes notifications to the attached clients (docs/protocol.md): one GUI,
+// which owns the panes' sizes and the session's settings, and any number of
+// mirrors (the web bridge), which see and type into the same panes.
 class Server : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(Server)
@@ -42,12 +45,15 @@ public:
     std::expected<void, QString> listen(const QString& path);
 
     // Kills every session (SIGHUP, then SIGKILL after a grace period), tells
-    // the attached client, and emits finished() when done.
+    // the attached clients, and emits finished() when done.
     void shutdown();
 
 Q_SIGNALS:
     // Shutdown finished; the daemon should exit.
     void finished();
+
+    // The GUI's settings turned the web client on or off, or moved its port.
+    void webAccessChanged(bool enabled, int port);
 
 private:
     using Result = std::expected<QJsonValue, protocol::RpcError>;
@@ -67,6 +73,7 @@ private:
     // Request handlers (one per method, see registerHandlers()).
     Result handleHello(ClientConnection& connection, const QJsonObject& params);
     Result handleAttach(ClientConnection& connection, const QJsonObject& params);
+    Result handleWatch(ClientConnection& connection, const QJsonObject& params);
     Result handleList(const QJsonObject& params);
     Result handleTabCreate(const QJsonObject& params);
     Result handleTabCloseInfo(const QJsonObject& params);
@@ -86,13 +93,30 @@ private:
     void registerInputHandlers();
 
     // The pane input from this connection goes to, or nullptr (and a debug
-    // log) if the connection isn't the attached client or the pane is gone.
+    // log) if the connection isn't attached or the pane is gone.
     Pane* inputTarget(const ClientConnection& connection, protocol::PaneId pane) const;
+
+    // Attaches a connection as a mirror: next to the GUI, without its role.
+    Result attachMirror(ClientConnection& connection, bool binary);
+
+    [[nodiscard]] bool isMirror(const ClientConnection& connection) const;
+
+    // True while a GUI or a mirror is attached.
+    [[nodiscard]] bool hasReceivers() const;
+
+    // Sends the attached clients whatever layout or pane metadata they
+    // haven't been sent yet, so that all of them (and a client attaching
+    // now, whose result carries the current state) have the same.
+    void syncReceivers();
+
+    // The current layout and every pane's metadata as an attach result,
+    // remembered as what the attached clients have.
+    QJsonObject attachResult();
 
     // Pane lookup that turns a bad id into an RPC error.
     std::expected<Pane*, protocol::RpcError> paneFromParams(const QJsonObject& params) const;
 
-    // Notifications to the attached client.
+    // Notifications to every attached client.
     void notifyAttached(QAnyStringView method, const QJsonObject& params);
     void sendLayoutIfChanged();
     void sendPaneMetaIfChanged(protocol::PaneId pane);
@@ -104,15 +128,25 @@ private:
     QHash<QString, Handler> m_handlers;
     QHash<QString, NotificationHandler> m_notificationHandlers;
     quint64 m_nextConnectionId = 1;
+
+    // The GUI: a single slot, a second one takes over.
     QPointer<ClientConnection> m_attached;
 
-    // What the attached client last received, to avoid redundant notifications.
+    // Clients attached with "mirror".
+    std::vector<QPointer<ClientConnection>> m_mirrors;
+
+    // What the attached clients last received (all of them the same), to
+    // avoid redundant notifications.
     std::optional<protocol::Layout> m_sentLayout;
     std::map<protocol::PaneId, protocol::PaneMeta> m_sentMeta;
 
     ScreenFlusher* m_flusher = nullptr;
     QTimer* m_killTimer = nullptr;
     bool m_shuttingDown = false;
+
+    // The web settings last received (off until a GUI says otherwise).
+    bool m_webEnabled = false;
+    int m_webPort = 0;
 };
 
 } // namespace matute::daemon

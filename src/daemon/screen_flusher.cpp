@@ -10,6 +10,8 @@
 
 #include <QTimer>
 
+#include <algorithm>
+
 namespace matute::daemon {
 
 ScreenFlusher::ScreenFlusher(Session& session, QObject* parent)
@@ -20,45 +22,72 @@ ScreenFlusher::ScreenFlusher(Session& session, QObject* parent)
     m_timer->setInterval(kFlushIntervalMs);
     m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &ScreenFlusher::onTick);
-    updateVisibility();
 }
 
 ScreenFlusher::~ScreenFlusher() = default;
 
-void ScreenFlusher::setClient(ClientConnection* client, bool binary)
+void ScreenFlusher::addClient(ClientConnection* client, bool binary, Follow follow)
 {
-    m_binary = binary;
+    Client* entry = findClient(client);
 
-    if (m_client != client) {
-        if (m_client) {
-            disconnect(m_client, &ClientConnection::drained, this, nullptr);
-        }
-
-        m_client = client;
+    if (entry == nullptr) {
+        entry = &m_clients.emplace_back();
+        entry->connection = client;
 
         // A drained socket gets the accumulated damage right away.
-        if (client != nullptr) {
-            connect(client, &ClientConnection::drained, this, [this] {
-                schedule();
-            });
-        }
-    }
-
-    if (client == nullptr) {
-        return;
+        connect(client, &ClientConnection::drained, this, [this] {
+            schedule();
+        });
     }
 
     // Also when the same connection attaches again: an attach always starts
-    // with full snapshots (it may have reset its screens, or switched encoding).
-    for (auto& [id, state] : m_panes) {
-        state.sent.reset();
-    }
+    // with full snapshots (it may have reset its screens, or switched
+    // encoding or role).
+    entry->binary = binary;
+    entry->follow = follow;
+    entry->panes.clear();
+    entry->visible = follow == Follow::ActiveTab ? activeTabPanes() : std::set<protocol::PaneId>();
 
-    for (const protocol::PaneId pane : m_visible) {
-        requireFull(pane);
+    for (const protocol::PaneId pane : entry->visible) {
+        requireFull(*entry, pane);
     }
 
     // The attach response must reach the client before the first update.
+    QTimer::singleShot(0, this, &ScreenFlusher::schedule);
+}
+
+void ScreenFlusher::removeClient(const ClientConnection* client)
+{
+    if (client != nullptr) {
+        disconnect(client, &ClientConnection::drained, this, nullptr);
+    }
+
+    std::erase_if(m_clients, [client](const Client& entry) {
+        return entry.connection == client;
+    });
+}
+
+void ScreenFlusher::watch(const ClientConnection* client, const std::set<protocol::PaneId>& panes)
+{
+    Client* entry = findClient(client);
+
+    if (entry == nullptr || entry->follow != Follow::Watched) {
+        return;
+    }
+
+    // What it has of the panes it stops watching is of no use once it
+    // watches them again: that starts with a full snapshot.
+    std::erase_if(entry->panes, [&panes](const auto& item) {
+        return !panes.contains(item.first);
+    });
+
+    entry->visible = panes;
+
+    for (const protocol::PaneId pane : panes) {
+        requireFull(*entry, pane);
+    }
+
+    // The answer to session.watch must reach the client before the snapshots.
     QTimer::singleShot(0, this, &ScreenFlusher::schedule);
 }
 
@@ -66,8 +95,8 @@ void ScreenFlusher::paneTouched(protocol::PaneId pane)
 {
     m_panes[pane].touched = true;
 
-    // Hidden panes are snapshotted when their tab becomes visible.
-    if (m_visible.contains(pane)) {
+    // Panes nobody sees are snapshotted when someone does.
+    if (anyoneSees(pane)) {
         schedule();
     }
 }
@@ -79,7 +108,7 @@ void ScreenFlusher::setRenderHold(protocol::PaneId pane, bool held)
 
     if (held) {
         state.heldSince.start();
-    } else if (m_visible.contains(pane)) {
+    } else if (anyoneSees(pane)) {
         // The held frame is complete: send it now.
         state.touched = true;
         schedule();
@@ -89,23 +118,32 @@ void ScreenFlusher::setRenderHold(protocol::PaneId pane, bool held)
 void ScreenFlusher::paneRemoved(protocol::PaneId pane)
 {
     m_panes.erase(pane);
-    m_visible.erase(pane);
+
+    for (Client& client : m_clients) {
+        client.visible.erase(pane);
+        client.panes.erase(pane);
+    }
 }
 
 void ScreenFlusher::updateVisibility()
 {
-    const std::vector<protocol::PaneId> panes = m_session.panesOfTab(m_session.activeTab());
-    const std::set<protocol::PaneId> visible(panes.begin(), panes.end());
+    const std::set<protocol::PaneId> visible = activeTabPanes();
     bool newlyVisible = false;
 
-    for (const protocol::PaneId pane : visible) {
-        if (!m_visible.contains(pane)) {
-            requireFull(pane);
-            newlyVisible = true;
+    for (Client& client : m_clients) {
+        if (client.follow != Follow::ActiveTab) {
+            continue;
         }
-    }
 
-    m_visible = visible;
+        for (const protocol::PaneId pane : visible) {
+            if (!client.visible.contains(pane)) {
+                requireFull(client, pane);
+                newlyVisible = true;
+            }
+        }
+
+        client.visible = visible;
+    }
 
     if (newlyVisible) {
         schedule();
@@ -114,8 +152,10 @@ void ScreenFlusher::updateVisibility()
 
 void ScreenFlusher::colorsChanged()
 {
-    for (const protocol::PaneId pane : m_visible) {
-        requireFull(pane);
+    for (Client& client : m_clients) {
+        for (const protocol::PaneId pane : client.visible) {
+            requireFull(client, pane);
+        }
     }
 
     schedule();
@@ -141,13 +181,34 @@ void ScreenFlusher::onTick()
     }
 }
 
-void ScreenFlusher::requireFull(protocol::PaneId pane)
+void ScreenFlusher::requireFull(Client& client, protocol::PaneId pane)
 {
-    PaneState& state = m_panes[pane];
-    state.damage.full = true;
+    client.panes[pane].damage.full = true;
 
     // Take a fresh snapshot even if no output arrived.
-    state.touched = true;
+    m_panes[pane].touched = true;
+}
+
+ScreenFlusher::Client* ScreenFlusher::findClient(const ClientConnection* connection)
+{
+    const auto found = std::ranges::find_if(m_clients, [connection](const Client& entry) {
+        return entry.connection == connection;
+    });
+
+    return found == m_clients.end() ? nullptr : &*found;
+}
+
+bool ScreenFlusher::anyoneSees(protocol::PaneId pane) const
+{
+    return std::ranges::any_of(m_clients, [pane](const Client& client) {
+        return client.visible.contains(pane);
+    });
+}
+
+std::set<protocol::PaneId> ScreenFlusher::activeTabPanes() const
+{
+    const std::vector<protocol::PaneId> panes = m_session.panesOfTab(m_session.activeTab());
+    return {panes.begin(), panes.end()};
 }
 
 bool ScreenFlusher::heldNow(const PaneState& state) const
@@ -159,14 +220,23 @@ void ScreenFlusher::flush()
 {
     m_activity = false;
 
+    // A connection that went away without being removed has nothing to send to.
+    std::erase_if(m_clients, [](const Client& client) {
+        return client.connection.isNull();
+    });
+
     // Nobody to send to: skip snapshots; attaching starts with full ones.
-    if (!m_client) {
+    if (m_clients.empty()) {
         return;
     }
 
-    const bool canSend = !m_client->congested();
+    std::set<protocol::PaneId> seen;
 
-    for (const protocol::PaneId id : m_visible) {
+    for (const Client& client : m_clients) {
+        seen.insert(client.visible.begin(), client.visible.end());
+    }
+
+    for (const protocol::PaneId id : seen) {
         Pane* pane = m_session.pane(id);
 
         // Looked up only for live panes: a removed pane's state is gone for good.
@@ -183,18 +253,36 @@ void ScreenFlusher::flush()
                 continue;
             }
 
-            pane->terminal().collectDamage(state.damage);
+            // One snapshot per pane, whose changed rows every client that
+            // sees the pane adds to what it is still owed.
+            state.collected.clear();
+            pane->terminal().collectDamage(state.collected);
             state.touched = false;
-            state.unsent = true;
+
+            for (Client& client : m_clients) {
+                if (client.visible.contains(id)) {
+                    ClientPane& owed = client.panes[id];
+                    owed.damage.merge(state.collected);
+                    owed.unsent = true;
+                }
+            }
         }
 
-        if (canSend && state.unsent) {
-            send(*pane, state);
+        for (Client& client : m_clients) {
+            if (!client.visible.contains(id) || client.connection->congested()) {
+                continue;
+            }
+
+            ClientPane& owed = client.panes[id];
+
+            if (owed.unsent) {
+                send(client, *pane, owed);
+            }
         }
     }
 }
 
-void ScreenFlusher::send(Pane& pane, PaneState& state)
+void ScreenFlusher::send(Client& client, Pane& pane, ClientPane& state)
 {
     protocol::ScreenUpdate update;
     pane.terminal().buildUpdate(state.damage, update);
@@ -226,10 +314,10 @@ void ScreenFlusher::send(Pane& pane, PaneState& state)
     update.seq = ++state.seq;
     state.sent = header;
 
-    if (m_binary) {
-        m_client->sendBinary(update.toBinary());
+    if (client.binary) {
+        client.connection->sendBinary(update.toBinary());
     } else {
-        m_client->sendNotification(protocol::method::kScreenUpdate, update.toJson());
+        client.connection->sendNotification(protocol::method::kScreenUpdate, update.toJson());
     }
 }
 

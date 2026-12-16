@@ -27,8 +27,9 @@ editor that checks as you type, suggests fixes for typos and applies changes
 live; find across a pane's whole history, and a command palette for
 everything without a shortcut. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostty),
 sharp on HiDPI and fractional scaling, with the Kitty keyboard protocol, IME
-and true color. And `matutectl` lets scripts and your own tools drive it all
-from the command line.
+and true color. `matutectl` lets scripts and your own tools drive it all
+from the command line, and the built-in **web client** shows your panes on
+your phone, so you can see which agent is waiting and answer it from the sofa.
 
 ![A tab split into three panes, each with its own header](img/splits.png)
 
@@ -43,11 +44,15 @@ from the command line.
   tabs in a sidebar and split panes. Closing it detaches; reopening it
   restores the tabs, splits and focus exactly.
 - **`matutectl`** — CLI for humans, scripts and agent hooks.
+- **`matute-web`** — serves the optional [web client](#web-client) on
+  `127.0.0.1` and relays each browser to the daemon. The daemon starts it
+  when `web.enabled` is on.
 
 They talk over one Unix socket (`$XDG_RUNTIME_DIR/matute/matuted.sock`) with
 length-prefixed JSON-RPC frames (screen updates to the GUI as compact binary
 frames). Design: [`docs/architecture.md`](docs/architecture.md),
-wire protocol: [`docs/protocol.md`](docs/protocol.md). To find your way around
+wire protocol: [`docs/protocol.md`](docs/protocol.md), web client:
+[`docs/web.md`](docs/web.md). To find your way around
 the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
@@ -134,7 +139,7 @@ You need:
 
 - CMake 3.28+, Ninja (optional) and a C++23 compiler (GCC 14 or newer)
 - Qt 6.8+ development files: Core, Network, Gui, Widgets, OpenGL,
-  OpenGLWidgets, Svg, DBus, and the Qt Wayland platform plugin
+  OpenGLWidgets, Svg, DBus, WebSockets, and the Qt Wayland platform plugin
 - Zig **0.17.x** (it builds libghostty-vt). Distributions rarely ship this
   exact version: get it from [ziglang.org/download](https://ziglang.org/download/)
   and pass `-DZIG_EXECUTABLE=/path/to/zig` if it isn't on `PATH`
@@ -144,9 +149,9 @@ package lists are best guesses. Please open an issue if one is wrong:
 
 ```
 # Fedora 41+
-sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland
+sudo dnf install cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebsockets-devel qt6-qtwayland
 # Debian 13, Ubuntu 25.04+
-sudo apt install cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-wayland libgl-dev
+sudo apt install cmake ninja-build g++ qt6-base-dev qt6-svg-dev qt6-websockets-dev qt6-wayland libgl-dev
 ```
 
 Then:
@@ -174,7 +179,7 @@ ship 3.4.0. Options for packagers:
 
 ### What gets installed
 
-The binaries `matute`, `matuted` and `matutectl`, the desktop entry
+The binaries `matute`, `matuted`, `matutectl` and `matute-web`, the desktop entry
 `share/applications/com.merkoba.Matute.desktop`, the app icon in
 `share/icons/hicolor` (PNGs from 16 to 512 px), and a systemd user unit in
 `lib/systemd/user`. The GUI starts the daemon on demand, so the unit is
@@ -665,6 +670,52 @@ nix run .#dev          # same as ./run.sh (run it from the repository root)
 nix develop            # shell with every build dependency
 ```
 
+## Web client
+
+A page that shows your panes and lets you type into them, for checking on
+things from a phone or another computer: which agent is waiting, is the
+build done, stop that job. Off by default.
+
+```toml
+web.enabled = true     # config.toml, or Settings in the window
+```
+
+The daemon then serves it on `http://127.0.0.1:7717` (`web.port`), on this
+computer only, for as long as it runs (also with the window closed).
+`matutectl web` prints the address and the access token the page asks for:
+
+```
+$ matutectl web
+Address:  http://127.0.0.1:7717/#token=k7m2p-x9qtd-4hw8n-b3rvz
+Token:    k7m2p-x9qtd-4hw8n-b3rvz
+```
+
+To open it on your other devices, put it on your
+[Tailscale](https://tailscale.com) network (devices signed in to your
+tailnet only, over HTTPS):
+
+```
+tailscale serve --bg 7717
+```
+
+and open the `https://<machine>.<tailnet>.ts.net` address it prints, on a
+phone with the Tailscale app. Enter the token once; the browser remembers
+it. Any other way of forwarding to `127.0.0.1:7717` works too (an SSH
+tunnel, for one). Don't expose it to the internet.
+
+On the page, every pane is a tab (splits are not drawn; one pane fills the
+screen) with its agent's state as a colored dot. A pane keeps the size it
+has in the window, scaled to fit. Below it: Esc, Tab, arrows, `^C` and a
+text field (**Send** types and presses Enter, **Type** only types). History,
+text size and a light/dark switch are in the corner. The window on the
+desktop keeps working while the page is open, and looking at a pane on the
+phone doesn't switch tabs on the desktop.
+
+Whoever has the token and can reach the page can run commands as you.
+`matutectl web --new-token` replaces it. The page can look and type; it
+can't open, close or resize panes, change settings or stop the daemon.
+Details and design: [`docs/web.md`](docs/web.md).
+
 ## Claude Code hooks
 
 Matute shows what each agent is doing in the sidebar: a spinner while it
@@ -719,6 +770,7 @@ Scripts can set a pane's state too: `matutectl notify --state working
 |----------|---------|
 | `MATUTE_RUNTIME_DIR` | Directory for the socket and lock (default `$XDG_RUNTIME_DIR/matute`) |
 | `MATUTE_STATE_DIR` | Directory of `session.json`, the saved tabs (default `$XDG_STATE_HOME/matute`, i.e. `~/.local/state/matute`; a daemon with its own `MATUTE_RUNTIME_DIR` keeps it there instead; `run.sh` uses `build/state`) |
+| `MATUTE_STATE_DIR` (also) | Where the web client's access token is kept (`web-token`, next to `session.json`) |
 | `MATUTE_SESSION_RESTORE` | `0`: the daemon never saves or restores tabs, whatever `session.restore` says (used by tests) |
 | `MATUTE_SOCKET` | Set inside every pane: the daemon socket |
 | `MATUTE_PANE_ID` | Set inside every pane: its pane id (used by `matutectl notify`) |

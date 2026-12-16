@@ -165,6 +165,25 @@ constexpr std::array kSpecs = {
                "is saved next to the session file, readable only by you. false saves no terminal text and removes "
                "what was saved."_L1,
     },
+    // [web]
+    SettingSpec{
+        .table = "web"_L1,
+        .key = "enabled"_L1,
+        .field = &Settings::webEnabled,
+        .doc = "Serve a web page that shows your panes and lets you type into them, for checking on things from a "
+               "phone or another computer. It listens on this machine only (127.0.0.1) and asks for an access "
+               "token: `matutectl web` prints the address and the token. To reach it from other devices, put it on "
+               "your tailnet with `tailscale serve`. Anyone who gets in can run commands as you, so keep the token "
+               "to yourself. It runs while the daemon does, also with the window closed."_L1,
+    },
+    SettingSpec{
+        .table = "web"_L1,
+        .key = "port"_L1,
+        .field = &Settings::webPort,
+        .minimum = 1024,
+        .maximum = 65535,
+        .doc = "Port the web page is served on (on 127.0.0.1)."_L1,
+    },
     // [colors]
     SettingSpec{
         .table = "colors"_L1,

@@ -10,7 +10,7 @@ License 1.1, which allows bundling with any software. Keep this list in sync wit
 
 | Component | Version | License | How it is used |
 |-----------|---------|---------|----------------|
-| [Qt](https://www.qt.io/) — QtCore, QtNetwork, QtGui, QtWidgets, QtOpenGL, QtOpenGLWidgets, QtSvg, QtDBus | 6.8+ (6.12 in the flake) | LGPL-3.0-only | Dynamically linked. Only LGPL-licensed modules; no GPL-only add-ons. QtTest is used by the test suite only. |
+| [Qt](https://www.qt.io/) — QtCore, QtNetwork, QtGui, QtWidgets, QtOpenGL, QtOpenGLWidgets, QtSvg, QtDBus, QtWebSockets | 6.8+ (6.12 in the flake) | LGPL-3.0-only | Dynamically linked. Only LGPL-licensed modules; no GPL-only add-ons. QtTest is used by the test suite only. |
 | [libghostty-vt](https://github.com/ghostty-org/ghostty) | 1.0.2 (tag `vt-1.0.2`) | MIT | Statically linked into `matuted` (terminal emulation). Built from the official source tarball. |
 | [toml++](https://github.com/marzer/tomlplusplus) | 3.5.1 (nixpkgs `tomlplusplus`, overridden in `flake.nix`; outside Nix a system copy >= 3.5.1, else downloaded by `src/config/CMakeLists.txt`) | MIT | Header-only, compiled into `matute` and `matutectl` (reading `config.toml`, in `src/config/config_file.cpp` only). |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 2.304 | OFL-1.1 | Font files compiled into `matute` (`resources/fonts/`, Regular/Bold/Italic/BoldItalic): the default terminal font. Unmodified. |

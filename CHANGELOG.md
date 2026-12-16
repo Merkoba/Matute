@@ -7,6 +7,14 @@ were written up afterwards from the commit history.
 
 ### Added
 
+- **Web client**: `web.enabled = true` serves a page (on this computer
+  only, `http://127.0.0.1:7717`) that shows your panes and lets you type
+  into them from a phone or another computer. Every pane is a tab with its
+  agent's state, at the size it has in the window; below it are Esc, Tab,
+  the arrows, `^C` and a text field, plus history, text size and a
+  light/dark switch. `matutectl web` prints the address and the access
+  token; `tailscale serve --bg 7717` puts it on your tailnet. The window
+  keeps working while the page is open. See `docs/web.md`.
 - **Find in a pane** (Ctrl+Shift+F): a find bar in the pane's corner searches
   the whole history as you type, highlights every match and scrolls to the
   one it is on. Enter goes up to the previous match, Shift+Enter down,
@@ -47,6 +55,12 @@ were written up afterwards from the commit history.
   section) gets a warning that says to move it up.
 - The title bar and sidebar buttons start with Go Back; the app icon reacts
   to the pointer and to its menu being open.
+- More than one client can show the session at once: the window, plus any
+  number of "mirrors" (the web client's browsers), which see and type into
+  the same panes without taking the window's place. A second window still
+  takes over from the first.
+- New dependency: Qt WebSockets (LGPL, part of Qt), and a fourth binary,
+  `matute-web`.
 - The protocol version is still 5: a daemon from 1.7 keeps its sessions
   through the update. Find, program links, the cursor shape and saved
   history need a 1.8 daemon; the find bar says so when the daemon is older.

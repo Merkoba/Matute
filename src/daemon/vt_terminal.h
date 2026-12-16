@@ -30,6 +30,10 @@ struct ScreenDamage {
 
     [[nodiscard]] bool empty() const;
     void clear();
+
+    // Adds other's rows to these. A different row count (the pane was
+    // resized in between) leaves a full resend.
+    void merge(const ScreenDamage& other);
 };
 
 // OSC 7501 program status, reduced to what Matute uses.

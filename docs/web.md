@@ -1,0 +1,133 @@
+# Matute web client
+
+A page that shows your panes and lets you type into them, for checking on
+things from a phone or another computer: is the build done, is an agent
+waiting for an answer, stop that job. It is off by default.
+
+## Using it
+
+1. Turn it on: `web.enabled = true` in `config.toml` (Settings in the
+   window). The daemon starts `matute-web`, which serves the page on
+   `http://127.0.0.1:7717` (`web.port`), on this computer only.
+2. `matutectl web` prints the address with the access token in it, and the
+   token on its own. Open the address in a browser on the computer to try it.
+3. To reach it from other devices, put it on your tailnet:
+
+   ```
+   tailscale serve --bg 7717
+   ```
+
+   Tailscale prints an `https://<machine>.<tailnet>.ts.net` address that
+   only devices signed in to your tailnet can open (it needs HTTPS
+   certificates enabled for the tailnet, and the Tailscale app on the phone).
+   Open it and enter the token once; the browser remembers it.
+   `tailscale serve --https=443 off` takes it down again.
+
+Matute doesn't run Tailscale for you and isn't tied to it: anything that
+forwards to `127.0.0.1:7717` works (an SSH tunnel, `ssh -L 7717:127.0.0.1:7717
+host`, needs nothing else). Don't put it on the public internet (no
+`tailscale funnel`, no port forward): the token would be all that stands
+between the world and a shell.
+
+**Whoever has the token and can reach the page can run commands as you.**
+`matutectl web --new-token` replaces the token; every browser is asked again.
+
+### The page
+
+- **Tabs are panes.** Every pane of every tab gets a tab of its own, in the
+  order of the sidebar, with the dot of its agent's state (amber: needs
+  input, blue: working, green: done). A pane of a split tab says which one
+  it is (`2/3`). Splits are not drawn: one pane fills the screen.
+- **The pane keeps its size.** It is as many columns and rows as in the
+  window on the desktop (or as it last was), scaled to fit the screen's
+  width. Text never gets smaller than 6 px: a wide pane scrolls sideways
+  instead. `A-` / `A+` pick a size, the frame button goes back to fitting.
+- **Typing.** The text field with **Send** types the text and presses Enter;
+  **Type** types it without Enter (answers that are one key, like `y` or `2`).
+  The key row has Esc, Tab, Shift+Tab, the arrows, Enter and `^C`
+  (interrupt). **Ctrl** applies to the next key: Ctrl then `d` in the text
+  field sends Ctrl+D. With a real keyboard, click the terminal and type as in
+  the window; Ctrl+V pastes, and Ctrl+C copies when text is selected.
+- **History** (the clock) shows the pane's scrollback as it is at that
+  moment, loading older lines as you scroll up. **Back to live** returns.
+- **Light or dark** (sun/moon) is the page's own setting, remembered per
+  browser. The terminal keeps the colors of the session's color theme.
+
+Looking at a pane on the page doesn't switch tabs on the desktop, and the
+window keeps working while the page is open: both show the same panes, and
+both can type.
+
+What it can't do, on purpose: open, close, split or resize panes, change
+settings, or shut the daemon down. Mouse input and OSC 52 clipboard writes
+aren't forwarded either.
+
+## How it works
+
+```
+ browser ──HTTPS──► tailscale serve ──HTTP──► matute-web ──Unix socket──► matuted
+ (phone)            (your tailnet)            127.0.0.1:7717  (a mirror)
+```
+
+- **`matute-web`** (`src/web/`) is a separate process: nothing that parses
+  what a network sends runs in the daemon, which owns the shells. The daemon
+  starts it (`WebBridge`, `posix_spawn`, reaped with the panes' children)
+  when a GUI's settings say `web_enabled`, restarts it if it exits (up to 5
+  times, with growing waits) and stops it when the setting goes off. It runs
+  with `--with-parent` (`PR_SET_PDEATHSIG`), so it never outlives the daemon.
+  The setting reaches the daemon with a GUI's `session.attach` /
+  `session.configure`: after a reboot the page is back once Matute's window
+  has been opened once.
+- **HTTP** (`web_server.cpp`, `http_request.cpp`): a `QTcpServer` on
+  `127.0.0.1` only. The request head is peeked at (at most 16 KiB, 10 s),
+  parsed by hand and answered from a fixed table of paths (`assets.cpp`: the
+  page, its script and stylesheet, the bundled fonts, all compiled in as Qt
+  resources); a request path never becomes a file name. Every response
+  carries a strict `Content-Security-Policy` (no inline script, nothing from
+  other origins, no framing). A request that asks for a WebSocket on `/ws`
+  with an `Origin` equal to its `Host` (or `X-Forwarded-Host`) is handed,
+  unread, to a `QWebSocketServer` (`handleConnection`); any other upgrade is
+  refused, so a page of another site in the user's browser can't open the
+  socket.
+- **Token** (`common/web_token.cpp`): 20 characters from a 31-letter
+  alphabet (99 bits) from the system's random generator, in
+  `<state dir>/web-token`, mode 0600, created when `matute-web` or
+  `matutectl web` first needs it. The loopback port is open to every local
+  user, unlike the daemon's socket, so the token is what keeps them out as
+  well. The page sends it as its first message; it is compared in constant
+  time, and a wrong one is answered after 1.5 s. The browser keeps it in
+  `localStorage`. `matutectl web` puts it in the address's fragment
+  (`/#token=...`), which browsers don't send to servers; the page takes it
+  out of the address bar at once.
+- **One daemon connection per browser** (`web_session.cpp`): after the token,
+  the session connects to the daemon's socket, says `hello` (and requires
+  `"mirrors": true` in the answer), attaches with `"mirror": true` and from
+  then on relays JSON-RPC messages as they are, in both directions (what
+  the daemon said last is still relayed when it hangs up: why it refused,
+  that it is shutting down). From the
+  browser only `session.watch`, `pane.read_rows`, `pane.input.key`,
+  `pane.input.text` and `pane.input.paste` pass; any other request is
+  answered with method-not-found by the bridge itself. So the page speaks
+  the daemon's protocol (docs/protocol.md), JSON screen updates included, and
+  the bridge holds no terminal state.
+- **Dead connections**: a phone that sleeps or changes networks closes
+  nothing. The bridge pings each browser every 30 s (WebSocket ping) and
+  drops one that hasn't answered for 100 s, so it doesn't keep one of the 16
+  places and a daemon connection for good. The page asks `web.ping` every
+  25 s while it is visible and whenever it becomes visible again, and
+  starts over with a new connection if no answer comes within 7 s. After
+  reconnecting it asks for its pane again.
+- **Backpressure**: when more than 1 MiB is queued for a slow browser the
+  session stops reading the daemon's socket; its buffers fill, the daemon
+  sees a congested client and holds that client's screen updates (the other
+  clients are not held back), and what goes out when the browser catches up
+  is the latest state.
+- **The page** (`resources/web/`): plain HTML, CSS and one script, no build
+  step and no dependency. Rows are DOM elements (one `div` per row, one
+  `span` per style run with an exact width in cells), so text can be selected
+  and copied; characters outside the ranges JetBrains Mono draws one cell
+  wide get a cell of their own, so a fallback glyph can't shift a row. It
+  watches one pane at a time (`session.watch`), and none while the page is
+  hidden.
+
+Limits: 16 browsers at a time, 64 requests in progress, 2 MiB per message
+from a browser.

@@ -5,13 +5,16 @@ that adds/removes/renames/moves a file, RPC method, command, keybinding or flow.
 
 OVERVIEW
 --------
-Three binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
+Four binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
   matuted   (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
                           QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
   matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. Frameless window: sidebar (tabs) + split terminals.
   matutectl (src/ctl)     CLI for humans, scripts, agent hooks; blocking calls, no event loop.
+  matute-web (src/web)    The web client (docs/web.md): HTTP + WebSocket on 127.0.0.1, one mirror connection to the
+                          daemon per browser. Started by the daemon (web.enabled). Page: resources/web/.
 Shared: src/protocol (framing, JSON-RPC, layout tree), src/common (fds, logging, paths),
         src/config (user settings: schema, config.toml checking, reference; GUI + matutectl).
+Screen clients: one GUI (takeover) + any number of mirrors (session.attach {"mirror"}, session.watch).
 Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp -> session.cpp -> pane.cpp.
 
 FILE INDEX
@@ -46,6 +49,8 @@ Root
 docs/
   architecture.md       Design: processes, daemon loop, model, VtTerminal API usage, update flow, GUI plan, corrections to the brief.
   protocol.md           Wire protocol: framing, JSON-RPC, every method/notification, screen update format, agent hooks mapping.
+  web.md                The web client: using it (web.enabled, matutectl web, tailscale serve), what the page does, and how
+                        matute-web works (HTTP, token, mirror relay, method filter, backpressure).
 
 dist/
   matuted.service.in    Optional systemd user unit (configured with the install bindir).
@@ -59,7 +64,16 @@ resources/
                         inter-ofl, symbols-nerd-font (MIT + icon set list) with apache-2.0; gpl-3.0.txt is an
                         alias of LICENSE.
                         Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
-  fonts/*.ttf           Bundled fonts (:/fonts/, list in src/client/CMakeLists.txt + src/client/fonts.cpp): JetBrains Mono 2.304
+  web/                  The web client, compiled into matute-web as :/web/ (list in src/web/CMakeLists.txt, paths in
+                        src/web/assets.cpp): index.html (tabs, info line + tools, terminal, key row, text field, gate card),
+                        app.css (dark/light tokens from client/theme.cpp, @font-face for /fonts/*), icon.svg,
+                        app.js (connection + web.auth, request/notify, checkConnection (web.ping) / dropConnection,
+                        gate, setLayout -> panes as tabs (renderTabs keeps each pane's element), selectPane ->
+                        session.watch (none while hidden), applyUpdate/buildRow/applyStyle (rows as DOM, exact-width
+                        runs, isPlain), layoutGrid (fit or chosen font, whole-device-pixel cells), history
+                        (pane.read_rows pages, history_dropped shifts), sendKey/sendText, key row, Ctrl, keydown/paste
+                        on the terminal, theme, visualViewport).
+  fonts/*.ttf           Bundled fonts (also served to the web page as :/web-fonts/, src/web/CMakeLists.txt) (:/fonts/, list in src/client/CMakeLists.txt + src/client/fonts.cpp): JetBrains Mono 2.304
                         (Regular/Bold/Italic/BoldItalic), Inter 4.1 (Regular/Medium/SemiBold), Symbols Nerd Font Mono 3.5.1.
   icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down/left/right, check,
                         chevron-up, go-back, filter, search, split-right, split-down.
@@ -77,7 +91,10 @@ src/common/   (library matute_common)
   unique_fd.h/.cpp      UniqueFd (RAII fd, move-only), Pipe, makePipe(), setNonBlocking().
   sys_error.h           SysError {what, errno}: error type for std::expected on syscalls.
   peer_credentials.h/.cpp  peerCredentials(fd) -> {pid, uid} via SO_PEERCRED (daemon uid check, GUI daemon pid).
-  logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty (matute.*), installLogging() (MATUTE_LOG, forces stderr).
+  web_token.h/.cpp      The web client's access token: webTokenPath() (sessionFilePath()'s dir + /web-token),
+                        readWebToken/createWebToken (20 chars of a 31-letter alphabet, QRandomGenerator::system, 0600)/
+                        ensureWebToken, webTokenMatches (case/dashes/spaces ignored, constant time). matute-web + matutectl web.
+  logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty/lcWeb (matute.*), installLogging() (MATUTE_LOG, forces stderr).
   runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), sessionFilePath() (MATUTE_STATE_DIR >
                         an explicit MATUTE_RUNTIME_DIR > $XDG_STATE_HOME/matute), ensureRuntimeDir() (0700, owner check).
 
@@ -86,6 +103,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
                         LayoutDefinition, file order; not in kSpecs); keyBindings (map Action -> keys the file sets, not in
                         kSpecs) + keysFor(action) (own list or the default); colorTheme (colors.theme).
+                        webEnabled/webPort ([web]: the web client, docs/web.md).
   color_themes.h/.cpp   ColorTheme {name, title, group (picker submenu; empty = default, top level), foreground, background,
                         cursor, selection, palette}; kColorThemeCount + kColorThemeNames (colors.theme choices, derived from
                         the table); kInterfaceThemes (interface.theme) and kCursorShapes (cursor.shape) live in settings.h; kThemes data, group by group (Soft Dark, Vivid Dark, Light = published schemes; Colors,
@@ -144,7 +162,7 @@ src/protocol/ (library matute_protocol)
   frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
   rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
-  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta (+RemoteLocation remote).
+  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure, kSessionWatch), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta (+RemoteLocation remote).
   layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout, Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
                         containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
@@ -159,7 +177,11 @@ src/protocol/ (library matute_protocol)
 
 src/daemon/   (library matute_daemon + executable matuted)
   main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, SessionStore (none with
-                        MATUTE_SESSION_RESTORE=0), Server, reapChildren().
+                        MATUTE_SESSION_RESTORE=0), Server, WebBridge (Server::webAccessChanged -> configure),
+                        reapChildren() (WebBridge::handleChildExit first, else Session::handleChildExit).
+  web_bridge.h/.cpp     WebBridge: runs matute-web as a child while web_enabled (posix_spawn, --port N --with-parent),
+                        findProgram (next to matuted, ../web/ in the build tree, $PATH), configure (start/stop/restart
+                        on a port change), handleChildExit (restart with backoff, kMaxRestarts, kStableMs).
   lifecycle.h/.cpp      detach() (double fork, setsid, close fds, readiness pipe), reportReady(), acquireInstanceLock() (flock).
   signal_pipe.h/.cpp    SignalPipe: self-pipe for SIGCHLD/TERM/INT/HUP -> childStateChanged/terminationRequested; ignores SIGPIPE.
   pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
@@ -208,18 +230,24 @@ src/daemon/   (library matute_daemon + executable matuted)
                         last write before the panes are killed, skipped when a pane just exited).
   client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, sendBinary (kind 0x02),
                         backpressure (4 MiB/1 MiB).
-  screen_flusher.h/.cpp ScreenFlusher: screen.update to the attached client. Per pane ScreenDamage + touched + render hold
-                        (1 s safety) + seq + last sent Header; 16 ms QTimer stopped while idle (first change flushes at once);
-                        active tab only (updateVisibility -> full snapshot); colorsChanged (new theme: full snapshot of the
-                        visible panes at once); skips while congested, resumes on drained;
-                        binary or JSON per client (setClient(client, binary)).
+  screen_flusher.h/.cpp ScreenFlusher: screen.update to every attached client. Per pane (PaneState): touched + render hold
+                        (1 s safety) + the last snapshot's ScreenDamage (collected once per flush); per client and pane
+                        (ClientPane): the damage still owed (ScreenDamage::merge) + unsent + seq + last sent Header.
+                        addClient(client, binary, Follow::ActiveTab | Watched)/removeClient/watch(client, panes);
+                        16 ms QTimer stopped while idle (first change flushes at once); a GUI is sent the active tab
+                        (updateVisibility -> full snapshot), a mirror what it watches; colorsChanged (new theme: full
+                        snapshot of the panes clients see at once); a congested client is skipped (resumes on drained)
+                        without holding the others; binary or JSON per client.
   server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, SessionSettings +
                         parseSessionSettings/applySessionSettings (attach + session.configure; restore_session -> SessionStore::setEnabled,
                         restore_scrollback -> setHistoryEnabled, cursor_shape -> Session::setCursorStyle; true = redraw the visible panes),
                         handleSearch (pane.search -> VtTerminal::search), handleHyperlink (pane.hyperlink -> VtTerminal::hyperlinkAt),
                         handleAttach -> SessionStore::restoreOnce (before the create_tab_if_empty tab), input notification handlers
-                        (registerInputHandlers, inputTarget: attached client only), attach slot (takeover),
-                        layout/meta/bell/notification/clipboard notifications, shutdown (SessionStore::finish, SIGHUP -> 1 s -> SIGKILL).
+                        (registerInputHandlers, inputTarget: the GUI and mirrors only), GUI slot m_attached (takeover) +
+                        m_mirrors (attachMirror, isMirror, handleWatch = session.watch -> ScreenFlusher::watch; pane.resize
+                        refused), syncReceivers/attachResult (one sent-layout/meta cache for all attached clients),
+                        web_enabled/web_port -> webAccessChanged signal, hello's "mirrors",
+                        layout/meta/bell/notification notifications to all (notifyAttached), clipboard to the GUI only, shutdown (SessionStore::finish, SIGHUP -> 1 s -> SIGKILL).
 
 src/client/   (library matute_client + executable matute)
   main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet, TipGuard), MATUTE_CONFIG_DIR
@@ -492,12 +520,29 @@ src/client/   (library matute_client + executable matute)
                         keyPressEvent, Shift allowed; editable only); mouseMoveEvent (auto-scroll ticks replayed at the last real pointer position: QCursor::pos() is another window's on Wayland); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
                         keys, strings, numbers; multi-line strings + array depth in the block state).
 
+src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + QtWebSockets)
+  main.cpp              Arg parsing (--port, --with-parent, --version), ensureWebToken, WebServer::listen, prints the address.
+  http_request.h/.cpp   RequestHead {method, path (no query), headers (lowercase names)}, headLength, parseRequestHead
+                        (HTTP/1.x request line + headers; kMaxHeadBytes, kMaxHeaders; printable ASCII only),
+                        isWebSocketUpgrade, sameOrigin (Origin's host == Host or X-Forwarded-Host).
+  assets.h/.cpp         findAsset(path) -> Asset {body, contentType, cacheable}: the fixed table of served paths
+                        (/, /app.css, /app.js, /icon.svg, /fonts/*.ttf) -> Qt resources.
+  web_server.h/.cpp     WebServer: QTcpServer on 127.0.0.1; onReadable peeks the head (request timer), answers files
+                        (respond: security headers, Connection: close) or hands a same-origin /ws upgrade to the
+                        QWebSocketServer (handleConnection); onWebSocket -> WebSession. kMaxConnections/kMaxSessions.
+  web_session.h/.cpp    WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
+                        QLocalSocket to the daemon as a mirror; relayToDaemon (requestAllowed/notificationAllowed,
+                        else -32601 / dropped; web.ping answered here), pump/handleDaemonFrame (raw JSON relay),
+                        onDaemonGone (reads what is left, then closes or denies), backpressure
+                        (kBackpressureHigh/Low: stops reading the daemon socket), keepalive (WebSocket ping every
+                        kPingIntervalMs, dropped after kSilenceLimitMs), handshake timeout, deny (web.denied), close.
+
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
   commands.h/.cpp       runList/runDump/runNotify (--claude-hook: readStdinUntil, budget constants; agent/message clipped to the daemon limits)/runNewTab (--layout NAME
                         from config.toml)/
                         runSendText/runShutdown/runInstallHooks (install + uninstall, y/N prompt), runConfig (check/default/
-                        path), printUsage.
+                        path), runWeb (address + token from config.toml's web.port and common/web_token; --new-token), printUsage.
   hooks.h/.cpp          Claude Code hooks: ClaudeHookPayload + parseClaudeHookPayload (full or truncated JSON),
                         kClaudeHookRules mapping table -> claudeHookReport (HookReport {state, message} or no change);
                         claudeHookEvents, claudeHookCommand (sh quoting), isMatuteHookCommand; pure settings edits
@@ -554,8 +599,14 @@ tests/
                         (+ selectionFollowsDroppedRows: shift, clip, fully dropped); defaultCursorStyle (setting vs a program's DECSCUSR),
                         searchFindsMatches (case, order, across a wrap), hyperlinkAtCell (spans across a wrap, none beside it),
                         sanitizesHistory (only text + SGR survive), historyRoundTrip (saved text + note in a new terminal, no replies).
+  test_web.cpp          matute-web: requestHeads (parser, malformed list, bounds), upgradesAndOrigins, tokens (shape, 0600,
+                        matching, renew, damaged file), methodFilter, assets (every font the CSS names; no other paths),
+                        servesFilesAndRefusesTheRest (in-process WebServer over a raw socket: 200/404/405/400/431/403),
+                        wrongTokenIsDenied (delay, close), relaysBetweenBrowserAndDaemon (QWebSocket -> WebServer -> real
+                        matuted: web.ready, session.watch, typing, read_rows, refused methods, new token, daemon exit).
   test_integration.cpp  Real matuted + matutectl + TestClient: new-tab, send-text, GUI input/read_rows/selection_text
-                        (attached-only input), screen.update (attach snapshot + theme, resize, incremental, session.configure theme -> full update, burst rate limit,
+                        (attached-only input), mirrorsAttachBesideTheGui (mirror attach + session.watch, both type and get
+                        updates, no detach, mirror can't resize, watch nothing, second GUI takes over the first only), screen.update (attach snapshot + theme, resize, incremental, session.configure theme -> full update, burst rate limit,
                         render hold, tab visibility), dump, notify, notify --claude-hook (payloads, 4 MiB stdin,
                         stdin never closed, outside a pane), install/uninstall-hooks (CLAUDE_CONFIG_DIR = temp dir:
                         decline, accept, idempotent, --settings + backup, usage errors), OSC 7501 idle ending a
@@ -610,17 +661,21 @@ tests/
   fuzz/fuzz_json.cpp    json::parse (+ serialize/re-parse must round-trip exactly) and parseClaudeHookPayload.
   fuzz/fuzz_config.cpp  parseSettings on arbitrary text (diagnostics inside the text); insertSetting of every spec into
                         files without errors must still parse.
-  fuzz/corpus/protocol/, fuzz/corpus/vt/, fuzz/corpus/json/, fuzz/corpus/config/   Seed corpora.
+  fuzz/fuzz_web.cpp     headLength + parseRequestHead on arbitrary bytes (limits must hold), then isWebSocketUpgrade,
+                        sameOrigin, findAsset on what parses.
+  fuzz/corpus/protocol/, fuzz/corpus/vt/, fuzz/corpus/json/, fuzz/corpus/config/, fuzz/corpus/web/   Seed corpora.
 
 PROTOCOL / RPC METHODS (routes)
 -------------------------------
 Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or handleX). Names: src/protocol/messages.h.
-Direction: C=gui client, T=matutectl, D=daemon.
-  hello               C/T->D  Server::handleHello                 (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect)
+Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser), D=daemon.
+  hello               C/T/W->D  Server::handleHello (result "mirrors": true)   (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect / W: web_session.cpp)
   session.attach      C->D    Server::handleAttach (theme, shell, scrollback_lines, restore_session, restore_scrollback, cursor_shape,
-                              screen_encoding) -> applySessionSettings,
-                              ScreenFlusher::setClient
+                              web_enabled, web_port, screen_encoding) -> applySessionSettings,
+                              ScreenFlusher::addClient(Follow::ActiveTab)
                               (C: DaemonClient::onConnected, asks for binary)
+  session.attach      W->D    {"mirror": true} -> Server::attachMirror -> ScreenFlusher::addClient(Follow::Watched)   (W: WebSession::handleDaemonFrame)
+  session.watch       W->D    Server::handleWatch -> ScreenFlusher::watch (mirrors only)   (browser: app.js watch())
   session.configure   C->D    registerHandlers lambda -> applySessionSettings (the same settings fields as session.attach)
                               (C: MainWindow::applyUserSettings after a settings change)
   session.list        T->D    Server::handleList                  (T: commands.cpp runList)
@@ -668,9 +723,11 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   shutdown                    runShutdown
   version / help
   config check [PATH] | default | path            runConfig -> config::parseSettings / buildReference / configFilePath
+  web [--new-token]           runWeb (address, token, tailscale hint)
   install-hooks claude [--settings P] [--yes]     runInstallHooks(install) -> hook_setup planClaudeHooks/applyClaudeHooks
   uninstall-hooks claude [--settings P] [--yes]   runInstallHooks(uninstall)
 matuted (src/daemon/main.cpp): --detach, --version, --help
+matute-web (src/web/main.cpp): --port N (0 = any, printed), --with-parent (PR_SET_PDEATHSIG), --version, --help
 run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --build --test [NAME] --screenshots --lint (changed since main) --lint-all --fuzz [SECS]
   --bench
   build(), stop_daemon() (matutectl shutdown, then SIGTERM to a matuted serving the dev runtime dir, e.g. an older
@@ -817,6 +874,15 @@ GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail
 Lost daemon: DaemonClient::onDisconnected -> Disconnected -> MainWindow::updateConnectionCard ("Daemon disconnected",
   Reconnect = DaemonClient::reconnect) -> 1 s retries (autostart) -> Attached -> card dismissed, full screen updates.
 Takeover: second GUI session.attach -> session.detached {takeover} -> TakenOver card -> Reattach Here -> reconnect.
+  (Mirrors are not taken over and take nothing over.)
+Web client: config web.enabled -> theme::sessionSettings (web_enabled, web_port) -> session.attach/configure ->
+  Server::applySessionSettings -> webAccessChanged -> WebBridge::configure -> posix_spawn matute-web --port N --with-parent.
+  Browser GET / -> WebServer::onReadable (peek, parseRequestHead) -> serve -> assets.cpp findAsset. GET /ws (Upgrade, same
+  Origin) -> QWebSocketServer::handleConnection -> WebServer::onWebSocket -> WebSession. Browser "web.auth" {token} ->
+  WebSession::authenticate (readWebToken, webTokenMatches; wrong: web.denied after kDenyDelayMs) -> connectToDaemon ->
+  hello ("mirrors" required) -> session.attach {mirror} -> "web.ready" {layout, panes}. Then relayToDaemon (requestAllowed /
+  notificationAllowed) and pump/handleDaemonFrame (raw relay, paused above kBackpressureHigh). Page: app.js selectPane ->
+  session.watch {panes: [id]} -> Server::handleWatch -> full screen.update -> applyUpdate.
 Session save: Session::layoutChanged / paneMetaChanged -> SessionStore::scheduleWrite (1 s; pane exit: onPaneExited, 3 s)
   -> write: Session::snapshot -> serializeSession -> QSaveFile sessionFilePath() (only if the bytes changed).
 Saved history: Session::paneOutput -> SessionStore m_unsaved; every 30 s, in finish(), when a pane's process ends
@@ -888,7 +954,11 @@ WHERE TO CHANGE THINGS
   Protocol version         src/protocol/messages.h kProtocolVersion
   Scrollback default       src/config/settings.h (GUI) + src/daemon/vt_terminal.h kDefaultScrollbackLines (before attach)
   PTY read budget          src/daemon/pane.h Pane::kReadBudget
-  Backpressure limits      src/daemon/client_connection.h kBackpressureHigh/Low
+  Backpressure limits      src/daemon/client_connection.h kBackpressureHigh/Low (browsers: src/web/web_session.h)
+  Web client's allowed methods   src/web/web_session.cpp kAllowedRequests / kAllowedNotifications (+ docs/protocol.md §5.6)
+  Web page files / served paths  resources/web/ + src/web/CMakeLists.txt + src/web/assets.cpp kEntries
+  Web limits (sessions, head size, timeouts)   src/web/web_server.h, src/web/http_request.h, src/web/web_session.h
+  Web port default         src/config/settings.h webPort (+ src/web/main.cpp kDefaultPort)
   Max frame size           src/protocol/frame.h kMaxFrameSize
   Shutdown grace period    src/daemon/server.cpp kKillGraceMs
   Flush interval / render-hold timeout   src/daemon/screen_flusher.h kFlushIntervalMs / kRenderHoldTimeoutMs

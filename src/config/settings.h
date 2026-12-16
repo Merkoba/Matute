@@ -52,6 +52,10 @@ struct Settings {
     bool restoreSession = true;
     bool restoreScrollback = true;
 
+    // [web]
+    bool webEnabled = false;
+    int webPort = 7717;
+
     // [colors]
     // A built-in scheme (config/color_themes.h); the color keys below that
     // the file doesn't set come from it.

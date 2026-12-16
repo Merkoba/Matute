@@ -35,7 +35,7 @@
           # libghostty-vt 1.0.x requires Zig 0.17.x.
           zig = pkgs.zig_0_17;
 
-          qtLibs = [ qt.qtbase qt.qtsvg qt.qtwayland ];
+          qtLibs = [ qt.qtbase qt.qtsvg qt.qtwayland qt.qtwebsockets ];
 
           # nixpkgs still ships toml++ 3.4.0, whose table-header parser hands a
           # bad first key character (`[!`, `[` + newline) to parse_key(), which

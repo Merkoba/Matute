@@ -11,7 +11,10 @@ This file is the single reference for everything that crosses the socket.
   `$XDG_RUNTIME_DIR/matute/matuted.sock`. Directory 0700, socket 0600.
 - The daemon checks the peer with `SO_PEERCRED` right after accept and closes
   connections from any other uid.
-- Local only. There are no network listeners.
+- Local only. The daemon has no network listeners. The web client
+  (docs/web.md) is served by a separate process, `matute-web`, which
+  listens on the loopback interface and is an ordinary client of this
+  socket: everything a browser does goes through the methods below.
 
 ## 2. Framing
 
@@ -72,9 +75,14 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 5, "client": "gui" | "ctl", "client_version": "1.8.0"}
-result: {"protocol_version": 5, "daemon_version": "1.8.0", "pid": 12345}
+params: {"protocol_version": 5, "client": "gui" | "ctl" | "web", "client_version": "1.8.0"}
+result: {"protocol_version": 5, "daemon_version": "1.8.0", "pid": 12345, "mirrors": true}
 ```
+
+`mirrors` says that `session.attach` knows `"mirror"` (below). A client that
+wants to attach as a mirror must check it first: a daemon from before
+mirrors ignores the field and would make the client the GUI, taking the
+window's place.
 
 On mismatch the daemon answers error `-32001` with
 `data: {"protocol_version": <daemon's>, "daemon_version": "..."}` and closes
@@ -92,13 +100,26 @@ If `hello` succeeds but `session.attach` fails or returns a layout the GUI
 can't read, the GUI treats the daemon as incompatible too (same message
 card, same restart), instead of retrying forever or showing an empty window.
 
-### `session.attach` (gui → daemon, request)
+### `session.attach` (gui or mirror → daemon, request)
 
-Makes this connection the screen client. Only one client is attached at a
-time: a second `session.attach` takes over, and the previous client gets
-`session.detached {"reason": "takeover"}` and is no longer sent screen
-updates. Nothing in the protocol assumes a single client beyond this
-attach slot (non-attached connections such as matutectl work concurrently).
+Makes this connection a screen client, in one of two roles:
+
+- **The GUI** (the default). One at a time: a second GUI's `session.attach`
+  takes over, and the previous one gets
+  `session.detached {"reason": "takeover"}`, is no longer sent screen
+  updates and can no longer type. The GUI owns what there is one of: the
+  panes' sizes (`pane.resize`), the session's settings (the fields below)
+  and the active tab, whose panes it is sent.
+- **A mirror** (`"mirror": true`; the web bridge attaches one per browser).
+  Any number, next to the GUI or without one, and neither takes anything
+  from the other. A mirror gets the same result and the same notifications
+  (§5.4, except `pane.clipboard`), can send input (§5.2) and call the
+  read-only pane requests, but is sent no screen until it names panes with
+  `session.watch`, and can't resize panes. Of the fields below it uses only
+  `screen_encoding`: it brings no settings, restores no session and opens no
+  tab.
+
+Connections that aren't attached (matutectl) work concurrently, as always.
 
 ```jsonc
 params: {
@@ -111,8 +132,11 @@ params: {
   "restore_session": true,         // optional: keep the session file and restore from it
   "restore_scrollback": true,      // optional: also keep each pane's last lines of text with it
   "cursor_shape": "block",         // optional: "block" | "bar" | "underline", until a program picks one
+  "web_enabled": false,            // optional: run matute-web (docs/web.md)...
+  "web_port": 7717,                // optional: ...on this port of 127.0.0.1 (1024..65535)
   "create_tab_if_empty": true,
-  "screen_encoding": "binary"      // optional: "json" (default) or "binary" (§5.3)
+  "screen_encoding": "binary",     // optional: "json" (default) or "binary" (§5.3)
+  "mirror": false                  // optional: attach as a mirror instead of the GUI
 }
 result: {
   "layout": <Layout>,              // §4.1
@@ -147,11 +171,31 @@ shell, ending in a reverse-video line that says they are restored history.
 every pane whose program hasn't chosen one with DECSCUSR (and what `CSI 0 q`
 goes back to). Daemons from before 1.8 ignore both.
 
+`web_enabled` and `web_port` (the GUI's `web.enabled` and `web.port`) start,
+stop or move `matute-web`, a child process of the daemon that serves the
+web client (docs/web.md). Off until a GUI says otherwise; `web_enabled`
+without a port ever having been sent does nothing. Daemons from before the
+web client ignore both.
+
+### `session.watch` (mirror → daemon, request)
+
+```jsonc
+params: {"panes": [12]}            // at most 64 ids; [] stops the updates
+result: {}
+```
+
+The panes this mirror is sent `screen.update`s for, in any tab, replacing
+the previous list. Each named pane's next update is a full snapshot, also
+when it was watched already (a mirror asks again to start over); it follows
+the response. An unknown
+pane fails with `-32003` and leaves the list as it was; a connection that
+isn't a mirror gets `-32005`. A watched pane that closes just drops out.
+
 ### `session.configure` (gui → daemon, request)
 
 The GUI's settings changed: the same optional `theme`, `shell`,
-`scrollback_lines`, `restore_session`, `restore_scrollback` and
-`cursor_shape` fields as `session.attach`,
+`scrollback_lines`, `restore_session`, `restore_scrollback`,
+`cursor_shape`, `web_enabled` and `web_port` fields as `session.attach`,
 validated the same way (`restore_session` only starts or stops the saving
 here; tabs are restored at an attach). The
 theme applies to every pane at once, and when it differs from the current
@@ -202,7 +246,8 @@ stacked (split down).
 ## 5. Methods and notifications
 
 Direction: **C→D** client (GUI) to daemon, **T→D** matutectl to daemon,
-**D→C** daemon to the attached GUI. "notif" = notification (no response).
+**D→C** daemon to the attached clients (the GUI and every mirror, unless
+noted). "notif" = notification (no response).
 
 ### 5.1 Layout operations (C→D requests; all answer `{}` or the new ids, and the daemon follows with `layout.changed`)
 
@@ -244,7 +289,9 @@ the tab's custom name.
 ### 5.2 Input and pane I/O (C→D)
 
 All input methods are **notifications** (no response, no round trip per
-keystroke). Errors (e.g. unknown pane) are logged and dropped.
+keystroke). Errors (e.g. unknown pane) are logged and dropped. Input is
+taken from the GUI and from mirrors, and from nobody else. `pane.resize` is
+the GUI's: a mirror gets `-32602`.
 
 | Method              | Params |
 |---------------------|--------|
@@ -392,7 +439,7 @@ uses the same `Line` shape with `y` as the absolute screen row and its own
 | `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null, "hooked": bool}}` — sent when any field changes. `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh) |
 | `pane.bell`         | `{"pane"}` |
 | `pane.notification` | `{"pane", "title", "body", "hooked": bool}` (OSC 9 / OSC 777) |
-| `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write; reads are always denied) |
+| `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write; reads are always denied). To the GUI only, not to mirrors |
 | `session.detached`  | `{"reason": "takeover" | "shutdown"}` |
 
 Pane exit is not a separate notification: the pane disappears from the next
@@ -411,10 +458,25 @@ Pane exit is not a separate notification: the pane disappears from the next
 
 Reserved for later, designed to fit the same shape: `pane.create`,
 `pane.read_screen {"pane"}` (structured
-rows, same `Line` format), `pane.subscribe {"pane", "events": [...]}` (a ctl
-connection that receives `screen.update`/`pane.meta` without attaching).
+rows, same `Line` format). (A connection that receives `screen.update` and
+`pane.meta` without being the GUI exists now: a mirror, §4.)
 `pane.split` and `pane.dump` already exist and would just be exposed in
 matutectl.
+
+### 5.6 What a browser may send (matute-web)
+
+`matute-web` relays a browser's JSON-RPC messages to the daemon over a
+mirror connection of its own, and the daemon's back, unchanged. From the
+browser it lets through the requests `session.watch` and `pane.read_rows`
+and the notifications `pane.input.key`, `pane.input.text` and
+`pane.input.paste`; any other request is answered `-32601` by the bridge,
+any other notification dropped. Before that, the browser's first message
+must be `{"method": "web.auth", "params": {"token": "..."}}`; the bridge
+answers with the notification `web.ready` (params: the attach result plus
+`"version"`) or `web.denied {"reason": "token" | "daemon" | "version"}`
+and, when denied, closes. Once in, the request `web.ping` is answered `{}`
+by the bridge itself (the page's check that the connection is alive). See
+docs/web.md.
 
 ## 6. Agent status
 
@@ -572,3 +634,8 @@ matcher group per event above, appended to any existing groups:
   `restore_scrollback` and `cursor_shape` without a bump: the GUI works
   with a 1.7 daemon, minus those features, so a daemon that survives the
   update keeps its sessions.
+- The web client added mirrors (`session.attach {"mirror"}`,
+  `session.watch`, `hello`'s `mirrors`) and the attach fields `web_enabled`
+  and `web_port` without a bump: the GUI works with an older daemon, minus
+  the web client, and `matute-web` refuses a daemon whose `hello` doesn't
+  say `mirrors`.

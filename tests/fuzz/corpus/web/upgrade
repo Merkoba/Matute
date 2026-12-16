@@ -1,0 +1,9 @@
+GET /ws?x=1 HTTP/1.1
+Host: box.tail.ts.net
+Upgrade: websocket
+Connection: keep-alive, Upgrade
+Origin: https://box.tail.ts.net
+X-Forwarded-Host: box.tail.ts.net
+Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==
+Sec-WebSocket-Version: 13
+

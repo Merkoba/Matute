@@ -10,6 +10,7 @@
 #include "daemon/session.h"
 #include "daemon/session_store.h"
 #include "daemon/signal_pipe.h"
+#include "daemon/web_bridge.h"
 
 #include <QCoreApplication>
 
@@ -38,8 +39,9 @@ void printUsage()
     std::println("Environment: MATUTE_RUNTIME_DIR, MATUTE_STATE_DIR, MATUTE_LOG, MATUTE_LOG_FILE (see README).");
 }
 
-// Reaps every exited child and hands shell exits to the session.
-void reapChildren(daemon::Session& session)
+// Reaps every exited child and hands shell exits to the session (the web
+// bridge's own to the bridge).
+void reapChildren(daemon::Session& session, daemon::WebBridge& bridge)
 {
     for (;;) {
         int status = 0;
@@ -49,7 +51,9 @@ void reapChildren(daemon::Session& session)
             break;
         }
 
-        session.handleChildExit(pid, status);
+        if (!bridge.handleChildExit(pid, status)) {
+            session.handleChildExit(pid, status);
+        }
     }
 }
 
@@ -147,8 +151,13 @@ int run(int argc, char** argv)
         return 1;
     }
 
-    QObject::connect(*signalPipe, &daemon::SignalPipe::childStateChanged, &app, [&session] {
-        reapChildren(session);
+    // After the server, so it goes first: the bridge stops before the
+    // sessions it shows are torn down.
+    daemon::WebBridge bridge;
+    QObject::connect(&server, &daemon::Server::webAccessChanged, &bridge, &daemon::WebBridge::configure);
+
+    QObject::connect(*signalPipe, &daemon::SignalPipe::childStateChanged, &app, [&session, &bridge] {
+        reapChildren(session, bridge);
     });
 
     QObject::connect(*signalPipe, &daemon::SignalPipe::terminationRequested, &server, &daemon::Server::shutdown);

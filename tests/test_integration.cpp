@@ -36,6 +36,7 @@ private Q_SLOTS:
     void newTabRunsShell();
     void sendTextReachesShell();
     void guiInputReachesShell();
+    void mirrorsAttachBesideTheGui();
     void screenUpdates();
     void sessionConfigure();
     void configCommands();
@@ -271,6 +272,132 @@ void TestIntegration::guiInputReachesShell()
     QCOMPARE(bad.error().value(QLatin1String("code")).toInt(), -32602);
     gui.disconnect();
     other.disconnect();
+}
+
+void TestIntegration::mirrorsAttachBesideTheGui()
+{
+    using namespace matute::protocol;
+    const QJsonObject watchPane{{QStringLiteral("panes"), QJsonArray{1}}};
+
+    const auto isFull = [](const QJsonObject& update) {
+        return update.value(QLatin1String("pane")).toInt() == 1 && update.value(QLatin1String("full")).toBool();
+    };
+
+    // True for an update whose rows hold the text (the test shell's echo).
+    const auto shows = [](const QString& text) {
+        return [text](const QJsonObject& update) {
+            return QJsonDocument(update).toJson().contains(text.toUtf8());
+        };
+    };
+
+    const auto type = [](TestClient& client, const QString& text) {
+        client.notify(QStringLiteral("pane.input.text"), TextInput{1, text}.toJson(false));
+        KeyInput enter;
+        enter.pane = 1;
+        enter.code = QStringLiteral("Enter");
+        client.notify(QStringLiteral("pane.input.key"), enter.toJson());
+    };
+
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("screen.update"), isFull).has_value());
+
+    // session.watch is a mirror's: a plain connection is refused.
+    TestClient mirror;
+    QVERIFY(mirror.connect(socketPath(), QStringLiteral("web")));
+    auto early = mirror.call(QStringLiteral("session.watch"), watchPane);
+    QVERIFY(!early.has_value());
+    QCOMPARE(early.error().value(QLatin1String("code")).toInt(), -32005);
+
+    // The mirror gets the same state as a GUI would, and nothing on screen
+    // until it says which pane it shows.
+    auto attached = mirror.call(QStringLiteral("session.attach"), {{QStringLiteral("mirror"), true}});
+    QVERIFY(attached.has_value());
+    QCOMPARE(attached->toObject().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().size(), 1);
+    QCOMPARE(attached->toObject().value(QLatin1String("panes")).toArray().size(), 1);
+    QVERIFY(!mirror.waitForNotification(QStringLiteral("screen.update"), {}, 300).has_value());
+    QVERIFY(mirror.call(QStringLiteral("session.watch"), watchPane).has_value());
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), isFull).has_value());
+
+    // Both are attached now: what the mirror types reaches the shell and
+    // shows on both, and the GUI was not told it lost its place.
+    type(mirror, QStringLiteral("from-mirror"));
+    QVERIFY(waitForDump(1, QStringLiteral("got:from-mirror")));
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:from-mirror"))).has_value());
+    QVERIFY(gui.call(QStringLiteral("pane.info"), QJsonObject{{QStringLiteral("pane"), 1}}).has_value());
+
+    for (const Notification& notification : gui.pending()) {
+        QVERIFY(notification.method != QLatin1String("session.detached"));
+    }
+
+    QVERIFY(gui.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:from-mirror"))).has_value());
+    type(gui, QStringLiteral("from-gui"));
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:from-gui"))).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:from-gui"))).has_value());
+
+    // The pane's size is the GUI's.
+    const QJsonObject size{
+        {QStringLiteral("pane"), 1},
+        {QStringLiteral("cols"), 20},
+        {QStringLiteral("rows"), 5},
+    };
+
+    auto resized = mirror.call(QStringLiteral("pane.resize"), size);
+    QVERIFY(!resized.has_value());
+    QCOMPARE(resized.error().value(QLatin1String("code")).toInt(), -32602);
+
+    // A pane that doesn't exist is an error and changes nothing; watching
+    // the same pane again starts over with a full snapshot.
+    auto missing = mirror.call(QStringLiteral("session.watch"), QJsonObject{{QStringLiteral("panes"), QJsonArray{1, 999}}});
+    QVERIFY(!missing.has_value());
+    QCOMPARE(missing.error().value(QLatin1String("code")).toInt(), -32003);
+    QVERIFY(mirror.call(QStringLiteral("session.watch"), watchPane).has_value());
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), isFull).has_value());
+
+    // Layout changes go to both.
+    const auto named = [](const QJsonObject& layout) {
+        return layout.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("name")).toString() == QLatin1String("shared");
+    };
+
+    QVERIFY(gui.call(QStringLiteral("tab.rename"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("name"), QStringLiteral("shared")}}).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("layout.changed"), named).has_value());
+    QVERIFY(mirror.waitForNotification(QStringLiteral("layout.changed"), named).has_value());
+    QVERIFY(gui.call(QStringLiteral("tab.rename"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("name"), QString()}}).has_value());
+
+    // Watching nothing stops the mirror's updates, not the GUI's.
+    QVERIFY(mirror.call(QStringLiteral("session.watch"), QJsonObject{{QStringLiteral("panes"), QJsonArray()}}).has_value());
+
+    // Whatever was on its way before that is not what this is about.
+    mirror.waitForNotification(QStringLiteral("nothing"), {}, 200);
+
+    type(gui, QStringLiteral("unwatched"));
+    QVERIFY(gui.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:unwatched"))).has_value());
+    QVERIFY(!mirror.waitForNotification(QStringLiteral("screen.update"), {}, 300).has_value());
+
+    // A second GUI takes the first one's place; the mirror stays, and still
+    // gets what it watches.
+    TestClient second;
+    QVERIFY(second.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(second.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("session.detached")).has_value());
+    QVERIFY(mirror.call(QStringLiteral("session.watch"), watchPane).has_value());
+    type(second, QStringLiteral("after-takeover"));
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:after-takeover"))).has_value());
+
+    for (const Notification& notification : mirror.pending()) {
+        QVERIFY(notification.method != QLatin1String("session.detached"));
+    }
+
+    // The GUI that was taken over can't type any more; the mirror still can
+    // once every GUI is gone.
+    type(gui, QStringLiteral("too-late"));
+    second.disconnect();
+    gui.disconnect();
+    type(mirror, QStringLiteral("alone"));
+    QVERIFY(waitForDump(1, QStringLiteral("got:alone")));
+    QVERIFY(!ctl({QStringLiteral("dump"), QString::number(1)}).out.contains(QStringLiteral("got:too-late")));
+    mirror.disconnect();
 }
 
 void TestIntegration::screenUpdates()

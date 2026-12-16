@@ -5,6 +5,7 @@
 
 #include "version.h"
 #include "common/runtime_paths.h"
+#include "common/web_token.h"
 #include "config/config_file.h"
 #include "config/schema.h"
 #include "ctl/hook_setup.h"
@@ -176,6 +177,8 @@ void printUsage()
     std::println("  config check [PATH]               check the settings file (default: config path)");
     std::println("  config default                    print every setting with its default (the reference)");
     std::println("  config path                       print where the settings file is");
+    std::println("  web [--new-token]                 print the web client's address and access token");
+    std::println("                                    (--new-token replaces the token)");
     std::println("  version                           print the version");
     std::println();
     std::println("The daemon socket is $MATUTE_RUNTIME_DIR/matuted.sock, $MATUTE_SOCKET inside panes,");
@@ -688,6 +691,58 @@ int runConfig(const QStringList& args)
         std::println("{}: OK", path.toStdString());
     }
 
+    return 0;
+}
+
+int runWeb(const QStringList& args)
+{
+    const bool renew = args.contains(QLatin1String("--new-token"));
+
+    if (args.size() > (renew ? 1 : 0)) {
+        printError(QStringLiteral("usage: matutectl web [--new-token]"));
+        return 2;
+    }
+
+    // The settings file says whether the daemon serves it, and where.
+    const auto text = config::readConfigText(config::configFilePath());
+
+    if (!text) {
+        printError(text.error());
+        return 1;
+    }
+
+    const config::Settings settings = config::parseSettings(*text).settings;
+    const auto token = renew ? createWebToken() : ensureWebToken();
+
+    if (!token) {
+        printError(token.error());
+        return 1;
+    }
+
+    if (renew) {
+        std::println("New token made; browsers that had the old one are asked for it again.");
+        std::println();
+    }
+
+    std::println("Address:  http://127.0.0.1:{}/#token={}", settings.webPort, token->toStdString());
+    std::println("Token:    {}", token->toStdString());
+    std::println();
+
+    if (!settings.webEnabled) {
+        std::println("The web client is off. Turn it on with this line in {}", config::configFilePath().toStdString());
+        std::println("(or in Settings in the Matute window):");
+        std::println();
+        std::println("  web.enabled = true");
+        std::println();
+    }
+
+    std::println("It is served on this computer only. To use it from your other devices, put it on");
+    std::println("your tailnet (needs Tailscale with HTTPS enabled):");
+    std::println();
+    std::println("  tailscale serve --bg {}", settings.webPort);
+    std::println();
+    std::println("then open the https address that prints, and enter the token. Whoever has the");
+    std::println("token and can reach the page can type into your panes: keep both to yourself.");
     return 0;
 }
 

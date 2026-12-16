@@ -295,6 +295,8 @@ QJsonObject sessionSettings()
         {QStringLiteral("restore_session"), current().restoreSession},
         {QStringLiteral("restore_scrollback"), current().restoreScrollback},
         {QStringLiteral("cursor_shape"), current().cursorShape},
+        {QStringLiteral("web_enabled"), current().webEnabled},
+        {QStringLiteral("web_port"), current().webPort},
     };
 }
 

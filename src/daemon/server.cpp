@@ -17,7 +17,9 @@
 #include <QSet>
 #include <QTimer>
 
+#include <algorithm>
 #include <csignal>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -42,6 +44,10 @@ struct SessionSettings {
 
     // The cursor of panes whose program didn't pick a shape.
     std::optional<protocol::CursorStyle> cursorStyle;
+
+    // Whether matute-web runs, and on which port.
+    std::optional<bool> webEnabled;
+    std::optional<std::int64_t> webPort;
 };
 
 namespace {
@@ -51,6 +57,13 @@ constexpr int kKillGraceMs = 1000;
 
 // Longest text accepted in a few string params (names, messages).
 constexpr qsizetype kMaxShortText = 4096;
+
+// Most panes one mirror watches at a time (session.watch).
+constexpr qsizetype kMaxWatchedPanes = 64;
+
+// Lowest web_port accepted (the settings schema's limit): ports below it
+// need privileges.
+constexpr std::int64_t kMinWebPort = 1024;
 
 // Upper bound of scrollback_lines (the settings schema's limit).
 constexpr std::int64_t kMaxScrollbackLines = 1'000'000;
@@ -71,9 +84,22 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
 
     auto shell = protocol::optionalString(params, QLatin1StringView("shell"), kMaxShortText);
     auto scrollback = protocol::optionalInt(params, QLatin1StringView("scrollback_lines"), 0, kMaxScrollbackLines);
+    auto webPort = protocol::optionalInt(params, QLatin1StringView("web_port"), kMinWebPort, 65535);
 
     if (!shell || !scrollback) {
         return std::unexpected(!shell ? shell.error() : scrollback.error());
+    }
+
+    if (!webPort) {
+        return std::unexpected(webPort.error());
+    }
+
+    if (const QJsonValue value = params.value(QLatin1String("web_enabled")); !value.isUndefined() && !value.isNull()) {
+        if (!value.isBool()) {
+            return std::unexpected(QStringLiteral("'web_enabled' must be a boolean"));
+        }
+
+        out.webEnabled = value.toBool();
     }
 
     // Absent leaves the session file as it is: off, until a GUI turns it on.
@@ -109,12 +135,19 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
 
     out.shell = *shell;
     out.scrollbackLines = *scrollback;
+    out.webPort = *webPort;
     return out;
 }
 
 RpcError invalidParams(const QString& message)
 {
     return RpcError::make(ErrorCode::InvalidParams, message);
+}
+
+// An id that is an element of a list, checked like one that is a param.
+std::expected<std::uint64_t, QString> idFromValue(const QJsonValue& value)
+{
+    return protocol::requireId(QJsonObject{{QStringLiteral("pane"), value}}, QLatin1StringView("pane"));
 }
 
 // True if the peer of a connected Unix socket runs as our uid.
@@ -176,8 +209,14 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
         );
     });
 
+    // Only to the GUI: what a program copies goes to the clipboard of the
+    // desktop it runs on, not to every browser looking at the session.
     connect(&m_session, &Session::paneClipboard, this, [this](protocol::PaneId pane, bool primary, const QString& text) {
-        notifyAttached(
+        if (!m_attached) {
+            return;
+        }
+
+        m_attached->sendNotification(
             method::kPaneClipboard,
             QJsonObject{
                 {QStringLiteral("pane"), static_cast<qint64>(pane)},
@@ -255,6 +294,10 @@ void Server::registerHandlers()
 
     m_handlers.insert(method::kSessionAttach, [this](ClientConnection& c, const QJsonObject& p) {
         return handleAttach(c, p);
+    });
+
+    m_handlers.insert(method::kSessionWatch, [this](ClientConnection& c, const QJsonObject& p) {
+        return handleWatch(c, p);
     });
 
     m_handlers.insert(method::kSessionConfigure, [this](ClientConnection&, const QJsonObject& p) -> Result {
@@ -374,7 +417,13 @@ void Server::registerHandlers()
         return handlePaneInfo(p);
     });
 
-    m_handlers.insert(method::kPaneResize, [this](ClientConnection&, const QJsonObject& p) {
+    m_handlers.insert(method::kPaneResize, [this](ClientConnection& c, const QJsonObject& p) -> Result {
+        // A pane has one size, and it is the GUI window's: a mirror shows
+        // the pane at that size, whatever its own screen is.
+        if (isMirror(c)) {
+            return std::unexpected(invalidParams(QStringLiteral("a mirror can't resize panes")));
+        }
+
         return handlePaneResize(p);
     });
 
@@ -474,7 +523,7 @@ void Server::registerInputHandlers()
 Pane* Server::inputTarget(const ClientConnection& connection, protocol::PaneId pane) const
 {
     // A GUI that was taken over must not keep typing into panes.
-    if (m_attached != &connection) {
+    if (m_attached != &connection && !isMirror(connection)) {
         qCDebug(lcIpc) << "client" << connection.id() << "sent input without being attached";
         return nullptr;
     }
@@ -557,11 +606,20 @@ void Server::onClosed(ClientConnection* connection)
 {
     qCDebug(lcIpc) << "client" << connection->id() << "disconnected";
 
+    m_flusher->removeClient(connection);
+
     if (m_attached == connection) {
         m_attached = nullptr;
+    }
+
+    std::erase_if(m_mirrors, [connection](const QPointer<ClientConnection>& mirror) {
+        return mirror.isNull() || mirror == connection;
+    });
+
+    // The next client to attach starts from its attach result.
+    if (!hasReceivers()) {
         m_sentLayout.reset();
         m_sentMeta.clear();
-        m_flusher->setClient(nullptr);
     }
 
     connection->deleteLater();
@@ -593,6 +651,9 @@ Server::Result Server::handleHello(ClientConnection& connection, const QJsonObje
         {QStringLiteral("protocol_version"), protocol::kProtocolVersion},
         {QStringLiteral("daemon_version"), QStringLiteral(MATUTE_VERSION)},
         {QStringLiteral("pid"), static_cast<qint64>(::getpid())},
+        // session.attach knows "mirror" (a client must not send it to a
+        // daemon that would ignore it and make it the GUI).
+        {QStringLiteral("mirrors"), true},
     };
 }
 
@@ -620,6 +681,17 @@ bool Server::applySessionSettings(const SessionSettings& settings)
         m_store->setHistoryEnabled(*settings.restoreScrollback);
     }
 
+    const bool webEnabled = settings.webEnabled.value_or(m_webEnabled);
+    const int webPort = settings.webPort ? static_cast<int>(*settings.webPort) : m_webPort;
+
+    // Without a port there is nothing to start (a client that sends
+    // web_enabled also sends web_port).
+    if ((webEnabled != m_webEnabled || webPort != m_webPort) && webPort != 0) {
+        m_webEnabled = webEnabled;
+        m_webPort = webPort;
+        Q_EMIT webAccessChanged(webEnabled, webPort);
+    }
+
     return redraw;
 }
 
@@ -639,6 +711,15 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
     }
 
     const bool binary = encoding->value_or(QString()) == QLatin1String("binary");
+    auto mirror = protocol::optionalBool(params, QLatin1StringView("mirror"), false);
+
+    if (!mirror) {
+        return std::unexpected(invalidParams(mirror.error()));
+    }
+
+    if (*mirror) {
+        return attachMirror(connection, binary);
+    }
 
     // Theme and settings are optional (matutectl-style clients attach without them).
     auto settings = parseSessionSettings(params);
@@ -662,18 +743,110 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         }
     }
 
-    // Single attach slot: a new GUI takes over from the previous one.
+    // The clients that stay attached must have the state this one starts from.
+    syncReceivers();
+
+    // Single GUI slot: a new GUI takes over from the previous one (mirrors stay).
     if (m_attached && m_attached != &connection) {
         qCInfo(lcIpc) << "client" << connection.id() << "takes over from client" << m_attached->id();
         m_attached->sendNotification(method::kSessionDetached, QJsonObject{{QStringLiteral("reason"), QStringLiteral("takeover")}});
+        m_flusher->removeClient(m_attached);
     }
+
+    // A mirror that attaches as the GUI changes role.
+    std::erase_if(m_mirrors, [&connection](const QPointer<ClientConnection>& entry) {
+        return entry == &connection;
+    });
 
     m_attached = &connection;
 
     // Full snapshots of the visible panes follow the attach response.
-    m_flusher->updateVisibility();
-    m_flusher->setClient(&connection, binary);
+    m_flusher->addClient(&connection, binary, ScreenFlusher::Follow::ActiveTab);
 
+    return attachResult();
+}
+
+Server::Result Server::attachMirror(ClientConnection& connection, bool binary)
+{
+    // A mirror brings no settings, restores nothing and opens no tab: it
+    // only looks at (and types into) what is there.
+    if (m_attached == &connection) {
+        return std::unexpected(invalidParams(QStringLiteral("already attached as the GUI")));
+    }
+
+    syncReceivers();
+
+    if (!isMirror(connection)) {
+        m_mirrors.emplace_back(&connection);
+    }
+
+    qCInfo(lcIpc) << "client" << connection.id() << "attached as a mirror";
+
+    // Nothing is sent until it names panes with session.watch.
+    m_flusher->addClient(&connection, binary, ScreenFlusher::Follow::Watched);
+
+    return attachResult();
+}
+
+Server::Result Server::handleWatch(ClientConnection& connection, const QJsonObject& params)
+{
+    if (!isMirror(connection)) {
+        return std::unexpected(RpcError::make(ErrorCode::NotAttached, QStringLiteral("session.watch is for mirrors: attach with \"mirror\" first")));
+    }
+
+    const QJsonValue value = params.value(QLatin1String("panes"));
+
+    if (!value.isArray() || value.toArray().size() > kMaxWatchedPanes) {
+        return std::unexpected(invalidParams(QStringLiteral("'panes' must be a list of at most %1 pane ids").arg(kMaxWatchedPanes)));
+    }
+
+    std::set<protocol::PaneId> panes;
+
+    for (const QJsonValue& entry : value.toArray()) {
+        const auto id = idFromValue(entry);
+
+        if (!id) {
+            return std::unexpected(invalidParams(id.error()));
+        }
+
+        if (m_session.pane(*id) == nullptr) {
+            return std::unexpected(RpcError::make(ErrorCode::NoSuchPane, QStringLiteral("no pane %1").arg(*id)));
+        }
+
+        panes.insert(*id);
+    }
+
+    m_flusher->watch(&connection, panes);
+    return QJsonObject{};
+}
+
+bool Server::isMirror(const ClientConnection& connection) const
+{
+    return std::ranges::any_of(m_mirrors, [&connection](const QPointer<ClientConnection>& mirror) {
+        return mirror == &connection;
+    });
+}
+
+bool Server::hasReceivers() const
+{
+    return m_attached || !m_mirrors.empty();
+}
+
+void Server::syncReceivers()
+{
+    if (!hasReceivers()) {
+        return;
+    }
+
+    sendLayoutIfChanged();
+
+    for (const Pane* pane : m_session.panes()) {
+        sendPaneMetaIfChanged(pane->id());
+    }
+}
+
+QJsonObject Server::attachResult()
+{
     // The attach result carries the full state; later changes are notifications.
     const protocol::Layout layout = m_session.layout();
     m_sentLayout = layout;
@@ -1028,11 +1201,17 @@ void Server::notifyAttached(QAnyStringView methodName, const QJsonObject& params
     if (m_attached) {
         m_attached->sendNotification(methodName, params);
     }
+
+    for (const QPointer<ClientConnection>& mirror : m_mirrors) {
+        if (mirror) {
+            mirror->sendNotification(methodName, params);
+        }
+    }
 }
 
 void Server::sendLayoutIfChanged()
 {
-    if (!m_attached) {
+    if (!hasReceivers()) {
         return;
     }
 
@@ -1050,7 +1229,7 @@ void Server::sendPaneMetaIfChanged(protocol::PaneId paneId)
 {
     const Pane* pane = m_session.pane(paneId);
 
-    if (!m_attached || pane == nullptr) {
+    if (!hasReceivers() || pane == nullptr) {
         return;
     }
 

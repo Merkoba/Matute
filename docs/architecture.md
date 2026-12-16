@@ -13,7 +13,11 @@ engine. This document is the design; `docs/protocol.md` is the wire protocol.
  └──────────────┘        │  Session ─ Tabs ─ split tree ─ Panes          │
  ┌──────────────┐        │  Pane = PTY master + child + VtTerminal       │
  │ matutectl    │◄──────►│                                              │
- │ (CLI, hooks) │        └──────────────────────────────────────────────┘
+ │ (CLI, hooks) │        │                                              │
+ └──────────────┘        │                                              │
+ ┌──────────────┐        │                                              │
+ │ matute-web   │◄──────►│  (started by the daemon when web.enabled)    │
+ │ (browsers)   │        └──────────────────────────────────────────────┘
  └──────────────┘
 ```
 
@@ -22,9 +26,18 @@ engine. This document is the design; `docs/protocol.md` is the wire protocol.
 | `matuted`   | QtCore, QtNetwork, libghostty-vt (static) | PTYs, children, terminal state, layout, agent state     |
 | `matute`    | QtCore, QtGui, QtWidgets, QtOpenGL, QtOpenGLWidgets, QtNetwork, QtSvg, QtDBus, toml++ (header-only) | Rendering, input translation, user settings (`config.toml`), client preferences |
 | `matutectl` | QtCore, QtNetwork, toml++ (header-only) | Nothing; short blocking requests (and `config check`)        |
+| `matute-web` | QtCore, QtNetwork, QtWebSockets | Nothing; serves the web client on 127.0.0.1 and relays each browser to the daemon as a mirror (docs/web.md) |
 
 The daemon is the single source of truth. The GUI is a view that can go away
 and come back at any time; closing it detaches, it never kills anything.
+
+Clients that show panes come in two roles (protocol.md §4). The **GUI** is
+one at a time: a second one takes over. It owns what there is one of: each
+pane's size, the session's settings, the active tab. **Mirrors** (the web
+bridge's connections, one per browser) attach next to it, any number of
+them: they get the same layout and metadata notifications, pick the panes
+they are sent with `session.watch`, and can type. They can't resize, and
+don't follow the active tab.
 
 ## 2. Daemon (`src/daemon/`)
 
@@ -38,7 +51,7 @@ notifier or timer on that loop:
 | Client connections   | `QLocalServer`; on accept, `getsockopt(SO_PEERCRED)` on the descriptor, drop if uid differs |
 | PTY output           | master fd `O_NONBLOCK` + `QSocketNotifier(Read)`; read until `EAGAIN` or 256 KiB budget per wakeup |
 | PTY input            | per-pane output buffer + `QSocketNotifier(Write)` enabled only while the buffer is non-empty |
-| `SIGCHLD`            | self-pipe: handler writes one byte; a Read notifier runs `waitpid(-1, WNOHANG)` in a loop |
+| `SIGCHLD`            | self-pipe: handler writes one byte; a Read notifier runs `waitpid(-1, WNOHANG)` in a loop (shells, and `matute-web`: `WebBridge::handleChildExit`) |
 | `SIGTERM/INT/HUP`    | same self-pipe (separate byte value); clean shutdown from normal code      |
 | Screen flush         | one `QTimer` (16 ms), stopped while idle                                   |
 | Shutdown grace       | single-shot `QTimer` for SIGHUP → SIGKILL                                  |
@@ -260,18 +273,20 @@ active area. Scrollback browsing is entirely client-side via `read_rows`.
 
 ### 2.5 Screen updates (`screen_flusher.cpp`, `vt_terminal.cpp`)
 
-Per pane the daemon keeps a *pending* dirty set (bitset of viewport rows +
-`full` flag + `cursor/modes changed` flag) that accumulates across render
+Per pane and per client the daemon keeps a *pending* dirty set (bitset of
+viewport rows + `full` flag) that accumulates across render
 state updates. This decouples "what changed in the terminal" from "what this
-client has received", which backpressure needs.
+client has received", which backpressure needs, and lets several clients
+(the GUI and mirrors) each be owed something different.
 
 1. PTY readable → read loop → `vt_write` → mark pane *touched*.
 2. If the flush timer is stopped (idle), flush **immediately** and start the
    timer; otherwise do nothing (the next tick picks it up).
-3. Flush: for each touched visible pane not under a render hold,
-   `render_state_update`, merge its dirty rows into the pending set,
-   `render_state_clean`; then, if the client is not backpressured, encode the
-   pending rows into one `screen.update` and clear the pending set.
+3. Flush: for each touched pane some client sees and that is not under a
+   render hold, `render_state_update`, merge its dirty rows into the pending
+   set of every client that sees it, `render_state_clean`; then, for each of
+   those clients that is not backpressured, encode its pending rows into one
+   `screen.update` and clear its pending set.
 4. Timer tick with nothing touched → stop the timer (idle again).
 
 So the first change after idle has zero added latency, and under sustained
@@ -281,26 +296,33 @@ latest state; intermediate states are never queued.
 Backpressure: if the client socket's `bytesToWrite()` exceeds 4 MiB, screen
 updates for that client are skipped (pending sets keep accumulating). On
 `bytesWritten` dropping below 1 MiB, the flush runs again and sends the
-union, i.e. the latest state. PTY reading never stops because of a client.
+union, i.e. the latest state. PTY reading never stops because of a client,
+and one slow client doesn't delay the others.
 
 Implementation: `ScreenFlusher` (owned by `Server`) keeps per pane a
-`ScreenDamage` (filled by `VtTerminal::collectDamage`), a *touched* flag, the
-render-hold state, a `seq` counter and the header (size, scrollback, cursor,
-modes, colors) last sent. An update without rows goes out only when that
+*touched* flag, the render-hold state and the `ScreenDamage` of the last
+snapshot (filled by `VtTerminal::collectDamage`, which reads and clears the
+terminal's dirty state, so it runs once per pane and flush); and per client
+and pane the damage still owed (`ScreenDamage::merge`), a `seq` counter and
+the header (size, scrollback, cursor, modes, colors) last sent. An update without rows goes out only when that
 header changed; colors are included only when full or changed. Clients
 that attach with `"screen_encoding": "binary"` (the GUI) get each update
 as a `kind = 0x02` frame (`ScreenUpdate::toBinary`), others a JSON
-notification; the benchmark in protocol.md §5.3 decided this. With no
-client attached nothing is snapshotted; attaching marks every visible pane
-for a full snapshot, sent on the next loop turn (after the attach
+notification (the web bridge, whose page reads it as it is); the benchmark
+in protocol.md §5.3 decided this. With no
+client attached nothing is snapshotted; attaching marks every pane the
+client sees for a full snapshot, sent on the next loop turn (after the attach
 response). A new theme (`session.configure` with different colors) does the
 same for the visible panes at once, since every cell's resolved colors may
 have changed without any output. Synchronized output (2026) holds a pane
 for at most 1 s.
 
-"Visible panes": the client tells the daemon which tab is active
-(`tab.activate`). Panes in other tabs accumulate pending state but are not
+"Visible panes": the GUI tells the daemon which tab is active
+(`tab.activate`), and is sent that tab's panes. Panes in other tabs
+accumulate pending state but are not
 sent until their tab becomes visible (then they go out as a full snapshot).
+A mirror is sent the panes it named with `session.watch` instead, whatever
+tab they are in (a full snapshot each time it names them).
 Metadata (title, cwd, agent state, bell) is sent for all panes regardless.
 
 ### 2.6 Agent state (`agent_state.h`)
@@ -837,6 +859,11 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
   compiler-style `file:line:col: error|warning|note: message` lines, exit 1
   only on errors.
 
+## 5.1 matute-web (`src/web/`, `resources/web/`)
+
+The web client's server and relay, and the page itself: docs/web.md.
+`matutectl web` prints its address and token (`common/web_token.h`).
+
 ## 6. Build (`CMakeLists.txt`, `flake.nix`, `third_party/ghostty/`)
 
 - libghostty-vt is built by `zig build` from the pinned source (path passed
@@ -871,7 +898,7 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
 ```
 CMakeLists.txt  flake.nix  flake.lock  run.sh  .clang-tidy
 README.md  AGENTS.md  CODEBASE_MAP.txt  LICENSE  LICENSING.md  THIRD_PARTY.md
-docs/architecture.md  docs/protocol.md
+docs/architecture.md  docs/protocol.md  docs/web.md
 third_party/ghostty/CMakeLists.txt
 src/common/      UniqueFd, logging categories, runtime paths, version
 src/config/      settings schema + defaults, config.toml parsing/checking (toml++), reference
@@ -881,11 +908,13 @@ src/client/      main, MainWindow, Sidebar, TabList, TerminalArea, Splitter, Ter
                  DaemonClient, KeyBindings, KeyMap, Theme, Overlays, Notifier, Screenshots,
                  SettingsStore, SettingsWindow, CodeEditor
 src/ctl/         main, commands, hooks (merge logic shared with the GUI)
-resources/       SVG icons, app icon PNG, license texts for the About dialog
+src/web/         matute-web: main, WebServer, WebSession, HTTP request parser, assets
+resources/       SVG icons, app icon PNG, license texts for the About dialog, fonts,
+                 web/ (the web client's page, stylesheet and script)
 dist/            matuted.service.in (systemd user), com.merkoba.Matute.desktop
                  (hicolor PNGs are scaled from the app icon at build time)
 tests/           unit + integration tests, lsan.supp
-tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, fuzz_json.cpp, fuzz_config.cpp, corpus/
+tests/fuzz/      fuzz_protocol.cpp, fuzz_vt.cpp, fuzz_json.cpp, fuzz_config.cpp, fuzz_web.cpp, corpus/
 ```
 
 ## 8. Corrections to the brief (found while reading the real APIs)

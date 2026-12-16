@@ -59,6 +59,10 @@ int run(int argc, char** argv)
         return matute::ctl::runConfig(args);
     }
 
+    if (command == QLatin1String("web")) {
+        return matute::ctl::runWeb(args);
+    }
+
     if (command == QLatin1String("version") || command == QLatin1String("--version")) {
         std::println("matutectl {} ({})", MATUTE_VERSION, MATUTE_BUILD_COMMIT);
         return 0;

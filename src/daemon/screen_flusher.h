@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <vector>
 
 class QTimer;
 
@@ -23,13 +24,15 @@ class ClientConnection;
 class Pane;
 class Session;
 
-// Sends screen.update notifications to the attached client
+// Sends screen.update notifications to the attached clients
 // (docs/architecture.md §2.5). The first change after idle goes out at once;
 // under sustained output there is at most one update per pane per
-// kFlushIntervalMs, carrying only the latest state. Only panes of the active
-// tab are sent. While the client is backpressured, damage accumulates and the
-// union goes out once it drains. Panes in synchronized output (mode 2026) are
-// held for up to kRenderHoldTimeoutMs.
+// kFlushIntervalMs, carrying only the latest state. Each client is sent the
+// panes it sees: the active tab's for the GUI, the ones it asked for with
+// session.watch for a mirror. While a client is backpressured, its damage
+// accumulates and the union goes out once it drains; the other clients are
+// not held back. Panes in synchronized output (mode 2026) are held for up to
+// kRenderHoldTimeoutMs.
 class ScreenFlusher : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(ScreenFlusher)
@@ -41,12 +44,28 @@ public:
     explicit ScreenFlusher(Session& session, QObject* parent = nullptr);
     ~ScreenFlusher() override;
 
-    // The client that receives updates, or nullptr, and whether it wants
-    // binary (kind 0x02) updates instead of JSON notifications. Every visible
-    // pane's next update after this call is a full snapshot (also when the
-    // same client attaches again); it is sent on the next event loop turn
-    // (after the attach response).
-    void setClient(ClientConnection* client, bool binary = false);
+    // Which panes a client is sent.
+    enum class Follow {
+        // The panes of the active tab (the GUI).
+        ActiveTab,
+
+        // The panes named with watch() (a mirror); none until then.
+        Watched,
+    };
+
+    // Starts sending to a client, as binary (kind 0x02) updates or JSON
+    // notifications. The next update of every pane it sees is a full
+    // snapshot (also when the same client is added again); it is sent on the
+    // next event loop turn (after the attach response).
+    void addClient(ClientConnection* client, bool binary, Follow follow);
+
+    // Stops sending to a client and forgets what it was sent.
+    void removeClient(const ClientConnection* client);
+
+    // The panes a Follow::Watched client sees from now on. Each one's next
+    // update is a full snapshot, also when it was watched before; it is sent
+    // on the next event loop turn (after the response to the request).
+    void watch(const ClientConnection* client, const std::set<protocol::PaneId>& panes);
 
     // A pane's terminal contents (or size) changed.
     void paneTouched(protocol::PaneId pane);
@@ -56,16 +75,17 @@ public:
 
     void paneRemoved(protocol::PaneId pane);
 
-    // The layout changed: panes that became visible get a full snapshot.
+    // The layout changed: panes that became visible to a client that
+    // follows the active tab get a full snapshot.
     void updateVisibility();
 
     // The default colors or the palette changed (a new theme): every cell's
-    // resolved colors may differ, so the visible panes get a full snapshot
-    // now and the hidden ones when they show.
+    // resolved colors may differ, so the panes clients see get a full
+    // snapshot now and the others when they show.
     void colorsChanged();
 
 private:
-    // What the client last received besides rows; an update with no rows is
+    // What a client last received besides rows; an update with no rows is
     // only sent when this changed.
     struct Header {
         std::uint16_t cols = 0;
@@ -79,19 +99,36 @@ private:
         friend bool operator==(const Header&, const Header&) = default;
     };
 
+    // A pane's state, whoever sees it.
     struct PaneState {
-        ScreenDamage damage;
-
         // Output arrived since the last render snapshot.
         bool touched = false;
+
+        bool held = false;
+        QElapsedTimer heldSince;
+
+        // The rows the last snapshot found changed. Kept between snapshots
+        // for its row count, which is how a resize is noticed.
+        ScreenDamage collected;
+    };
+
+    // What one client has of one pane.
+    struct ClientPane {
+        ScreenDamage damage;
 
         // A snapshot was taken that the client hasn't been sent yet.
         bool unsent = false;
 
-        bool held = false;
-        QElapsedTimer heldSince;
         std::uint64_t seq = 0;
         std::optional<Header> sent;
+    };
+
+    struct Client {
+        QPointer<ClientConnection> connection;
+        bool binary = false;
+        Follow follow = Follow::ActiveTab;
+        std::set<protocol::PaneId> visible;
+        std::map<protocol::PaneId, ClientPane> panes;
     };
 
     // Flushes now if idle, otherwise lets the running timer pick it up.
@@ -100,20 +137,21 @@ private:
     void flush();
     void onTick();
 
-    // Marks a pane so its next update is a full snapshot.
-    void requireFull(protocol::PaneId pane);
+    // Marks a pane so a client's next update of it is a full snapshot.
+    void requireFull(Client& client, protocol::PaneId pane);
 
     // Sends the pane's update if anything the client sees changed.
-    void send(Pane& pane, PaneState& state);
+    void send(Client& client, Pane& pane, ClientPane& state);
 
+    [[nodiscard]] Client* findClient(const ClientConnection* connection);
+    [[nodiscard]] bool anyoneSees(protocol::PaneId pane) const;
+    [[nodiscard]] std::set<protocol::PaneId> activeTabPanes() const;
     [[nodiscard]] bool heldNow(const PaneState& state) const;
 
     Session& m_session;
-    QPointer<ClientConnection> m_client;
-    bool m_binary = false;
+    std::vector<Client> m_clients;
     QTimer* m_timer;
     std::map<protocol::PaneId, PaneState> m_panes;
-    std::set<protocol::PaneId> m_visible;
 
     // Something happened since the last flush (keeps the timer running).
     bool m_activity = false;

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#13151a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex">
+<title>Matute</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<div id="app" class="app" hidden>
+  <header class="top">
+    <nav id="tabs" class="tabs" aria-label="Panes"></nav>
+
+    <div class="bar">
+      <div id="info" class="info">
+        <span id="info-place" class="info-place"></span>
+        <span id="info-state" class="info-state"></span>
+      </div>
+
+      <div class="tools">
+        <button id="history-button" class="tool" type="button" title="History" aria-label="History" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 4.5v4h4"/><path d="M12 7.5V12l3 2"/></svg>
+        </button>
+        <button id="smaller-button" class="tool" type="button" title="Smaller text" aria-label="Smaller text">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-12 5 12"/><path d="M5.8 14h6.4"/><path d="M16.5 12h4.5"/></svg>
+        </button>
+        <button id="larger-button" class="tool" type="button" title="Larger text" aria-label="Larger text">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-12 5 12"/><path d="M5.8 14h6.4"/><path d="M16.5 12h4.5"/><path d="M18.75 9.75v4.5"/></svg>
+        </button>
+        <button id="fit-button" class="tool" type="button" title="Fit the pane to the screen" aria-label="Fit the pane to the screen" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5h4"/><path d="M20 9V5h-4"/><path d="M4 15v4h4"/><path d="M20 15v4h-4"/></svg>
+        </button>
+        <button id="theme-button" class="tool" type="button" title="Light or dark" aria-label="Light or dark">
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="stage" class="stage">
+    <div id="term" class="term" tabindex="0" aria-label="Terminal">
+      <div id="history" class="history" hidden></div>
+      <div id="grid" class="grid">
+        <div id="rows" class="rows"></div>
+        <div id="cursor" class="cursor" hidden></div>
+      </div>
+    </div>
+
+    <div id="empty" class="empty" hidden>
+      <p class="empty-title">No panes are open</p>
+      <p>Open a tab in Matute on the desktop and it shows up here.</p>
+    </div>
+
+    <button id="live-button" class="live" type="button" hidden>Back to live</button>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+  </main>
+
+  <footer class="controls">
+    <div id="keys" class="keys" role="group" aria-label="Keys">
+      <button type="button" class="key" data-code="Escape">Esc</button>
+      <button type="button" class="key" data-code="Tab">Tab</button>
+      <button type="button" class="key" data-code="Tab" data-mods="1" title="Shift+Tab">&#x21E7;Tab</button>
+      <button type="button" class="key key-mod" id="ctrl-key" aria-pressed="false" title="Ctrl with the next key">Ctrl</button>
+      <button type="button" class="key key-arrow" data-code="ArrowLeft" aria-label="Left">&#x2190;</button>
+      <button type="button" class="key key-arrow" data-code="ArrowDown" aria-label="Down">&#x2193;</button>
+      <button type="button" class="key key-arrow" data-code="ArrowUp" aria-label="Up">&#x2191;</button>
+      <button type="button" class="key key-arrow" data-code="ArrowRight" aria-label="Right">&#x2192;</button>
+      <button type="button" class="key key-stop" data-code="KeyC" data-mods="2" title="Ctrl+C: interrupt what is running">^C</button>
+      <button type="button" class="key" data-code="Enter" aria-label="Enter">&#x23CE;</button>
+    </div>
+
+    <form id="composer" class="composer" autocomplete="off">
+      <input id="text" class="text" type="text" placeholder="Type here" aria-label="Text to send"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+      <button id="type-button" class="button" type="button" title="Type the text without pressing Enter">Type</button>
+      <button id="send-button" class="button button-primary" type="submit" title="Type the text and press Enter">Send</button>
+    </form>
+  </footer>
+</div>
+
+<div id="gate" class="gate">
+  <div class="card">
+    <img class="card-icon" src="/icon.svg" alt="" width="48" height="48">
+    <h1 id="gate-title" class="card-title">Matute</h1>
+    <p id="gate-message" class="card-message">Connecting…</p>
+
+    <form id="token-form" class="token-form" hidden autocomplete="off">
+      <input id="token" class="text token" type="text" placeholder="xxxxx-xxxxx-xxxxx-xxxxx" aria-label="Access token"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="40">
+      <button class="button button-primary" type="submit">Connect</button>
+    </form>
+
+    <button id="retry-button" class="button" type="button" hidden>Try again now</button>
+  </div>
+</div>
+
+</body>
+</html>
