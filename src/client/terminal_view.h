@@ -168,6 +168,10 @@ private:
     void updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modifiers);
     void clearHoveredUrl();
 
+    // Forgets a hovered program link (underline, tooltip, cursor); a URL
+    // found in the text stays.
+    void dropHoveredLink();
+
     // Asks the daemon for the OSC 8 link on a cell; if the pointer is still
     // there when it answers, that link becomes the hovered one.
     void requestHyperlink(protocol::ScreenPoint cell);

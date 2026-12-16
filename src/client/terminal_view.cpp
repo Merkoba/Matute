@@ -232,6 +232,14 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
     }
 
     if (m_hoveredUrl && underMouse()) {
+        // A program's link was reported for the text as it was: the cells
+        // may hold something else now, so it is asked for again rather
+        // than left for a click to open.
+        if (m_hoveredIsLink) {
+            dropHoveredLink();
+            m_linkCell.reset();
+        }
+
         updateHoveredUrl(mapFromGlobal(QCursor::pos()), QGuiApplication::keyboardModifiers());
     }
 
@@ -965,6 +973,9 @@ void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modi
         return;
     }
 
+    // Moved off a program's link.
+    dropHoveredLink();
+
     const auto url = cell ? urlAtCell(m_model, *cell) : std::nullopt;
 
     if (url == m_hoveredUrl) {
@@ -986,15 +997,24 @@ void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modi
 void TerminalView::clearHoveredUrl()
 {
     m_linkCell.reset();
+    dropHoveredLink();
 
     if (!m_hoveredUrl) {
         return;
     }
 
-    if (m_hoveredIsLink) {
-        QToolTip::hideText();
+    m_hoveredUrl.reset();
+    unsetCursor();
+    update();
+}
+
+void TerminalView::dropHoveredLink()
+{
+    if (!m_hoveredIsLink) {
+        return;
     }
 
+    QToolTip::hideText();
     m_hoveredUrl.reset();
     m_hoveredIsLink = false;
     unsetCursor();

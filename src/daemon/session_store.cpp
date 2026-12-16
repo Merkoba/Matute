@@ -177,7 +177,10 @@ SessionStore::SessionStore(Session& session, QString path, QObject* parent)
     connect(&m_session, &Session::paneExited, this, &SessionStore::onPaneExited);
 
     m_historyTimer.setInterval(kHistoryIntervalMs);
-    connect(&m_historyTimer, &QTimer::timeout, this, &SessionStore::writeHistory);
+
+    connect(&m_historyTimer, &QTimer::timeout, this, [this] {
+        writeHistory();
+    });
 
     connect(&m_session, &Session::paneOutput, this, [this](protocol::PaneId pane) {
         if (m_history) {
@@ -185,13 +188,11 @@ SessionStore::SessionStore(Session& session, QString path, QObject* parent)
         }
     });
 
-    // A closed pane's text is gone for good, from the disk too.
+    // Its file stays until the session file stops listing the pane (see
+    // pruneHistory()): when the system goes down, shells die moments before
+    // the daemon does, and those are the panes a restore brings back.
     connect(&m_session, &Session::paneRemoved, this, [this](protocol::PaneId pane) {
         m_unsaved.erase(pane);
-
-        if (m_history && m_enabled && !m_finished) {
-            QFile::remove(historyDirectory() + QLatin1Char('/') + historyFileName(pane));
-        }
     });
 }
 
@@ -270,10 +271,36 @@ std::optional<SavedHistory> SessionStore::loadHistory(const QString& name) const
     };
 }
 
-void SessionStore::writeHistory()
+void SessionStore::writeHistory(HistoryScope scope)
 {
     if (!m_enabled || !m_history || m_finished || m_unsaved.empty()) {
         return;
+    }
+
+    for (const protocol::PaneId id : std::set(m_unsaved)) {
+        if (scope == HistoryScope::New && m_onDisk.contains(id)) {
+            continue;
+        }
+
+        m_unsaved.erase(id);
+        writePaneHistory(id);
+    }
+}
+
+bool SessionStore::writePaneHistory(protocol::PaneId id)
+{
+    Pane* pane = m_session.pane(id);
+
+    if (pane == nullptr) {
+        return false;
+    }
+
+    const QByteArray text = pane->terminal().historyText(kSavedHistoryRows);
+
+    // Empty: a full-screen program is up. The file from before it started
+    // is the history to keep.
+    if (text.isEmpty()) {
+        return false;
     }
 
     const QString directory = historyDirectory();
@@ -282,24 +309,37 @@ void SessionStore::writeHistory()
     // Terminal text can hold anything typed or printed: the user's eyes only.
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
 
-    for (const protocol::PaneId id : std::exchange(m_unsaved, {})) {
-        Pane* pane = m_session.pane(id);
+    if (!writePrivateFile(directory + QLatin1Char('/') + historyFileName(id), text)) {
+        qCWarning(lcDaemon) << "cannot write the history of pane" << id << "in" << directory;
+        return false;
+    }
 
-        if (pane == nullptr) {
+    m_onDisk.insert(id);
+    return true;
+}
+
+void SessionStore::pruneHistory()
+{
+    QDir directory(historyDirectory());
+
+    for (const QString& name : directory.entryList(QDir::Files)) {
+        if (!isHistoryFileName(name)) {
             continue;
         }
 
-        const QByteArray text = pane->terminal().historyText(kSavedHistoryRows);
+        // "pane-<id>.vt"
+        const protocol::PaneId id = name.sliced(5, name.size() - 8).toULongLong();
 
-        // Empty: a full-screen program is up. The file from before it
-        // started is the history to keep.
-        if (!text.isEmpty() && !writePrivateFile(directory + QLatin1Char('/') + historyFileName(id), text)) {
-            qCWarning(lcDaemon) << "cannot write the history of pane" << id << "in" << directory;
+        // Also a file this daemon didn't write for a pane it has: a leftover
+        // of an earlier daemon's pane with the same id, never this pane's text.
+        if (m_session.pane(id) == nullptr || !m_onDisk.contains(id)) {
+            directory.remove(name);
+            m_onDisk.erase(id);
         }
     }
 }
 
-void SessionStore::removeHistory() const
+void SessionStore::removeHistory()
 {
     QDir directory(historyDirectory());
 
@@ -311,6 +351,8 @@ void SessionStore::removeHistory() const
 
     // Only if nothing else is in it.
     directory.rmdir(directory.absolutePath());
+
+    m_onDisk.clear();
 }
 
 void SessionStore::restoreOnce()
@@ -382,8 +424,11 @@ void SessionStore::finish()
         // Also without a pending change: a directory can change unannounced
         // (no OSC 7, no new title).
         write();
-        writeHistory();
     }
+
+    // The panes still here get their last text saved either way; the ones
+    // that just exited had theirs written as they went (onPaneExited()).
+    writeHistory();
 
     m_finished = true;
     m_timer.stop();
@@ -398,10 +443,17 @@ void SessionStore::scheduleWrite()
     m_timer.start(kWriteDelayMs);
 }
 
-void SessionStore::onPaneExited()
+void SessionStore::onPaneExited(protocol::PaneId pane)
 {
     if (!m_enabled || m_finished) {
         return;
+    }
+
+    // Its last words, while the pane still exists: if this exit is the
+    // system going down, the file is what the restored tab shows.
+    if (m_history) {
+        m_unsaved.erase(pane);
+        writePaneHistory(pane);
     }
 
     m_paneExited = true;
@@ -427,8 +479,9 @@ void SessionStore::write()
     const QByteArray bytes = serializeSession(snapshot);
 
     // A pane that isn't on disk yet (new, or the first write after a
-    // restore) gets its file with the session that names it.
-    writeHistory();
+    // restore) gets its file with the session that names it. The others
+    // wait for the history timer: this runs as often as titles change.
+    writeHistory(HistoryScope::New);
 
     if (bytes == m_written) {
         return;
@@ -445,6 +498,12 @@ void SessionStore::write()
     }
 
     m_written = bytes;
+
+    // Files of panes the session file no longer lists (closed, or exited
+    // long enough ago to be saved as gone).
+    if (m_history) {
+        pruneHistory();
+    }
 }
 
 void SessionStore::keepAside() const

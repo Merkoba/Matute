@@ -1506,23 +1506,28 @@ QString VtTerminal::selectionText(
     return m_impl->formatSelection(&selection);
 }
 
-QByteArray sanitizeHistory(QByteArrayView text)
+QByteArray sanitizeHistory(QByteArrayView bytes)
 {
-    constexpr char kEscape = '\x1b';
-    QByteArray out;
+    constexpr char16_t kEscape = 0x1B;
+
+    // Decoded first: invalid UTF-8 becomes U+FFFD here, so no stray byte
+    // can reach the terminal as a C1 control (0x9B alone is a CSI to some
+    // parsers), whatever is cut out around it.
+    const QString text = QString::fromUtf8(bytes);
+    QString out;
     out.reserve(text.size());
     qsizetype i = 0;
 
     // Skips a string sequence's payload up to its terminator (BEL or ESC \).
     const auto skipString = [&text, &i] {
         while (i < text.size()) {
-            const char c = text.at(i++);
+            const char16_t c = text.at(i++).unicode();
 
-            if (c == '\a') {
+            if (c == u'\a') {
                 return;
             }
 
-            if (c == kEscape && i < text.size() && text.at(i) == '\\') {
+            if (c == kEscape && i < text.size() && text.at(i) == u'\\') {
                 ++i;
                 return;
             }
@@ -1530,78 +1535,66 @@ QByteArray sanitizeHistory(QByteArrayView text)
     };
 
     while (i < text.size()) {
-        const auto byte = static_cast<unsigned char>(text.at(i));
+        const char16_t unit = text.at(i++).unicode();
 
-        if (byte == static_cast<unsigned char>(kEscape)) {
-            ++i;
+        if (unit != kEscape) {
+            // C0 controls but tab and the line ends, DEL, and the C1 controls.
+            const bool control = (unit < 0x20 && unit != u'\r' && unit != u'\n' && unit != u'\t') || (unit >= 0x7F && unit <= 0x9F);
 
-            if (i >= text.size()) {
-                break;
-            }
-
-            const char kind = text.at(i++);
-
-            // OSC, DCS, SOS, PM, APC: strings, dropped whole.
-            if (kind == ']' || kind == 'P' || kind == 'X' || kind == '^' || kind == '_') {
-                skipString();
-                continue;
-            }
-
-            // Any other two-byte escape is dropped; only CSI goes on.
-            if (kind != '[') {
-                continue;
-            }
-
-            // CSI: parameter bytes, intermediate bytes, one final byte.
-            const qsizetype start = i;
-            bool plain = true;
-
-            while (i < text.size() && text.at(i) >= 0x30 && text.at(i) <= 0x3F) {
-                const char c = text.at(i++);
-                plain = plain && ((c >= '0' && c <= '9') || c == ';' || c == ':');
-            }
-
-            const qsizetype paramsEnd = i;
-
-            while (i < text.size() && text.at(i) >= 0x20 && text.at(i) <= 0x2F) {
-                ++i;
-            }
-
-            if (i >= text.size()) {
-                break;
-            }
-
-            const char final = text.at(i++);
-
-            // SGR and nothing else: digits and separators, no intermediates.
-            if (final == 'm' && plain && paramsEnd == i - 1) {
-                out.append(kEscape);
-                out.append('[');
-                out.append(text.sliced(start, i - start));
+            if (!control) {
+                out.append(QChar(unit));
             }
 
             continue;
         }
 
-        // C1 controls as UTF-8 (U+0080..U+009F, where U+009B is a CSI by
-        // itself): 0xC2 and one more byte. Checked against what was kept, not
-        // the next input byte, so dropping a byte in between can't join the two.
-        if (byte >= 0x80 && byte <= 0x9F && out.endsWith('\xC2')) {
-            out.chop(1);
-            ++i;
+        if (i >= text.size()) {
+            break;
+        }
+
+        const char16_t kind = text.at(i++).unicode();
+
+        // OSC, DCS, SOS, PM, APC: strings, dropped whole.
+        if (kind == u']' || kind == u'P' || kind == u'X' || kind == u'^' || kind == u'_') {
+            skipString();
             continue;
         }
 
-        const bool control = (byte < 0x20 && byte != '\r' && byte != '\n' && byte != '\t') || byte == 0x7F;
-
-        if (!control) {
-            out.append(static_cast<char>(byte));
+        // Any other two-character escape is dropped; only CSI goes on.
+        if (kind != u'[') {
+            continue;
         }
 
-        ++i;
+        // CSI: parameter characters, intermediates, one final character.
+        const qsizetype start = i;
+        bool plain = true;
+
+        while (i < text.size() && text.at(i).unicode() >= 0x30 && text.at(i).unicode() <= 0x3F) {
+            const char16_t c = text.at(i++).unicode();
+            plain = plain && ((c >= u'0' && c <= u'9') || c == u';' || c == u':');
+        }
+
+        const qsizetype paramsEnd = i;
+
+        while (i < text.size() && text.at(i).unicode() >= 0x20 && text.at(i).unicode() <= 0x2F) {
+            ++i;
+        }
+
+        if (i >= text.size()) {
+            break;
+        }
+
+        const char16_t final = text.at(i++).unicode();
+
+        // SGR and nothing else: digits and separators, no intermediates.
+        if (final == u'm' && plain && paramsEnd == i - 1) {
+            out.append(QChar(kEscape));
+            out.append(u'[');
+            out.append(QStringView(text).sliced(start, i - start));
+        }
     }
 
-    return out;
+    return out.toUtf8();
 }
 
 QByteArray VtTerminal::historyText(std::size_t maxRows) const

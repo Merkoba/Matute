@@ -104,8 +104,9 @@ public:
 
     // Also keep each pane's last rows of text (session.restore-scrollback):
     // written to the scrollback directory next to the session file every
-    // kHistoryIntervalMs for panes that printed since, and at shutdown.
-    // false removes the files.
+    // kHistoryIntervalMs for panes that printed since, when a pane's
+    // process ends, and at shutdown. A pane's file goes with the session
+    // write that no longer lists the pane. false removes the files.
     void setHistoryEnabled(bool enabled);
     [[nodiscard]] bool historyEnabled() const { return m_history; }
 
@@ -127,16 +128,31 @@ private:
     void scheduleWrite();
 
     // A pane's process ended by itself: write later than usual (see finish()).
-    void onPaneExited();
+    void onPaneExited(protocol::PaneId pane);
 
     void write();
 
-    // Writes the history file of every pane that printed since its last
-    // one (all of them the first time).
-    void writeHistory();
+    // Which panes writeHistory() writes.
+    enum class HistoryScope {
+        // Every pane that printed since its file was written.
+        Unsaved,
+
+        // Of those, only the panes that have no file yet.
+        New,
+    };
+
+    void writeHistory(HistoryScope scope = HistoryScope::Unsaved);
+
+    // Writes one pane's history file now (false if it has nothing to save,
+    // or the write failed).
+    bool writePaneHistory(protocol::PaneId pane);
+
+    // Deletes the history files that belong to no pane of this daemon:
+    // panes that are gone, and leftovers of an earlier daemon.
+    void pruneHistory();
 
     // Deletes every history file.
-    void removeHistory() const;
+    void removeHistory();
 
     // The loader Session::restore() reads the saved files with.
     [[nodiscard]] std::optional<SavedHistory> loadHistory(const QString& name) const;
@@ -152,8 +168,10 @@ private:
     // What the file holds, to skip writes that would change nothing.
     QByteArray m_written;
 
-    // Panes with output since their history file was written.
+    // Panes with output since their history file was written, and the
+    // panes this daemon has written a file for.
     std::set<protocol::PaneId> m_unsaved;
+    std::set<protocol::PaneId> m_onDisk;
     QTimer m_historyTimer;
     bool m_history = false;
 

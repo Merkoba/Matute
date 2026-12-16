@@ -854,8 +854,15 @@ void TestVtTerminal::sanitizesHistory()
     // C1 controls in UTF-8 (U+009B is a CSI on its own) and cut-off sequences.
     QCOMPARE(sanitizeHistory("a\xc2\x9b" "6nb"), QByteArray("a6nb"));
 
-    // Not even when the two bytes only meet once a control between them is gone.
-    QCOMPARE(sanitizeHistory("a\xc2\x07\x9b" "6nb"), QByteArray("a6nb"));
+    // Bytes that aren't UTF-8 never get through as they are (a lone 0x9B is
+    // a CSI to an 8-bit parser), not even when two halves only meet once a
+    // control between them is gone: each becomes U+FFFD.
+    QCOMPARE(sanitizeHistory("a\x9b" "6nb"), QByteArray("a\xef\xbf\xbd" "6nb"));
+    QCOMPARE(sanitizeHistory("a\xc2\x07\x9b" "6nb"), QByteArray("a\xef\xbf\xbd\xef\xbf\xbd" "6nb"));
+
+    // Cleaning what is clean changes nothing.
+    const QByteArray clean = sanitizeHistory("x\x1b[31m\xc2\x07\x9b\x1b]0;t\x07y");
+    QCOMPARE(sanitizeHistory(clean), clean);
     QCOMPARE(sanitizeHistory("a\x1b"), QByteArray("a"));
     QCOMPARE(sanitizeHistory("a\x1b[1;3"), QByteArray("a"));
     QCOMPARE(sanitizeHistory("a\x1b]2;never ends"), QByteArray("a"));

@@ -78,8 +78,9 @@ struct VtCallbacks {
 // text, tabs, line ends and SGR (color and style) sequences. Every other
 // control character and escape sequence is dropped, so a history file can
 // never set modes, change the title, write the clipboard or make the
-// terminal answer a query into the new shell.
-QByteArray sanitizeHistory(QByteArrayView text);
+// terminal answer a query into the new shell. Bytes that aren't UTF-8 come
+// out as U+FFFD.
+QByteArray sanitizeHistory(QByteArrayView bytes);
 
 enum class PasteSource {
     Clipboard,

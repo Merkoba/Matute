@@ -94,9 +94,13 @@ written.
   file (directory 0700, files 0600: terminal text can hold anything). The
   session file names each pane's file (`"history"`, in pane order). Panes
   that printed since their last file are written again every 30 s, with
-  every session write, and at shutdown; a pane showing a full-screen
-  program (alternate screen) keeps the file from before it. Closing a pane
-  deletes its file, turning the setting off deletes them all. On restore
+  a session write if they have no file yet, when their process ends, and
+  at shutdown; a pane showing a full-screen program (alternate screen)
+  keeps the file from before it. A pane's file is deleted by the session
+  write that no longer lists the pane (`pruneHistory`), not when the pane
+  goes: shells killed moments before the daemon at system shutdown keep
+  their text for the restore, like their tabs (see Shutdown below). Turning
+  the setting off deletes them all. On restore
   the text is replayed into the new terminal before its shell prints
   anything (`VtTerminal::restoreHistory`), followed by a reverse-video
   line: "Restored history, saved <date>. Nothing above this line is

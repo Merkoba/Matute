@@ -168,7 +168,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         setDefaultCursorStyle (OPT_DEFAULT_CURSOR_STYLE, cursor.shape); search (ghostty_search one-shot -> SearchResult,
                         oldest first); hyperlinkAt + Impl::hyperlinkUri (OSC 8 target of a cell and the cells sharing it, across wraps);
                         historyText (last rows as VT text, SGR only; empty on the alternate screen) / restoreHistory (replay + reverse-video
-                        note, PTY writes dropped) / free sanitizeHistory (text, tabs, line ends and SGR only) for the saved scrollback.
+                        note, PTY writes dropped) / free sanitizeHistory (decoded as UTF-8 first; text, tabs, line ends and SGR only) for the saved scrollback.
                         Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
                         VtCallbacks, ProgramStatusReport (OSC 7501).
   pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI; command = "shell -c", a layout's exec pane, m_runsCommand; hold = stays after the command ended until Enter, m_held, hasExited); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
@@ -190,8 +190,11 @@ src/daemon/   (library matute_daemon + executable matuted)
   session_store.h/.cpp  The session file (saved tabs): SavedTab {name, LayoutTemplate, history (file name per pane)}, SavedSession {tabs, activeTab, skippedTabs},
                         SavedHistory {text, note} + HistoryLoader, historyFileName / isHistoryFileName ("pane-<id>.vt"), kSavedHistoryRows;
                         setHistoryEnabled (session.restore-scrollback; off = files removed), historyDirectory (<state>/scrollback, 0700),
-                        writeHistory (panes with output since their last file: m_unsaved; every kHistoryIntervalMs, with each
-                        session write and at finish), loadHistory, removeHistory (after a restore: the files carry the old pane ids),
+                        writeHistory(HistoryScope) (panes with output since their last file: m_unsaved; every kHistoryIntervalMs and at
+                        finish; a session write only writes panes without a file yet, m_onDisk), writePaneHistory (also from onPaneExited:
+                        a pane's last text as its process ends), pruneHistory (after a session write: files of panes that are gone or
+                        that this daemon never wrote; not on pane removal, so shells dying just before a shutdown keep theirs),
+                        loadHistory, removeHistory (after a restore: the files carry the old pane ids),
                         kSessionFileVersion (independent of the protocol version), serializeSession/parseSession (indented JSON;
                         protocol::kSavedTabLimits, broken tabs skipped). SessionStore (QObject): setEnabled (session.restore from
                         the GUI; off = file untouched), scheduleWrite (layoutChanged/paneMetaChanged, 1 s) / onPaneExited (3 s,
@@ -389,7 +392,8 @@ src/client/   (library matute_client + executable matute)
                         m_searchTimer (kSearchTypingMs after a key, kSearchRefreshMs after output; m_searchSerial drops stale replies),
                         showSearchResult (screenshots); keys from the find field: bindings only, never terminal input;
                         OSC 8 links: requestHyperlink(cell) -> pane.hyperlink (once per cell, m_linkCell) -> m_hoveredUrl with
-                        m_hoveredIsLink + tooltip of the target; isOpenableLink (http, https, mailto, local file);
+                        m_hoveredIsLink + tooltip of the target; dropHoveredLink (pointer off it, or a screen update: asked again);
+                        isOpenableLink (http, https, mailto, local file);
                         copySelection -> pane.selection_text -> clipboard(s); drag-and-drop (acceptDrop: copy only, never a move;
                         dragEnter/dragMove/dropEvent -> dropPasteText -> paste).
   url_detect.h/.cpp     urlAtCell(ScreenModel, ScreenPoint) -> DetectedUrl {url, spans} across soft-wrapped rows,
@@ -810,8 +814,10 @@ Lost daemon: DaemonClient::onDisconnected -> Disconnected -> MainWindow::updateC
 Takeover: second GUI session.attach -> session.detached {takeover} -> TakenOver card -> Reattach Here -> reconnect.
 Session save: Session::layoutChanged / paneMetaChanged -> SessionStore::scheduleWrite (1 s; pane exit: onPaneExited, 3 s)
   -> write: Session::snapshot -> serializeSession -> QSaveFile sessionFilePath() (only if the bytes changed).
-Saved history: Session::paneOutput -> SessionStore m_unsaved; every 30 s, with each session write and in finish():
-  writeHistory -> VtTerminal::historyText (last 2000 rows, VT text) -> <state>/scrollback/pane-<id>.vt (0600);
+Saved history: Session::paneOutput -> SessionStore m_unsaved; every 30 s, in finish(), when a pane's process ends
+  (onPaneExited) and, for panes without a file yet, with a session write:
+  writeHistory / writePaneHistory -> VtTerminal::historyText (last 2000 rows, VT text) -> <state>/scrollback/pane-<id>.vt (0600);
+  a session write then prunes the files of panes that are gone (pruneHistory);
   restore: SessionStore::restoreOnce -> Session::restore(saved, loadHistory) -> VtTerminal::restoreHistory
   (sanitizeHistory, then the "Restored history, saved …" line) -> removeHistory (old ids).
 Session restore: new daemon, first session.attach with restore_session (config session.restore, theme::sessionSettings)
