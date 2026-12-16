@@ -159,7 +159,8 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   `127.0.0.1` only. The request head is peeked at (at most 16 KiB, 10 s),
   parsed by hand and answered from a fixed table of paths (`assets.cpp`: the
   page, its script and stylesheet, the bundled fonts, all compiled in as Qt
-  resources); a request path never becomes a file name. Every response
+  resources); a request path never becomes a file name. A request's body is
+  never read: what follows the head is thrown away. Every response
   carries a strict `Content-Security-Policy` (no inline script, nothing from
   other origins, no framing). A request that asks for a WebSocket on `/ws`
   with an `Origin` equal to its `Host` (or `X-Forwarded-Host`) is handed,
@@ -171,7 +172,11 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   `<state dir>/web-token`, mode 0600, created when `matute-web` or
   `matutectl web` first needs it. The loopback port is open to every local
   user, unlike the daemon's socket, so the token is what keeps them out as
-  well. The page sends it as its first message; it is compared in constant
+  well. (On a computer shared with people you don't trust, leave the web
+  client off: the port isn't reserved for Matute, so another user's program
+  can listen on it while `matute-web` isn't running, and a browser that
+  opens the address then hands that program the token.) The page sends it
+  as its first message; it is compared in constant
   time, and a wrong one is answered after 1.5 s. It never changes by itself;
   when it is replaced, sessions that came in with the old one are closed at
   their next keepalive (30 s). The browser keeps it in

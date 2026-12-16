@@ -53,6 +53,17 @@ void respond(QTcpSocket* socket, QByteArrayView status, QByteArrayView contentTy
         response += body;
     }
 
+    // Bodies are never read: what a client keeps sending while the answer
+    // goes out (up to kResponseTimeoutMs) is thrown away instead of piling
+    // up in the socket's buffer. Read and dropped rather than left in the
+    // kernel, where unread bytes would turn the close into a reset that can
+    // cost the client its answer.
+    socket->skip(socket->bytesAvailable());
+
+    QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+        socket->skip(socket->bytesAvailable());
+    });
+
     socket->write(response);
     socket->disconnectFromHost();
 }
@@ -207,6 +218,14 @@ void WebServer::serve(QTcpSocket* socket, const RequestHead& head)
 void WebServer::onWebSocket()
 {
     while (QWebSocket* socket = m_webSockets->nextPendingConnection()) {
+        // Checked again: requests that came in together were each let
+        // through (onReadable) before any of them counted as a session.
+        if (m_sessions >= kMaxSessions) {
+            socket->abort();
+            socket->deleteLater();
+            continue;
+        }
+
         ++m_sessions;
         auto* session = new WebSession(socket, m_daemonSocketPath, this);
         qCInfo(lcWeb) << "browser connected," << m_sessions << "attached";
