@@ -6,8 +6,8 @@ waiting for an answer, stop that job. It is off by default.
 
 ## Using it
 
-1. Turn it on: `web.enabled = true` in `config.toml` (Settings in the
-   window). The daemon starts `matute-web`, which serves the page on
+1. Turn it on: **Web Access…** in the main menu has a Turn On button (or
+   set `web.enabled = true` in `config.toml`). The daemon starts `matute-web`, which serves the page on
    `http://127.0.0.1:7717` (`web.port`), on this computer only.
 2. `matutectl web` prints the address with the access token in it, and the
    token on its own. Open the address in a browser on the computer to try it.
@@ -20,17 +20,25 @@ waiting for an answer, stop that job. It is off by default.
    Tailscale prints an `https://<machine>.<tailnet>.ts.net` address that
    only devices signed in to your tailnet can open (it needs HTTPS
    certificates enabled for the tailnet, and the Tailscale app on the phone).
-   Open it and enter the token once; the browser remembers it.
+   `matutectl web` now prints that address (it asks Tailscale what it
+   serves the port at), and `matutectl web --qr` draws it, token included,
+   as a QR code in the terminal: scan it with the phone's camera and the page
+   opens signed in. **Web Access…** in the main menu shows the same code in
+   the window, with a Copy Link button; until the page is on the tailnet it
+   shows the command above instead. Or open the address and enter the token once; either
+   way the browser remembers it.
    `tailscale serve --https=443 off` takes it down again.
 
 Matute doesn't run Tailscale for you and isn't tied to it: anything that
 forwards to `127.0.0.1:7717` works (an SSH tunnel, `ssh -L 7717:127.0.0.1:7717
-host`, needs nothing else). Don't put it on the public internet (no
+host`, needs nothing else; `matutectl web --qr --url ADDRESS` makes the code
+for an address Matute can't find out by itself). Don't put it on the public internet (no
 `tailscale funnel`, no port forward): the token would be all that stands
 between the world and a shell.
 
 **Whoever has the token and can reach the page can run commands as you.**
-`matutectl web --new-token` replaces the token; every browser is asked again.
+`matutectl web --new-token` replaces the token; every browser is asked
+again (ones that are connected within half a minute).
 
 ### The page
 
@@ -94,10 +102,20 @@ aren't forwarded either.
   `matutectl web` first needs it. The loopback port is open to every local
   user, unlike the daemon's socket, so the token is what keeps them out as
   well. The page sends it as its first message; it is compared in constant
-  time, and a wrong one is answered after 1.5 s. The browser keeps it in
+  time, and a wrong one is answered after 1.5 s. It never changes by itself;
+  when it is replaced, sessions that came in with the old one are closed at
+  their next keepalive (30 s). The browser keeps it in
   `localStorage`. `matutectl web` puts it in the address's fragment
   (`/#token=...`), which browsers don't send to servers; the page takes it
   out of the address bar at once.
+- **Address and QR code** (`src/ctl/web_address.cpp`, `qr_code.cpp`):
+  `matutectl web` runs `tailscale serve status --json` (2 s at most) and
+  takes the https address whose handler forwards to `127.0.0.1:<web.port>`.
+  `--qr` encodes that address with the token in its fragment (Project
+  Nayuki's QR Code generator, error correction M) and prints it with
+  half-block characters, black on white whatever the terminal's colors, with
+  the four-module quiet zone. The code is a way in for whoever photographs
+  the screen, like the token itself.
 - **One daemon connection per browser** (`web_session.cpp`): after the token,
   the session connects to the daemon's socket, says `hello` (and requires
   `"mirrors": true` in the answer), attaches with `"mirror": true` and from

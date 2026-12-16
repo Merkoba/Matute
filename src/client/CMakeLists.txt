@@ -73,6 +73,8 @@ add_library(matute_client STATIC
     title_bar.h
     url_detect.cpp
     url_detect.h
+    web_access.cpp
+    web_access.h
     window_frame.cpp
     window_frame.h
 )
@@ -117,6 +119,7 @@ set(MATUTE_LICENSE_FILES
     jetbrains-mono-ofl.txt
     lgpl-3.0.txt
     libghostty-vt.txt
+    qrcodegen-mit.txt
     simdutf-mit.txt
     symbols-nerd-font.txt
     tomlplusplus-mit.txt

@@ -49,6 +49,7 @@ endif()
 
 include(cmake/fetch_archive.cmake)
 add_subdirectory(third_party/ghostty)
+add_subdirectory(third_party/qrcodegen)
 
 # Warning, sanitizer and hardening flags for our own targets only. Third-party
 # headers (Qt, libghostty-vt) come in as SYSTEM includes so they never warn.

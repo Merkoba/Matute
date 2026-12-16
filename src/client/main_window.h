@@ -110,6 +110,11 @@ public:
 
     void showAbout();
 
+    // The Web Access card (web_access.h): how to open the web client on a
+    // phone, as a QR code once it is on the tailnet. Looks the address up
+    // first, so the card appears a moment later.
+    void showWebAccess();
+
     // The command palette (Action::CommandPalette, main menu): every action,
     // tab and layout in one list to type into. Again while open: closes it.
     void openCommandPalette();

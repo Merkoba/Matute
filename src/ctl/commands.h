@@ -42,9 +42,12 @@ int runInstallHooks(const QStringList& args, bool install);
 // generated reference; `config path`: prints the settings file's path.
 int runConfig(const QStringList& args);
 
-// `matutectl web [--new-token]`: where the web client is served and the
-// token it asks for (docs/web.md); --new-token replaces the token, which
-// locks out every browser that had the old one.
+// `matutectl web [--new-token] [--qr] [--url ADDRESS]`: where the web client
+// is served and the token it asks for (docs/web.md). The address other
+// devices open is the one `tailscale serve` gives the port (asked from
+// Tailscale), or --url; --qr draws it, token included, as a QR code in the
+// terminal. --new-token replaces the token, which locks out every browser
+// that had the old one.
 int runWeb(const QStringList& args);
 
 void printUsage();

@@ -35,6 +35,7 @@ matute_add_test(test_agent_state SOURCES test_agent_state.cpp LIBS matute_daemon
 matute_add_test(test_hooks SOURCES test_hooks.cpp LIBS matute_ctl)
 matute_add_test(test_config SOURCES test_config.cpp LIBS matute_ctl)
 matute_add_test(test_json_document SOURCES test_json_document.cpp LIBS matute_ctl)
+matute_add_test(test_qr SOURCES test_qr.cpp LIBS matute_ctl)
 matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
 matute_add_test(test_session_store SOURCES test_session_store.cpp LIBS matute_daemon)
 

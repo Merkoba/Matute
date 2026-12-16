@@ -13,11 +13,15 @@ add_library(matute_ctl STATIC
     json_document.h
     layout_template.cpp
     layout_template.h
+    qr_code.cpp
+    qr_code.h
     rpc_client.cpp
     rpc_client.h
+    web_address.cpp
+    web_address.h
 )
 
-target_link_libraries(matute_ctl PUBLIC matute_config matute_protocol Qt6::Core Qt6::Network)
+target_link_libraries(matute_ctl PUBLIC matute_config matute_protocol Qt6::Core Qt6::Network PRIVATE qrcodegen::qrcodegen)
 matute_target_defaults(matute_ctl)
 
 add_executable(matutectl main.cpp)

@@ -164,13 +164,15 @@ cmake --build build
 sudo cmake --install build     # into /usr/local; -DCMAKE_INSTALL_PREFIX=... to change
 ```
 
-The configure step downloads the pinned libghostty-vt 1.0.2 sources into
+The configure step downloads the pinned libghostty-vt 1.0.2 sources and the
+QR Code generator 1.8.0 source (two files, for `matutectl web --qr`) into
 `build/_deps` and checks their SHA256. It also downloads toml++ 3.5.1 if your
 system doesn't have toml++ 3.5.1 or newer, since most distributions still
 ship 3.4.0. Options for packagers:
 
 - To build offline, point `MATUTE_GHOSTTY_SRC` and `MATUTE_GHOSTTY_DEPS` at
-  the unpacked libghostty-vt tarballs, and add toml++'s `include/` to
+  the unpacked libghostty-vt tarballs, `MATUTE_QRCODEGEN_SRC` at the
+  unpacked QR-Code-generator tarball, and add toml++'s `include/` to
   `CMAKE_INCLUDE_PATH`, as the PKGBUILD does.
 - Pass `-DMATUTE_GHOSTTY_CPU=baseline` so the build doesn't use CPU features
   only the build machine has.
@@ -680,15 +682,11 @@ build done, stop that job. Off by default.
 web.enabled = true     # config.toml, or Settings in the window
 ```
 
-The daemon then serves it on `http://127.0.0.1:7717` (`web.port`), on this
-computer only, for as long as it runs (also with the window closed).
-`matutectl web` prints the address and the access token the page asks for:
-
-```
-$ matutectl web
-Address:  http://127.0.0.1:7717/#token=k7m2p-x9qtd-4hw8n-b3rvz
-Token:    k7m2p-x9qtd-4hw8n-b3rvz
-```
+**Web Access…** in the main menu does the same (it has a Turn On button), and
+then shows what you need to open the page on a phone. The daemon serves it on
+`http://127.0.0.1:7717` (`web.port`), on this computer only, for as long as
+it runs (also with the window closed). `matutectl web` prints the address
+and the access token the page asks for.
 
 To open it on your other devices, put it on your
 [Tailscale](https://tailscale.com) network (devices signed in to your
@@ -698,10 +696,27 @@ tailnet only, over HTTPS):
 tailscale serve --bg 7717
 ```
 
-and open the `https://<machine>.<tailnet>.ts.net` address it prints, on a
-phone with the Tailscale app. Enter the token once; the browser remembers
-it. Any other way of forwarding to `127.0.0.1:7717` works too (an SSH
-tunnel, for one). Don't expose it to the internet.
+`matutectl web` then finds the address Tailscale gave it, and `--qr` draws
+it in the terminal as a code for a phone's camera:
+
+```
+$ matutectl web --qr
+Address:  https://machine.tailnet.ts.net/#token=k7m2p-x9qtd-4hw8n-b3rvz
+Here:     http://127.0.0.1:7717/#token=k7m2p-x9qtd-4hw8n-b3rvz
+Token:    k7m2p-x9qtd-4hw8n-b3rvz
+
+Point a phone's camera at this (it holds the token, so mind who sees the screen):
+...
+```
+
+**Web Access…** in the main menu shows the same code in the window, with the
+address, the token and a Copy Link button.
+
+Scan it on a phone with the Tailscale app and the page opens signed in; the
+browser remembers the token. Or open the address and type the token once.
+Any other way of forwarding to `127.0.0.1:7717` works too (an SSH tunnel,
+for one; `--url ADDRESS` says what the address is then). Don't expose it to
+the internet.
 
 On the page, every pane is a tab (splits are not drawn; one pane fills the
 screen) with its agent's state as a colored dot. A pane keeps the size it

@@ -520,7 +520,8 @@ void TestWeb::relaysBetweenBrowserAndDaemon()
     QVERIFY(waitForMessage(messages, isReply(5)).contains(QLatin1String("result")));
     QCOMPARE(ctl.call(QStringLiteral("session.list"), {})->toObject().value(QLatin1String("panes")).toArray().size(), 1);
 
-    // A new token locks out the next browser, not the one that is in.
+    // A new token locks out the next browser at once (the one that is in
+    // is dropped at its next keepalive, half a minute at most).
     QVERIFY(createWebToken().has_value());
     QWebSocket late(QStringLiteral("http://127.0.0.1:%1").arg(m_port));
     QSignalSpy lateMessages(&late, &QWebSocket::textMessageReceived);

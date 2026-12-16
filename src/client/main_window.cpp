@@ -20,8 +20,10 @@
 #include "client/terminal_view.h"
 #include "client/theme.h"
 #include "client/title_bar.h"
+#include "client/web_access.h"
 #include "client/window_frame.h"
 #include "common/logging.h"
+#include "common/web_token.h"
 #include "config/color_themes.h"
 #include "ctl/hook_setup.h"
 #include "ctl/layout_template.h"
@@ -1389,6 +1391,13 @@ void MainWindow::openMainMenu(bool animate)
         item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
         MenuItem{
+            .label = QStringLiteral("Web Access…"),
+            .run =
+                [this] {
+                    showWebAccess();
+                },
+        },
+        MenuItem{
             .label = hooksInstalled ? QStringLiteral("Remove Claude Code Hooks…") : QStringLiteral("Install Claude Code Hooks…"),
             .run =
                 [this, hooksInstalled] {
@@ -1525,6 +1534,15 @@ void MainWindow::openCommandPalette()
                 },
         });
     }
+
+    items.push_back(PaletteItem{
+        .label = QStringLiteral("Web Access"),
+        .detail = {},
+        .run =
+            [this] {
+                showWebAccess();
+            },
+    });
 
     items.push_back(PaletteItem{
         .label = QStringLiteral("About Matute"),
@@ -1990,6 +2008,47 @@ void MainWindow::showAbout()
     };
 
     showOverlay(createAboutDialog(this, show));
+}
+
+void MainWindow::showWebAccess()
+{
+    const config::Settings& settings = m_settings->settings();
+    WebAccess access;
+    access.enabled = settings.webEnabled;
+    access.port = settings.webPort;
+
+    // Turn On writes the setting (which starts the page through the
+    // daemon) and comes back with what there is to show then.
+    const auto turnOn = [this] {
+        config::Settings changed = m_settings->settings();
+        changed.webEnabled = true;
+
+        if (writeSetting(u"web", u"enabled", changed, u"web access")) {
+            showWebAccess();
+        }
+    };
+
+    const auto checkAgain = [this] {
+        showWebAccess();
+    };
+
+    if (access.enabled) {
+        const auto token = ensureWebToken();
+        access.token = token.value_or(QString());
+        access.tokenError = token ? QString() : token.error();
+    }
+
+    // Nothing to ask Tailscale about while there is no page or no token.
+    if (!access.enabled || access.token.isEmpty()) {
+        showOverlay(createWebAccessDialog(this, access, turnOn, checkAgain));
+        return;
+    }
+
+    findTailnetAddress(this, access.port, [this, access, turnOn, checkAgain](const std::optional<QString>& address) {
+        WebAccess found = access;
+        found.address = address;
+        showOverlay(createWebAccessDialog(this, found, turnOn, checkAgain));
+    });
 }
 
 void MainWindow::showShortcuts(bool animate)

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Merkoba
 
 #include "client/screenshots.h"
+#include "client/web_access.h"
 
 #include "client/about.h"
 #include "client/background_switcher.h"
@@ -487,6 +488,25 @@ int renderWindowScreenshots(const QString& dir, bool light)
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-shortcuts-1x.png"));
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-shortcuts-2x.png"));
+    // The Web Access card in its three states: on the tailnet (a made-up
+    // address and token), only served here, and off.
+    WebAccess access;
+    access.enabled = true;
+    access.port = 7717;
+    access.token = QStringLiteral("k7m2p-x9qtd-4hw8n-b3rvz");
+    access.address = QStringLiteral("https://desk.tail1234.ts.net");
+    show(createWebAccessDialog(&window, access, {}, {}));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-web-access-1x.png"));
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-2x.png"));
+    access.address.reset();
+    show(createWebAccessDialog(&window, access, {}, {}));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-local-2x.png"));
+    access.enabled = false;
+    show(createWebAccessDialog(&window, access, {}, {}));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-off-2x.png"));
     show(createLicenseViewer(&window, thirdPartyComponents().front(), show));
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));

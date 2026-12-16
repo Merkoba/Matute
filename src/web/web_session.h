@@ -108,6 +108,10 @@ private:
     // Since the browser last answered a ping.
     QElapsedTimer m_silence;
     QString m_daemonSocketPath;
+
+    // The token the browser came in with: a session ends when it stops
+    // being the token (`matutectl web --new-token`).
+    QString m_token;
     protocol::FrameDecoder m_decoder;
     State m_state = State::AwaitingToken;
     bool m_paused = false;

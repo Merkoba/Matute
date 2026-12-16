@@ -13,7 +13,10 @@ were written up afterwards from the commit history.
   agent's state, at the size it has in the window; below it are Esc, Tab,
   the arrows, `^C` and a text field, plus history, text size and a
   light/dark switch. `matutectl web` prints the address and the access
-  token; `tailscale serve --bg 7717` puts it on your tailnet. The window
+  token; `tailscale serve --bg 7717` puts it on your tailnet, and
+  `matutectl web --qr` then draws the tailnet address as a QR code for the
+  phone's camera. **Web Access…** in the main menu turns it on and shows
+  the same code, the address and the token in the window. The window
   keeps working while the page is open. See `docs/web.md`.
 - **Find in a pane** (Ctrl+Shift+F): a find bar in the pane's corner searches
   the whole history as you type, highlights every match and scrolls to the
@@ -59,8 +62,9 @@ were written up afterwards from the commit history.
   number of "mirrors" (the web client's browsers), which see and type into
   the same panes without taking the window's place. A second window still
   takes over from the first.
-- New dependency: Qt WebSockets (LGPL, part of Qt), and a fourth binary,
-  `matute-web`.
+- New dependencies: Qt WebSockets (LGPL, part of Qt) and Project Nayuki's
+  QR Code generator (MIT, two source files compiled into `matutectl`); and
+  a fourth binary, `matute-web`.
 - The protocol version is still 5: a daemon from 1.7 keeps its sessions
   through the update. Find, program links, the cursor shape and saved
   history need a 1.8 daemon; the find bar says so when the daemon is older.

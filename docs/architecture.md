@@ -876,7 +876,11 @@ Blocking `QLocalSocket` with timeouts (`waitForConnected`,
 ## 5.1 matute-web (`src/web/`, `resources/web/`)
 
 The web client's server and relay, and the page itself: docs/web.md.
-`matutectl web` prints its address and token (`common/web_token.h`).
+`matutectl web` prints its address and token (`common/web_token.h`), finds
+the address Tailscale serves it at (`ctl/web_address.h`) and can draw it as
+a QR code (`ctl/qr_code.h`). The GUI's Web Access card
+(`client/web_access.h`, main menu and command palette) shows the same in
+the window and can turn `web.enabled` on.
 
 ## 6. Build (`CMakeLists.txt`, `flake.nix`, `third_party/ghostty/`)
 
@@ -895,6 +899,12 @@ The web client's server and relay, and the page itself: docs/web.md.
   `matute_config` only, and `config_file.cpp` defines `TOML_HEADER_ONLY`
   and `TOML_EXCEPTIONS 0` (nixpkgs' shared library is built with exceptions,
   which Matute doesn't use for errors).
+- The QR Code generator (two C++ files, MIT) is compiled from its pinned
+  source by `third_party/qrcodegen/CMakeLists.txt` into a static library that
+  only `src/ctl/qr_code.cpp` uses (`MATUTE_QRCODEGEN_SRC`: a `fetchFromGitHub`
+  in the flake, a source in the PKGBUILD, else downloaded and checked like
+  the libghostty-vt tarballs). Built without our warning flags; its header is
+  a `SYSTEM` include.
 - Flake inputs: `nixpkgs`, `ghostty-vt-src` and `ghostty-vt-deps` (the
   official release tarballs, `flake = false`). The package build passes
   `--system <deps>` so Zig never touches the network; the devShell build

@@ -60,7 +60,7 @@ dist/
 
 resources/
   licenses/*.txt        Full third-party license texts for About (:/licenses/): lgpl-3.0, libghostty-vt, highway-bsd-3-clause,
-                        simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit, tomlplusplus-mit, jetbrains-mono-ofl,
+                        simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit, tomlplusplus-mit, qrcodegen-mit, jetbrains-mono-ofl,
                         inter-ofl, symbols-nerd-font (MIT + icon set list) with apache-2.0; gpl-3.0.txt is an
                         alias of LICENSE.
                         Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
@@ -81,6 +81,11 @@ resources/
   icons/app-icon.png    Application icon, 1024 px source (README logo). Scaled to the hicolor PNGs at build time; the
                         256 px render is compiled in as :/app/app-icon.png (window icon; Icon::AppIcon, drawn in the
                         sidebar's main menu button, the About card and the empty-terminal state).
+
+third_party/qrcodegen/
+  CMakeLists.txt        QR Code generator 1.8.0 (Project Nayuki, MIT): MATUTE_QRCODEGEN_SRC or the pinned tarball
+                        (matute_fetch_archive), cpp/qrcodegen.cpp as the static target qrcodegen::qrcodegen (SYSTEM include,
+                        no warning flags). Only src/ctl/qr_code.cpp uses it.
 
 third_party/ghostty/
   CMakeLists.txt        Downloads the pinned tarballs if MATUTE_GHOSTTY_SRC is unset (matute_fetch_archive), checks
@@ -352,6 +357,11 @@ src/client/   (library matute_client + executable matute)
   command_palette.h/.cpp  PaletteItem {label, detail, run}, filterPaletteItems (every word in the label; label prefix, then word
                         prefix, then the rest), CommandPalette (covers the window, card near the top: QLineEdit + painted rows, Up/Down/
                         PageUp/PageDown/Enter/Escape, hover + click, wheel; dismiss() -> finished() before the row runs; deletes itself).
+  web_access.h/.cpp     The Web Access card (main menu, command palette): WebAccess {enabled, port, token, tokenError, address},
+                        createWebAccessDialog (off: Turn On; on the tailnet: QrView + address + token + Copy Link; only
+                        served here: the `tailscale serve` command + Check Again), QrView (ctl::QrMatrix in whole device
+                        pixels), findTailnetAddress (async `tailscale serve status --json` -> ctl::servedAddress, 2 s).
+                        MainWindow::showWebAccess (ensureWebToken, writeSetting web.enabled for Turn On).
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
                         createAboutDialog (app icon, version + commit, copyright, dual license, Licenses rows with View),
                         createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
@@ -460,6 +470,7 @@ src/client/   (library matute_client + executable matute)
                         window-find-1x + find-bar-2x, palette-1x + palette-filter-2x, the light interface (renderWindowScreenshots(dir, true):
                         window-light-1x, sidebar-light-2x, menu-main-light-2x, palette-light-1x, dialog-close-tab-light-1x),
                         menu-main-2x, menu-color-theme-2x (a submenu open), dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
+                        dialog-web-access-{1,2}x + dialog-web-access-local-2x + dialog-web-access-off-2x,
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, menu-pane-2x, menu-divider-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference}-1x,
@@ -536,14 +547,19 @@ src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + 
                         else -32601 / dropped; web.ping answered here), pump/handleDaemonFrame (raw JSON relay),
                         onDaemonGone (reads what is left, then closes or denies), backpressure
                         (kBackpressureHigh/Low: stops reading the daemon socket), keepalive (WebSocket ping every
-                        kPingIntervalMs, dropped after kSilenceLimitMs), handshake timeout, deny (web.denied), close.
+                        kPingIntervalMs, dropped after kSilenceLimitMs or when the token changed), handshake timeout, deny (web.denied), close.
 
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
   commands.h/.cpp       runList/runDump/runNotify (--claude-hook: readStdinUntil, budget constants; agent/message clipped to the daemon limits)/runNewTab (--layout NAME
                         from config.toml)/
                         runSendText/runShutdown/runInstallHooks (install + uninstall, y/N prompt), runConfig (check/default/
-                        path), runWeb (address + token from config.toml's web.port and common/web_token; --new-token), printUsage.
+                        path), runWeb (address + token from config.toml's web.port and common/web_token; the tailnet
+                        address from web_address; --qr, --url, --new-token), printUsage.
+  qr_code.h/.cpp        The ONLY QR library user: QrMatrix {size, modules, dark(x, y)}, encodeQr (level M; the library's
+                        exception -> std::expected), renderQr (half blocks, black on white ANSI, kQuietZone).
+  web_address.h/.cpp    servedAddress (parses `tailscale serve status --json`: the https site whose handler proxies to
+                        127.0.0.1:port), tailnetAddress (runs tailscale, 2 s), pageAddress (validates --url).
   hooks.h/.cpp          Claude Code hooks: ClaudeHookPayload + parseClaudeHookPayload (full or truncated JSON),
                         kClaudeHookRules mapping table -> claudeHookReport (HookReport {state, message} or no change);
                         claudeHookEvents, claudeHookCommand (sh quoting), isMatuteHookCommand; pure settings edits
@@ -600,6 +616,8 @@ tests/
                         (+ selectionFollowsDroppedRows: shift, clip, fully dropped); defaultCursorStyle (setting vs a program's DECSCUSR),
                         searchFindsMatches (case, order, across a wrap), hyperlinkAtCell (spans across a wrap, none beside it),
                         sanitizesHistory (only text + SGR survive), historyRoundTrip (saved text + note in a new terminal, no replies).
+  test_qr.cpp           matutectl web: encodeQr (size, finder patterns, too long), renderQr (lines, quiet zone, colors),
+                        servedAddress (Tailscale's JSON, other ports/paths/hosts, junk), pageAddress.
   test_web.cpp          matute-web: requestHeads (parser, malformed list, bounds), upgradesAndOrigins, tokens (shape, 0600,
                         matching, renew, damaged file), methodFilter, assets (every font the CSS names; no other paths),
                         servesFilesAndRefusesTheRest (in-process WebServer over a raw socket: 200/404/405/400/431/403),
@@ -724,7 +742,7 @@ matutectl (src/ctl/main.cpp -> commands.cpp):
   shutdown                    runShutdown
   version / help
   config check [PATH] | default | path            runConfig -> config::parseSettings / buildReference / configFilePath
-  web [--new-token]           runWeb (address, token, tailscale hint)
+  web [--new-token] [--qr] [--url ADDRESS]   runWeb (tailnet + local address, token, QR code, tailscale hint)
   install-hooks claude [--settings P] [--yes]     runInstallHooks(install) -> hook_setup planClaudeHooks/applyClaudeHooks
   uninstall-hooks claude [--settings P] [--yes]   runInstallHooks(uninstall)
 matuted (src/daemon/main.cpp): --detach, --version, --help
@@ -926,7 +944,7 @@ New Tab button: ActionButtons::newTabClicked -> MainWindow::openNewTab -> no lay
 Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
   -> (middle-click, or x / menu with tabs.confirm-close false, with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
   -> Session::closeTab (SIGHUP) -> layout.changed.
-Main menu: header click / Action::MainMenu -> MainWindow::openMainMenu -> PopupMenu items -> runAction / manageClaudeHooks / showAbout /
+Main menu: header click / Action::MainMenu -> MainWindow::openMainMenu -> PopupMenu items -> runAction / showWebAccess / manageClaudeHooks / showAbout /
   showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).
 Close pane: Ctrl+Shift+W / pane header x (PaneHeader::closeClicked -> TerminalArea::closeRequested) -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
   A shell exiting on its own never asks (Session::removePane on SIGCHLD).
@@ -952,6 +970,7 @@ WHERE TO CHANGE THINGS
 ----------------------
   App version              CMakeLists.txt project(VERSION ...)
   About license list       src/client/about.cpp thirdPartyComponents + resources/licenses/ + THIRD_PARTY.md
+  QR library version       third_party/qrcodegen/CMakeLists.txt + flake.nix qrcodegenSrc + dist/arch/PKGBUILD + about.cpp
   Protocol version         src/protocol/messages.h kProtocolVersion
   Scrollback default       src/config/settings.h (GUI) + src/daemon/vt_terminal.h kDefaultScrollbackLines (before attach)
   PTY read budget          src/daemon/pane.h Pane::kReadBudget

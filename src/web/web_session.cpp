@@ -118,7 +118,14 @@ WebSession::WebSession(QWebSocket* socket, QString daemonSocketPath, QObject* pa
     });
 
     connect(m_keepalive, &QTimer::timeout, this, [this] {
-        if (m_silence.elapsed() > kSilenceLimitMs) {
+        // A new token is for locking browsers out: the ones that are in
+        // too, not only the next to come. The page then asks for the token.
+        const auto stored = readWebToken();
+
+        if (!stored || !webTokenMatches(m_token, *stored)) {
+            qCInfo(lcWeb) << "the token changed: closing a browser that has the old one";
+            close();
+        } else if (m_silence.elapsed() > kSilenceLimitMs) {
             qCInfo(lcWeb) << "browser stopped answering";
             close();
         } else {
@@ -158,6 +165,7 @@ void WebSession::authenticate(const QString& message)
         && webTokenMatches(token, *stored);
 
     if (accepted) {
+        m_token = token;
         connectToDaemon();
         return;
     }

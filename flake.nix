@@ -58,6 +58,15 @@
             doCheck = false;
           });
 
+          # QR Code generator 1.8.0 (MIT): two C++ files compiled into
+          # matutectl (third_party/qrcodegen), for `matutectl web --qr`.
+          qrcodegenSrc = pkgs.fetchFromGitHub {
+            owner = "nayuki";
+            repo = "QR-Code-generator";
+            tag = "v1.8.0";
+            hash = "sha256-aci5SFBRNRrSub4XVJ2luHNZ2pAUegjgQ6pD9kpkaTY=";
+          };
+
           buildCommit = if self ? shortRev then self.shortRev else "dirty";
 
           matute = pkgs.stdenv.mkDerivation {
@@ -77,6 +86,7 @@
               "-DCMAKE_BUILD_TYPE=Release"
               "-DMATUTE_GHOSTTY_SRC=${ghostty-vt-src}"
               "-DMATUTE_GHOSTTY_DEPS=${ghostty-vt-deps}"
+              "-DMATUTE_QRCODEGEN_SRC=${qrcodegenSrc}"
               "-DMATUTE_BUILD_COMMIT=${buildCommit}"
               "-DMATUTE_BUILD_TESTS=OFF"
               # Packages may run on any CPU of the platform (and binary caches
@@ -132,6 +142,7 @@
 
             MATUTE_GHOSTTY_SRC = "${ghostty-vt-src}";
             MATUTE_GHOSTTY_DEPS = "${ghostty-vt-deps}";
+            MATUTE_QRCODEGEN_SRC = "${qrcodegenSrc}";
 
             # The cc wrapper's fortify hardening silently adds -O2 to every
             # compile, turning the Debug (ASan/UBSan) build into an optimized one:

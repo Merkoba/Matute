@@ -11,7 +11,9 @@
 #include "ctl/hook_setup.h"
 #include "ctl/hooks.h"
 #include "ctl/layout_template.h"
+#include "ctl/qr_code.h"
 #include "ctl/rpc_client.h"
+#include "ctl/web_address.h"
 #include "protocol/layout.h"
 #include "protocol/messages.h"
 
@@ -30,6 +32,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <print>
 
 #include <poll.h>
@@ -177,8 +180,11 @@ void printUsage()
     std::println("  config check [PATH]               check the settings file (default: config path)");
     std::println("  config default                    print every setting with its default (the reference)");
     std::println("  config path                       print where the settings file is");
-    std::println("  web [--new-token]                 print the web client's address and access token");
-    std::println("                                    (--new-token replaces the token)");
+    std::println("  web [--new-token] [--qr] [--url ADDRESS]");
+    std::println("                                    print the web client's address and access token;");
+    std::println("                                    --qr draws the address as a code for a phone's camera,");
+    std::println("                                    --new-token replaces the token, --url names the address");
+    std::println("                                    when it isn't Tailscale's (found by itself)");
     std::println("  version                           print the version");
     std::println();
     std::println("The daemon socket is $MATUTE_RUNTIME_DIR/matuted.sock, $MATUTE_SOCKET inside panes,");
@@ -696,11 +702,27 @@ int runConfig(const QStringList& args)
 
 int runWeb(const QStringList& args)
 {
-    const bool renew = args.contains(QLatin1String("--new-token"));
+    const QString usage = QStringLiteral("usage: matutectl web [--new-token] [--qr] [--url ADDRESS]");
+    bool renew = false;
+    bool qr = false;
+    std::optional<QString> given;
 
-    if (args.size() > (renew ? 1 : 0)) {
-        printError(QStringLiteral("usage: matutectl web [--new-token]"));
-        return 2;
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        if (args.at(i) == QLatin1String("--new-token")) {
+            renew = true;
+        } else if (args.at(i) == QLatin1String("--qr")) {
+            qr = true;
+        } else if (args.at(i) == QLatin1String("--url") && i + 1 < args.size()) {
+            given = pageAddress(args.at(++i));
+
+            if (!given) {
+                printError(QStringLiteral("--url takes the page's address, like https://machine.tailnet.ts.net"));
+                return 2;
+            }
+        } else {
+            printError(usage);
+            return 2;
+        }
     }
 
     // The settings file says whether the daemon serves it, and where.
@@ -719,12 +741,24 @@ int runWeb(const QStringList& args)
         return 1;
     }
 
+    // Where other devices open it: the address given, else what Tailscale
+    // serves this port at, if it does.
+    const std::optional<QString> remote = given ? given : tailnetAddress(settings.webPort);
+    const QString fragment = QStringLiteral("/#token=") + *token;
+
     if (renew) {
-        std::println("New token made; browsers that had the old one are asked for it again.");
+        std::println("New token made; browsers that had the old one are asked for it again (ones that are");
+        std::println("connected now, within half a minute).");
         std::println();
     }
 
-    std::println("Address:  http://127.0.0.1:{}/#token={}", settings.webPort, token->toStdString());
+    if (remote) {
+        std::println("Address:  {}", (*remote + fragment).toStdString());
+        std::println("Here:     http://127.0.0.1:{}{}", settings.webPort, fragment.toStdString());
+    } else {
+        std::println("Address:  http://127.0.0.1:{}{}", settings.webPort, fragment.toStdString());
+    }
+
     std::println("Token:    {}", token->toStdString());
     std::println();
 
@@ -736,13 +770,39 @@ int runWeb(const QStringList& args)
         std::println();
     }
 
-    std::println("It is served on this computer only. To use it from your other devices, put it on");
-    std::println("your tailnet (needs Tailscale with HTTPS enabled):");
-    std::println();
-    std::println("  tailscale serve --bg {}", settings.webPort);
-    std::println();
-    std::println("then open the https address that prints, and enter the token. Whoever has the");
-    std::println("token and can reach the page can type into your panes: keep both to yourself.");
+    if (!remote) {
+        std::println("It is served on this computer only. To use it from your other devices, put it on");
+        std::println("your tailnet (needs Tailscale with HTTPS enabled):");
+        std::println();
+        std::println("  tailscale serve --bg {}", settings.webPort);
+        std::println();
+        std::println("then run this again: it prints the address your devices open (--qr draws it as a");
+        std::println("code for a phone's camera).");
+        std::println();
+    }
+
+    if (qr && !remote) {
+        printError(QStringLiteral("no address to make a code for: the page isn't on your tailnet yet (or pass --url ADDRESS)"));
+        return 1;
+    }
+
+    if (qr) {
+        const auto code = encodeQr(*remote + fragment);
+
+        if (!code) {
+            printError(code.error());
+            return 1;
+        }
+
+        // The code holds the token: it opens the page signed in.
+        std::println("Point a phone's camera at this (it holds the token, so mind who sees the screen):");
+        std::println();
+        std::print("{}", renderQr(*code).toStdString());
+        std::println();
+    }
+
+    std::println("Whoever has the token and can reach the page can type into your panes: keep both");
+    std::println("to yourself.");
     return 0;
 }
 
