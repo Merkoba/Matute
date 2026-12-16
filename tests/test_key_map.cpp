@@ -168,7 +168,7 @@ void TestKeyMap::bindings()
     const auto altThree = press(Qt::Key_3, Qt::AltModifier, 12, QString());
     QVERIFY(!actionForKey(*altThree).has_value());
 
-    // By default only the 9 core actions have keys, and no two share keys.
+    // By default only the 11 core actions have keys, and no two share keys.
     QSet<int> actions;
     QSet<int> keys;
 
@@ -179,7 +179,7 @@ void TestKeyMap::bindings()
         keys.insert(binding.keys.toCombined());
     }
 
-    QCOMPARE(actions.size(), 9);
+    QCOMPARE(actions.size(), 11);
     QVERIFY(keysFor(Action::CloseTab).empty());
     QVERIFY(keysFor(Action::SplitRight).empty());
     QCOMPARE(shortcutText(Action::NewTab), QStringLiteral("Ctrl+Shift+T"));

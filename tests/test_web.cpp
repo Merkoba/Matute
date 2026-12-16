@@ -51,10 +51,10 @@ private Q_SLOTS:
 private:
     // Sends raw bytes to the server and returns everything it answers
     // before closing the connection.
-    QByteArray exchange(const QByteArray& request);
+    [[nodiscard]] QByteArray exchange(const QByteArray& request) const;
 
     // Opens a WebSocket to the server as a page it served would.
-    void open(QWebSocket& socket);
+    void open(QWebSocket& socket) const;
 
     // The next JSON message the socket receives that satisfies predicate.
     QJsonObject waitForMessage(QSignalSpy& messages, const std::function<bool(const QJsonObject&)>& predicate, int timeoutMs = 10000);
@@ -109,7 +109,7 @@ void TestWeb::initTestCase()
 
     m_server = std::make_unique<WebServer>(m_socketPath);
     const auto port = m_server->listen(0);
-    QVERIFY2(port.has_value(), qPrintable(port.error()));
+    QVERIFY2(port.has_value(), qPrintable(port.error_or(QString())));
     m_port = *port;
 }
 
@@ -215,7 +215,7 @@ void TestWeb::tokens()
     QVERIFY(!readWebToken().has_value());
 
     const auto created = ensureWebToken();
-    QVERIFY2(created.has_value(), qPrintable(created.error()));
+    QVERIFY2(created.has_value(), qPrintable(created.error_or(QString())));
     static const QRegularExpression shape(QStringLiteral("\\A[a-z2-9]{5}(-[a-z2-9]{5}){3}\\z"));
     QVERIFY2(shape.match(*created).hasMatch(), qPrintable(*created));
     QCOMPARE(QFile::permissions(webTokenPath()) & ~(QFileDevice::ReadUser | QFileDevice::WriteUser), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
@@ -335,7 +335,7 @@ void TestWeb::assets()
     }
 }
 
-QByteArray TestWeb::exchange(const QByteArray& request)
+QByteArray TestWeb::exchange(const QByteArray& request) const
 {
     QTcpSocket socket;
     socket.connectToHost(QHostAddress::LocalHost, m_port);
@@ -391,7 +391,7 @@ void TestWeb::servesFilesAndRefusesTheRest()
     QVERIFY(exchange("GET / HTTP/1.1\r\n" + host + upgrade + "Origin: http://127.0.0.1:" + QByteArray::number(m_port) + "\r\n\r\n").startsWith("HTTP/1.1 403 "));
 }
 
-void TestWeb::open(QWebSocket& socket)
+void TestWeb::open(QWebSocket& socket) const
 {
     socket.open(QUrl(QStringLiteral("ws://127.0.0.1:%1/ws").arg(m_port)));
     QTRY_COMPARE_WITH_TIMEOUT(socket.state(), QAbstractSocket::ConnectedState, 5000);
@@ -560,7 +560,10 @@ void TestWeb::relaysBetweenBrowserAndDaemon()
     QSignalSpy closed(&socket, &QWebSocket::disconnected);
     QVERIFY(ctl.call(QStringLiteral("daemon.shutdown"), {}).has_value());
     QTRY_VERIFY_WITH_TIMEOUT(!closed.isEmpty(), 10000);
-    QVERIFY(m_daemon.waitForFinished(10000));
+
+    // Not waitForFinished: the loop above may already have seen the daemon
+    // exit, and waiting on a finished process reports failure.
+    QTRY_COMPARE_WITH_TIMEOUT(m_daemon.state(), QProcess::NotRunning, 10000);
 }
 
 QTEST_GUILESS_MAIN(TestWeb)

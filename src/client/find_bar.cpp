@@ -155,8 +155,11 @@ bool FindBar::eventFilter(QObject* watched, QEvent* event)
         return QWidget::eventFilter(watched, event);
     }
 
-    // The event type was checked above.
-    const auto* key = static_cast<QKeyEvent*>(event);
+    const auto* key = dynamic_cast<QKeyEvent*>(event);
+
+    if (key == nullptr) {
+        return QWidget::eventFilter(watched, event);
+    }
 
     switch (key->key()) {
     case Qt::Key_Escape:

@@ -802,7 +802,7 @@ Server::Result Server::handleWatch(ClientConnection& connection, const QJsonObje
 
     std::set<protocol::PaneId> panes;
 
-    for (const QJsonValue& entry : value.toArray()) {
+    for (const auto& entry : value.toArray()) {
         const auto id = idFromValue(entry);
 
         if (!id) {

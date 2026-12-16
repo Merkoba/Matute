@@ -17,7 +17,7 @@ namespace {
 constexpr int kTailscaleTimeoutMs = 2000;
 
 // Far more than a serve configuration ever is.
-constexpr qsizetype kMaxStatusBytes = 1024 * 1024;
+constexpr qsizetype kMaxStatusBytes = qsizetype{1024} * 1024;
 
 // True if a handler's "Proxy" target is this computer's port.
 bool forwardsTo(const QString& proxy, int port)

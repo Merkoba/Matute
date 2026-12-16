@@ -469,7 +469,21 @@ void TestIntegration::screenUpdates()
     QVERIFY(resized.has_value());
     QVERIFY(decode(*resized).full);
 
-    // Typing: an incremental update with the echoed line.
+    // Typing: an incremental update with the echoed line. On a cleared
+    // screen: at the bottom of one that earlier tests filled the line would
+    // scroll every row, and that is a full update. The escape goes in raw
+    // (send-text) and the shell echoes it.
+    QCOMPARE(ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral("\\e[2J\\e[Hcleared\\n")}).exitCode, 0);
+
+    auto cleared = gui.waitForNotification(QStringLiteral("screen.update"), [&decode](const QJsonObject& json) {
+        const ScreenUpdate update = decode(json);
+
+        return std::ranges::any_of(update.lines, [](const Line& line) {
+            return line.y == 0 && !line.runs.empty() && line.runs.front().text.startsWith(QLatin1String("cleared"));
+        });
+    });
+
+    QVERIFY(cleared.has_value());
     gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("abc\n")}.toJson(true));
     auto typed = gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:abc")));
     QVERIFY(typed.has_value());
@@ -852,7 +866,7 @@ void TestIntegration::configCommands()
     // The reference is a valid settings file.
     result = ctl({QStringLiteral("config"), QStringLiteral("default")}, env);
     QCOMPARE(result.exitCode, 0);
-    QVERIFY(result.out.contains(QStringLiteral("[font]")));
+    QVERIFY(result.out.contains(QStringLiteral("\nfont.size = ")));
     QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
     QFile file(path);
     QVERIFY(file.open(QIODevice::WriteOnly));

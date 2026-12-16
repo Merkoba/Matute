@@ -23,7 +23,7 @@ private Q_SLOTS:
 void TestQr::encodes()
 {
     const auto code = encodeQr(QStringLiteral("https://machine.tailnet.ts.net/#token=abcde-fghjk-mnpqr-stuvw"));
-    QVERIFY2(code.has_value(), qPrintable(code.error()));
+    QVERIFY2(code.has_value(), qPrintable(code.error_or(QString())));
 
     // A QR code is 17 + 4 * version modules wide, versions 1 to 40.
     QVERIFY(code->size >= 21 && code->size <= 177);

@@ -17,7 +17,7 @@ namespace matute::web {
 // path to a WebSocket (docs/web.md). Bodies are never read.
 
 // Longest head accepted; a browser's is a few hundred bytes.
-inline constexpr qsizetype kMaxHeadBytes = 16 * 1024;
+inline constexpr qsizetype kMaxHeadBytes = qsizetype{16} * 1024;
 
 inline constexpr int kMaxHeaders = 64;
 

@@ -493,9 +493,9 @@ MainWindow (frameless QWidget)                        main_window.cpp
   shares with `split.set_ratios`.
 - Key bindings: the actions, their file names, labels and default keys are
   one catalogue in `config/keybindings.cpp` (QtCore only, so `matutectl
-  config check` validates `[keybindings]` too). Only the 9 core terminal
+  config check` validates `[keybindings]` too). Only the 11 core terminal
   actions (`copy`, `paste`, `scroll-page-up`/`down`, `new-tab`, `close-pane`,
-  `font-bigger`/`smaller`/`reset`) have default keys so TUI apps and editors
+  `find`, `command-palette`, `font-bigger`/`smaller`/`reset`) have default keys so TUI apps and editors
   keep their keys; everything else starts unbound. The GUI's live table
   (`client/key_bindings.cpp`) is rebuilt from the settings on every apply;
   an action may have several keys or none. A pressed key matches as Qt

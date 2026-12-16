@@ -257,6 +257,7 @@ private Q_SLOTS:
     void sidebarDoubleClicks();
     void tabFilter();
     void tabFilterModes();
+    void tabFilterBellAndMenu();
     void tabSelectionAndClose();
     void newTabPicker();
     void agentBadgesAndAttention();
@@ -651,14 +652,21 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     QVERIFY(model.following());
 
     // Over a mouse-tracking program Shift selects, and a plain click (the
-    // program's) still clears that selection.
+    // program's) still clears that selection. QTest's double click is the
+    // event alone, so each gets its release (the view takes a double click
+    // while a press is in progress as already counted), and the selecting
+    // one its first click, on a row no earlier click counted.
     QTest::keyClick(view, Qt::Key_Return);
     QTest::keyClicks(view, QStringLiteral("track"));
     QTest::keyClick(view, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(model.modes().mouseTracking, 10000);
     QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, word);
+    QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, word);
     QVERIFY(!model.hasSelection());
-    QTest::mouseDClick(view, Qt::LeftButton, Qt::ShiftModifier, secondWord);
+    const QPoint thirdWord(word.x(), word.y() + (2 * static_cast<int>(metrics.cellHeight / metrics.dpr)));
+    QTest::mouseClick(view, Qt::LeftButton, Qt::ShiftModifier, thirdWord);
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::ShiftModifier, thirdWord);
+    QTest::mouseRelease(view, Qt::LeftButton, Qt::ShiftModifier, thirdWord);
     QVERIFY(model.hasSelection());
     QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, word);
     QVERIFY(!model.hasSelection());
@@ -1742,6 +1750,48 @@ void TestDaemonClient::tabFilterModes()
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, delta, 5000);
     QVERIFY(tabs.visibleTabs().empty());
     filter->clear();
+    shutdownDaemon(window.daemon());
+}
+
+// The ">bell" mode, and the menu of modes beside the filter field.
+void TestDaemonClient::tabFilterBellAndMenu()
+{
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    QLineEdit* filter = window.sidebar().filterField();
+
+    const std::array names = {QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("gamma"), QStringLiteral("delta")};
+    QVERIFY(openNamedTabs(window, names));
+    const TabId alpha = layout.tabs.at(0).id;
+    const TabId beta = layout.tabs.at(1).id;
+    const TabId gamma = layout.tabs.at(2).id;
+    const TabId delta = layout.tabs.at(3).id;
+    Q_EMIT tabs.activateRequested(delta);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, delta, 5000);
+
+    // One working agent, in a background tab, for the menu's first mode.
+    const PaneId working = matute::protocol::panesInOrder(layout.tabs.at(2).root).front();
+
+    window.daemon().request(
+        QStringLiteral("agent.notify"),
+        {{QStringLiteral("pane"), static_cast<qint64>(working)}, {QStringLiteral("state"), QStringLiteral("working")}, {QStringLiteral("agent"), QStringLiteral("claude")}}
+    );
+
+    const auto isWorking = [&window, working] {
+        const auto found = window.paneInfo().find(working);
+        return found != window.paneInfo().end() && found->second.agentState == AgentState::Working;
+    };
+
+    QTRY_VERIFY_WITH_TIMEOUT(isWorking(), 5000);
 
     // ">bell": the tabs holding a sticky bell, until they are opened.
     tabs.markBell(beta);
@@ -2792,8 +2842,12 @@ void TestDaemonClient::reattachRestoresEverything()
         const auto& area = window->terminalArea();
         const auto firstTab = layout.tabs.front().id;
         hidden = layout.tabs.front().root.pane;
-        QTRY_VERIFY_WITH_TIMEOUT(area.viewFor(hidden)->model().cols() > 20, 10000);
-        hiddenCols = area.viewFor(hidden)->model().cols();
+
+        // The grid this window gives the pane, not the daemon's default it
+        // starts with: wait for the view's own size to come back.
+        const matute::client::TerminalView* first = area.viewFor(hidden);
+        QTRY_VERIFY_WITH_TIMEOUT(!first->sentGrid().isEmpty() && int{first->model().cols()} == first->sentGrid().width(), 10000);
+        hiddenCols = first->model().cols();
 
         // Tab 2: three panes (right, then down), custom ratios; a marker in one.
         window->runAction(Action::NewTab);

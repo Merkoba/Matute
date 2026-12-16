@@ -1638,7 +1638,7 @@ std::expected<SearchResult, QString> SearchResult::fromJson(const QJsonObject& j
         return static_cast<qint64>(raw);
     };
 
-    for (const QJsonValue& item : list) {
+    for (const auto& item : list) {
         const QJsonArray numbers = item.toArray();
         const auto startX = number(numbers.at(0), kMaxGridCols - 1);
         const auto startY = number(numbers.at(1), kMaxU32);
@@ -1730,7 +1730,7 @@ std::expected<Hyperlink, QString> Hyperlink::fromJson(const QJsonObject& json)
     out.uri = *uri;
     out.historyDropped = static_cast<std::uint64_t>(*dropped);
 
-    for (const QJsonValue& item : list) {
+    for (const auto& item : list) {
         const QJsonArray numbers = item.toArray();
         const double row = numbers.at(0).toDouble(-1);
         const double first = numbers.at(1).toDouble(-1);

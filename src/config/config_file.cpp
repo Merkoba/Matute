@@ -1136,7 +1136,7 @@ int lastTopLevelLine(const toml::node& node, int firstHeader)
 
     if (table == nullptr || table->is_inline()) {
         const toml::source_region& where = node.source();
-        return static_cast<int>(where.begin.line) < firstHeader ? static_cast<int>(where.end.line) : 0;
+        return std::cmp_less(where.begin.line, firstHeader) ? static_cast<int>(where.end.line) : 0;
     }
 
     int last = 0;

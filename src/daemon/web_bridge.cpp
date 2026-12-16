@@ -22,7 +22,8 @@
 
 // The process environment. POSIX leaves declaring it to the program; glibc's
 // unistd.h also does under _GNU_SOURCE, which makes this one look redundant.
-extern char** environ; // NOLINT(readability-redundant-declaration)
+// It is the C library's variable, so its type and constness aren't ours to pick.
+extern char** environ; // NOLINT(readability-redundant-declaration,cppcoreguidelines-avoid-non-const-global-variables)
 
 namespace matute::daemon {
 

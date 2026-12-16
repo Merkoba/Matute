@@ -47,7 +47,7 @@ bool wellFormed(const QString& token)
 {
     const QString plain = normalized(token);
 
-    if (plain.size() != kGroups * kGroupSize) {
+    if (plain.size() != qsizetype{kGroups} * kGroupSize) {
         return false;
     }
 
@@ -75,7 +75,7 @@ std::expected<QString, QString> readWebToken()
         return std::unexpected(QStringLiteral("cannot read %1: %2").arg(file.fileName(), file.errorString()));
     }
 
-    const QString token = QString::fromUtf8(file.read(kMaxTokenFileBytes)).trimmed();
+    QString token = QString::fromUtf8(file.read(kMaxTokenFileBytes)).trimmed();
 
     if (!wellFormed(token)) {
         return std::unexpected(QStringLiteral("%1 does not hold a token").arg(file.fileName()));

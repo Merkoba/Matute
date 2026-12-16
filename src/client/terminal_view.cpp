@@ -965,7 +965,7 @@ void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modi
     // a URL found in the text (requestHyperlink).
     if (cell != m_linkCell) {
         const bool sameLink = cell && m_hoveredIsLink && m_hoveredUrl && std::ranges::any_of(m_hoveredUrl->spans, [&cell](const DetectedUrl::Span& span) {
-            return span.row == cell->y && cell->x >= span.firstColumn && cell->x <= span.lastColumn;
+            return span.row == cell->y && int{cell->x} >= span.firstColumn && int{cell->x} <= span.lastColumn;
         });
 
         m_linkCell = cell;

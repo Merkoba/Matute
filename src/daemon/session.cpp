@@ -309,11 +309,15 @@ std::expected<void, RpcError> Session::activateTab(protocol::TabId tabId)
     const protocol::PaneId previous = findTab(m_activeTab) != nullptr ? findTab(m_activeTab)->focusedPane : 0;
     m_activeTab = tabId;
 
+    // The layout goes out before the state the focus acknowledges: clients
+    // see the tab become active, then its agent settle (the sidebar keeps a
+    // filtered tab's row by that order).
+    Q_EMIT layoutChanged();
+
     if (Pane* focused = pane(tab->focusedPane); focused != nullptr && focused->id() != previous) {
         focused->acknowledgeFocus();
     }
 
-    Q_EMIT layoutChanged();
     return {};
 }
 
@@ -332,12 +336,13 @@ std::expected<void, RpcError> Session::focusPane(protocol::PaneId paneId)
     tab->focusedPane = paneId;
     m_activeTab = tab->id;
 
-    if (previous != paneId) {
-        target->acknowledgeFocus();
-    }
-
+    // Layout first, then the acknowledged state (see activateTab).
     if (changed) {
         Q_EMIT layoutChanged();
+    }
+
+    if (previous != paneId) {
+        target->acknowledgeFocus();
     }
 
     return {};
