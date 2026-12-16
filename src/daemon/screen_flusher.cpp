@@ -275,9 +275,18 @@ void ScreenFlusher::flush()
 
             ClientPane& owed = client.panes[id];
 
-            if (owed.unsent) {
-                send(client, *pane, owed);
+            if (!owed.unsent) {
+                continue;
             }
+
+            // Too soon after a mirror's last one: the timer keeps ticking,
+            // and what goes out then is the state as of then.
+            if (client.follow == Follow::Watched && owed.sinceSent.isValid() && owed.sinceSent.elapsed() < kMirrorIntervalMs) {
+                m_activity = true;
+                continue;
+            }
+
+            send(client, *pane, owed);
         }
     }
 }
@@ -313,6 +322,7 @@ void ScreenFlusher::send(Client& client, Pane& pane, ClientPane& state)
     update.pane = pane.id();
     update.seq = ++state.seq;
     state.sent = header;
+    state.sinceSent.start();
 
     if (client.binary) {
         client.connection->sendBinary(update.toBinary());

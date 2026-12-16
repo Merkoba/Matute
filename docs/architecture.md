@@ -175,8 +175,8 @@ written.
   `MATUTE_PANE_ID`, `TERM=xterm-256color`, `COLORTERM=truecolor`,
   `TERM_PROGRAM=matute`, `TERM_PROGRAM_VERSION=<version>`.
 - Resize: `ioctl(TIOCSWINSZ)` with cols/rows and pixel size, then
-  `VtTerminal::resize`. Pane size is decided by the attached client; with no
-  client attached the last size is kept.
+  `VtTerminal::resize`. Pane size is decided by the GUI (mirrors can't
+  resize); with no GUI attached the last size is kept.
 - Foreground process: `tcgetpgrp(master)` → `/proc/<pgid>/comm`. Reported on
   request (`pane.info`, `tab.close_info`) so the UI can say what a close would
   kill.
@@ -299,6 +299,12 @@ updates for that client are skipped (pending sets keep accumulating). On
 union, i.e. the latest state. PTY reading never stops because of a client,
 and one slow client doesn't delay the others.
 
+Mirrors are sent at most one update per pane per 50 ms
+(`kMirrorIntervalMs`): their updates are JSON, which costs the daemon's one
+loop several times what the GUI's binary ones do (protocol.md §5.3), and a
+phone has no use for more. What is skipped stays pending, like under
+backpressure.
+
 Implementation: `ScreenFlusher` (owned by `Server`) keeps per pane a
 *touched* flag, the render-hold state and the `ScreenDamage` of the last
 snapshot (filled by `VtTerminal::collectDamage`, which reads and clears the
@@ -353,6 +359,13 @@ and we don't notify twice for one event).
 
 ### 2.7 Lifecycle and single instance (`main.cpp`, `runtime.h`)
 
+- Web bridge (`web_bridge.h`): while a GUI's settings say `web_enabled`, the
+  daemon runs `matute-web` as a child (`posix_spawn`; it inherits only
+  stdio, every descriptor the daemon holds being close-on-exec, the instance
+  lock included). Its exit is reaped with the shells' and it is started
+  again with growing waits, at most 5 times in a row. It asks the kernel for
+  SIGTERM when its parent dies, so it never outlives the daemon, whose
+  socket it would have nothing to say to. See docs/web.md.
 - Runtime dir: `$MATUTE_RUNTIME_DIR`, else `$XDG_RUNTIME_DIR/matute`. Created
   0700; refuse to start if it exists with another owner or wider permissions.
 - Lock: `matuted.lock` in that dir, `flock(LOCK_EX|LOCK_NB)` held for the

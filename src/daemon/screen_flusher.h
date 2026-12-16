@@ -41,6 +41,13 @@ public:
     static constexpr int kFlushIntervalMs = 16;
     static constexpr int kRenderHoldTimeoutMs = 1000;
 
+    // A mirror gets at most one update per pane in this long. Its updates
+    // are JSON, which costs this loop several times what the GUI's binary
+    // ones do (docs/protocol.md §5.3), and they cross a network to a phone:
+    // 20 a second is plenty there, and leaves the loop to the PTYs and the
+    // GUI when a watched pane floods.
+    static constexpr int kMirrorIntervalMs = 50;
+
     explicit ScreenFlusher(Session& session, QObject* parent = nullptr);
     ~ScreenFlusher() override;
 
@@ -121,6 +128,9 @@ private:
 
         std::uint64_t seq = 0;
         std::optional<Header> sent;
+
+        // Since the last update went out (invalid: none yet).
+        QElapsedTimer sinceSent;
     };
 
     struct Client {

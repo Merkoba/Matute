@@ -237,7 +237,8 @@ src/daemon/   (library matute_daemon + executable matuted)
                         16 ms QTimer stopped while idle (first change flushes at once); a GUI is sent the active tab
                         (updateVisibility -> full snapshot), a mirror what it watches; colorsChanged (new theme: full
                         snapshot of the panes clients see at once); a congested client is skipped (resumes on drained)
-                        without holding the others; binary or JSON per client.
+                        without holding the others; a mirror gets at most one update per pane per kMirrorIntervalMs;
+                        binary or JSON per client.
   server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, SessionSettings +
                         parseSessionSettings/applySessionSettings (attach + session.configure; restore_session -> SessionStore::setEnabled,
                         restore_scrollback -> setHistoryEnabled, cursor_shape -> Session::setCursorStyle; true = redraw the visible panes),

@@ -116,6 +116,9 @@ aren't forwarded either.
   25 s while it is visible and whenever it becomes visible again, and
   starts over with a new connection if no answer comes within 7 s. After
   reconnecting it asks for its pane again.
+- **Rate**: the daemon sends a mirror at most 20 updates of a pane per
+  second, so a pane that floods output while a phone watches doesn't take
+  the daemon's time from the shells and the window.
 - **Backpressure**: when more than 1 MiB is queued for a slow browser the
   session stops reading the daemon's socket; its buffers fill, the daemon
   sees a congested client and holds that client's screen updates (the other

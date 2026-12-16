@@ -980,8 +980,19 @@
         layoutGrid();
     }
 
-    el.smaller.addEventListener('click', () => setFont(currentFont() / 1.15));
-    el.larger.addEventListener('click', () => setFont(currentFont() * 1.15));
+    // One step smaller (-1) or larger (+1): 15%, or one device pixel per
+    // cell where 15% is less than that (small text on an ordinary screen),
+    // since cells are whole pixels and the size would otherwise not change.
+    function stepFont(direction) {
+        const dpr = window.devicePixelRatio || 1;
+        const cell = parseFloat(el.term.style.getPropertyValue('--cw')) || 0;
+        const scaled = direction > 0 ? currentFont() * 1.15 : currentFont() / 1.15;
+        const pixel = (Math.round(cell * dpr) + direction + 0.01) / dpr / state.ratio;
+        setFont(direction > 0 ? Math.max(scaled, pixel) : Math.min(scaled, pixel));
+    }
+
+    el.smaller.addEventListener('click', () => stepFont(-1));
+    el.larger.addEventListener('click', () => stepFont(1));
     el.fit.addEventListener('click', () => setFont(null));
     window.addEventListener('resize', layoutGrid);
 

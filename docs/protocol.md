@@ -113,9 +113,12 @@ Makes this connection a screen client, in one of two roles:
 - **A mirror** (`"mirror": true`; the web bridge attaches one per browser).
   Any number, next to the GUI or without one, and neither takes anything
   from the other. A mirror gets the same result and the same notifications
-  (§5.4, except `pane.clipboard`), can send input (§5.2) and call the
-  read-only pane requests, but is sent no screen until it names panes with
-  `session.watch`, and can't resize panes. Of the fields below it uses only
+  (§5.4, except `pane.clipboard`) and can send input (§5.2), but is sent no
+  screen until it names panes with `session.watch` (then at most one update
+  per pane per 50 ms), and can't resize panes. The daemon doesn't otherwise
+  limit what a mirror connection may request, any more than it does for
+  other connections of the same user: what a browser may send is decided by
+  `matute-web` (§5.6). Of the fields below it uses only
   `screen_encoding`: it brings no settings, restores no session and opens no
   tab.
 
