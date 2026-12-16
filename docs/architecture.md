@@ -83,16 +83,38 @@ written.
 - **What is saved**: tabs in order, custom names, each split tree with its
   current ratios, every pane's directory, the focused pane of each tab and
   the active tab. Exec panes of a layout also keep their command and
-  `hold`. Not saved: running programs, scrollback, agent state, commands a
+  `hold`. Not saved: running programs, agent state, commands a
   layout typed into a shell, and a split's `default_ratios` (the restored
   ratios become the ones a double-click on the divider goes back to).
+- **Terminal text** (`session.restore-scrollback`, sent as
+  `restore_scrollback`; default on): each pane's last `kSavedHistoryRows`
+  (2000) rows of its primary screen, as text with SGR colors
+  (`VtTerminal::historyText`: the formatter in VT mode with no extras,
+  soft wraps joined), in `scrollback/pane-<id>.vt` next to the session
+  file (directory 0700, files 0600: terminal text can hold anything). The
+  session file names each pane's file (`"history"`, in pane order). Panes
+  that printed since their last file are written again every 30 s, with
+  every session write, and at shutdown; a pane showing a full-screen
+  program (alternate screen) keeps the file from before it. Closing a pane
+  deletes its file, turning the setting off deletes them all. On restore
+  the text is replayed into the new terminal before its shell prints
+  anything (`VtTerminal::restoreHistory`), followed by a reverse-video
+  line: "Restored history, saved <date>. Nothing above this line is
+  running." The file is not trusted: `sanitizeHistory` lets only printable
+  text, tabs, line ends and SGR sequences through, so a tampered file
+  can't set modes, write the clipboard, change the title or make the
+  terminal answer a query into the shell (PTY writes are dropped during
+  the replay as well). Names from the session file must match
+  `pane-<digits>.vt` and are only opened inside the scrollback directory.
+  After a restore the old files are removed: the new panes have new ids
+  and get their own.
 - **Where**: `session.json` in `$MATUTE_STATE_DIR`; else, when
   `MATUTE_RUNTIME_DIR` is set (tests, `run.sh`), in that directory, so a
   daemon with its own runtime directory can never write over the installed
   one's tabs; else `$XDG_STATE_HOME/matute` (`~/.local/state/matute`). Mode
   0600: it names directories.
 - **Format**: indented JSON, `{"version": 1, "active_tab": <index>, "tabs":
-  [{"name"?: "...", "layout": <template>}]}`, where a template is the
+  [{"name"?: "...", "layout": <template>, "history"?: ["pane-1.vt", ...]}]}`, where a template is the
   `tab.create` layout template (docs/protocol.md §5.1) with absolute `cwd`s
   and wider bounds (`kSavedTabLimits`: a tab can be split past what
   `tab.create` accepts). `version` is the file's own (`kSessionFileVersion`),
@@ -174,6 +196,7 @@ Setup per terminal:
 | Kitty graphics               | `OPT_KITTY_IMAGE_STORAGE_LIMIT = 0` (images are out of scope)            |
 | Terminfo name (XTGETTCAP TN) | `OPT_TERMINFO_NAME = "xterm-256color"`                                   |
 | Colors                       | `OPT_COLOR_FOREGROUND/BACKGROUND/CURSOR/PALETTE` from the client theme (§4.4) |
+| Cursor shape                 | `OPT_DEFAULT_CURSOR_STYLE` from `cursor.shape`: the library keeps a program's own DECSCUSR choice and applies the default to cursors still at it, and on `CSI 0 q` |
 
 Callbacks run synchronously inside `ghostty_terminal_vt_write` and never
 re-enter the terminal; they only record into the `Pane` (a flag, a string
@@ -212,6 +235,21 @@ Capabilities used:
   (with `TRACK_LAST_CELL=true`); `ghostty_focus_encode` when mode 1004 is on;
   `ghostty_terminal_paste` for pastes (bracketed paste handled by the
   library; it writes through `OPT_WRITE_PTY`).
+
+- **Search** (`pane.search`): a `ghostty_search` per request (new, needle,
+  `SELECT_SCROLL = NONE`, `ghostty_search_run`, `DATA_MATCHES`, free). The
+  matches come back as selections of grid refs, converted to absolute
+  screen points with `ghostty_terminal_point_from_grid_ref`. One blocking
+  pass over the scrollback per request, on the daemon's loop; no search
+  state is kept between requests, so an idle pane costs nothing.
+- **Hyperlinks** (`pane.hyperlink`): `GHOSTTY_CELL_DATA_HAS_HYPERLINK` and
+  `ghostty_grid_ref_hyperlink_uri` on the asked cell, then on its neighbors
+  to find the run with the same target (across row ends for a wrapped
+  link). Links are looked up on demand instead of travelling in every
+  screen update: the wire format stays as it is, and only a Ctrl+hover
+  pays for them.
+- **History for the session file**: `historyText` / `restoreHistory` /
+  `sanitizeHistory` (§2.2.1).
 
 The daemon never scrolls the libghostty viewport: it always stays on the
 active area. Scrollback browsing is entirely client-side via `read_rows`.
@@ -465,7 +503,10 @@ MainWindow (frameless QWidget)                        main_window.cpp
   font is listed after the primary families, so it only supplies glyphs they
   lack (the Private Use Area icons) and never sets the cell metrics. A
   `font.family` that isn't installed falls back to JetBrains Mono; an empty
-  one asks for fontconfig's `monospace`.
+  one asks for fontconfig's `monospace`. A generic name (`monospace`,
+  `sans-serif`, `serif`) is first resolved to the family it stands for
+  (`theme.cpp concreteFamily`): Qt skips such an alias when a concrete
+  family follows it in the list, and ours always ends in the bundled fonts.
 - **Animated background** (`background.animation`, off by default): one
   `BackgroundView` (`QOpenGLWidget`) under `TerminalArea`'s tab stack, so
   every tab and split shares a single running animation. Each preset is a
@@ -536,6 +577,24 @@ MainWindow (frameless QWidget)                        main_window.cpp
     presses.
 - Focus in/out → `pane.input.focus` (the daemon only writes it if mode 1004
   is on).
+- **Find** (`Action::Find`, Ctrl+Shift+F; `find_bar.h`): a `FindBar` child
+  widget in the pane's top right corner. Its text goes to the daemon as
+  `pane.search` 120 ms after the last key; the view keeps the matches
+  (absolute coordinates plus the `history_dropped` they were numbered
+  with, so rows dropped meanwhile shift them), paints them over the rows
+  (the current one stronger and outlined) and scrolls a match into the
+  middle of the view when it is out of sight. A new search starts on the
+  last match at or above the bottom of the view; Enter goes up, Shift+Enter
+  down, both wrap. While the bar is open, new output triggers the same
+  search again at most every 400 ms and the current match is kept by
+  position. Keys the field doesn't use reach the view as its parent: app
+  bindings run, nothing is sent to the terminal.
+- **Links**: Ctrl+hover underlines a URL found in the text (`url_detect.h`)
+  at once and asks the daemon whether the cell carries an OSC 8 link
+  (`pane.hyperlink`, once per cell). If it does, the link's cells are
+  underlined instead and a tooltip shows the target, since the text of
+  such a link doesn't. Ctrl+click opens it. Only `http`, `https`, `mailto`
+  and local `file` targets are offered.
 
 ### 4.3 Window, sidebar, overlays
 
@@ -601,6 +660,14 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   a confirmation card (what changes, the file, the matutectl path: the one
   next to `matute` as invoked, else the build tree's, else `$PATH`), then a
   result card (backup path, or the error; invalid files are never touched).
+- The command palette (`command_palette.h`, `Action::CommandPalette`,
+  Ctrl+Shift+P, also in the main menu): a field over a list of every action
+  with its shortcut, "Go to Tab: <name>" for the other tabs, "New Tab:
+  <layout>" for the configured layouts, the hooks item and About. Every
+  word typed must occur in a row's label; rows starting with the text come
+  first. It closes before running a row, so the row can take the focus
+  (rename field, menu). Actions that belong to a pane (Copy, Paste, Find,
+  scrolling) run on the focused pane's view.
 - About lists the third-party components (`about.cpp`, in sync with
   `THIRD_PARTY.md`) and shows their full license texts, compiled in from
   `resources/licenses/`.
@@ -625,6 +692,17 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   daemon.
 
 ### 4.4 Colors
+
+The interface (title bar, sidebar, menus, dialogs, settings and layouts
+windows) has two color sets, dark and light (`interface.theme`: `"dark"`,
+`"light"`, or `"auto"` for the desktop's preference via
+`QStyleHints::colorScheme`). `theme.h` names each color by role
+(`theme::Token`, e.g. `kText`, `kBgCard`); a token converts to the current
+set's `QRgb` where it is used, so widgets never name a theme. The set is
+chosen in `main.cpp` before the first widget exists and stays for the life
+of the window (the setting applies after a restart, like
+`interface.scale`): style sheets and cached colors are built once. The
+terminals are separate, as follows.
 
 The terminal palette (16 ANSI colors, foreground, background, cursor,
 selection) comes from the user settings (§4.6; defaults in

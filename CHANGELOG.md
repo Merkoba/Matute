@@ -1,0 +1,133 @@
+# Changelog
+
+What changed in each version of Matute, newest first. Versions before 1.8.0
+were written up afterwards from the commit history.
+
+## 1.8.0 (unreleased)
+
+### Added
+
+- **Find in a pane** (Ctrl+Shift+F): a find bar in the pane's corner searches
+  the whole history as you type, highlights every match and scrolls to the
+  one it is on. Enter goes up to the previous match, Shift+Enter down,
+  Escape closes.
+- **Links from programs** (OSC 8): Ctrl+hover underlines a link a program
+  attached to its text (`ls --hyperlink`, compilers, Claude Code) and shows
+  where it leads; Ctrl+click opens it. Only `http`, `https`, `mailto` and
+  local `file` links are followed.
+- **Command palette** (Ctrl+Shift+P, also in the main menu): every action
+  with its shortcut, your tabs and your layouts in one list to type into.
+- **Light interface**: `theme = "light"` under `[interface]` (or `"auto"` to
+  follow the desktop) gives the title bar, sidebar, menus, dialogs and
+  windows light colors. Applies the next time the window opens.
+- **History comes back after a restart**: with `session.restore`, each
+  pane's last 2000 lines are saved too and shown above the new shell, ending
+  in a line that says they are restored history and that nothing above it is
+  running. `restore-scrollback = false` under `[session]` turns it off and
+  deletes what was saved.
+- **Cursor shape**: `shape = "block"`, `"bar"` or `"underline"` under
+  `[cursor]`, used until a program picks its own.
+- **Font settings**: `line-height`, and `bold = false` / `italic = false` to
+  draw those styles with the regular face, under `[font]`.
+- **Notification settings**: `done`, `needs-input` and `programs` under
+  `[notifications]` turn off one kind of notification; `sound = false` asks
+  the desktop to show them silently.
+- `tabs.sticky-filter` (default on): the sidebar filter stays after you pick
+  one of its tabs. `tabs.pane-count` hides the pane count of split tabs.
+- This changelog.
+
+### Changed
+
+- The title bar and sidebar buttons start with Go Back; the app icon reacts
+  to the pointer and to its menu being open.
+- The protocol version is still 5: a daemon from 1.7 keeps its sessions
+  through the update. Find, program links, the cursor shape and saved
+  history need a 1.8 daemon; the find bar says so when the daemon is older.
+
+## 1.7.2 (2026-12-15)
+
+- The sidebar's filter menu opens under its button.
+
+## 1.7.1 (2026-12-15)
+
+- Builds with GCC 16 at `-O3` without warnings.
+
+## 1.7.0 (2026-12-15)
+
+### Added
+
+- **Tabs come back after a restart**: the daemon keeps `session.json` (tab
+  names, splits and their sizes, directories) and reopens the tabs when it
+  had to start anew (`session.restore`).
+- **Layouts window**: add, edit, duplicate, reorder and remove tab layouts
+  on a diagram instead of writing them by hand; saving rewrites only the
+  layout sections of `config.toml`.
+- Layout panes can run a command in place of the shell (`exec = true`), stay
+  open after it ends (`hold = true`), and take several command lines.
+- Tab filter modes (`>working`, `>done`, `>input`, `>split`, …) with a menu
+  button; Go Back and Next/Previous Tab follow the filter.
+- A row of buttons in the title bar: New Tab, Go Back, Split Down, Split
+  Right.
+- A menu on split dividers (Reset, Reset All, three places); double-clicking
+  a pane header zooms that pane.
+- Background animations aurora, rain, mist, mandala and acid.
+- `interface.shorten-home`.
+
+### Changed
+
+- A value Matute doesn't know (a removed animation or theme) is a warning,
+  not an error: the rest of the file still applies.
+
+## 1.6.0 (2026-12-14)
+
+- **Color themes**: over sixty terminal color schemes in a menu with live
+  preview (`colors.theme`).
+- JetBrains Mono, Inter and the Nerd Font symbols are built in; braille,
+  sextant and Powerline characters are drawn as shapes, so they join across
+  cells.
+- **Go Back**: return to the tab you were on before, as an action and a
+  button.
+- Up and Down move through the tab filter's matches.
+
+## 1.5.0 (2026-12-13)
+
+- A right-click menu on panes (Copy, Paste, Split, Zoom, Close).
+- Ctrl+click opens URLs.
+- Sticky tab bells (`tabs.bell`) and `terminal.copy-on-select`.
+- Only a core set of keys is bound by default, so terminal programs keep
+  theirs; everything else can be bound under `[keybindings]`.
+
+## 1.4.0 (2026-12-11)
+
+- Dropping files on a pane pastes their shell-quoted paths.
+- XTWINOPS and mode 2048 size reports (1.3.0), for programs that map mouse
+  positions to cells.
+- Keypad `+`, `-` and `0` change the font size; a lone modifier key no
+  longer leaves the scrolled-back view.
+
+## 1.2.0 (2026-12-11)
+
+- **Configurable key bindings** (`[keybindings]`), with pane zoom, tab and
+  pane actions and a Keyboard Shortcuts card.
+- The title bar shows a remote host (OSC 7 from ssh) and the pane's
+  position in a split.
+- Middle-click on a split button splits left or up; pane headers
+  (`panes.headers`) replace the divider between stacked panes.
+- Bindings work on non-Latin keyboard layouts.
+- Builds outside Nix: an Arch PKGBUILD and download fallbacks for the pinned
+  sources.
+
+## 1.1.0 (2026-12-10)
+
+- **Animated backgrounds** behind translucent terminals, with a switcher in
+  the sidebar.
+- A title bar with the menu, the focused pane's title and window buttons
+  (`interface.titlebar`).
+- A problems list in the settings window.
+
+## 1.0.0 (2026-12-10)
+
+- The first release: the daemon that keeps every shell running, the Qt
+  window with tabs in a sidebar and split panes, agent status from Claude
+  Code hooks and OSC 7501 with desktop notifications, tab layouts, the TOML
+  settings with their checking editor, and `matutectl`.

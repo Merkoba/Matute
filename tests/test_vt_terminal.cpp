@@ -46,6 +46,11 @@ private Q_SLOTS:
     void pasteBracketing();
     void encodeMouse();
     void renderHoldCallback();
+    void defaultCursorStyle();
+    void searchFindsMatches();
+    void hyperlinkAtCell();
+    void sanitizesHistory();
+    void historyRoundTrip();
 
 private:
     static matute::protocol::KeyInput key(const char* code, std::uint16_t mods = 0, const char* text = "", char32_t unshifted = 0);
@@ -754,6 +759,157 @@ void TestVtTerminal::renderHoldCallback()
     (*vt)->write("held\r\n");
     (*vt)->write("\x1b[?2026l");
     QCOMPARE(holds, (std::vector<bool>{true, false}));
+}
+
+void TestVtTerminal::defaultCursorStyle()
+{
+    auto vt = VtTerminal::create(20, 3, {});
+    QVERIFY(vt.has_value());
+    ScreenDamage damage;
+    QCOMPARE(snapshot(**vt, damage).cursor.style, matute::protocol::CursorStyle::Block);
+
+    // A cursor no program touched follows the setting at once.
+    (*vt)->setDefaultCursorStyle(matute::protocol::CursorStyle::Bar);
+    (*vt)->write("x");
+    QCOMPARE(snapshot(**vt, damage).cursor.style, matute::protocol::CursorStyle::Bar);
+
+    // A program's own choice (DECSCUSR 4: steady underline) stays through a
+    // new default, until the program resets it (CSI 0 q).
+    (*vt)->write("\x1b[4 q");
+    (*vt)->setDefaultCursorStyle(matute::protocol::CursorStyle::Block);
+    (*vt)->write("y");
+    QCOMPARE(snapshot(**vt, damage).cursor.style, matute::protocol::CursorStyle::Underline);
+    (*vt)->write("\x1b[0 q");
+    QCOMPARE(snapshot(**vt, damage).cursor.style, matute::protocol::CursorStyle::Block);
+}
+
+void TestVtTerminal::searchFindsMatches()
+{
+    auto vt = VtTerminal::create(10, 3, {});
+    QVERIFY(vt.has_value());
+
+    // Rows scroll into history; "abcdefghNEEDLE" wraps after 10 columns.
+    (*vt)->write("needle one\r\nNeedle\r\nnothing\r\nabcdefghNEEDLE\r\nlast");
+    const matute::protocol::SearchResult found = (*vt)->search(QStringLiteral("needle"));
+    QCOMPARE(found.total, std::uint32_t{3});
+    QCOMPARE(found.matches.size(), std::size_t{3});
+
+    // Oldest first, in absolute rows; ASCII letters match in either case.
+    QCOMPARE(found.matches.at(0), (matute::protocol::SearchMatch{{0, 0}, {5, 0}}));
+    QCOMPARE(found.matches.at(1), (matute::protocol::SearchMatch{{0, 1}, {5, 1}}));
+
+    // The last one starts on one row and ends on the next.
+    QCOMPARE(found.matches.at(2), (matute::protocol::SearchMatch{{8, 3}, {3, 4}}));
+    QCOMPARE((*vt)->selectionText(found.matches.at(2).start, found.matches.at(2).end, false), QStringLiteral("NEEDLE"));
+
+    QCOMPARE((*vt)->search(QStringLiteral("absent")).total, std::uint32_t{0});
+    QVERIFY((*vt)->search(QString()).matches.empty());
+
+    // Searching doesn't disturb the screen.
+    QCOMPARE((*vt)->plainText(false).section(QLatin1Char('\n'), -1), QStringLiteral("last"));
+}
+
+void TestVtTerminal::hyperlinkAtCell()
+{
+    auto vt = VtTerminal::create(10, 4, {});
+    QVERIFY(vt.has_value());
+
+    // "ab" plain, then a link over "cdefghijKL" (wraps onto the next row), then "M".
+    (*vt)->write("ab\x1b]8;;https://example.com/a\x1b\\cdefghijKL\x1b]8;;\x1b\\M");
+    ScreenDamage damage;
+    const std::uint32_t top = snapshot(**vt, damage).historyRows;
+    const matute::protocol::Hyperlink link = (*vt)->hyperlinkAt({5, top});
+    QCOMPARE(link.uri, QStringLiteral("https://example.com/a"));
+    QCOMPARE(link.spans.size(), std::size_t{2});
+    QCOMPARE(link.spans.at(0), (matute::protocol::Hyperlink::Span{top, 2, 9}));
+    QCOMPARE(link.spans.at(1), (matute::protocol::Hyperlink::Span{top + 1, 0, 1}));
+
+    // Asked from the continuation row: the same link, the same spans.
+    QCOMPARE((*vt)->hyperlinkAt({1, top + 1}), link);
+
+    // Cells beside the link, and beyond the screen, have none.
+    QVERIFY((*vt)->hyperlinkAt({0, top}).uri.isEmpty());
+    QVERIFY((*vt)->hyperlinkAt({2, top + 1}).uri.isEmpty());
+    QVERIFY((*vt)->hyperlinkAt({0, top + 100}).uri.isEmpty());
+
+    // Numbered with a counter from the future: not this screen's rows.
+    QVERIFY((*vt)->hyperlinkAt({5, top}, 99).uri.isEmpty());
+}
+
+void TestVtTerminal::sanitizesHistory()
+{
+    // Text, line ends, tabs and SGR pass.
+    QCOMPARE(sanitizeHistory("a\tb\r\n\x1b[1;38:5:1mred\x1b[0m"), QByteArray("a\tb\r\n\x1b[1;38:5:1mred\x1b[0m"));
+    QCOMPARE(sanitizeHistory("h\xc3\xa9llo \xe6\x97\xa5"), QByteArray("h\xc3\xa9llo \xe6\x97\xa5"));
+
+    // Everything that could act on the terminal is dropped: titles and
+    // clipboard writes (OSC), queries, modes, cursor moves, DCS, bells.
+    QCOMPARE(sanitizeHistory("a\x1b]2;title\x07" "b\x1b]52;c;AAAA\x1b\\c"), QByteArray("abc"));
+    QCOMPARE(sanitizeHistory("a\x1b[6nb\x1b[?1049hc\x1b[2Jd\x1b[5;5He"), QByteArray("abcde"));
+    QCOMPARE(sanitizeHistory("a\x1bPq#0\x1b\\b\x1b" "cc\x07\x08" "d"), QByteArray("abcd"));
+
+    // Not SGR although it ends in m: private parameters, intermediates.
+    QCOMPARE(sanitizeHistory("a\x1b[>4;2mb\x1b[1 mc"), QByteArray("abc"));
+
+    // C1 controls in UTF-8 (U+009B is a CSI on its own) and cut-off sequences.
+    QCOMPARE(sanitizeHistory("a\xc2\x9b" "6nb"), QByteArray("a6nb"));
+
+    // Not even when the two bytes only meet once a control between them is gone.
+    QCOMPARE(sanitizeHistory("a\xc2\x07\x9b" "6nb"), QByteArray("a6nb"));
+    QCOMPARE(sanitizeHistory("a\x1b"), QByteArray("a"));
+    QCOMPARE(sanitizeHistory("a\x1b[1;3"), QByteArray("a"));
+    QCOMPARE(sanitizeHistory("a\x1b]2;never ends"), QByteArray("a"));
+}
+
+void TestVtTerminal::historyRoundTrip()
+{
+    auto old = VtTerminal::create(20, 3, {});
+    QVERIFY(old.has_value());
+
+    for (int i = 1; i <= 8; ++i) {
+        (*old)->write(QByteArray("line ") + QByteArray::number(i) + "\r\n");
+    }
+
+    (*old)->write("\x1b[31mred\x1b[0m prompt$ ");
+    const QByteArray saved = (*old)->historyText(100);
+    QVERIFY(saved.contains("line 1"));
+    QVERIFY(saved.contains("prompt$"));
+
+    // Only the last rows when there are more than asked for.
+    const QByteArray tail = (*old)->historyText(3);
+    QVERIFY(!tail.contains("line 1\r"));
+    QVERIFY(tail.contains("prompt$"));
+
+    // A full-screen program's picture isn't history.
+    (*old)->write("\x1b[?1049hvim");
+    QVERIFY((*old)->historyText(100).isEmpty());
+
+    // In a new terminal: the text, then the note, and nothing sent to the
+    // new shell (the saved text asks for a cursor position report).
+    QByteArray replies;
+    VtCallbacks callbacks;
+
+    callbacks.writeToPty = [&replies](QByteArrayView bytes) {
+        replies.append(bytes);
+    };
+
+    auto fresh = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(fresh.has_value());
+    (*fresh)->restoreHistory(saved + "\x1b[6n", QStringLiteral("Restored history"));
+    (*fresh)->write("new$ ");
+    const QStringList lines = (*fresh)->plainText(true).split(QLatin1Char('\n'));
+    QCOMPARE(lines.first(), QStringLiteral("line 1"));
+    QVERIFY(lines.contains(QStringLiteral("red prompt$")));
+    const qsizetype note = lines.indexOf(QStringLiteral(" Restored history"));
+    QVERIFY(note > lines.indexOf(QStringLiteral("red prompt$")));
+    QCOMPARE(lines.last(), QStringLiteral("new$"));
+    QVERIFY(replies.isEmpty());
+
+    // Nothing saved: nothing shown, not even the note.
+    auto empty = VtTerminal::create(20, 3, {});
+    QVERIFY(empty.has_value());
+    (*empty)->restoreHistory("  \r\n", QStringLiteral("Restored history"));
+    QVERIFY((*empty)->plainText(true).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestVtTerminal)

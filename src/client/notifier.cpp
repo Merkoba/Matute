@@ -3,6 +3,7 @@
 
 #include "client/notifier.h"
 
+#include "client/theme.h"
 #include "common/logging.h"
 
 #include <QDBusConnection>
@@ -249,10 +250,15 @@ void DbusNotifier::send(std::uint32_t replacesId, const QString& summary, const 
 {
     QDBusMessage call = notificationsCall(QStringLiteral("Notify"));
 
-    const QVariantMap hints{
+    QVariantMap hints{
         {QStringLiteral("desktop-entry"), QGuiApplication::desktopFileName()},
         {QStringLiteral("urgency"), QVariant::fromValue(static_cast<uchar>(1))},
     };
+
+    // notifications.sound = false: a spec hint, which servers may ignore.
+    if (!theme::settings().notificationSound) {
+        hints.insert(QStringLiteral("suppress-sound"), true);
+    }
 
     call << QGuiApplication::applicationDisplayName() << replacesId << m_appIcon << summary
          << (m_bodyMarkup ? body.toHtmlEscaped() : body) << QStringList{QStringLiteral("default"), QStringLiteral("Show")} << hints

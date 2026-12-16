@@ -50,12 +50,22 @@ constexpr std::array kSpecs = {
                "as in ~/code. false shows every directory as its full path. The home directory itself is always "
                "shown in full."_L1,
     },
+    SettingSpec{
+        .table = "interface"_L1,
+        .key = "theme"_L1,
+        .field = &Settings::interfaceTheme,
+        .apply = Apply::Restart,
+        .choices = kInterfaceThemes,
+        .doc = "Colors of the interface around the terminals: title bar, sidebar, menus, dialogs and the settings "
+               "window. \"dark\", \"light\", or \"auto\" to follow the desktop's light or dark preference when "
+               "Matute starts. The terminals keep their own colors (colors.theme); pick a light one to match."_L1,
+    },
     // [font]
     SettingSpec{
         .table = "font"_L1,
         .key = "family"_L1,
         .field = &Settings::fontFamily,
-        .doc = "Terminal font family. JetBrains Mono ships with Matute and is used when the family named here isn't installed; an empty string gives the system's monospace font. Icons (Nerd Font symbols) come from the bundled Symbols Nerd Font Mono."_L1,
+        .doc = "Terminal font family. JetBrains Mono ships with Matute and is used when the family named here isn't installed; an empty string gives the system's monospace font, and a generic name (\"monospace\", \"sans-serif\", \"serif\") the font your system uses for it. Icons (Nerd Font symbols) come from the bundled Symbols Nerd Font Mono."_L1,
     },
     SettingSpec{
         .table = "font"_L1,
@@ -65,7 +75,36 @@ constexpr std::array kSpecs = {
         .maximum = 96,
         .doc = "Terminal font size, in points."_L1,
     },
+    SettingSpec{
+        .table = "font"_L1,
+        .key = "line-height"_L1,
+        .field = &Settings::fontLineHeight,
+        .minimum = 0.8,
+        .maximum = 2,
+        .doc = "Height of a row of text, as a multiple of the font's own line height: 1.2 adds a fifth more space "
+               "between lines. Box drawing and block characters still join from row to row."_L1,
+    },
+    SettingSpec{
+        .table = "font"_L1,
+        .key = "bold"_L1,
+        .field = &Settings::fontBold,
+        .doc = "Draw bold text with the font's bold face. false draws it in the regular weight (its color is kept)."_L1,
+    },
+    SettingSpec{
+        .table = "font"_L1,
+        .key = "italic"_L1,
+        .field = &Settings::fontItalic,
+        .doc = "Draw italic text with the font's italic face. false draws it upright."_L1,
+    },
     // [cursor]
+    SettingSpec{
+        .table = "cursor"_L1,
+        .key = "shape"_L1,
+        .field = &Settings::cursorShape,
+        .choices = kCursorShapes,
+        .doc = "Shape of the cursor until a program picks its own (editors often switch between a block and a bar): "
+               "\"block\", \"bar\" or \"underline\". An unfocused pane shows a block as a hollow one."_L1,
+    },
     SettingSpec{
         .table = "cursor"_L1,
         .key = "blink"_L1,
@@ -115,7 +154,16 @@ constexpr std::array kSpecs = {
         .doc = "Remember the open tabs (order, names, splits and their sizes, each pane's directory) and open them "
                "again when the daemon had to start anew: after a reboot, a crash, Quit and Kill All Sessions, or an "
                "update that needs a new daemon. Shells start fresh in their directories; what was running in them "
-               "and their history are not kept. false stops saving and never restores."_L1,
+               "is not kept (see restore-scrollback for their text). false stops saving and never restores."_L1,
+    },
+    SettingSpec{
+        .table = "session"_L1,
+        .key = "restore-scrollback"_L1,
+        .field = &Settings::restoreScrollback,
+        .doc = "With session.restore, also keep the last lines of text of each pane and show them again above the "
+               "new shell, ending in a line that says they are restored history: nothing in it is running. The text "
+               "is saved next to the session file, readable only by you. false saves no terminal text and removes "
+               "what was saved."_L1,
     },
     // [colors]
     SettingSpec{
@@ -214,7 +262,33 @@ constexpr std::array kSpecs = {
         .key = "desktop"_L1,
         .field = &Settings::desktopNotifications,
         .doc = "Desktop notifications when an agent in a pane you can't see finishes or needs "
-               "input, and for notifications programs send (OSC 9 and 777)."_L1,
+               "input, and for notifications programs send (OSC 9 and 777). false turns all of them off; the "
+               "settings below turn off one kind."_L1,
+    },
+    SettingSpec{
+        .table = "notifications"_L1,
+        .key = "done"_L1,
+        .field = &Settings::notifyDone,
+        .doc = "Notify when an agent finishes in a pane you can't see."_L1,
+    },
+    SettingSpec{
+        .table = "notifications"_L1,
+        .key = "needs-input"_L1,
+        .field = &Settings::notifyNeedsInput,
+        .doc = "Notify when an agent in a pane you can't see waits for your input or a permission."_L1,
+    },
+    SettingSpec{
+        .table = "notifications"_L1,
+        .key = "programs"_L1,
+        .field = &Settings::notifyPrograms,
+        .doc = "Show the notifications other programs send from a pane you can't see (OSC 9 and 777)."_L1,
+    },
+    SettingSpec{
+        .table = "notifications"_L1,
+        .key = "sound"_L1,
+        .field = &Settings::notificationSound,
+        .doc = "Let the desktop play its notification sound. false asks it to show Matute's notifications "
+               "silently (desktops that don't support that keep their own behavior)."_L1,
     },
     // [background]
     SettingSpec{

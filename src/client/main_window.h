@@ -29,6 +29,7 @@ class Notifier;
 // invoked, symlinks kept), else the build tree's, else $PATH; empty if none.
 QString matutectlPath();
 
+class CommandPalette;
 class Overlay;
 class PopupMenu;
 class SettingsBanner;
@@ -108,6 +109,13 @@ public:
     void newTabWithLayout(const config::LayoutDefinition& layout);
 
     void showAbout();
+
+    // The command palette (Action::CommandPalette, main menu): every action,
+    // tab and layout in one list to type into. Again while open: closes it.
+    void openCommandPalette();
+
+    // The open palette, if any (tests, screenshots).
+    [[nodiscard]] CommandPalette* commandPalette() const;
 
     // The Keyboard Shortcuts card (main menu or Action::Shortcuts).
     void showShortcuts(bool animate = true);

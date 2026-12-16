@@ -24,7 +24,8 @@ filter, rename and reorder; split panes in any direction; **layouts** that
 open a tab already split with your editor, logs and tests running
 (`"editor:60 / (shell | logs | tests)"`); a single TOML config with a built-in
 editor that checks as you type, suggests fixes for typos and applies changes
-live. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostty),
+live; find across a pane's whole history, and a command palette for
+everything without a shortcut. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostty),
 sharp on HiDPI and fractional scaling, with the Kitty keyboard protocol, IME
 and true color. And `matutectl` lets scripts and your own tools drive it all
 from the command line.
@@ -51,7 +52,8 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.7.2:
+Version 1.8.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
 2. ✅ GUI with one interactive terminal: rendering (HiDPI, fractional
@@ -66,6 +68,10 @@ Version 1.7.2:
    desktop notifications with click-to-raise
 5. ✅ Animated backgrounds: OpenGL presets behind translucent terminals,
    one animation shared by every tab, quick switcher in the sidebar
+6. ✅ Settings in TOML with a checking editor, key bindings, color themes,
+   tab layouts and their editor, bundled fonts
+7. ✅ Tabs and their history restored after a restart, find in history,
+   links from programs (OSC 8), the command palette, a light interface
 
 ## Install
 
@@ -233,6 +239,8 @@ Zig; later builds are incremental.
 | Ctrl+Shift+T | New tab (in the focused pane's directory) |
 | Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
 | Shift+PageUp / Shift+PageDown | Scroll history by a page |
+| Ctrl+Shift+F | Find in the focused pane, history included |
+| Ctrl+Shift+P | Command palette: every action, tab and layout in one list |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / default font (until Matute closes) |
 
 Only this core set is bound by default so terminal programs and TUI editors keep
@@ -241,6 +249,19 @@ switching, splits, pane focus, divider resize, zoom, sidebar, fullscreen,
 menu, settings—can be bound under `[keybindings]` (see
 [Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card in
 the main menu always shows the keys in use.
+
+**Find** (Ctrl+Shift+F) opens a small bar in the pane's top right corner.
+It searches the pane's whole history as you type (letters match in either
+case), highlights every match and scrolls to the one it is on, starting
+with the last one on screen: Enter goes up to the previous match,
+Shift+Enter (or the arrows) down to the next, and both wrap around. The bar
+keeps up while the pane prints. Escape closes it.
+
+The **command palette** (Ctrl+Shift+P, or **Command Palette…** in the main
+menu) lists every action with its shortcut, your other tabs (`Go to Tab:
+api`) and your layouts (`New Tab: dev`). Type a few letters of any of its
+words, pick with Up and Down, run with Enter. It is the quick way to
+everything that has no key by default.
 
 The title bar shows the focused pane's title, its full directory (`host:/path`
 inside ssh when the remote shell reports it), its position when the tab is
@@ -283,7 +304,10 @@ are enough (`>w`), more words narrow it further (`>tasks api`), and the list
 keeps up as agents start and finish. The button to the right of the field opens a
 menu of these filters (Working, Done, Needs Input, …, and Clear Filter). Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
 Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
-URL opens it in your browser. Scrolling back into history shows a thin overlay
+URL opens it in your browser. The same goes for links a program attaches to
+its text (OSC 8, as `ls --hyperlink` and many tools do): holding Ctrl over
+one underlines it and shows where it leads, since its text doesn't say.
+Matute follows `http`, `https`, `mailto` and local `file` links only. Scrolling back into history shows a thin overlay
 scroll indicator on the pane's right edge. In a split tab every pane has a
 slim header with its title and a ✕ that closes that pane; dragging a header
 up or down moves the divider above it (`headers = false` under `[panes]`
@@ -308,9 +332,30 @@ order and names, the splits and their sizes, and each pane's directory.
 When it has to start anew (after a reboot, a crash, Quit and Kill All
 Sessions, or that restart after an update) the first window gets the same
 tabs back, with fresh shells in the same directories. What was running in
-them and their scrollback are not kept; an exec pane of a layout runs its
+them is not kept; an exec pane of a layout runs its
 command again. Tabs you closed yourself stay closed. Set `restore = false`
 under `[session]` to turn this off.
+
+**So does their history.** Each pane's last 2000 lines of text are saved
+with the tabs (in `~/.local/state/matute/scrollback/`, readable only by
+you) and shown again above the new shell, colors included. Below them
+Matute prints one line in reverse video:
+
+```
+ Restored history, saved Dec 16, 14:02. Nothing above this line is running.
+```
+
+Everything above that line is a record of the earlier session, not live
+output: the programs are gone and their prompts don't take input. Your new
+shell starts below it. A pane that was showing a full-screen program (an
+editor, `htop`) keeps the history from before that program started. Since
+terminal text can contain anything you typed or printed, you can turn this
+off, which also deletes what was saved:
+
+```toml
+[session]
+restore-scrollback = false
+```
 
 ### Settings
 
@@ -368,8 +413,17 @@ There are over sixty, grouped in the menu:
 
 Any other `[colors]` key you set (`background`,
 `foreground`, `cursor`, `selection`, `palette`) wins over the theme's, so
-you can start from a theme and tweak it. The sidebar and menus keep their
-own dark colors.
+you can start from a theme and tweak it. The sidebar and menus have their
+own colors, dark by default. For a light interface (title bar, sidebar,
+menus, dialogs, the settings and layouts windows), set:
+
+```toml
+[interface]
+theme = "light"   # dark (default), light, auto (follow the desktop)
+```
+
+It takes effect the next time the window opens. The terminals keep their
+own colors, so pick a light color theme to go with it.
 
 To make the whole interface bigger (sidebar, menus, dialogs), set a zoom:
 
@@ -397,6 +451,32 @@ always shown in full. To show every directory as its full path:
 ```toml
 [interface]
 shorten-home = false
+```
+
+The terminal's font and cursor:
+
+```toml
+[font]
+family = "JetBrains Mono"
+size = 11.0
+line-height = 1.0   # 1.2 adds a fifth more space between lines
+bold = true         # false draws bold text in the regular weight
+italic = true       # false draws italic text upright
+
+[cursor]
+shape = "block"     # block (default), bar, underline; programs can pick their own
+blink = true
+```
+
+Desktop notifications can be narrowed down to the kinds you want:
+
+```toml
+[notifications]
+desktop = true       # false turns all of them off
+done = true          # an agent finished in a pane you can't see
+needs-input = true   # an agent waits for you
+programs = true      # notifications other programs send (OSC 9 and 777)
+sound = true         # false asks the desktop to show them silently
 ```
 
 To control how terminal bells (and background OSC 9/777 notifications) show up

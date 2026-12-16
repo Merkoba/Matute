@@ -8,10 +8,14 @@
 #include <QByteArray>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 #include <cstddef>
 #include <expected>
+#include <functional>
+#include <optional>
+#include <set>
 #include <vector>
 
 namespace matute::daemon {
@@ -28,6 +32,13 @@ struct SavedTab {
     // (absolute) and the focus flag; exec panes also their command and hold.
     protocol::LayoutTemplate layout;
 
+    // The history file of each pane ("pane-12.vt", in the scrollback
+    // directory next to the session file), in the layout's pane order.
+    // Empty when terminal text isn't saved (session.restore-scrollback).
+    // The explicit default keeps GCC's -Wmissing-field-initializers quiet
+    // where designated initializers leave it out.
+    QStringList history = {}; // NOLINT(readability-redundant-member-init)
+
     friend bool operator==(const SavedTab&, const SavedTab&) = default;
 };
 
@@ -42,6 +53,26 @@ struct SavedSession {
 
     friend bool operator==(const SavedSession&, const SavedSession&) = default;
 };
+
+// The saved text of one pane and the line shown under it once restored.
+struct SavedHistory {
+    QByteArray text;
+    QString note;
+};
+
+// Reads a pane's history by its file name (SavedTab::history); nullopt if
+// there is none.
+using HistoryLoader = std::function<std::optional<SavedHistory>(const QString& name)>;
+
+// The history file of a pane: "pane-<id>.vt".
+QString historyFileName(protocol::PaneId pane);
+
+// Whether a name from the session file is one historyFileName() makes
+// (never a path: the file is opened inside the scrollback directory).
+bool isHistoryFileName(const QString& name);
+
+// Rows of each pane kept in its history file.
+inline constexpr std::size_t kSavedHistoryRows = 2000;
 
 // Version of the session file's format. It is independent of the protocol
 // version on purpose: the file is what carries the tabs from an old daemon
@@ -71,6 +102,16 @@ public:
     void setEnabled(bool enabled);
     [[nodiscard]] bool enabled() const { return m_enabled; }
 
+    // Also keep each pane's last rows of text (session.restore-scrollback):
+    // written to the scrollback directory next to the session file every
+    // kHistoryIntervalMs for panes that printed since, and at shutdown.
+    // false removes the files.
+    void setHistoryEnabled(bool enabled);
+    [[nodiscard]] bool historyEnabled() const { return m_history; }
+
+    // The directory of the history files.
+    [[nodiscard]] QString historyDirectory() const;
+
     // Opens the file's tabs after the ones the session already has. Only
     // the first call in a daemon's life does anything, and none does once
     // this daemon wrote the file itself: after that the file mirrors the
@@ -90,6 +131,16 @@ private:
 
     void write();
 
+    // Writes the history file of every pane that printed since its last
+    // one (all of them the first time).
+    void writeHistory();
+
+    // Deletes every history file.
+    void removeHistory() const;
+
+    // The loader Session::restore() reads the saved files with.
+    [[nodiscard]] std::optional<SavedHistory> loadHistory(const QString& name) const;
+
     // Copies an unreadable file next to itself (".bad") before the next
     // write replaces it.
     void keepAside() const;
@@ -100,6 +151,11 @@ private:
 
     // What the file holds, to skip writes that would change nothing.
     QByteArray m_written;
+
+    // Panes with output since their history file was written.
+    std::set<protocol::PaneId> m_unsaved;
+    QTimer m_historyTimer;
+    bool m_history = false;
 
     bool m_enabled = false;
     bool m_restoreDone = false;

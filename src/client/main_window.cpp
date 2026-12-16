@@ -6,6 +6,7 @@
 #include "client/about.h"
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
+#include "client/command_palette.h"
 #include "client/layouts_window.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
@@ -702,7 +703,11 @@ void MainWindow::notifyAgentChange(protocol::PaneId pane, protocol::AgentState p
         return;
     }
 
-    if (paneVisible(pane) || !theme::settings().desktopNotifications) {
+    // notifications.desktop turns all of them off, .done and .needs-input one kind.
+    const config::Settings& settings = theme::settings();
+    const bool wanted = info.agentState == protocol::AgentState::Done ? settings.notifyDone : settings.notifyNeedsInput;
+
+    if (paneVisible(pane) || !settings.desktopNotifications || !wanted) {
         m_notifier->withdraw(pane);
         return;
     }
@@ -731,7 +736,7 @@ void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, con
         }
     }
 
-    if (paneVisible(pane) || !theme::settings().desktopNotifications) {
+    if (paneVisible(pane) || !theme::settings().desktopNotifications || !theme::settings().notifyPrograms) {
         return;
     }
 
@@ -1162,6 +1167,17 @@ void MainWindow::runAction(Action action)
     case Action::Shortcuts:
         showShortcuts();
         break;
+    case Action::CommandPalette:
+        openCommandPalette();
+        break;
+    // The find bar belongs to a pane; from anywhere else in the window
+    // (the sidebar, the bar's own field) it is the focused pane's.
+    case Action::Find:
+        if (TerminalView* view = m_area->viewFor(pane); view != nullptr) {
+            view->openFind();
+        }
+
+        break;
     case Action::Copy:
     case Action::Paste:
     case Action::ScrollPageUp:
@@ -1363,6 +1379,8 @@ void MainWindow::openMainMenu(bool animate)
         splitRight,
         splitDown,
         MenuItem::line(),
+        item(QStringLiteral("Command Palette…"), Action::CommandPalette),
+        MenuItem::line(),
         item(QStringLiteral("Toggle Sidebar"), Action::ToggleSidebar),
         item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
         item(QStringLiteral("Color Theme…"), Action::ColorTheme),
@@ -1431,6 +1449,117 @@ void MainWindow::openMainMenu(bool animate)
     m_menu->setItems(std::move(items));
 
     popupAtMenuButton(animate);
+}
+
+void MainWindow::openCommandPalette()
+{
+    // The key that opens it also closes it.
+    if (CommandPalette* open = commandPalette(); open != nullptr) {
+        open->dismiss();
+        return;
+    }
+
+    std::vector<PaletteItem> items;
+    const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
+
+    for (const config::ActionSpec& spec : config::actionSpecs()) {
+        const Action action = spec.action;
+
+        // Not itself, and nothing that needs a session while there is none.
+        if (action == Action::CommandPalette || (!attached && action != Action::Settings && action != Action::Shortcuts && action != Action::Layouts)) {
+            continue;
+        }
+
+        items.push_back(PaletteItem{
+            .label = QString(spec.label),
+            .detail = shortcutText(action),
+            .run =
+                [this, action] {
+                    // Copy, Paste, Scroll… and Find are the focused pane's own.
+                    TerminalView* view = m_area->viewFor(m_area->focusedPane());
+
+                    if (view != nullptr) {
+                        view->runAction(action);
+                    } else {
+                        runAction(action);
+                    }
+                },
+        });
+    }
+
+    if (attached) {
+        for (const protocol::TabLayout& tab : m_layout.tabs) {
+            if (tab.id == m_layout.activeTab) {
+                continue;
+            }
+
+            items.push_back(PaletteItem{
+                .label = QStringLiteral("Go to Tab: %1").arg(tab.name.isEmpty() ? QStringLiteral("Terminal") : tab.name),
+                .detail = QStringLiteral("Tab"),
+                .run =
+                    [this, id = tab.id] {
+                        activateTab(id);
+                    },
+            });
+        }
+
+        for (const config::LayoutDefinition& layout : theme::settings().layouts) {
+            items.push_back(PaletteItem{
+                .label = QStringLiteral("New Tab: %1").arg(layout.id),
+                .detail = QStringLiteral("Layout"),
+                .run =
+                    [this, layout] {
+                        newTabWithLayout(layout);
+                    },
+            });
+        }
+
+        const bool hooksInstalled = !m_preview && ctl::claudeHooksInstalled();
+
+        items.push_back(PaletteItem{
+            .label = hooksInstalled ? QStringLiteral("Remove Claude Code Hooks") : QStringLiteral("Install Claude Code Hooks"),
+            .detail = {},
+            .run =
+                [this, hooksInstalled] {
+                    manageClaudeHooks(!hooksInstalled);
+                },
+        });
+    }
+
+    items.push_back(PaletteItem{
+        .label = QStringLiteral("About Matute"),
+        .detail = {},
+        .run =
+            [this] {
+                showAbout();
+            },
+    });
+
+    // A dialog and the palette would fight over the keyboard.
+    for (Overlay* open : findChildren<Overlay*>(QString(), Qt::FindDirectChildrenOnly)) {
+        open->dismiss();
+    }
+
+    auto* palette = new CommandPalette(this, std::move(items));
+
+    connect(palette, &CommandPalette::finished, this, [this] {
+        m_area->focusTerminal();
+    });
+
+    palette->open();
+    m_frame->raiseGrips();
+}
+
+CommandPalette* MainWindow::commandPalette() const
+{
+    // A dismissed palette is hidden until its deleteLater runs.
+    for (CommandPalette* palette : findChildren<CommandPalette*>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (!palette->isHidden()) {
+            return palette;
+        }
+    }
+
+    return nullptr;
 }
 
 void MainWindow::popupAtMenuButton(bool animate)

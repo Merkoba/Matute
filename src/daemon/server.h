@@ -61,7 +61,7 @@ private:
     void onClosed(ClientConnection* connection);
 
     // Theme, shell, scrollback and session saving from session.attach /
-    // session.configure. True if the panes got different colors.
+    // session.configure. True if the panes look different now (colors, cursor shape).
     bool applySessionSettings(const SessionSettings& settings);
 
     // Request handlers (one per method, see registerHandlers()).
@@ -79,6 +79,8 @@ private:
     Result handleSendText(const QJsonObject& params);
     Result handleReadRows(const QJsonObject& params);
     Result handleSelectionText(const QJsonObject& params);
+    Result handleSearch(const QJsonObject& params);
+    Result handleHyperlink(const QJsonObject& params);
 
     // Notification handlers for pane.input.* (see registerHandlers()).
     void registerInputHandlers();

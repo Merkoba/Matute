@@ -92,6 +92,10 @@ public:
     void setShell(const QString& shell) { m_shell = shell; }
     void setScrollbackLines(std::size_t lines) { m_scrollbackLines = lines; }
 
+    // The cursor shape of panes whose program didn't pick one (cursor.shape),
+    // for every pane now and later. False if nothing changes.
+    bool setCursorStyle(protocol::CursorStyle style);
+
     [[nodiscard]] bool empty() const { return m_tabs.empty(); }
 
     // The tabs as the session file keeps them: names, split trees with
@@ -101,8 +105,10 @@ public:
     // Opens saved tabs after the existing ones, with new shells in the saved
     // directories (exec panes run their command again). The saved active tab
     // becomes active if there were no tabs before. A tab that fails to start
-    // is left out; returns how many were opened.
-    std::size_t restore(const SavedSession& saved);
+    // is left out; returns how many were opened. With `history`, each new
+    // pane first shows the text saved for it (SavedTab::history), marked as
+    // restored.
+    std::size_t restore(const SavedSession& saved, const HistoryLoader& history = {});
 
 Q_SIGNALS:
     void layoutChanged();
@@ -170,6 +176,7 @@ private:
     std::optional<protocol::TerminalTheme> m_theme;
     QString m_shell;
     std::size_t m_scrollbackLines = VtTerminal::kDefaultScrollbackLines;
+    protocol::CursorStyle m_cursorStyle = protocol::CursorStyle::Block;
 };
 
 } // namespace matute::daemon

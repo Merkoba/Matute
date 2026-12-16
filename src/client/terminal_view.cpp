@@ -5,6 +5,7 @@
 
 #include "client/daemon_client.h"
 #include "client/drop_text.h"
+#include "client/find_bar.h"
 #include "client/key_map.h"
 #include "client/theme.h"
 #include "common/logging.h"
@@ -18,6 +19,7 @@
 #include <QDropEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -25,6 +27,7 @@
 #include <QPaintEvent>
 #include <QPointer>
 #include <QTimer>
+#include <QToolTip>
 #include <QVariantAnimation>
 
 #include <algorithm>
@@ -49,6 +52,33 @@ constexpr int kWheelStep = 120;
 constexpr int kScrollIndicatorWidth = 4;
 constexpr int kScrollIndicatorHoldMs = 800;
 constexpr qreal kScrollRestingOpacity = 0.55;
+
+// Find: how long after a key the search runs, and how often it runs again
+// while the pane keeps printing under an open find bar.
+constexpr int kSearchTypingMs = 120;
+constexpr int kSearchRefreshMs = 400;
+
+// Find bar distance from the pane's top and right edges.
+constexpr int kFindBarMargin = 8;
+
+// Opacity of the highlight on every match and on the current one.
+constexpr float kMatchOpacity = 0.30F;
+constexpr float kCurrentMatchOpacity = 0.60F;
+
+// The schemes a program's link (OSC 8) may open. Anything else (custom
+// handlers, javascript:, ...) is ignored: the text shown doesn't say where a
+// link goes, so only the plain, expected kinds are followed.
+bool isOpenableLink(const QUrl& url)
+{
+    const QString scheme = url.scheme().toLower();
+
+    if (scheme == QLatin1String("file")) {
+        // A file on this machine; one that names another host isn't here.
+        return url.host().isEmpty() || url.host() == QLatin1String("localhost");
+    }
+
+    return url.isValid() && (scheme == QLatin1String("http") || scheme == QLatin1String("https") || scheme == QLatin1String("mailto"));
+}
 
 protocol::MouseButton toButton(Qt::MouseButton button)
 {
@@ -109,6 +139,7 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     , m_blinkTimer(new QTimer(this))
     , m_scrollIndicator(new QVariantAnimation(this))
     , m_scrollHold(new QTimer(this))
+    , m_searchTimer(new QTimer(this))
 {
     setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     setAttribute(Qt::WA_InputMethodEnabled);
@@ -127,6 +158,14 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
 
     connect(m_resizeTimer, &QTimer::timeout, this, [this] {
         sendResize(false);
+    });
+
+    m_searchTimer->setSingleShot(true);
+
+    // Shared by typing (short delay, m_searchJump set) and by new output
+    // under an open bar (longer delay, the current match is kept).
+    connect(m_searchTimer, &QTimer::timeout, this, [this] {
+        runSearch(std::exchange(m_searchJump, false));
     });
 
     connect(m_blinkTimer, &QTimer::timeout, this, [this] {
@@ -165,6 +204,7 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_fetchStale = false;
     m_pressedUrl.reset();
     clearHoveredUrl();
+    closeFind();
     m_scrollHold->stop();
     m_scrollIndicator->stop();
     m_scrollIndicator->setStartValue(0.0);
@@ -210,6 +250,12 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
     // page dropped as stale because the scrollback was renumbered meanwhile).
     if (!m_model.following()) {
         fetchHistory();
+    }
+
+    // The matches under an open find bar go stale with new output: search
+    // again soon (not on every update while the pane keeps printing).
+    if (findBar() != nullptr && !m_findBar->text().isEmpty() && !m_searchTimer->isActive()) {
+        m_searchTimer->start(kSearchRefreshMs);
     }
 
     // New output restarts the blink with the cursor visible.
@@ -295,6 +341,7 @@ void TerminalView::resizeEvent(QResizeEvent* /*event*/)
 {
     markAllDirty();
     scheduleResize();
+    placeFindBar();
 }
 
 bool TerminalView::event(QEvent* event)
@@ -382,6 +429,13 @@ void TerminalView::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // A key the find bar's field had no use for arrives here, as its parent:
+    // app bindings (above) still work from the field, but what is typed
+    // there is never terminal input.
+    if (findBar() != nullptr && m_findBar->field()->hasFocus()) {
+        return;
+    }
+
     sendKey(*event, event->isAutoRepeat() ? protocol::KeyAction::Repeat : protocol::KeyAction::Press);
 
     // A lone modifier (Ctrl before Ctrl+Shift+C) keeps the scrolled-back view,
@@ -398,7 +452,7 @@ void TerminalView::keyReleaseEvent(QKeyEvent* event)
     }
 
     // Auto-repeat arrives as repeated presses; bound keys never reach the terminal.
-    if (event->isAutoRepeat() || actionForKey(*event)) {
+    if (event->isAutoRepeat() || actionForKey(*event) || (findBar() != nullptr && m_findBar->field()->hasFocus())) {
         return;
     }
 
@@ -490,6 +544,9 @@ void TerminalView::runAction(Action action)
         break;
     case Action::ScrollToBottom:
         returnToBottom();
+        break;
+    case Action::Find:
+        openFind();
         break;
     default:
         Q_EMIT actionRequested(action);
@@ -643,7 +700,11 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
         // the press to a mouse-tracking app.
         if (event->modifiers().testFlag(Qt::ControlModifier) && !event->modifiers().testFlag(Qt::AltModifier)) {
             if (const auto cell = gridCellAt(event->position())) {
-                if (const auto url = urlAtCell(m_model, *cell)) {
+                // A program's link under the pointer (already underlined) wins
+                // over whatever URL its text happens to contain.
+                const bool onLink = m_hoveredIsLink && m_hoveredUrl && m_linkCell == cell;
+
+                if (const auto url = onLink ? m_hoveredUrl : urlAtCell(m_model, *cell)) {
                     m_pressedUrl = url->url;
                     m_pressedUrlPosition = event->position();
                     return;
@@ -882,6 +943,28 @@ void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modi
     }
 
     const auto cell = gridCellAt(position);
+
+    // Each cell is asked about once; the answer arrives later and replaces
+    // a URL found in the text (requestHyperlink).
+    if (cell != m_linkCell) {
+        const bool sameLink = cell && m_hoveredIsLink && m_hoveredUrl && std::ranges::any_of(m_hoveredUrl->spans, [&cell](const DetectedUrl::Span& span) {
+            return span.row == cell->y && cell->x >= span.firstColumn && cell->x <= span.lastColumn;
+        });
+
+        m_linkCell = cell;
+
+        // Still on the link the daemon reported: nothing new to learn.
+        if (sameLink) {
+            return;
+        }
+
+        if (cell) {
+            requestHyperlink(*cell);
+        }
+    } else if (m_hoveredIsLink) {
+        return;
+    }
+
     const auto url = cell ? urlAtCell(m_model, *cell) : std::nullopt;
 
     if (url == m_hoveredUrl) {
@@ -889,6 +972,7 @@ void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modi
     }
 
     m_hoveredUrl = url;
+    m_hoveredIsLink = false;
 
     if (m_hoveredUrl) {
         setCursor(Qt::PointingHandCursor);
@@ -901,13 +985,287 @@ void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modi
 
 void TerminalView::clearHoveredUrl()
 {
+    m_linkCell.reset();
+
     if (!m_hoveredUrl) {
         return;
     }
 
+    if (m_hoveredIsLink) {
+        QToolTip::hideText();
+    }
+
     m_hoveredUrl.reset();
+    m_hoveredIsLink = false;
     unsetCursor();
     update();
+}
+
+void TerminalView::requestHyperlink(protocol::ScreenPoint cell)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    const protocol::PaneId pane = m_pane;
+    const QPointer<TerminalView> self(this);
+    const protocol::CellRequest request{pane, cell, m_model.historyDropped()};
+
+    m_daemon.request(method::kPaneHyperlink, request.toJson(), [this, self, pane, cell](const DaemonClient::Reply& reply) {
+        // The view is gone, shows another pane, or the pointer moved on.
+        if (self.isNull() || pane != m_pane || m_linkCell != cell || !reply) {
+            return;
+        }
+
+        auto link = protocol::Hyperlink::fromJson(reply->toObject());
+
+        // Spans numbered differently from our rows (history dropped in
+        // between) would underline the wrong text; the next move asks again.
+        if (!link || link->uri.isEmpty() || link->historyDropped != m_model.historyDropped() || !isOpenableLink(QUrl(link->uri))) {
+            return;
+        }
+
+        DetectedUrl hovered;
+        hovered.url = link->uri;
+
+        for (const protocol::Hyperlink::Span& span : link->spans) {
+            hovered.spans.push_back(DetectedUrl::Span{span.row, span.firstColumn, span.lastColumn});
+        }
+
+        m_hoveredUrl = std::move(hovered);
+        m_hoveredIsLink = true;
+        setCursor(Qt::PointingHandCursor);
+
+        // The text of such a link doesn't say where it leads; this does.
+        QToolTip::showText(QCursor::pos(), link->uri, this);
+
+        update();
+    });
+}
+
+void TerminalView::openFind()
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    if (m_findBar == nullptr) {
+        m_findBar = new FindBar(this);
+
+        connect(m_findBar, &FindBar::textChanged, this, [this] {
+            // Highlights of the old text would be wrong at once; the new
+            // ones follow shortly.
+            m_matches.clear();
+            m_matchTotal = 0;
+            m_currentMatch.reset();
+            m_searchSerial += 1;
+            updateFindCount();
+            update();
+            m_searchJump = true;
+            m_searchTimer->start(kSearchTypingMs);
+        });
+
+        connect(m_findBar, &FindBar::stepRequested, this, &TerminalView::stepMatch);
+        connect(m_findBar, &FindBar::closeRequested, this, &TerminalView::closeFind);
+    }
+
+    placeFindBar();
+    m_findBar->show();
+    m_findBar->raise();
+    m_findBar->focusField();
+
+    // Opened again with its last text: the screen has changed since.
+    if (!m_findBar->text().isEmpty() && m_matches.empty()) {
+        runSearch(true);
+    }
+}
+
+void TerminalView::closeFind()
+{
+    if (m_findBar == nullptr || m_findBar->isHidden()) {
+        return;
+    }
+
+    const bool hadFocus = m_findBar->field()->hasFocus();
+    m_findBar->hide();
+    m_searchTimer->stop();
+    m_searchSerial += 1;
+    m_matches.clear();
+    m_matchTotal = 0;
+    m_currentMatch.reset();
+    update();
+
+    if (hadFocus) {
+        setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void TerminalView::showSearchResult(protocol::SearchResult result)
+{
+    m_searchTimer->stop();
+    m_searchSerial += 1;
+    applySearchResult(std::move(result), true);
+}
+
+FindBar* TerminalView::findBar() const
+{
+    return m_findBar != nullptr && !m_findBar->isHidden() ? m_findBar : nullptr;
+}
+
+void TerminalView::placeFindBar()
+{
+    if (m_findBar != nullptr) {
+        m_findBar->move(std::max(kFindBarMargin, width() - m_findBar->width() - kFindBarMargin), kFindBarMargin);
+    }
+}
+
+void TerminalView::runSearch(bool jump)
+{
+    if (findBar() == nullptr || m_pane == 0) {
+        return;
+    }
+
+    const QString text = m_findBar->text();
+    const std::uint64_t serial = ++m_searchSerial;
+
+    if (text.isEmpty()) {
+        applySearchResult({}, jump);
+        return;
+    }
+
+    const QPointer<TerminalView> self(this);
+    const QJsonObject params{{QStringLiteral("pane"), static_cast<qint64>(m_pane)}, {QStringLiteral("text"), text}};
+
+    m_daemon.request(method::kPaneSearch, params, [this, self, serial, jump](const DaemonClient::Reply& reply) {
+        // Superseded by a newer search (or the bar closed, or the view is gone).
+        if (self.isNull() || serial != m_searchSerial) {
+            return;
+        }
+
+        if (!reply) {
+            // A daemon from before 1.8 is still running (it survives updates
+            // as long as the protocol version stays): it can't search.
+            if (m_findBar != nullptr && reply.error().code == static_cast<int>(protocol::ErrorCode::MethodNotFound)) {
+                m_findBar->setProblem(QStringLiteral("Restart daemon"));
+            }
+
+            return;
+        }
+
+        auto result = protocol::SearchResult::fromJson(reply->toObject());
+
+        if (!result) {
+            qCWarning(lcUi) << "invalid search result:" << result.error();
+            return;
+        }
+
+        applySearchResult(std::move(*result), jump);
+    });
+}
+
+void TerminalView::applySearchResult(protocol::SearchResult result, bool jump)
+{
+    // The match the bar was on, to stay on it when the same text is searched
+    // again after new output (in the new result's row numbering).
+    std::optional<protocol::SearchMatch> previous;
+
+    if (!jump && m_currentMatch && *m_currentMatch < m_matches.size()) {
+        previous = m_matches.at(*m_currentMatch);
+        const std::uint64_t moved = result.historyDropped > m_matchesDropped ? result.historyDropped - m_matchesDropped : 0;
+
+        if (previous->start.y >= moved) {
+            previous->start.y = static_cast<std::uint32_t>(previous->start.y - moved);
+            previous->end.y = static_cast<std::uint32_t>(previous->end.y - moved);
+        } else {
+            previous.reset();
+        }
+    }
+
+    m_matches = std::move(result.matches);
+    m_matchTotal = result.total;
+    m_matchesDropped = result.historyDropped;
+    m_currentMatch.reset();
+
+    if (m_matches.empty()) {
+        updateFindCount();
+        update();
+        return;
+    }
+
+    if (previous) {
+        const auto same = std::ranges::find(m_matches, *previous);
+
+        if (same != m_matches.end()) {
+            showMatch(static_cast<std::size_t>(same - m_matches.begin()), false);
+            return;
+        }
+    }
+
+    // The last match at or above the bottom of the view: what a search from
+    // the prompt looks for first. With none there, the first one below.
+    const std::uint64_t bottom = std::uint64_t{m_model.viewTop()} + static_cast<std::uint64_t>(std::max<int>(m_model.rows(), 1)) - 1;
+    std::size_t index = 0;
+
+    for (std::size_t i = 0; i < m_matches.size(); ++i) {
+        const auto row = matchRow(m_matches.at(i).start.y);
+
+        if (row && *row <= bottom) {
+            index = i;
+        }
+    }
+
+    showMatch(index, jump);
+}
+
+void TerminalView::stepMatch(bool backward)
+{
+    if (m_matches.empty()) {
+        return;
+    }
+
+    const std::size_t count = m_matches.size();
+    const std::size_t from = m_currentMatch.value_or(backward ? 0 : count - 1);
+    showMatch(backward ? (from + count - 1) % count : (from + 1) % count, true);
+}
+
+void TerminalView::showMatch(std::size_t index, bool scroll)
+{
+    m_currentMatch = index;
+    updateFindCount();
+    const auto row = matchRow(m_matches.at(index).start.y);
+    const std::uint32_t top = m_model.viewTop();
+    const int rows = m_model.rows();
+
+    // Out of view: put it in the middle, with its surroundings.
+    if (scroll && row && (*row < top || *row >= top + static_cast<std::uint32_t>(rows))) {
+        const qint64 target = static_cast<qint64>(*row) - (rows / 2);
+        scrollView(static_cast<int>(std::clamp<qint64>(target - static_cast<qint64>(top), std::numeric_limits<int>::min(), std::numeric_limits<int>::max())));
+    }
+
+    update();
+}
+
+void TerminalView::updateFindCount()
+{
+    if (m_findBar != nullptr) {
+        const int shown = static_cast<int>(m_matches.size());
+        const int total = static_cast<int>(std::min<std::uint32_t>(m_matchTotal, std::numeric_limits<int>::max()));
+        m_findBar->setCount(m_currentMatch ? static_cast<int>(*m_currentMatch) + 1 : 0, total, shown);
+    }
+}
+
+std::optional<std::uint32_t> TerminalView::matchRow(std::uint32_t row) const
+{
+    const std::uint64_t now = m_model.historyDropped();
+
+    // The model can also lag behind the result by an update still on its way.
+    if (now >= m_matchesDropped) {
+        const std::uint64_t moved = now - m_matchesDropped;
+        return row >= moved ? std::optional(static_cast<std::uint32_t>(row - moved)) : std::nullopt;
+    }
+
+    const std::uint64_t ahead = std::uint64_t{row} + (m_matchesDropped - now);
+    return ahead <= std::numeric_limits<std::uint32_t>::max() ? std::optional(static_cast<std::uint32_t>(ahead)) : std::nullopt;
 }
 
 void TerminalView::fetchHistory()
@@ -1117,6 +1475,7 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
         }
     }
 
+    paintMatches(painter);
     paintHoveredUrl(painter);
 
     // Over everything (one translucent fill, rows stay untouched).
@@ -1149,6 +1508,53 @@ void TerminalView::paintHoveredUrl(QPainter& painter) const
         const int viewRow = static_cast<int>(span.row - top);
         const QRectF area = metrics.cellRect(span.firstColumn, viewRow, span.lastColumn - span.firstColumn + 1);
         painter.fillRect(QRectF(area.left(), area.top() + underlineOffset, area.width(), thickness), color);
+    }
+}
+
+void TerminalView::paintMatches(QPainter& painter) const
+{
+    if (m_matches.empty()) {
+        return;
+    }
+
+    const CellMetrics& metrics = m_renderer.metrics();
+    const std::uint32_t top = m_model.viewTop();
+    const std::uint32_t bottom = top + static_cast<std::uint32_t>(m_model.rows());
+    const int lastColumn = m_model.cols() - 1;
+    QColor fill = theme::color(theme::kStateAttention);
+
+    for (std::size_t i = 0; i < m_matches.size(); ++i) {
+        const protocol::SearchMatch& match = m_matches.at(i);
+        const auto first = matchRow(match.start.y);
+        const auto last = matchRow(match.end.y);
+
+        if (!first || !last || *last < top || *first >= bottom) {
+            continue;
+        }
+
+        const bool current = m_currentMatch == i;
+        fill.setAlphaF(current ? kCurrentMatchOpacity : kMatchOpacity);
+
+        // One rectangle per row: a match in a wrapped line runs to the end
+        // of its first row and on from the start of the next.
+        for (std::uint32_t row = std::max(*first, top); row <= *last && row < bottom; ++row) {
+            const int from = row == *first ? match.start.x : 0;
+            const int to = std::min(row == *last ? int{match.end.x} : lastColumn, lastColumn);
+
+            if (to < from) {
+                continue;
+            }
+
+            const QRectF area = metrics.cellRect(from, static_cast<int>(row - top), to - from + 1);
+            painter.fillRect(area, fill);
+
+            if (current) {
+                const qreal line = metrics.lineWidth / metrics.dpr;
+                painter.setPen(QPen(theme::color(theme::kStateAttention), line));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawRect(area.adjusted(line / 2, line / 2, -line / 2, -line / 2));
+            }
+        }
     }
 }
 

@@ -15,12 +15,16 @@ add_library(matute_client STATIC
     box_drawing.h
     code_editor.cpp
     code_editor.h
+    command_palette.cpp
+    command_palette.h
     controls.cpp
     controls.h
     daemon_client.cpp
     daemon_client.h
     drop_text.cpp
     drop_text.h
+    find_bar.cpp
+    find_bar.h
     fonts.cpp
     fonts.h
     icons.cpp
@@ -83,12 +87,14 @@ set(MATUTE_ICONS
     chevron-down.svg
     chevron-left.svg
     chevron-right.svg
+    chevron-up.svg
     go-back.svg
     filter.svg
     maximize.svg
     minimize.svg
     plus.svg
     restore.svg
+    search.svg
     split-down.svg
     split-right.svg
     x.svg

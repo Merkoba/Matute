@@ -31,24 +31,35 @@ void configureSettings()
     }
 }
 
-// interface.scale from config.toml (1 if unset, the file has errors, or
-// for --screenshots, which always render at 1).
-double configuredScale(std::span<char*> args)
+// The settings that must be known before the first widget exists.
+struct StartupSettings {
+    double scale = 1.0;
+    QString theme = QStringLiteral("dark");
+};
+
+// interface.scale and interface.theme from config.toml (the defaults if
+// unset, the file has errors, or for --screenshots, which pick their own).
+StartupSettings startupSettings(std::span<char*> args)
 {
     for (const char* arg : args) {
         if (std::string_view(arg).starts_with("--screenshots")) {
-            return 1.0;
+            return {};
         }
     }
 
     const auto text = matute::config::readConfigText(matute::config::configFilePath());
 
     if (!text) {
-        return 1.0;
+        return {};
     }
 
     const matute::config::ParseResult result = matute::config::parseSettings(*text);
-    return result.hasErrors() ? 1.0 : result.settings.interfaceScale;
+
+    if (result.hasErrors()) {
+        return {};
+    }
+
+    return {.scale = result.settings.interfaceScale, .theme = result.settings.interfaceTheme};
 }
 
 } // namespace
@@ -59,7 +70,8 @@ int main(int argc, char* argv[])
     // constructed (times any QT_SCALE_FACTOR already set). It is put back
     // right after, so the daemon this GUI starts, and the shells in it,
     // don't inherit our zoom.
-    const double scale = configuredScale(std::span(argv, static_cast<std::size_t>(argc)));
+    const StartupSettings startup = startupSettings(std::span(argv, static_cast<std::size_t>(argc)));
+    const double scale = startup.scale;
     const QByteArray inheritedScale = qgetenv("QT_SCALE_FACTOR");
 
     if (scale != 1.0) {
@@ -77,6 +89,9 @@ int main(int argc, char* argv[])
     }
 
     matute::client::theme::setInterfaceScale(scale);
+
+    // Before any widget: "auto" asks the platform, which needs the application.
+    matute::client::theme::setInterfaceTheme(matute::client::theme::resolveInterfaceTheme(startup.theme));
     QApplication::setOrganizationName(QStringLiteral("Merkoba"));
     QApplication::setApplicationName(QStringLiteral("Matute"));
     QApplication::setApplicationVersion(QStringLiteral(MATUTE_VERSION));

@@ -483,6 +483,15 @@ void TestClientRender::missingFontFamilyFallsBackToBundled()
     client::theme::setSettings(changed);
     QCOMPARE(client::theme::terminalFont().families().constFirst(), QStringLiteral("monospace"));
 
+    // A generic name is the system's font for it, not skipped in favor of
+    // the bundled one (which is what Qt does with an alias in a family list).
+    for (const QString& generic : {QStringLiteral("monospace"), QStringLiteral("sans-serif")}) {
+        const QString expected = QFontInfo(QFont(generic)).family();
+        changed.fontFamily = generic;
+        client::theme::setSettings(changed);
+        QCOMPARE(QFontInfo(client::theme::terminalFont()).family(), expected);
+    }
+
     client::theme::setSettings(previous);
 }
 

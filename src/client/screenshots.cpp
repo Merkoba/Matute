@@ -7,7 +7,9 @@
 #include "client/background_switcher.h"
 #include "client/background_view.h"
 #include "client/code_editor.h"
+#include "client/command_palette.h"
 #include "client/controls.h"
+#include "client/find_bar.h"
 #include "client/icons.h"
 #include "client/layouts_window.h"
 #include "client/main_window.h"
@@ -27,6 +29,7 @@
 #include "config/color_themes.h"
 #include "config/config_file.h"
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QGuiApplication>
@@ -276,7 +279,7 @@ void fillViews(MainWindow& window, const protocol::Layout& layout)
 
 // The main window with a canned session (no daemon), at 1x: the terminal
 // views keep their own backing images at the screen's scale.
-int renderWindowScreenshots(const QString& dir)
+int renderWindowScreenshots(const QString& dir, bool light)
 {
     // Default preferences (sidebar width etc.), not the user's.
     const QTemporaryDir settingsDir;
@@ -328,8 +331,64 @@ int renderWindowScreenshots(const QString& dir)
 
     window.preview(layout, panes);
     fillViews(window, layout);
+
+    // The light interface (interface.theme): the same window, its main menu,
+    // the command palette and a dialog are enough to judge the palette.
+    if (light) {
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-light-1x.png"));
+        failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-light-2x.png"));
+        window.openMainMenu(false);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-main-light-2x.png"));
+        window.mainMenu().close();
+        window.openCommandPalette();
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/palette-light-1x.png"));
+        window.commandPalette()->dismiss();
+        window.showOverlay(window.createConfirmation(QStringLiteral("Close tab \u201Cclaude\u201D?"), QStringLiteral("3 panes \u00B7 running: claude, vim"), QStringLiteral("Close Tab"), [] {}), false);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-light-1x.png"));
+        window.overlay()->dismiss();
+        QCoreApplication::processEvents();
+        return failures;
+    }
+
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
+
+    // The find bar over the focused pane, with "matute" found in both
+    // prompts of the sample screen and the bar on the last one.
+    if (TerminalView* view = window.terminalArea().viewFor(1); view != nullptr) {
+        view->openFind();
+        view->findBar()->setText(QStringLiteral("matute"));
+
+        view->showSearchResult(protocol::SearchResult{
+            .total = 4,
+            .historyDropped = 0,
+            .matches = {
+                protocol::SearchMatch{{4, 0}, {9, 0}},
+                protocol::SearchMatch{{18, 0}, {23, 0}},
+                protocol::SearchMatch{{4, 11}, {9, 11}},
+                protocol::SearchMatch{{18, 11}, {23, 11}},
+            },
+        });
+
+        view->findBar()->field()->deselect();
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-find-1x.png"));
+        failures += saveImage(grabWidget(*view->findBar(), 2.0), dir + QStringLiteral("/find-bar-2x.png"));
+        view->closeFind();
+    }
+
+    // The command palette, unfiltered and narrowed to the split actions.
+    window.openCommandPalette();
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/palette-1x.png"));
+    window.commandPalette()->field()->setText(QStringLiteral("split"));
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/palette-filter-2x.png"));
+    window.commandPalette()->dismiss();
+    QCoreApplication::processEvents();
 
     // Agent states: tab 1 has a working pane and one that needs input (the
     // tab shows the more urgent; the split pane gets the attention line),
@@ -548,7 +607,7 @@ int renderWindowScreenshots(const QString& dir)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 1.7.2, protocol 5).");
+                                                "Matute (version 1.8.0, protocol 5).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
@@ -863,7 +922,26 @@ int renderScreenshots(const QString& dir)
         theme::setSettings(previous);
     }
 
-    failures += renderWindowScreenshots(dir);
+    failures += renderWindowScreenshots(dir, false);
+
+    // Once more in the light interface, with a light terminal theme to match.
+    {
+        // A copy on purpose: theme::settings() is the global this replaces below.
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
+        config::Settings lightSettings = previous;
+
+        if (const config::ColorTheme* paper = config::findColorTheme(QStringLiteral("github-light"))) {
+            config::applyColorTheme(*paper, lightSettings);
+        }
+
+        theme::setSettings(lightSettings);
+        theme::setInterfaceTheme(theme::InterfaceTheme::Light);
+        qApp->setStyleSheet(theme::applicationStyleSheet());
+        failures += renderWindowScreenshots(dir, true);
+        theme::setInterfaceTheme(theme::InterfaceTheme::Dark);
+        qApp->setStyleSheet(theme::applicationStyleSheet());
+        theme::setSettings(previous);
+    }
     ControlsSheet sheet;
 
     for (const qreal scale : {1.0, 2.0}) {

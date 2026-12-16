@@ -791,6 +791,9 @@ void TestConfig::validValuesApply()
         "[font]\n"
         "family = \"Iosevka\"\n"
         "size = 13\n"
+        "line-height = 1.2\n"
+        "bold = false\n"
+        "italic = false\n"
         "\n"
         "[terminal]\n"
         "scrollback-lines = 50000\n"
@@ -799,12 +802,14 @@ void TestConfig::validValuesApply()
         "\n"
         "[session]\n"
         "restore = false\n"
+        "restore-scrollback = false\n"
         "\n"
         "[colors]\n"
         "background = \"#000000\"\n"
         "selection = \"#ffffff40\"\n"
         "\n"
         "[cursor]\n"
+        "shape = \"bar\"\n"
         "blink = false\n"
         "\n"
         "[panes]\n"
@@ -819,11 +824,16 @@ void TestConfig::validValuesApply()
         "\n"
         "[notifications]\n"
         "desktop = false\n"
+        "done = false\n"
+        "needs-input = false\n"
+        "programs = false\n"
+        "sound = false\n"
         "\n"
         "[interface]\n"
         "scale = 1.25\n"
         "titlebar = false\n"
         "shorten-home = false\n"
+        "theme = \"light\"\n"
     ));
 
     QVERIFY2(result.diagnostics.empty(), qPrintable(result.diagnostics.empty() ? QString() : result.diagnostics.front().message));
@@ -849,7 +859,21 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.interfaceScale, 1.25);
     QCOMPARE(result.settings.confirmTabClose, true);
     QCOMPARE(result.settings.tabBell, QStringLiteral("flash"));
-    QCOMPARE(result.present.size(), std::size_t{19});
+    QCOMPARE(result.settings.fontLineHeight, 1.2);
+    QCOMPARE(Settings{}.fontLineHeight, 1.0);
+    QCOMPARE(result.settings.fontBold, false);
+    QCOMPARE(result.settings.fontItalic, false);
+    QCOMPARE(result.settings.cursorShape, QStringLiteral("bar"));
+    QCOMPARE(Settings{}.cursorShape, QStringLiteral("block"));
+    QCOMPARE(result.settings.restoreScrollback, false);
+    QCOMPARE(Settings{}.restoreScrollback, true);
+    QCOMPARE(result.settings.notifyDone, false);
+    QCOMPARE(result.settings.notifyNeedsInput, false);
+    QCOMPARE(result.settings.notifyPrograms, false);
+    QCOMPARE(result.settings.notificationSound, false);
+    QCOMPARE(result.settings.interfaceTheme, QStringLiteral("light"));
+    QCOMPARE(Settings{}.interfaceTheme, QStringLiteral("dark"));
+    QCOMPARE(result.present.size(), std::size_t{29});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));
@@ -1031,6 +1055,15 @@ void TestConfig::choicesAreChecked()
     const ParseResult loud = parseSettings(QStringLiteral("[tabs]\nbell = \"loud\"\n"));
     QCOMPARE(loud.count(Severity::Warning), 1);
     QCOMPARE(loud.settings.tabBell, Settings{}.tabBell);
+
+    // interface.theme and cursor.shape are choices too; font.line-height has a range.
+    QCOMPARE(parseSettings(QStringLiteral("[interface]\ntheme = \"auto\"\n")).settings.interfaceTheme, QStringLiteral("auto"));
+    const ParseResult sepia = parseSettings(QStringLiteral("[interface]\ntheme = \"lite\"\n[cursor]\nshape = \"beam\"\n"));
+    QCOMPARE(sepia.count(Severity::Warning), 2);
+    QCOMPARE(sepia.settings.interfaceTheme, Settings{}.interfaceTheme);
+    QCOMPARE(sepia.settings.cursorShape, Settings{}.cursorShape);
+    QVERIFY(parseSettings(QStringLiteral("[font]\nline-height = 3\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[font]\nline-height = 0.5\n")).hasErrors());
 }
 
 void TestConfig::paletteChecks()

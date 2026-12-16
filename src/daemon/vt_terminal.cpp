@@ -855,6 +855,32 @@ struct VtTerminal::Impl {
         return historyDropped;
     }
 
+    // The OSC 8 link target of a cell in screen coordinates; empty if it has
+    // none (or lies outside the screen).
+    [[nodiscard]] QByteArray hyperlinkUri(std::uint16_t x, std::uint32_t y) const
+    {
+        // Far longer than any real link; one that is longer counts as none.
+        constexpr std::size_t kMaxUriBytes = std::size_t{4} * 1024;
+
+        GhosttyGridRef ref{};
+        GhosttyCell cell = 0;
+        bool linked = false;
+
+        if (!gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) || ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS
+            || ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &linked) != GHOSTTY_SUCCESS || !linked) {
+            return {};
+        }
+
+        std::array<uint8_t, kMaxUriBytes> buffer{};
+        size_t length = 0;
+
+        if (ghostty_grid_ref_hyperlink_uri(&ref, buffer.data(), buffer.size(), &length) != GHOSTTY_SUCCESS || length > buffer.size()) {
+            return {};
+        }
+
+        return QByteArray(QByteArrayView(buffer.data(), static_cast<qsizetype>(length)));
+    }
+
     [[nodiscard]] bool modeEnabled(GhosttyMode mode) const
     {
         GhosttyTerminalModeConfig config{};
@@ -1233,6 +1259,19 @@ void VtTerminal::setTheme(const protocol::TerminalTheme& theme)
     impl.setOption(GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor);
 }
 
+void VtTerminal::setDefaultCursorStyle(protocol::CursorStyle style)
+{
+    GhosttyCursorStyle value = GHOSTTY_CURSOR_STYLE_BLOCK;
+
+    if (style == protocol::CursorStyle::Bar) {
+        value = GHOSTTY_CURSOR_STYLE_BAR;
+    } else if (style == protocol::CursorStyle::Underline) {
+        value = GHOSTTY_CURSOR_STYLE_UNDERLINE;
+    }
+
+    m_impl->setOption(GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &value);
+}
+
 void VtTerminal::collectDamage(ScreenDamage& damage)
 {
     Impl& impl = *m_impl;
@@ -1465,6 +1504,297 @@ QString VtTerminal::selectionText(
     }
 
     return m_impl->formatSelection(&selection);
+}
+
+QByteArray sanitizeHistory(QByteArrayView text)
+{
+    constexpr char kEscape = '\x1b';
+    QByteArray out;
+    out.reserve(text.size());
+    qsizetype i = 0;
+
+    // Skips a string sequence's payload up to its terminator (BEL or ESC \).
+    const auto skipString = [&text, &i] {
+        while (i < text.size()) {
+            const char c = text.at(i++);
+
+            if (c == '\a') {
+                return;
+            }
+
+            if (c == kEscape && i < text.size() && text.at(i) == '\\') {
+                ++i;
+                return;
+            }
+        }
+    };
+
+    while (i < text.size()) {
+        const auto byte = static_cast<unsigned char>(text.at(i));
+
+        if (byte == static_cast<unsigned char>(kEscape)) {
+            ++i;
+
+            if (i >= text.size()) {
+                break;
+            }
+
+            const char kind = text.at(i++);
+
+            // OSC, DCS, SOS, PM, APC: strings, dropped whole.
+            if (kind == ']' || kind == 'P' || kind == 'X' || kind == '^' || kind == '_') {
+                skipString();
+                continue;
+            }
+
+            // Any other two-byte escape is dropped; only CSI goes on.
+            if (kind != '[') {
+                continue;
+            }
+
+            // CSI: parameter bytes, intermediate bytes, one final byte.
+            const qsizetype start = i;
+            bool plain = true;
+
+            while (i < text.size() && text.at(i) >= 0x30 && text.at(i) <= 0x3F) {
+                const char c = text.at(i++);
+                plain = plain && ((c >= '0' && c <= '9') || c == ';' || c == ':');
+            }
+
+            const qsizetype paramsEnd = i;
+
+            while (i < text.size() && text.at(i) >= 0x20 && text.at(i) <= 0x2F) {
+                ++i;
+            }
+
+            if (i >= text.size()) {
+                break;
+            }
+
+            const char final = text.at(i++);
+
+            // SGR and nothing else: digits and separators, no intermediates.
+            if (final == 'm' && plain && paramsEnd == i - 1) {
+                out.append(kEscape);
+                out.append('[');
+                out.append(text.sliced(start, i - start));
+            }
+
+            continue;
+        }
+
+        // C1 controls as UTF-8 (U+0080..U+009F, where U+009B is a CSI by
+        // itself): 0xC2 and one more byte. Checked against what was kept, not
+        // the next input byte, so dropping a byte in between can't join the two.
+        if (byte >= 0x80 && byte <= 0x9F && out.endsWith('\xC2')) {
+            out.chop(1);
+            ++i;
+            continue;
+        }
+
+        const bool control = (byte < 0x20 && byte != '\r' && byte != '\n' && byte != '\t') || byte == 0x7F;
+
+        if (!control) {
+            out.append(static_cast<char>(byte));
+        }
+
+        ++i;
+    }
+
+    return out;
+}
+
+QByteArray VtTerminal::historyText(std::size_t maxRows) const
+{
+    const Impl& impl = *m_impl;
+    const auto screen = impl.get<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY);
+    const auto total = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0));
+    const std::uint16_t width = cols();
+
+    if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY || total == 0 || width == 0 || maxRows == 0) {
+        return {};
+    }
+
+    const std::uint32_t first = total > maxRows ? static_cast<std::uint32_t>(total - maxRows) : 0;
+    GhosttySelection selection{};
+
+    if (!impl.gridRef(GHOSTTY_POINT_TAG_SCREEN, 0, first, selection.start)
+        || !impl.gridRef(GHOSTTY_POINT_TAG_SCREEN, static_cast<std::uint16_t>(width - 1), total - 1, selection.end)) {
+        return {};
+    }
+
+    // Text and SGR only: none of the extras that restore terminal state
+    // (palette, modes, cursor, ...), which a new shell must start without.
+    const GhosttyFormatterFormat vt = GHOSTTY_FORMATTER_FORMAT_VT;
+    const GhosttyFormatterFormat plain = GHOSTTY_FORMATTER_FORMAT_PLAIN;
+    const GhosttyFormatterExtras none = GHOSTTY_FORMATTER_EXTRAS_NONE;
+    const GhosttyFormatterExtras usual = GHOSTTY_FORMATTER_EXTRAS_DEFAULT;
+    ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EMIT, &vt);
+    ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &none);
+    ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
+    QByteArray text = impl.format();
+    ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_SELECTION, nullptr);
+    ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &usual);
+    ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EMIT, &plain);
+    return text;
+}
+
+void VtTerminal::restoreHistory(QByteArrayView text, const QString& note)
+{
+    const QByteArray safe = sanitizeHistory(text);
+
+    if (safe.trimmed().isEmpty()) {
+        return;
+    }
+
+    // Nothing in the text can make the terminal answer (sanitizeHistory),
+    // but a reply must never reach the new shell as typed input.
+    m_impl->dropPtyWrites = true;
+    write(safe);
+
+    // Reverse video and faint: a bar no program output looks like.
+    write(QByteArrayLiteral("\r\n\x1b[0;2;7m ") + sanitizeHistory(note.toUtf8()) + QByteArrayLiteral(" \x1b[0m\r\n"));
+
+    m_impl->dropPtyWrites = false;
+}
+
+protocol::SearchResult VtTerminal::search(const QString& text) const
+{
+    const Impl& impl = *m_impl;
+    protocol::SearchResult result;
+    result.historyDropped = m_impl->updateHistoryDropped();
+    const QByteArray needle = text.toUtf8();
+    GhosttySearch search = nullptr;
+
+    if (needle.isEmpty() || ghostty_search_new(nullptr, &search, impl.terminal) != GHOSTTY_SUCCESS) {
+        return result;
+    }
+
+    // The client scrolls its own view; the terminal's viewport stays put.
+    const GhosttySearchScroll scroll = GHOSTTY_SEARCH_SCROLL_NONE;
+
+    const GhosttyString value = toGhosttyString(needle);
+    std::vector<GhosttySelection> found;
+
+    const bool searched = ghostty_search_set(search, GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &scroll) == GHOSTTY_SUCCESS
+        && ghostty_search_set(search, GHOSTTY_SEARCH_OPT_NEEDLE, &value) == GHOSTTY_SUCCESS
+        && ghostty_search_run(search) == GHOSTTY_SUCCESS;
+
+    if (searched) {
+        // First the count, then the matches themselves (newest first).
+        GhosttySelectionBuffer buffer{nullptr, 0, 0};
+
+        if (ghostty_search_get(search, GHOSTTY_SEARCH_DATA_MATCHES, &buffer) == GHOSTTY_OUT_OF_SPACE && buffer.len > 0) {
+            found.resize(buffer.len);
+            buffer = GhosttySelectionBuffer{found.data(), found.size(), 0};
+
+            if (ghostty_search_get(search, GHOSTTY_SEARCH_DATA_MATCHES, &buffer) == GHOSTTY_SUCCESS) {
+                found.resize(std::min(found.size(), buffer.len));
+            } else {
+                found.clear();
+            }
+        }
+    }
+
+    result.total = clampToU32(found.size());
+    const std::size_t kept = std::min<std::size_t>(found.size(), protocol::kMaxSearchMatches);
+    const std::uint16_t width = cols();
+
+    for (const GhosttySelection& selection : std::span(found).first(kept)) {
+        GhosttyPointCoordinate start{};
+        GhosttyPointCoordinate end{};
+
+        const bool placed = ghostty_terminal_point_from_grid_ref(impl.terminal, &selection.start, GHOSTTY_POINT_TAG_SCREEN, &start) == GHOSTTY_SUCCESS
+            && ghostty_terminal_point_from_grid_ref(impl.terminal, &selection.end, GHOSTTY_POINT_TAG_SCREEN, &end) == GHOSTTY_SUCCESS;
+
+        // Bounds the wire format checks again on the other side.
+        if (!placed || width == 0 || start.x >= width || end.x >= width || end.y < start.y || (end.y == start.y && end.x < start.x)) {
+            continue;
+        }
+
+        result.matches.push_back(protocol::SearchMatch{protocol::ScreenPoint{start.x, start.y}, protocol::ScreenPoint{end.x, end.y}});
+    }
+
+    // The grid refs above are only valid until the search is freed.
+    ghostty_search_free(search);
+
+    // Oldest first, whatever order the library gave them in.
+    std::ranges::sort(result.matches, [](const protocol::SearchMatch& a, const protocol::SearchMatch& b) {
+        return a.start.y != b.start.y ? a.start.y < b.start.y : a.start.x < b.start.x;
+    });
+
+    return result;
+}
+
+protocol::Hyperlink VtTerminal::hyperlinkAt(protocol::ScreenPoint cell, std::optional<std::uint64_t> historyDropped) const
+{
+    const Impl& impl = *m_impl;
+    protocol::Hyperlink link;
+    link.historyDropped = m_impl->updateHistoryDropped();
+    const std::uint16_t width = cols();
+
+    // The client's row numbers may lag behind rows dropped since.
+    if (historyDropped) {
+        if (*historyDropped > link.historyDropped || cell.y < link.historyDropped - *historyDropped) {
+            return link;
+        }
+
+        cell.y = static_cast<std::uint32_t>(cell.y - (link.historyDropped - *historyDropped));
+    }
+
+    if (width == 0 || cell.x >= width) {
+        return link;
+    }
+
+    const QByteArray uri = impl.hyperlinkUri(cell.x, cell.y);
+
+    if (uri.isEmpty()) {
+        return link;
+    }
+
+    // The run of cells with this link around column x of a row.
+    const auto spanAround = [&impl, &uri, width](std::uint16_t x, std::uint32_t y) {
+        protocol::Hyperlink::Span span{y, x, x};
+
+        while (span.firstColumn > 0 && impl.hyperlinkUri(span.firstColumn - 1, y) == uri) {
+            --span.firstColumn;
+        }
+
+        while (span.lastColumn + 1 < width && impl.hyperlinkUri(span.lastColumn + 1, y) == uri) {
+            ++span.lastColumn;
+        }
+
+        return span;
+    };
+
+    const protocol::Hyperlink::Span middle = spanAround(cell.x, cell.y);
+    std::vector<protocol::Hyperlink::Span> above;
+    const auto total = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0));
+
+    // A link that reaches the edge of its row may continue on the next one.
+    for (protocol::Hyperlink::Span edge = middle; edge.firstColumn == 0 && edge.row > 0 && std::cmp_less(above.size(), protocol::kMaxHyperlinkRows / 2);) {
+        if (impl.hyperlinkUri(width - 1, edge.row - 1) != uri) {
+            break;
+        }
+
+        edge = spanAround(width - 1, edge.row - 1);
+        above.push_back(edge);
+    }
+
+    link.spans.assign(above.rbegin(), above.rend());
+    link.spans.push_back(middle);
+
+    for (protocol::Hyperlink::Span edge = middle; edge.lastColumn + 1 == width && edge.row + 1 < total && std::cmp_less(link.spans.size(), protocol::kMaxHyperlinkRows);) {
+        if (impl.hyperlinkUri(0, edge.row + 1) != uri) {
+            break;
+        }
+
+        edge = spanAround(0, edge.row + 1);
+        link.spans.push_back(edge);
+    }
+
+    link.uri = QString::fromUtf8(uri).left(protocol::kMaxHyperlinkUri);
+    return link;
 }
 
 } // namespace matute::daemon

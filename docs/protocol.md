@@ -72,8 +72,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 5, "client": "gui" | "ctl", "client_version": "1.7.2"}
-result: {"protocol_version": 5, "daemon_version": "1.7.2", "pid": 12345}
+params: {"protocol_version": 5, "client": "gui" | "ctl", "client_version": "1.8.0"}
+result: {"protocol_version": 5, "daemon_version": "1.8.0", "pid": 12345}
 ```
 
 On mismatch the daemon answers error `-32001` with
@@ -109,6 +109,8 @@ params: {
   "shell": "",                     // optional: program for new panes ("" = login shell)
   "scrollback_lines": 10000,       // optional: history of new panes (0..1000000)
   "restore_session": true,         // optional: keep the session file and restore from it
+  "restore_scrollback": true,      // optional: also keep each pane's last lines of text with it
+  "cursor_shape": "block",         // optional: "block" | "bar" | "underline", until a program picks one
   "create_tab_if_empty": true,
   "screen_encoding": "binary"      // optional: "json" (default) or "binary" (§5.3)
 }
@@ -137,14 +139,23 @@ result's `layout`; `create_tab_if_empty` then only applies if nothing was
 restored. Absent leaves it as it is, which is off until a client sends
 `true`. A daemon from before this field ignores it and restores nothing.
 
+`restore_scrollback` (the GUI's `session.restore-scrollback`) adds terminal
+text to that: while on, the daemon writes each pane's last 2000 rows to a
+file next to the session file, and a restored pane shows them above its new
+shell, ending in a reverse-video line that says they are restored history.
+`false` deletes the files. `cursor_shape` (`cursor.shape`) is the cursor of
+every pane whose program hasn't chosen one with DECSCUSR (and what `CSI 0 q`
+goes back to). Daemons from before 1.8 ignore both.
+
 ### `session.configure` (gui → daemon, request)
 
 The GUI's settings changed: the same optional `theme`, `shell`,
-`scrollback_lines` and `restore_session` fields as `session.attach`,
+`scrollback_lines`, `restore_session`, `restore_scrollback` and
+`cursor_shape` fields as `session.attach`,
 validated the same way (`restore_session` only starts or stops the saving
 here; tabs are restored at an attach). The
 theme applies to every pane at once, and when it differs from the current
-one the visible panes get a full `screen.update` right away (hidden panes when
+one (or the cursor shape does) the visible panes get a full `screen.update` right away (hidden panes when
 they show; scrollback rows a client cached keep their old colors until it reads
 them again); `shell` and `scrollback_lines` to panes
 created afterwards. Result `{}`. The daemon remembers the values across
@@ -263,6 +274,13 @@ keystroke). Errors (e.g. unknown pane) are logged and dropped.
 |-----------------------------|---------|-----------------|
 | `pane.read_rows` (request)  | C→D     | `{"pane", "from": u32, "count": u16 (≤ 500)}` → `{"total_rows", "history_rows", "history_dropped", "rows": [Row, ...]}` — `from` is an absolute screen row (0 = oldest scrollback row); rows past the end are omitted; `history_dropped` as in §5.3 (the numbering the rows were read with) |
 | `pane.selection_text` (request) | C→D | `{"pane", "start": {"x", "y"}, "end": {"x", "y"}, "rectangle": false, "history_dropped"?: u53}` (absolute screen coords, inclusive) → `{"text": "..."}` (unwrapped, trailing spaces trimmed). `history_dropped` (optional) is the §5.3 counter the coordinates were numbered with: rows dropped since then shift them up, a selection starting in dropped rows is clipped to the oldest row left, and one entirely dropped (or a counter above the daemon's) gives `""`. Without it, the coordinates are taken as current |
+
+| `pane.search` (request) | C→D | `{"pane", "text": "..." (≤ 1024 UTF-16 units)}` → `{"total": u32, "history_dropped": u53, "matches": [[x1, y1, x2, y2], ...]}` — every place the text occurs on the pane's active screen, scrollback included (`ghostty_search_*`; ASCII letters match in either case, anything else byte for byte). A match is its first and last cell in absolute screen coordinates (inclusive; on a soft-wrapped line it can end on a later row than it starts), numbered with `history_dropped`. Oldest first. `matches` carries at most the 5000 newest; `total` counts all. The whole scrollback is read in one go on the daemon's loop, so the GUI only asks after a typing pause and at most every 400 ms while the pane prints. The daemon's viewport doesn't move |
+| `pane.hyperlink` (request) | C→D | `{"pane", "cell": {"x", "y"}, "history_dropped"?: u53}` → `{"uri": "...", "history_dropped": u53, "spans": [[row, first_column, last_column], ...]}` — the link a program attached to that cell with OSC 8, and the run of cells around it carrying the same link (one span per row, following a link that wraps, at most 64 rows). `uri` is `""` (and `spans` empty) when the cell has no link, lies outside the screen, or was numbered with a counter the daemon hasn't reached. The GUI asks while Ctrl is held over a cell, underlines the spans and opens the link on a click; it only follows `http`, `https`, `mailto` and local `file` links |
+
+Daemons older than 1.8 answer `pane.search` and `pane.hyperlink` with
+method-not-found (the protocol version didn't change, §7): the find bar
+then says so, and no OSC 8 links are offered.
 
 ### 5.3 Screen updates (D→C notif `screen.update`)
 
@@ -492,7 +510,7 @@ matcher group per event above, appended to any existing groups:
         "hooks": [
           {
             "type": "command",
-            "command": "'/nix/store/...-matute-1.7.2/bin/matutectl' notify --agent claude --claude-hook",
+            "command": "'/nix/store/...-matute-1.8.0/bin/matutectl' notify --agent claude --claude-hook",
             "timeout": 5
           }
         ]
@@ -550,3 +568,7 @@ matcher group per event above, appended to any existing groups:
   field in the binary header, which older decoders reject). 5 = template
   panes take `exec`, `hold` and multi-line `command`s; an older daemon would type an
   exec command into a shell and run the lines of a list as one.
+- 1.8 added `pane.search`, `pane.hyperlink` and the attach fields
+  `restore_scrollback` and `cursor_shape` without a bump: the GUI works
+  with a 1.7 daemon, minus those features, so a daemon that survives the
+  update keeps its sessions.

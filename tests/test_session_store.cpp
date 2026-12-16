@@ -22,6 +22,7 @@ private Q_SLOTS:
     void keepsTabsBiggerThanALayoutTemplate();
     void skipsBrokenTabs();
     void rejectsUnusableFiles();
+    void historyNames();
 };
 
 static LayoutTemplate pane(const QString& cwd, bool focus = false)
@@ -150,6 +151,48 @@ void TestSessionStore::rejectsUnusableFiles()
     QVERIFY(!newer.has_value());
     QVERIFY(newer.error().contains(QStringLiteral("newer")));
     QVERIFY(parseSession(QByteArrayLiteral("{\"version\": 1, \"tabs\": []}")).has_value());
+}
+
+void TestSessionStore::historyNames()
+{
+    QCOMPARE(historyFileName(12), QStringLiteral("pane-12.vt"));
+    QVERIFY(isHistoryFileName(QStringLiteral("pane-12.vt")));
+
+    // Never a path, and nothing but our own names.
+    QVERIFY(!isHistoryFileName(QStringLiteral("../pane-12.vt")));
+    QVERIFY(!isHistoryFileName(QStringLiteral("pane-12.vt/x")));
+    QVERIFY(!isHistoryFileName(QStringLiteral("pane-.vt")));
+    QVERIFY(!isHistoryFileName(QStringLiteral("pane-12.vt\n")));
+    QVERIFY(!isHistoryFileName(QStringLiteral("/etc/passwd")));
+    QVERIFY(!isHistoryFileName(QString()));
+
+    // The names of a tab's panes round-trip, in order.
+    SavedSession session;
+
+    session.tabs.push_back(SavedTab{
+        .name = {},
+        .layout = split(Orientation::Horizontal, {pane(QStringLiteral("/a"), true), pane(QStringLiteral("/b"))}, {0.5, 0.5}),
+        .history = {QStringLiteral("pane-1.vt"), QStringLiteral("pane-2.vt")},
+    });
+
+    const auto parsed = parseSession(serializeSession(session));
+    QVERIFY2(parsed.has_value(), parsed ? "" : qPrintable(parsed.error()));
+    QCOMPARE(*parsed, session);
+
+    // A name that isn't ours is dropped (its pane restores without text);
+    // the tab and the other pane's history stay.
+    QJsonObject tab = QJsonDocument::fromJson(serializeSession(session)).object().value(QLatin1String("tabs")).toArray().at(0).toObject();
+    tab.insert(QStringLiteral("history"), QJsonArray{QStringLiteral("../../secret"), QStringLiteral("pane-2.vt")});
+    const auto tampered = parseSession(withTabs(QJsonArray{tab}));
+    QVERIFY(tampered.has_value());
+    QCOMPARE(tampered->tabs.size(), std::size_t{1});
+    QCOMPARE(tampered->tabs.front().history, (QStringList{QString(), QStringLiteral("pane-2.vt")}));
+
+    // Without the key (files written before 1.8, or with the setting off): none.
+    tab.remove(QStringLiteral("history"));
+    const auto plain = parseSession(withTabs(QJsonArray{tab}));
+    QVERIFY(plain.has_value());
+    QVERIFY(plain->tabs.front().history.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestSessionStore)

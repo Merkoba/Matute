@@ -6,12 +6,14 @@
 #include "common/logging.h"
 #include "daemon/session.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 
 #include <utility>
@@ -35,7 +37,36 @@ constexpr qint64 kMaxSessionFileBytes = qint64{64} * 1024 * 1024;
 // Longest tab name kept.
 constexpr qsizetype kMaxTabName = 4096;
 
+// How often the history of panes that printed is written again. Terminal
+// text changes all the time; this bounds what a crash can lose.
+constexpr int kHistoryIntervalMs = 30'000;
+
+// Far more than kSavedHistoryRows rows of text with their colors take.
+constexpr qint64 kMaxHistoryFileBytes = qint64{8} * 1024 * 1024;
+
+// Writes a file only its owner can read, replacing it atomically.
+bool writePrivateFile(const QString& path, const QByteArray& bytes)
+{
+    QSaveFile file(path);
+
+    return file.open(QIODevice::WriteOnly)
+        && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        && file.write(bytes) == bytes.size()
+        && file.commit();
+}
+
 } // namespace
+
+QString historyFileName(protocol::PaneId pane)
+{
+    return QStringLiteral("pane-%1.vt").arg(pane);
+}
+
+bool isHistoryFileName(const QString& name)
+{
+    static const QRegularExpression pattern(QStringLiteral("\\Apane-[0-9]{1,20}\\.vt\\z"));
+    return pattern.match(name).hasMatch();
+}
 
 QByteArray serializeSession(const SavedSession& session)
 {
@@ -46,6 +77,10 @@ QByteArray serializeSession(const SavedSession& session)
 
         if (!tab.name.isEmpty()) {
             object.insert(QStringLiteral("name"), tab.name);
+        }
+
+        if (!tab.history.isEmpty()) {
+            object.insert(QStringLiteral("history"), QJsonArray::fromStringList(tab.history));
         }
 
         tabs.append(object);
@@ -112,7 +147,16 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
             out.activeTab = out.tabs.size();
         }
 
-        out.tabs.push_back(SavedTab{.name = name.toString(), .layout = std::move(*layout)});
+        // History is a nicety: names that aren't ours are left out, the tab stays.
+        QStringList history;
+        const QJsonArray names = object.value(QLatin1String("history")).toArray();
+
+        for (qsizetype pane = 0; pane < names.size() && pane < protocol::kSavedTabLimits.panes; ++pane) {
+            const QString file = names.at(pane).toString();
+            history.append(isHistoryFileName(file) ? file : QString());
+        }
+
+        out.tabs.push_back(SavedTab{.name = name.toString(), .layout = std::move(*layout), .history = history});
     }
 
     return out;
@@ -131,6 +175,24 @@ SessionStore::SessionStore(Session& session, QString path, QObject* parent)
     connect(&m_session, &Session::layoutChanged, this, &SessionStore::scheduleWrite);
     connect(&m_session, &Session::paneMetaChanged, this, &SessionStore::scheduleWrite);
     connect(&m_session, &Session::paneExited, this, &SessionStore::onPaneExited);
+
+    m_historyTimer.setInterval(kHistoryIntervalMs);
+    connect(&m_historyTimer, &QTimer::timeout, this, &SessionStore::writeHistory);
+
+    connect(&m_session, &Session::paneOutput, this, [this](protocol::PaneId pane) {
+        if (m_history) {
+            m_unsaved.insert(pane);
+        }
+    });
+
+    // A closed pane's text is gone for good, from the disk too.
+    connect(&m_session, &Session::paneRemoved, this, [this](protocol::PaneId pane) {
+        m_unsaved.erase(pane);
+
+        if (m_history && m_enabled && !m_finished) {
+            QFile::remove(historyDirectory() + QLatin1Char('/') + historyFileName(pane));
+        }
+    });
 }
 
 SessionStore::~SessionStore() = default;
@@ -150,6 +212,105 @@ void SessionStore::setEnabled(bool enabled)
         m_timer.stop();
         m_paneExited = false;
     }
+}
+
+void SessionStore::setHistoryEnabled(bool enabled)
+{
+    if (m_finished) {
+        return;
+    }
+
+    // Also when it was off already: files of an earlier run must go.
+    if (!enabled) {
+        m_history = false;
+        m_historyTimer.stop();
+        m_unsaved.clear();
+        removeHistory();
+        scheduleWrite();
+        return;
+    }
+
+    if (m_history) {
+        return;
+    }
+
+    m_history = true;
+    m_historyTimer.start();
+
+    // Every pane is new to the disk.
+    for (const Pane* pane : m_session.panes()) {
+        m_unsaved.insert(pane->id());
+    }
+
+    scheduleWrite();
+}
+
+QString SessionStore::historyDirectory() const
+{
+    return QFileInfo(m_path).absolutePath() + QStringLiteral("/scrollback");
+}
+
+std::optional<SavedHistory> SessionStore::loadHistory(const QString& name) const
+{
+    if (!isHistoryFileName(name)) {
+        return std::nullopt;
+    }
+
+    QFile file(historyDirectory() + QLatin1Char('/') + name);
+
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxHistoryFileBytes) {
+        return std::nullopt;
+    }
+
+    const QString saved = QFileInfo(file).lastModified().toString(QStringLiteral("MMM d, HH:mm"));
+
+    return SavedHistory{
+        .text = file.readAll(),
+        .note = QStringLiteral("Restored history, saved %1. Nothing above this line is running.").arg(saved),
+    };
+}
+
+void SessionStore::writeHistory()
+{
+    if (!m_enabled || !m_history || m_finished || m_unsaved.empty()) {
+        return;
+    }
+
+    const QString directory = historyDirectory();
+    QDir().mkpath(directory);
+
+    // Terminal text can hold anything typed or printed: the user's eyes only.
+    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+
+    for (const protocol::PaneId id : std::exchange(m_unsaved, {})) {
+        Pane* pane = m_session.pane(id);
+
+        if (pane == nullptr) {
+            continue;
+        }
+
+        const QByteArray text = pane->terminal().historyText(kSavedHistoryRows);
+
+        // Empty: a full-screen program is up. The file from before it
+        // started is the history to keep.
+        if (!text.isEmpty() && !writePrivateFile(directory + QLatin1Char('/') + historyFileName(id), text)) {
+            qCWarning(lcDaemon) << "cannot write the history of pane" << id << "in" << directory;
+        }
+    }
+}
+
+void SessionStore::removeHistory() const
+{
+    QDir directory(historyDirectory());
+
+    for (const QString& name : directory.entryList(QDir::Files)) {
+        if (isHistoryFileName(name)) {
+            directory.remove(name);
+        }
+    }
+
+    // Only if nothing else is in it.
+    directory.rmdir(directory.absolutePath());
 }
 
 void SessionStore::restoreOnce()
@@ -184,7 +345,23 @@ void SessionStore::restoreOnce()
         return;
     }
 
-    const std::size_t restored = m_session.restore(*saved);
+    HistoryLoader history;
+
+    if (m_history) {
+        history = [this](const QString& name) {
+            return loadHistory(name);
+        };
+    }
+
+    const std::size_t restored = m_session.restore(*saved, history);
+
+    // The files are named after the old daemon's panes; the new panes have
+    // other ids and get their own files at the next write.
+    removeHistory();
+
+    for (const Pane* pane : m_session.panes()) {
+        m_unsaved.insert(pane->id());
+    }
     qCInfo(lcDaemon) << "restored" << restored << "of" << saved->tabs.size() + saved->skippedTabs << "saved tabs from" << m_path;
 
     // Something was lost on the way: the next write drops it from the file.
@@ -205,6 +382,7 @@ void SessionStore::finish()
         // Also without a pending change: a directory can change unannounced
         // (no OSC 7, no new title).
         write();
+        writeHistory();
     }
 
     m_finished = true;
@@ -238,7 +416,19 @@ void SessionStore::write()
     // From here on the file is this daemon's session (see restoreOnce()).
     m_restoreDone = true;
 
-    const QByteArray bytes = serializeSession(m_session.snapshot());
+    SavedSession snapshot = m_session.snapshot();
+
+    if (!m_history) {
+        for (SavedTab& tab : snapshot.tabs) {
+            tab.history.clear();
+        }
+    }
+
+    const QByteArray bytes = serializeSession(snapshot);
+
+    // A pane that isn't on disk yet (new, or the first write after a
+    // restore) gets its file with the session that names it.
+    writeHistory();
 
     if (bytes == m_written) {
         return;
@@ -248,15 +438,9 @@ void SessionStore::write()
     // QSaveFile replaces it atomically, so a crash mid-write leaves the
     // previous one.
     QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QSaveFile file(m_path);
 
-    const bool saved = file.open(QIODevice::WriteOnly)
-        && file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
-        && file.write(bytes) == bytes.size()
-        && file.commit();
-
-    if (!saved) {
-        qCWarning(lcDaemon) << "cannot write the session file" << m_path << file.errorString();
+    if (!writePrivateFile(m_path, bytes)) {
+        qCWarning(lcDaemon) << "cannot write the session file" << m_path;
         return;
     }
 

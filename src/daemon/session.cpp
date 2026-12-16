@@ -64,6 +64,8 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
         pane->terminal().setTheme(*m_theme);
     }
 
+    pane->terminal().setDefaultCursorStyle(m_cursorStyle);
+
     connect(pane, &Pane::outputProcessed, this, &Session::paneOutput);
     connect(pane, &Pane::metaChanged, this, &Session::paneMetaChanged);
     connect(pane, &Pane::bellRang, this, &Session::paneBell);
@@ -386,7 +388,13 @@ SavedSession Session::snapshot() const
             out.activeTab = out.tabs.size();
         }
 
-        out.tabs.push_back(SavedTab{.name = tab.customName, .layout = snapshotNode(tab.root, tab.focusedPane)});
+        QStringList history;
+
+        for (const protocol::PaneId id : protocol::panesInOrder(tab.root)) {
+            history.append(historyFileName(id));
+        }
+
+        out.tabs.push_back(SavedTab{.name = tab.customName, .layout = snapshotNode(tab.root, tab.focusedPane), .history = history});
     }
 
     return out;
@@ -419,7 +427,7 @@ protocol::LayoutTemplate Session::snapshotNode(const protocol::LayoutNode& node,
     return out;
 }
 
-std::size_t Session::restore(const SavedSession& saved)
+std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& history)
 {
     const bool wasEmpty = m_tabs.empty();
     std::size_t restored = 0;
@@ -437,6 +445,20 @@ std::size_t Session::restore(const SavedSession& saved)
         }
 
         restored += 1;
+
+        // The new panes are in the saved order (the tree was built from the
+        // saved one). Nothing has been read from their shells yet, so the
+        // history lands above whatever they print.
+        const std::vector<protocol::PaneId> panes = panesOfTab(created->tab);
+
+        for (std::size_t index = 0; history && index < panes.size() && std::cmp_less(index, tab.history.size()); ++index) {
+            const auto text = history(tab.history.at(static_cast<qsizetype>(index)));
+            Pane* target = pane(panes[index]);
+
+            if (text && target != nullptr) {
+                target->terminal().restoreHistory(text->text, text->note);
+            }
+        }
 
         if (i == saved.activeTab) {
             active = created->tab;
@@ -509,6 +531,21 @@ bool Session::setTheme(const protocol::TerminalTheme& theme)
 
     for (const auto& [id, pane] : m_panes) {
         pane->terminal().setTheme(theme);
+    }
+
+    return true;
+}
+
+bool Session::setCursorStyle(protocol::CursorStyle style)
+{
+    if (m_cursorStyle == style) {
+        return false;
+    }
+
+    m_cursorStyle = style;
+
+    for (const auto& [id, pane] : m_panes) {
+        pane->terminal().setDefaultCursorStyle(style);
     }
 
     return true;

@@ -5,11 +5,66 @@
 
 #include "client/fonts.h"
 
+#include <QFontDatabase>
+#include <QFontInfo>
+#include <QGuiApplication>
+#include <QHash>
+#include <QStyleHints>
+
 #include <algorithm>
 
 namespace matute::client::theme {
 
 namespace {
+
+using Palette = std::array<QRgb, kTokenCount>;
+
+// One color per Token, in the order of the k* constants in theme.h.
+constexpr Palette kDarkPalette = {
+    0xFF0E1014, // kBgTerminal
+    0xFF13151A, // kBgSidebar
+    0xFF1B1E25, // kBgHover
+    0xFF20242C, // kBgActive
+    0x8C000000, // kBgOverlay
+    0xFF181B21, // kBgCard
+    0xFF24272F, // kBorder
+    0xFFE4E6EB, // kText
+    0xFF8B909C, // kTextMuted
+    0xFF8A93FF, // kAccent
+    0xFFF0B45E, // kStateAttention
+    0xFF74D39A, // kStateDone
+    0xFFF07178, // kDanger
+    0x668A93FF, // kSelection
+    0x66000000, // kShadow
+    0xFF0E1014, // kOnAccent
+};
+
+// The same roles on light surfaces: the accent and the state colors are
+// darker so they keep their contrast as text and thin lines.
+constexpr Palette kLightPalette = {
+    0xFFFBFBFD, // kBgTerminal
+    0xFFF0F1F5, // kBgSidebar
+    0xFFE4E6EC, // kBgHover
+    0xFFD9DCE5, // kBgActive
+    0x59181B21, // kBgOverlay
+    0xFFFFFFFF, // kBgCard
+    0xFFD2D5DE, // kBorder
+    0xFF1D2026, // kText
+    0xFF636977, // kTextMuted
+    0xFF4F5AE0, // kAccent
+    0xFFB06F0A, // kStateAttention
+    0xFF23874C, // kStateDone
+    0xFFD23F4C, // kDanger
+    0x554F5AE0, // kSelection
+    0x33181B21, // kShadow
+    0xFFFFFFFF, // kOnAccent
+};
+
+InterfaceTheme& currentTheme()
+{
+    static InterfaceTheme theme = InterfaceTheme::Dark;
+    return theme;
+}
 
 config::Settings& current()
 {
@@ -19,6 +74,36 @@ config::Settings& current()
 
 // The bundled terminal font (fonts.h), also the default font.family.
 const QString kBundledTerminalFamily = QStringLiteral("JetBrains Mono");
+
+// The installed family a font.family value means. A generic name
+// ("monospace", "sans-serif", "serif": fontconfig aliases, not families) is
+// turned into the family it stands for on this system. Qt only resolves such
+// a name when nothing concrete follows it in the family list, and ours always
+// ends in the bundled fonts, so left as it is it would be skipped for them.
+// An installed family resolves to itself, and a name the system doesn't know
+// comes back unchanged, to fall back to the bundled font.
+QString concreteFamily(const QString& family)
+{
+    // The font database doesn't change while we run, and this is asked for
+    // every view each time the settings apply.
+    static QHash<QString, QString> resolved;
+    const auto known = resolved.constFind(family);
+
+    if (known != resolved.constEnd()) {
+        return *known;
+    }
+
+    QString concrete = family;
+
+    // Asked for alone, a name the database accepts gives the font it means.
+    // (An unknown name would give the system's default font here instead.)
+    if (QFontDatabase::hasFamily(family)) {
+        concrete = QFontInfo(QFont(family)).family();
+    }
+
+    resolved.insert(family, concrete);
+    return concrete;
+}
 
 double& startupScale()
 {
@@ -42,6 +127,35 @@ protocol::Rgb toRgb(QRgb color)
 }
 
 } // namespace
+
+Token::operator QRgb() const
+{
+    const Palette& palette = currentTheme() == InterfaceTheme::Light ? kLightPalette : kDarkPalette;
+    return palette.at(index);
+}
+
+InterfaceTheme interfaceTheme()
+{
+    return currentTheme();
+}
+
+void setInterfaceTheme(InterfaceTheme theme)
+{
+    currentTheme() = theme;
+}
+
+InterfaceTheme resolveInterfaceTheme(QStringView setting)
+{
+    if (setting == QLatin1StringView("light")) {
+        return InterfaceTheme::Light;
+    }
+
+    if (setting == QLatin1StringView("auto") && qGuiApp != nullptr) {
+        return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? InterfaceTheme::Light : InterfaceTheme::Dark;
+    }
+
+    return InterfaceTheme::Dark;
+}
 
 const config::Settings& settings()
 {
@@ -100,7 +214,8 @@ QFont terminalFont()
     // cell metrics. A family that isn't available is skipped (the symbols font
     // and JetBrains Mono are bundled, see fonts.h).
     QStringList families{QStringLiteral("monospace"), QStringLiteral("Symbols Nerd Font Mono")};
-    const QString family = current().fontFamily.trimmed();
+    const QString configured = current().fontFamily.trimmed();
+    const QString family = configured.isEmpty() ? configured : concreteFamily(configured);
 
     // A configured family that isn't installed falls back to the bundled
     // default, so a typo doesn't change the look to whatever the system's
@@ -178,6 +293,8 @@ QJsonObject sessionSettings()
         {QStringLiteral("shell"), current().shell},
         {QStringLiteral("scrollback_lines"), current().scrollbackLines},
         {QStringLiteral("restore_session"), current().restoreSession},
+        {QStringLiteral("restore_scrollback"), current().restoreScrollback},
+        {QStringLiteral("cursor_shape"), current().cursorShape},
     };
 }
 

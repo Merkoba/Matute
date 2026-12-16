@@ -12,30 +12,68 @@
 #include <QRgb>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 
-// Every color, size and font the GUI uses, in one place (dark only). Widgets
-// read these tokens; nothing else hard-codes a color. The terminal's own
-// font, colors and spacing are user settings (settings() below).
+// Every color, size and font the GUI uses, in one place. Widgets read these
+// tokens; nothing else hard-codes a color. The terminal's own font, colors
+// and spacing are user settings (settings() below).
 namespace matute::client::theme {
 
+// The interface's color set (interface.theme), fixed when the GUI starts.
+enum class InterfaceTheme {
+    Dark,
+    Light,
+};
+
+[[nodiscard]] InterfaceTheme interfaceTheme();
+
+// Call before any widget is built: widgets read their colors as they are
+// constructed and painted, and nothing repaints them for a new theme.
+void setInterfaceTheme(InterfaceTheme theme);
+
+// The theme an interface.theme value means: "dark", "light", or "auto" for
+// the desktop's preference (needs the QGuiApplication; dark if unknown).
+[[nodiscard]] InterfaceTheme resolveInterfaceTheme(QStringView setting);
+
+// A UI color by role. It reads as a QRgb (0xAARRGGBB) of the current
+// interface theme wherever one is used, so `color(kText)` and
+// `QRgb c = kText` both follow the theme. Never read one in a static
+// initializer: the theme isn't chosen yet.
+struct Token {
+    std::uint8_t index = 0;
+
+    // Implicit on purpose: every call site that took the old QRgb constants
+    // keeps working, now with the theme's value.
+    operator QRgb() const; // NOLINT(google-explicit-constructor)
+};
+
 // UI colors.
-inline constexpr QRgb kBgTerminal = 0xFF0E1014;
-inline constexpr QRgb kBgSidebar = 0xFF13151A;
-inline constexpr QRgb kBgHover = 0xFF1B1E25;
-inline constexpr QRgb kBgActive = 0xFF20242C;
-inline constexpr QRgb kBgOverlay = 0x8C000000;
-inline constexpr QRgb kBgCard = 0xFF181B21;
-inline constexpr QRgb kBorder = 0xFF24272F;
-inline constexpr QRgb kText = 0xFFE4E6EB;
-inline constexpr QRgb kTextMuted = 0xFF8B909C;
-inline constexpr QRgb kAccent = 0xFF8A93FF;
-inline constexpr QRgb kStateAttention = 0xFFF0B45E;
-inline constexpr QRgb kStateDone = 0xFF74D39A;
-inline constexpr QRgb kDanger = 0xFFF07178;
+inline constexpr Token kBgTerminal{0};
+inline constexpr Token kBgSidebar{1};
+inline constexpr Token kBgHover{2};
+inline constexpr Token kBgActive{3};
+inline constexpr Token kBgOverlay{4};
+inline constexpr Token kBgCard{5};
+inline constexpr Token kBorder{6};
+inline constexpr Token kText{7};
+inline constexpr Token kTextMuted{8};
+inline constexpr Token kAccent{9};
+inline constexpr Token kStateAttention{10};
+inline constexpr Token kStateDone{11};
+inline constexpr Token kDanger{12};
 
 // UI selection highlight (inline editors). Terminals use the user's
 // colors.selection.
-inline constexpr QRgb kSelection = 0x668A93FF;
+inline constexpr Token kSelection{13};
+
+// Card and menu shadow color.
+inline constexpr Token kShadow{14};
+
+// Text and icons on top of an accent or danger fill (primary buttons).
+inline constexpr Token kOnAccent{15};
+
+inline constexpr std::size_t kTokenCount = 16;
 
 // Faint text is drawn at this opacity.
 inline constexpr double kFaintOpacity = 0.55;
@@ -55,7 +93,6 @@ inline constexpr int kMenuSlide = 4;
 // Card and menu shadow: blur radius and vertical offset (logical pixels).
 inline constexpr int kShadowRadius = 18;
 inline constexpr int kShadowOffset = 6;
-inline constexpr QRgb kShadow = 0x66000000;
 
 // Window: invisible resize margin along the edges of the frameless window.
 inline constexpr int kResizeMargin = 6;

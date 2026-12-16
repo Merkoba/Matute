@@ -55,6 +55,8 @@ inline constexpr QLatin1StringView kPaneInputMouse{"pane.input.mouse"};
 inline constexpr QLatin1StringView kPaneInputFocus{"pane.input.focus"};
 inline constexpr QLatin1StringView kPaneReadRows{"pane.read_rows"};
 inline constexpr QLatin1StringView kPaneSelectionText{"pane.selection_text"};
+inline constexpr QLatin1StringView kPaneSearch{"pane.search"};
+inline constexpr QLatin1StringView kPaneHyperlink{"pane.hyperlink"};
 
 // matutectl → daemon
 inline constexpr QLatin1StringView kPaneDump{"pane.dump"};

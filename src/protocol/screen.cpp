@@ -1582,4 +1582,163 @@ std::expected<SelectionRequest, QString> SelectionRequest::fromJson(const QJsonO
     return request;
 }
 
+QJsonObject SearchResult::toJson() const
+{
+    // A match is four numbers: start x, start y, end x, end y.
+    QJsonArray list;
+
+    for (const SearchMatch& match : matches) {
+        list.append(QJsonArray{match.start.x, static_cast<qint64>(match.start.y), match.end.x, static_cast<qint64>(match.end.y)});
+    }
+
+    return QJsonObject{
+        {QStringLiteral("total"), static_cast<qint64>(total)},
+        {QStringLiteral("history_dropped"), static_cast<qint64>(historyDropped)},
+        {QStringLiteral("matches"), list},
+    };
+}
+
+std::expected<SearchResult, QString> SearchResult::fromJson(const QJsonObject& json)
+{
+    auto total = requireInt(json, QLatin1StringView("total"), 0, kMaxU32);
+    auto dropped = requireInt(json, QLatin1StringView("history_dropped"), 0, kMaxSafeInteger);
+    const QJsonValue listValue = json.value(QLatin1String("matches"));
+
+    if (!total || !dropped || !listValue.isArray()) {
+        return std::unexpected(QStringLiteral("invalid search result"));
+    }
+
+    const QJsonArray list = listValue.toArray();
+
+    if (list.size() > kMaxSearchMatches) {
+        return std::unexpected(QStringLiteral("too many matches"));
+    }
+
+    SearchResult out;
+    out.total = static_cast<std::uint32_t>(*total);
+    out.historyDropped = static_cast<std::uint64_t>(*dropped);
+    out.matches.reserve(static_cast<std::size_t>(list.size()));
+
+    // A whole number within [0, maximum], or nullopt.
+    const auto number = [](const QJsonValue& value, qint64 maximum) -> std::optional<qint64> {
+        const double raw = value.toDouble(-1);
+
+        if (!value.isDouble() || raw < 0 || raw > static_cast<double>(maximum) || raw != std::floor(raw)) {
+            return std::nullopt;
+        }
+
+        return static_cast<qint64>(raw);
+    };
+
+    for (const QJsonValue& item : list) {
+        const QJsonArray numbers = item.toArray();
+        const auto startX = number(numbers.at(0), kMaxGridCols - 1);
+        const auto startY = number(numbers.at(1), kMaxU32);
+        const auto endX = number(numbers.at(2), kMaxGridCols - 1);
+        const auto endY = number(numbers.at(3), kMaxU32);
+
+        // A match never ends before it starts.
+        if (numbers.size() != 4 || !startX || !startY || !endX || !endY || *endY < *startY || (*endY == *startY && *endX < *startX)) {
+            return std::unexpected(QStringLiteral("invalid match"));
+        }
+
+        out.matches.push_back(
+            SearchMatch{
+                ScreenPoint{static_cast<std::uint16_t>(*startX), static_cast<std::uint32_t>(*startY)},
+                ScreenPoint{static_cast<std::uint16_t>(*endX), static_cast<std::uint32_t>(*endY)},
+            }
+        );
+    }
+
+    return out;
+}
+
+QJsonObject CellRequest::toJson() const
+{
+    QJsonObject json{
+        {QStringLiteral("pane"), paneValue(pane)},
+        {QStringLiteral("cell"), pointToJson(cell)},
+    };
+
+    if (historyDropped) {
+        json.insert(QStringLiteral("history_dropped"), static_cast<qint64>(*historyDropped));
+    }
+
+    return json;
+}
+
+std::expected<CellRequest, QString> CellRequest::fromJson(const QJsonObject& json)
+{
+    auto pane = requireId(json, QLatin1StringView("pane"));
+    auto cell = pointFromJson(json.value(QLatin1String("cell")));
+    auto dropped = optionalInt(json, QLatin1StringView("history_dropped"), 0, kMaxSafeInteger);
+
+    if (!pane || !cell || !dropped) {
+        return std::unexpected(QStringLiteral("invalid cell"));
+    }
+
+    CellRequest request{*pane, *cell, std::nullopt};
+
+    if (*dropped) {
+        request.historyDropped = static_cast<std::uint64_t>(**dropped);
+    }
+
+    return request;
+}
+
+QJsonObject Hyperlink::toJson() const
+{
+    // A span is three numbers: row, first column, last column.
+    QJsonArray list;
+
+    for (const Span& span : spans) {
+        list.append(QJsonArray{static_cast<qint64>(span.row), span.firstColumn, span.lastColumn});
+    }
+
+    return QJsonObject{
+        {QStringLiteral("uri"), uri},
+        {QStringLiteral("history_dropped"), static_cast<qint64>(historyDropped)},
+        {QStringLiteral("spans"), list},
+    };
+}
+
+std::expected<Hyperlink, QString> Hyperlink::fromJson(const QJsonObject& json)
+{
+    auto uri = requireString(json, QLatin1StringView("uri"), kMaxHyperlinkUri);
+    auto dropped = requireInt(json, QLatin1StringView("history_dropped"), 0, kMaxSafeInteger);
+    const QJsonValue listValue = json.value(QLatin1String("spans"));
+
+    if (!uri || !dropped || !listValue.isArray()) {
+        return std::unexpected(QStringLiteral("invalid hyperlink"));
+    }
+
+    const QJsonArray list = listValue.toArray();
+
+    if (list.size() > kMaxHyperlinkRows) {
+        return std::unexpected(QStringLiteral("too many hyperlink rows"));
+    }
+
+    Hyperlink out;
+    out.uri = *uri;
+    out.historyDropped = static_cast<std::uint64_t>(*dropped);
+
+    for (const QJsonValue& item : list) {
+        const QJsonArray numbers = item.toArray();
+        const double row = numbers.at(0).toDouble(-1);
+        const double first = numbers.at(1).toDouble(-1);
+        const double last = numbers.at(2).toDouble(-1);
+
+        const bool valid = numbers.size() == 3 && row >= 0 && row <= static_cast<double>(kMaxU32) && row == std::floor(row)
+            && first >= 0 && first == std::floor(first) && last >= first && last < kMaxGridCols && last == std::floor(last);
+
+        if (!valid) {
+            return std::unexpected(QStringLiteral("invalid hyperlink span"));
+        }
+
+        out.spans.push_back(Span{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(first), static_cast<std::uint16_t>(last)});
+    }
+
+    return out;
+}
+
 } // namespace matute::protocol

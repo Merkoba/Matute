@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 namespace {
 
@@ -41,6 +42,18 @@ void exerciseParams(const QJsonObject& params)
     static_cast<void>(FocusInput::fromJson(params));
     static_cast<void>(ReadRowsRequest::fromJson(params));
     static_cast<void>(SelectionRequest::fromJson(params));
+    static_cast<void>(CellRequest::fromJson(params));
+    static_cast<void>(Hyperlink::fromJson(params));
+
+    // A decoded search result must encode back to something that decodes
+    // to the same matches.
+    if (const auto result = SearchResult::fromJson(params)) {
+        const auto again = SearchResult::fromJson(result->toJson());
+
+        if (!again || !(*again == *result)) {
+            std::abort();
+        }
+    }
 
     // Decoded runs are iterated by the client renderer.
     if (auto update = ScreenUpdate::fromJson(params)) {

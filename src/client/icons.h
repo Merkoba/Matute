@@ -18,6 +18,7 @@ enum class Icon {
     ChevronDown,
     ChevronLeft,
     ChevronRight,
+    ChevronUp,
     Check,
     GoBack,
     Filter,
@@ -26,6 +27,7 @@ enum class Icon {
     Minimize,
     Maximize,
     Restore,
+    Search,
 
     // The full-color app icon (the window icon PNG), as in the launcher. Keeps
     // its own colors; the others are tinted.

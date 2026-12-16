@@ -76,6 +76,31 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     static_cast<void>(vt.selectionText({0, 0}, {5, page.totalRows}, false));
     static_cast<void>(vt.selectionText({7, page.totalRows / 2}, {1, 0}, true));
 
+    // Search and link lookups: whatever they return must fit the wire format.
+    const auto found = vt.search(QStringLiteral("a"));
+
+    if (!matute::protocol::SearchResult::fromJson(found.toJson())) {
+        std::abort();
+    }
+
+    for (const std::uint16_t x : {std::uint16_t{0}, static_cast<std::uint16_t>(size % 80)}) {
+        const auto link = vt.hyperlinkAt({x, page.totalRows > 0 ? page.totalRows - 1 : 0});
+
+        if (!matute::protocol::Hyperlink::fromJson(link.toJson())) {
+            std::abort();
+        }
+    }
+
+    // Saved history: sanitizing is idempotent and leaves no escape but SGR,
+    // and what one terminal saves another can show without answering.
+    const QByteArray safe = matute::daemon::sanitizeHistory(input);
+
+    if (matute::daemon::sanitizeHistory(safe) != safe) {
+        std::abort();
+    }
+
+    static_cast<void>(vt.historyText(200));
+
     // Input encoders in whatever modes the bytes left behind.
     matute::protocol::KeyInput key;
     key.pane = 1;

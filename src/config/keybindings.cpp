@@ -177,6 +177,14 @@ constexpr std::array kActions = {
         .doc = {},
     },
     ActionSpec{
+        .action = Action::Find,
+        .name = "find"_L1,
+        .label = "Find"_L1,
+        .defaultKey = "ctrl+shift+f"_L1,
+        .doc = "Find text in the focused pane, history included: Enter goes to the previous match (up), "
+               "Shift+Enter to the next, Escape closes."_L1,
+    },
+    ActionSpec{
         .action = Action::FontBigger,
         .name = "font-bigger"_L1,
         .label = "Bigger Font"_L1,
@@ -201,6 +209,14 @@ constexpr std::array kActions = {
         .doc = {},
     },
     ActionSpec{.action = Action::MainMenu, .name = "main-menu"_L1, .label = "Main Menu"_L1, .defaultKey = {}, .doc = {}},
+    ActionSpec{
+        .action = Action::CommandPalette,
+        .name = "command-palette"_L1,
+        .label = "Command Palette"_L1,
+        .defaultKey = "ctrl+shift+p"_L1,
+        .doc = "A list of every action, your tabs and your layouts to type into and run, with or without a "
+               "shortcut (also in the main menu)."_L1,
+    },
     ActionSpec{
         .action = Action::ColorTheme,
         .name = "color-theme"_L1,

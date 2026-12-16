@@ -24,6 +24,7 @@ class QVariantAnimation;
 namespace matute::client {
 
 class DaemonClient;
+class FindBar;
 
 // Shows one pane: applies its screen updates to a ScreenModel, repaints the
 // changed rows into a backing image at device resolution and blits it, draws
@@ -35,6 +36,10 @@ class DaemonClient;
 // selects (drag, double-click word, triple-click line, Alt for a rectangle),
 // middle-click pastes the primary selection and the wheel scrolls history,
 // fetched on demand with pane.read_rows. Dropped files paste their paths.
+// Action::Find opens a find bar over the pane: the daemon searches
+// (pane.search), the view highlights the matches and scrolls to them.
+// Ctrl+hover underlines a link: a URL in the text, or one a program attached
+// to the text with OSC 8 (asked from the daemon, pane.hyperlink).
 class TerminalView : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TerminalView)
@@ -71,8 +76,25 @@ public:
     void setAttention(bool attention);
     [[nodiscard]] bool attention() const { return m_attention; }
 
-    // Runs a view-local action (Copy, Paste, Scroll*) or forwards it.
+    // Runs a view-local action (Copy, Paste, Scroll*, Find) or forwards it.
     void runAction(Action action);
+
+    // Shows the find bar with the keyboard focus in its field (again: just
+    // focuses it), and takes it away again, with the highlights.
+    void openFind();
+    void closeFind();
+
+    // Shows a search result as if the daemon had answered the find bar's
+    // text with it (screenshots and tests, which have no daemon).
+    void showSearchResult(protocol::SearchResult result);
+
+    // The find bar while it is open, else null.
+    [[nodiscard]] FindBar* findBar() const;
+
+    // The matches of the find bar's text (oldest first) and the one the bar
+    // is on, if any.
+    [[nodiscard]] const std::vector<protocol::SearchMatch>& matches() const { return m_matches; }
+    [[nodiscard]] std::optional<std::size_t> currentMatch() const { return m_currentMatch; }
 
     [[nodiscard]] const ScreenModel& model() const { return m_model; }
     [[nodiscard]] const CellMetrics& metrics() const { return m_renderer.metrics(); }
@@ -133,6 +155,7 @@ private:
     // Paints the rows marked dirty into the backing image.
     void renderDirtyRows();
     void paintHoveredUrl(QPainter& painter) const;
+    void paintMatches(QPainter& painter) const;
     void paintScrollIndicator(QPainter& painter) const;
     void paintAttention(QPainter& painter) const;
 
@@ -144,6 +167,30 @@ private:
     // Updates the Ctrl-hovered URL underline and cursor shape.
     void updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modifiers);
     void clearHoveredUrl();
+
+    // Asks the daemon for the OSC 8 link on a cell; if the pointer is still
+    // there when it answers, that link becomes the hovered one.
+    void requestHyperlink(protocol::ScreenPoint cell);
+
+    // Sends the find bar's text to the daemon (pane.search). `jump`: the
+    // text changed, so go to the match nearest the bottom of the view; else
+    // the screen changed under the same text and the current match is kept.
+    void runSearch(bool jump);
+    void applySearchResult(protocol::SearchResult result, bool jump);
+
+    // Moves to the match before (up) or after the current one, wrapping.
+    void stepMatch(bool backward);
+
+    // Makes `index` the current match and scrolls it into view if needed.
+    void showMatch(std::size_t index, bool scroll);
+    void updateFindCount();
+
+    // A match row in the model's current row numbering (the matches may
+    // have been numbered before rows were dropped); nullopt once dropped.
+    [[nodiscard]] std::optional<std::uint32_t> matchRow(std::uint32_t row) const;
+
+    // Keeps the find bar in the top right corner.
+    void placeFindBar();
 
     // Shows the scrollback indicator, then fades to resting opacity (or 0 at
     // bottom); hideScrollIndicator fades it out immediately when back at live.
@@ -231,12 +278,31 @@ private:
     // Ctrl-hovered URL (underlined with pointing-hand cursor) and a pending
     // Ctrl+left press on a URL waiting for release.
     std::optional<DetectedUrl> m_hoveredUrl;
+
+    // m_hoveredUrl is a program's OSC 8 link, not a URL found in the text;
+    // and the cell the daemon was last asked about (one request per cell).
+    bool m_hoveredIsLink = false;
+    std::optional<protocol::ScreenPoint> m_linkCell;
     std::optional<QString> m_pressedUrl;
     QPointF m_pressedUrlPosition;
 
     // Thin overlay scrollback thumb on the right edge.
     QVariantAnimation* m_scrollIndicator;
     QTimer* m_scrollHold;
+
+    // Find: the bar (created on first use, hidden while closed), the matches
+    // of its text with the history_dropped they were numbered with, and the
+    // one it is on. m_searchSerial drops the replies of superseded searches.
+    FindBar* m_findBar = nullptr;
+    QTimer* m_searchTimer;
+    std::vector<protocol::SearchMatch> m_matches;
+    std::uint32_t m_matchTotal = 0;
+    std::uint64_t m_matchesDropped = 0;
+    std::optional<std::size_t> m_currentMatch;
+    std::uint64_t m_searchSerial = 0;
+
+    // The search the timer is waiting to run follows a change of the text.
+    bool m_searchJump = false;
 
     // The grid size and cell size last sent with pane.resize.
     QSize m_sentGrid;

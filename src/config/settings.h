@@ -29,12 +29,17 @@ struct Settings {
     double interfaceScale = 1.0;
     bool titleBar = true;
     bool shortenHome = true;
+    QString interfaceTheme = QStringLiteral("dark");
 
     // [font]
     QString fontFamily = QStringLiteral("JetBrains Mono");
     double fontSize = 11.0;
+    double fontLineHeight = 1.0;
+    bool fontBold = true;
+    bool fontItalic = true;
 
     // [cursor]
+    QString cursorShape = QStringLiteral("block");
     bool cursorBlink = true;
 
     // [terminal]
@@ -45,6 +50,7 @@ struct Settings {
 
     // [session]
     bool restoreSession = true;
+    bool restoreScrollback = true;
 
     // [colors]
     // A built-in scheme (config/color_themes.h); the color keys below that
@@ -89,6 +95,10 @@ struct Settings {
 
     // [notifications]
     bool desktopNotifications = true;
+    bool notifyDone = true;
+    bool notifyNeedsInput = true;
+    bool notifyPrograms = true;
+    bool notificationSound = true;
 
     // [background]
     QString backgroundAnimation = QStringLiteral("off");
@@ -111,6 +121,21 @@ struct Settings {
     [[nodiscard]] std::vector<QKeyCombination> keysFor(Action action) const;
 
     friend bool operator==(const Settings&, const Settings&) = default;
+};
+
+// The interface.theme values: the colors of the sidebar, menus, dialogs and
+// windows ("auto" follows the desktop's light or dark preference).
+inline constexpr std::array kInterfaceThemes = {
+    QLatin1StringView("dark"),
+    QLatin1StringView("light"),
+    QLatin1StringView("auto"),
+};
+
+// The cursor.shape values.
+inline constexpr std::array kCursorShapes = {
+    QLatin1StringView("block"),
+    QLatin1StringView("bar"),
+    QLatin1StringView("underline"),
 };
 
 // The tabs.bell values: how a terminal bell shows up on a tab in the sidebar.

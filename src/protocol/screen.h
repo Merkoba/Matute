@@ -381,6 +381,79 @@ struct SelectionRequest {
     static std::expected<SelectionRequest, QString> fromJson(const QJsonObject& json);
 };
 
+// pane.search: the text to find (UTF-16 code units) and the most matches a
+// result carries.
+inline constexpr qsizetype kMaxSearchText = 1024;
+inline constexpr int kMaxSearchMatches = 5000;
+
+// One place the text was found, both ends inclusive; it can run over
+// several rows of a soft-wrapped line.
+struct SearchMatch {
+    ScreenPoint start;
+    ScreenPoint end;
+
+    friend bool operator==(const SearchMatch&, const SearchMatch&) = default;
+};
+
+// pane.search result.
+struct SearchResult {
+    // Every match there is; `matches` holds at most kMaxSearchMatches of
+    // them, the newest ones.
+    std::uint32_t total = 0;
+
+    // The row numbering the matches were read with (as in ScreenUpdate).
+    std::uint64_t historyDropped = 0;
+
+    // Oldest first (top to bottom).
+    std::vector<SearchMatch> matches;
+
+    [[nodiscard]] QJsonObject toJson() const;
+    static std::expected<SearchResult, QString> fromJson(const QJsonObject& json);
+
+    friend bool operator==(const SearchResult&, const SearchResult&) = default;
+};
+
+// pane.hyperlink request: the cell to look at.
+struct CellRequest {
+    PaneId pane = 0;
+    ScreenPoint cell;
+
+    // As in SelectionRequest.
+    std::optional<std::uint64_t> historyDropped;
+
+    [[nodiscard]] QJsonObject toJson() const;
+    static std::expected<CellRequest, QString> fromJson(const QJsonObject& json);
+};
+
+// Longest link target reported (UTF-16 code units) and the most rows one
+// link is followed over.
+inline constexpr qsizetype kMaxHyperlinkUri = 8192;
+inline constexpr int kMaxHyperlinkRows = 64;
+
+// pane.hyperlink result: the link a program put on a cell (OSC 8) and the
+// cells around it that carry the same one. An empty uri: no link there.
+struct Hyperlink {
+    struct Span {
+        std::uint32_t row = 0;
+        std::uint16_t firstColumn = 0;
+        std::uint16_t lastColumn = 0;
+
+        friend bool operator==(const Span&, const Span&) = default;
+    };
+
+    QString uri;
+
+    // The row numbering of the spans (as in ScreenUpdate).
+    std::uint64_t historyDropped = 0;
+
+    std::vector<Span> spans;
+
+    [[nodiscard]] QJsonObject toJson() const;
+    static std::expected<Hyperlink, QString> fromJson(const QJsonObject& json);
+
+    friend bool operator==(const Hyperlink&, const Hyperlink&) = default;
+};
+
 // Longest texts accepted in input notifications (UTF-16 code units).
 inline constexpr qsizetype kMaxKeyText = 64;
 inline constexpr qsizetype kMaxInputText = qsizetype{64} * 1024;

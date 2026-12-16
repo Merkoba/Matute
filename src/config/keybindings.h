@@ -26,6 +26,7 @@ enum class Action {
     ScrollPageDown,
     ScrollToTop,
     ScrollToBottom,
+    Find,
 
     // Handled by MainWindow (TerminalView forwards them).
     NewTab,
@@ -69,6 +70,7 @@ enum class Action {
     ToggleSidebar,
     ToggleFullScreen,
     MainMenu,
+    CommandPalette,
     ColorTheme,
     Layouts,
     Settings,

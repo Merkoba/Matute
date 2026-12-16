@@ -106,8 +106,9 @@ TerminalRenderer::TerminalRenderer(const QFont& font)
 
     for (std::size_t i = 0; i < m_fonts.size(); ++i) {
         QFont variantFont = base;
-        variantFont.setBold((i & 1U) != 0);
-        variantFont.setItalic((i & 2U) != 0);
+        // font.bold / font.italic = false keep the regular face for those styles.
+        variantFont.setBold((i & 1U) != 0 && theme::settings().fontBold);
+        variantFont.setItalic((i & 2U) != 0 && theme::settings().fontItalic);
         m_fonts.at(i) = FontVariant{variantFont, QRawFont::fromFont(variantFont)};
     }
 
@@ -123,7 +124,8 @@ bool TerminalRenderer::setDevicePixelRatio(qreal dpr)
     // Round up to whole device pixels; the tiny epsilon keeps an exact
     // 8.0 from becoming 9 through floating-point noise.
     next.cellWidth = std::max(1, static_cast<int>(std::ceil((metrics.horizontalAdvance(QLatin1Char('M')) * dpr) - 1e-3)));
-    next.cellHeight = std::max(1, static_cast<int>(std::ceil((metrics.lineSpacing() * dpr) - 1e-3)));
+    // font.line-height stretches the row; the text stays centered in it.
+    next.cellHeight = std::max(1, static_cast<int>(std::ceil((metrics.lineSpacing() * theme::settings().fontLineHeight * dpr) - 1e-3)));
 
     // Center the font's ascent + descent in the cell.
     const int ascent = static_cast<int>(std::lround(metrics.ascent() * dpr));

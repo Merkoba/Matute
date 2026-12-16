@@ -74,6 +74,13 @@ struct VtCallbacks {
     std::function<void()> fullReset;
 };
 
+// Saved terminal text reduced to what is safe to show again: printable
+// text, tabs, line ends and SGR (color and style) sequences. Every other
+// control character and escape sequence is dropped, so a history file can
+// never set modes, change the title, write the clipboard or make the
+// terminal answer a query into the new shell.
+QByteArray sanitizeHistory(QByteArrayView text);
+
 enum class PasteSource {
     Clipboard,
     Primary,
@@ -140,6 +147,11 @@ public:
     // Palette entries 16-255 keep the standard xterm cube and grays.
     void setTheme(const protocol::TerminalTheme& theme);
 
+    // The cursor shape until a program picks its own (DECSCUSR), and again
+    // when it resets it (CSI 0 q); the cursor.shape setting. A cursor still
+    // at the default changes at once.
+    void setDefaultCursorStyle(protocol::CursorStyle style);
+
     // Takes a new render snapshot of the terminal and adds the rows that
     // changed since the previous snapshot to damage.
     void collectDamage(ScreenDamage& damage);
@@ -168,6 +180,29 @@ public:
         bool rectangle,
         std::optional<std::uint64_t> historyDropped = std::nullopt
     ) const;
+
+    // The last maxRows rows of the primary screen (scrollback, then what is
+    // on screen) with their colors and styles, as text another terminal can
+    // show again; soft-wrapped lines are joined. Empty while a full-screen
+    // program has the alternate screen up: its picture isn't history.
+    [[nodiscard]] QByteArray historyText(std::size_t maxRows) const;
+
+    // Shows saved history (historyText() of an earlier pane) in this new
+    // terminal, before its shell prints anything, followed by `note` on a
+    // line of its own in reverse video, so it can't be taken for live
+    // output. The text goes through sanitizeHistory() first.
+    void restoreHistory(QByteArrayView text, const QString& note);
+
+    // Every place `text` occurs on the active screen, scrollback included
+    // (ASCII letters match in either case), in absolute screen coordinates.
+    // Reads the whole scrollback in one go: meant for a find bar, on demand.
+    [[nodiscard]] protocol::SearchResult search(const QString& text) const;
+
+    // The link a program put on a cell with OSC 8, with the neighboring
+    // cells (also on the rows a wrapped link continues on) that carry the
+    // same one. An empty uri when the cell has none. historyDropped as in
+    // selectionText().
+    [[nodiscard]] protocol::Hyperlink hyperlinkAt(protocol::ScreenPoint cell, std::optional<std::uint64_t> historyDropped = std::nullopt) const;
 
 private:
     struct Impl;

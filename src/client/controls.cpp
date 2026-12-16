@@ -395,11 +395,11 @@ void TextButton::paintEvent(QPaintEvent* /*event*/)
         break;
     case Kind::Destructive:
         fill = mix(theme::color(theme::kDanger), Qt::white, hover * kHoverLighten);
-        textColor = theme::color(theme::kBgTerminal);
+        textColor = theme::color(theme::kOnAccent);
         break;
     case Kind::Primary:
         fill = mix(theme::color(theme::kAccent), Qt::white, hover * kHoverLighten);
-        textColor = theme::color(theme::kBgTerminal);
+        textColor = theme::color(theme::kOnAccent);
         break;
     }
 
@@ -478,7 +478,7 @@ void CheckBox::paintEvent(QPaintEvent* /*event*/)
     painter.drawRoundedRect(box, 4, 4);
 
     if (isChecked()) {
-        paintIcon(painter, box.adjusted(-0.5, -0.5, 0.5, 0.5), Icon::Check, kCheckBoxSize - 4, theme::color(theme::kBgTerminal));
+        paintIcon(painter, box.adjusted(-0.5, -0.5, 0.5, 0.5), Icon::Check, kCheckBoxSize - 4, theme::color(theme::kOnAccent));
     }
 
     painter.setPen(theme::color(theme::kText));

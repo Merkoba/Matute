@@ -29,6 +29,8 @@ private Q_SLOTS:
     void mouseInputValidation();
     void readRowsBounds();
     void selectionRoundTrip();
+    void searchResultRoundTrip();
+    void hyperlinkRoundTrip();
     void binaryRoundTrip();
     void binaryRejectsTruncationAndTrailingBytes();
     void binaryAppliesSameValidation();
@@ -316,6 +318,84 @@ void TestScreen::selectionRoundTrip()
     QJsonObject negative = numbered.toJson();
     negative.insert(QStringLiteral("history_dropped"), -1);
     QVERIFY(!SelectionRequest::fromJson(negative).has_value());
+}
+
+void TestScreen::searchResultRoundTrip()
+{
+    SearchResult result;
+    result.total = 7000;
+    result.historyDropped = 12;
+    result.matches = {SearchMatch{{3, 10}, {8, 10}}, SearchMatch{{78, 4000000000U}, {2, 4000000001U}}};
+    const auto decoded = SearchResult::fromJson(reparse(result.toJson()));
+    QVERIFY2(decoded.has_value(), decoded ? "" : qPrintable(decoded.error()));
+    QCOMPARE(*decoded, result);
+
+    // A match that ends before it starts, a column past the grid, a short
+    // tuple, a fraction, and more matches than a result may carry.
+    const auto withMatch = [&result](const QJsonArray& match) {
+        QJsonObject json = result.toJson();
+        json.insert(QStringLiteral("matches"), QJsonArray{match});
+        return SearchResult::fromJson(json).has_value();
+    };
+
+    QVERIFY(withMatch(QJsonArray{1, 2, 3, 2}));
+    QVERIFY(!withMatch(QJsonArray{5, 2, 3, 2}));
+    QVERIFY(!withMatch(QJsonArray{1, 3, 3, 2}));
+    QVERIFY(!withMatch(QJsonArray{1, 2, kMaxGridCols, 2}));
+    QVERIFY(!withMatch(QJsonArray{1, 2, 3}));
+    QVERIFY(!withMatch(QJsonArray{1.5, 2, 3, 2}));
+    QVERIFY(!withMatch(QJsonArray{-1, 2, 3, 2}));
+    QJsonArray many;
+
+    for (int i = 0; i <= kMaxSearchMatches; ++i) {
+        many.append(QJsonArray{0, i, 1, i});
+    }
+
+    QJsonObject tooMany = result.toJson();
+    tooMany.insert(QStringLiteral("matches"), many);
+    QVERIFY(!SearchResult::fromJson(tooMany).has_value());
+    QVERIFY(!SearchResult::fromJson(QJsonObject{}).has_value());
+}
+
+void TestScreen::hyperlinkRoundTrip()
+{
+    CellRequest request{9, ScreenPoint{4, 77}, std::nullopt};
+    auto cell = CellRequest::fromJson(reparse(request.toJson()));
+    QVERIFY(cell.has_value());
+    QCOMPARE(cell->pane, PaneId{9});
+    QCOMPARE(cell->cell, request.cell);
+    QVERIFY(!cell->historyDropped.has_value());
+    request.historyDropped = 5;
+    cell = CellRequest::fromJson(reparse(request.toJson()));
+    QVERIFY(cell.has_value());
+    QCOMPARE(cell->historyDropped, std::optional<std::uint64_t>{5});
+    QVERIFY(!CellRequest::fromJson(QJsonObject{{QStringLiteral("pane"), 9}}).has_value());
+
+    Hyperlink link;
+    link.uri = QStringLiteral("https://example.com/a?b=c");
+    link.historyDropped = 3;
+    link.spans = {Hyperlink::Span{10, 70, 79}, Hyperlink::Span{11, 0, 12}};
+    const auto decoded = Hyperlink::fromJson(reparse(link.toJson()));
+    QVERIFY2(decoded.has_value(), decoded ? "" : qPrintable(decoded.error()));
+    QCOMPARE(*decoded, link);
+
+    // No link: an empty uri without spans is valid.
+    QVERIFY(Hyperlink::fromJson(reparse(Hyperlink{}.toJson())).has_value());
+
+    const auto withSpan = [&link](const QJsonArray& span) {
+        QJsonObject json = link.toJson();
+        json.insert(QStringLiteral("spans"), QJsonArray{span});
+        return Hyperlink::fromJson(json).has_value();
+    };
+
+    QVERIFY(withSpan(QJsonArray{1, 2, 2}));
+    QVERIFY(!withSpan(QJsonArray{1, 3, 2}));
+    QVERIFY(!withSpan(QJsonArray{1, 2, kMaxGridCols}));
+    QVERIFY(!withSpan(QJsonArray{-1, 2, 3}));
+    QVERIFY(!withSpan(QJsonArray{1, 2}));
+    QJsonObject longUri = link.toJson();
+    longUri.insert(QStringLiteral("uri"), QString(kMaxHyperlinkUri + 1, QLatin1Char('a')));
+    QVERIFY(!Hyperlink::fromJson(longUri).has_value());
 }
 
 void TestScreen::binaryRoundTrip()

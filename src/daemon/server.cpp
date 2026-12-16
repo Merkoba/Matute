@@ -36,6 +36,12 @@ struct SessionSettings {
 
     // Keep the session file and restore from it (SessionStore).
     std::optional<bool> restoreSession;
+
+    // Also keep each pane's last lines of text with it.
+    std::optional<bool> restoreScrollback;
+
+    // The cursor of panes whose program didn't pick a shape.
+    std::optional<protocol::CursorStyle> cursorStyle;
 };
 
 namespace {
@@ -77,6 +83,28 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
         }
 
         out.restoreSession = value.toBool();
+    }
+
+    if (const QJsonValue value = params.value(QLatin1String("restore_scrollback")); !value.isUndefined() && !value.isNull()) {
+        if (!value.isBool()) {
+            return std::unexpected(QStringLiteral("'restore_scrollback' must be a boolean"));
+        }
+
+        out.restoreScrollback = value.toBool();
+    }
+
+    if (const QJsonValue value = params.value(QLatin1String("cursor_shape")); !value.isUndefined() && !value.isNull()) {
+        const QString shape = value.toString();
+
+        if (shape == QLatin1String("block")) {
+            out.cursorStyle = protocol::CursorStyle::Block;
+        } else if (shape == QLatin1String("bar")) {
+            out.cursorStyle = protocol::CursorStyle::Bar;
+        } else if (shape == QLatin1String("underline")) {
+            out.cursorStyle = protocol::CursorStyle::Underline;
+        } else {
+            return std::unexpected(QStringLiteral("'cursor_shape' must be \"block\", \"bar\" or \"underline\""));
+        }
     }
 
     out.shell = *shell;
@@ -374,6 +402,14 @@ void Server::registerHandlers()
         return handleSelectionText(p);
     });
 
+    m_handlers.insert(method::kPaneSearch, [this](ClientConnection&, const QJsonObject& p) {
+        return handleSearch(p);
+    });
+
+    m_handlers.insert(method::kPaneHyperlink, [this](ClientConnection&, const QJsonObject& p) {
+        return handleHyperlink(p);
+    });
+
     registerInputHandlers();
 }
 
@@ -562,7 +598,11 @@ Server::Result Server::handleHello(ClientConnection& connection, const QJsonObje
 
 bool Server::applySessionSettings(const SessionSettings& settings)
 {
-    const bool recolored = settings.theme && m_session.setTheme(*settings.theme);
+    bool redraw = settings.theme && m_session.setTheme(*settings.theme);
+
+    if (settings.cursorStyle && m_session.setCursorStyle(*settings.cursorStyle)) {
+        redraw = true;
+    }
 
     if (settings.shell) {
         m_session.setShell(*settings.shell);
@@ -576,7 +616,11 @@ bool Server::applySessionSettings(const SessionSettings& settings)
         m_store->setEnabled(*settings.restoreSession);
     }
 
-    return recolored;
+    if (settings.restoreScrollback && m_store != nullptr) {
+        m_store->setHistoryEnabled(*settings.restoreScrollback);
+    }
+
+    return redraw;
 }
 
 Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObject& params)
@@ -926,6 +970,40 @@ Server::Result Server::handleSelectionText(const QJsonObject& params)
 
     const QString text = (*pane)->terminal().selectionText(request->start, request->end, request->rectangle, request->historyDropped);
     return QJsonObject{{QStringLiteral("text"), text}};
+}
+
+Server::Result Server::handleSearch(const QJsonObject& params)
+{
+    auto text = protocol::requireString(params, QLatin1StringView("text"), protocol::kMaxSearchText);
+
+    if (!text) {
+        return std::unexpected(invalidParams(text.error()));
+    }
+
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    return (*pane)->terminal().search(*text).toJson();
+}
+
+Server::Result Server::handleHyperlink(const QJsonObject& params)
+{
+    auto request = protocol::CellRequest::fromJson(params);
+
+    if (!request) {
+        return std::unexpected(invalidParams(request.error()));
+    }
+
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    return (*pane)->terminal().hyperlinkAt(request->cell, request->historyDropped).toJson();
 }
 
 std::expected<Pane*, RpcError> Server::paneFromParams(const QJsonObject& params) const

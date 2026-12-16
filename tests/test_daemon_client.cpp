@@ -6,8 +6,10 @@
 // typing into a MainWindow (keys and IME commits) until the shell echoes it.
 
 #include "client/action_buttons.h"
+#include "client/command_palette.h"
 #include "client/controls.h"
 #include "client/daemon_client.h"
+#include "client/find_bar.h"
 #include "client/main_window.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
@@ -266,6 +268,8 @@ private Q_SLOTS:
     void oscNotificationsAndAttach();
     void hooksFromTheMenu();
     void closingABusyPaneAsks();
+    void findInScrollback();
+    void commandPaletteRunsActions();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
     void incompatibleCard();
@@ -2440,6 +2444,143 @@ void TestDaemonClient::closingABusyPaneAsks()
 // The main menu by keyboard (Down, Enter runs New Tab), the About card
 // (Enter presses its focused Close), then Quit and Kill All Sessions: the
 // daemon goes away, the window closes and no new daemon is started.
+void TestDaemonClient::findInScrollback()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
+
+    // The test shell answers each line with "got:<line>".
+    for (int i = 0; i < 2; ++i) {
+        QTest::keyClicks(view, QStringLiteral("needle"));
+        QTest::keyClick(view, Qt::Key_Return);
+    }
+
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("got:needle")) == 2, 10000);
+
+    // The Find binding (Ctrl+Shift+F) opens the bar with the focus in its field.
+    QVERIFY(view->findBar() == nullptr);
+    QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+    matute::client::FindBar* bar = view->findBar();
+    QVERIFY(bar != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(bar->field()->hasFocus(), 5000);
+
+    // Typing searches the pane; the bar starts on the last match.
+    QTest::keyClicks(bar->field(), QStringLiteral("GOT:needle"));
+    QTRY_COMPARE_WITH_TIMEOUT(view->matches().size(), std::size_t{2}, 10000);
+    QCOMPARE(view->currentMatch(), std::optional<std::size_t>{1});
+    QCOMPARE(bar->countText(), QStringLiteral("2 of 2"));
+    QVERIFY(view->matches().at(0).start.y < view->matches().at(1).start.y);
+
+    // Enter goes up (and wraps), Shift+Enter back down.
+    QTest::keyClick(bar->field(), Qt::Key_Return);
+    QCOMPARE(view->currentMatch(), std::optional<std::size_t>{0});
+    QCOMPARE(bar->countText(), QStringLiteral("1 of 2"));
+    QTest::keyClick(bar->field(), Qt::Key_Return);
+    QCOMPARE(view->currentMatch(), std::optional<std::size_t>{1});
+    QTest::keyClick(bar->field(), Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(view->currentMatch(), std::optional<std::size_t>{0});
+
+    // The binding again, from the field: the bar stays, its text selected.
+    QTest::keyClick(bar->field(), Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(view->findBar() == bar);
+    QCOMPARE(bar->field()->selectedText(), QStringLiteral("GOT:needle"));
+
+    // Text that isn't there.
+    QTest::keyClicks(bar->field(), QStringLiteral("nowhere to be found"));
+    QTRY_COMPARE_WITH_TIMEOUT(bar->countText(), QStringLiteral("No results"), 10000);
+    QVERIFY(view->matches().empty());
+
+    // Escape closes it and the terminal types again.
+    QTest::keyClick(bar->field(), Qt::Key_Escape);
+    QVERIFY(view->findBar() == nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(view->hasFocus(), 5000);
+    QTest::keyClicks(view, QStringLiteral("after"));
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:after")), 10000);
+}
+
+void TestDaemonClient::commandPaletteRunsActions()
+{
+    using matute::client::PaletteItem;
+
+    // Every word must match; a label starting with the filter comes first,
+    // then one with a word starting with it.
+    const std::vector<PaletteItem> items = {
+        PaletteItem{.label = QStringLiteral("Toggle Sidebar"), .detail = {}, .run = {}},
+        PaletteItem{.label = QStringLiteral("Split Right"), .detail = {}, .run = {}},
+        PaletteItem{.label = QStringLiteral("Go to Tab: split-test"), .detail = {}, .run = {}},
+        PaletteItem{.label = QStringLiteral("Split Down"), .detail = {}, .run = {}},
+    };
+
+    QCOMPARE(matute::client::filterPaletteItems(items, QString()), (std::vector<std::size_t>{0, 1, 2, 3}));
+    QCOMPARE(matute::client::filterPaletteItems(items, QStringLiteral("split")), (std::vector<std::size_t>{1, 3, 2}));
+    QCOMPARE(matute::client::filterPaletteItems(items, QStringLiteral("SPLIT do")), (std::vector<std::size_t>{3}));
+    QCOMPARE(matute::client::filterPaletteItems(items, QStringLiteral("side")), (std::vector<std::size_t>{0}));
+    QVERIFY(matute::client::filterPaletteItems(items, QStringLiteral("nothing")).empty());
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QVERIFY(window.sidebar().isVisible());
+
+    // The binding (Ctrl+Shift+P) opens it; every action is listed, not itself.
+    QTest::keyClick(view, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    matute::client::CommandPalette* palette = window.commandPalette();
+    QVERIFY(palette != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(palette->field()->hasFocus(), 5000);
+    QVERIFY(palette->shownLabels().contains(QStringLiteral("Split Right")));
+    QVERIFY(palette->shownLabels().contains(QStringLiteral("Find")));
+    QVERIFY(!palette->shownLabels().contains(QStringLiteral("Command Palette")));
+    QCOMPARE(palette->highlightedLabel(), palette->shownLabels().first());
+
+    // Down and Up move the highlight; Up from the first row wraps to the last.
+    QTest::keyClick(palette->field(), Qt::Key_Down);
+    QCOMPARE(palette->highlightedLabel(), palette->shownLabels().at(1));
+    QTest::keyClick(palette->field(), Qt::Key_Up);
+    QTest::keyClick(palette->field(), Qt::Key_Up);
+    QCOMPARE(palette->highlightedLabel(), palette->shownLabels().last());
+
+    // Typing narrows the list; Enter runs the highlighted row and closes.
+    QTest::keyClicks(palette->field(), QStringLiteral("toggle side"));
+    QCOMPARE(palette->shownLabels(), QStringList{QStringLiteral("Toggle Sidebar")});
+    QTest::keyClick(palette->field(), Qt::Key_Return);
+    QVERIFY(window.commandPalette() == nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.sidebar().isVisible(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(view->hasFocus(), 5000);
+
+    // A pane's own action reaches the focused pane.
+    window.openCommandPalette();
+    palette = window.commandPalette();
+    QVERIFY(palette != nullptr);
+    QTest::keyClicks(palette->field(), QStringLiteral("find"));
+    QCOMPARE(palette->highlightedLabel(), QStringLiteral("Find"));
+    QTest::keyClick(palette->field(), Qt::Key_Return);
+    QVERIFY(window.commandPalette() == nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(view->findBar() != nullptr, 5000);
+    view->closeFind();
+
+    // Escape closes it without running anything; the binding toggles it.
+    window.openCommandPalette();
+    QVERIFY(window.commandPalette() != nullptr);
+    QTest::keyClick(window.commandPalette()->field(), Qt::Key_Escape);
+    QVERIFY(window.commandPalette() == nullptr);
+    window.openCommandPalette();
+    window.openCommandPalette();
+    QVERIFY(window.commandPalette() == nullptr);
+
+    // The sidebar's visibility is remembered: put it back for the next test.
+    window.runAction(matute::client::Action::ToggleSidebar);
+    QVERIFY(window.sidebar().isVisible());
+}
+
 void TestDaemonClient::mainMenuAboutAndQuitAll()
 {
     matute::client::MainWindow window;
