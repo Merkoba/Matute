@@ -84,7 +84,7 @@ protocol M). Quit and kill all sessions from the old version, or restart
 it."* with a "Restart daemon" button: after a confirmation it sends SIGTERM
 to the old daemon (pid from `SO_PEERCRED` on the GUI's own socket, so it
 works with daemons too old to report it; only if `/proc/<pid>/comm` is
-`matuted`), waits up to 5 s for it to exit and starts this build's daemon.
+`matuted`, or `.matuted-wrappe` for the Nix package's wrapped binary), waits up to 5 s for it to exit and starts this build's daemon.
 matutectl prints the same and exits 1 (`notify` exits 0 silently, as
 always).
 

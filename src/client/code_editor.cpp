@@ -258,7 +258,10 @@ std::pair<int, int> CodeEditor::range(const config::Diagnostic& diagnostic) cons
 
     const int start = block.position() + std::clamp(diagnostic.column - 1, 0, block.length() - 1);
     const int end = diagnostic.length > 0 ? std::min(start + diagnostic.length, block.position() + block.length() - 1) : block.position() + block.length() - 1;
-    return {start, std::max(end, start + 1)};
+
+    // At least one character wide, but not past the document's end (a problem
+    // reported on an empty last line).
+    return {start, std::min(std::max(end, start + 1), document()->characterCount() - 1)};
 }
 
 const config::Diagnostic* CodeEditor::diagnosticAt(int position) const

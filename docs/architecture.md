@@ -691,7 +691,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   card stays up while retrying until the outcome is known.
 - Restarting an incompatible daemon: the GUI knows its pid from
   `SO_PEERCRED` on its own socket (old daemons may not report it), checks
-  `/proc/<pid>/comm` is `matuted`, sends SIGTERM after a confirmation,
+  `/proc/<pid>/comm` is `matuted` (or `.matuted-wrappe`, the Nix package's
+  wrapped binary), sends SIGTERM after a confirmation,
   waits up to 5 s for the process to go and then autostarts this build's
   daemon.
 

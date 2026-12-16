@@ -89,6 +89,10 @@ public:
 
     // Name and pid of the foreground process (tcgetpgrp on the PTY).
     [[nodiscard]] QString foregroundCommand() const;
+
+    // True when closing the pane loses nothing: the shell is at its prompt,
+    // or a held pane's command has already ended. False for an exec pane
+    // whose command still runs.
     [[nodiscard]] bool foregroundIsShell() const;
 
     [[nodiscard]] const AgentStatus& agentStatus() const { return m_agent; }

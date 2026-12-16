@@ -532,8 +532,14 @@ void normalize(LayoutNode& node)
 
         // A split inside a split of the same orientation is merged into it,
         // its children inheriting a share of its ratio, and of its default
-        // share (split by the child's own defaults, else equally).
-        if (!child.isLeaf() && child.orientation == node.orientation) {
+        // share (split by the child's own defaults, else equally). Unless
+        // that makes this split wider than the parsers accept (closing a
+        // pane between two very wide splits): it then stays nested, which
+        // is as valid a tree.
+        const std::size_t remaining = node.children.size() - i - 1;
+        const bool fits = std::cmp_less_equal(children.size() + child.children.size() + remaining, kMaxSplitChildren);
+
+        if (!child.isLeaf() && child.orientation == node.orientation && fits) {
             const std::size_t count = child.children.size();
             const bool childDefaults = child.defaultRatios.size() == count && hasTemplateShares(child.defaultRatios);
 

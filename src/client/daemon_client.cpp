@@ -47,6 +47,14 @@ QString processName(pid_t pid)
     return QString::fromUtf8(file.readAll()).trimmed();
 }
 
+// Whether a /proc comm value names a Matute daemon: "matuted", or what the
+// Nix package runs behind its Qt wrapper, ".matuted-wrapped" (the kernel
+// keeps 15 characters of the executable's name).
+bool isDaemonName(const QString& name)
+{
+    return name == QLatin1String("matuted") || name == QLatin1String(".matuted-wrappe");
+}
+
 } // namespace
 
 DaemonClient::DaemonClient(QObject* parent)
@@ -129,7 +137,7 @@ std::expected<void, QString> DaemonClient::restartDaemon()
     // Only ever signal a matuted (the pid could in theory have been reused).
     const QString name = processName(m_daemonPid);
 
-    if (name != QLatin1String("matuted")) {
+    if (!isDaemonName(name)) {
         return std::unexpected(QStringLiteral("process %1 is not matuted (it is \"%2\")").arg(m_daemonPid).arg(name));
     }
 

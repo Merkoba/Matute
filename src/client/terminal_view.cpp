@@ -1594,7 +1594,11 @@ void TerminalView::paintScrollIndicator(QPainter& painter) const
     }
 
     const qreal total = static_cast<qreal>(history) + m_model.rows();
-    const qreal thumbHeight = std::clamp(track * (static_cast<qreal>(m_model.rows()) / total), 24.0, track);
+
+    // At least 24 px, but never more than the track (std::clamp would need
+    // the track to be that tall).
+    const qreal thumbHeight = std::min(std::max(track * (static_cast<qreal>(m_model.rows()) / total), 24.0), track);
+
     const qreal progress = static_cast<qreal>(m_model.viewTop()) / history;
     const qreal top = 2.0 + ((track - thumbHeight) * progress);
     QColor thumb = theme::color(theme::kTextMuted);

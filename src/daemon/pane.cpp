@@ -304,6 +304,12 @@ QString Pane::foregroundCommand() const
 
 bool Pane::foregroundIsShell() const
 {
+    // A held pane's command has ended: closing it loses nothing (and its
+    // pid may belong to another process by now).
+    if (m_exited) {
+        return true;
+    }
+
     const auto group = m_process.foregroundProcessGroup();
     return !m_runsCommand && (!group || *group == m_process.pid());
 }

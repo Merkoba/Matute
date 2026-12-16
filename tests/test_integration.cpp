@@ -578,7 +578,13 @@ void TestIntegration::newTabFromLayout()
     key.code = QStringLiteral("KeyX");
     key.text = QStringLiteral("x");
     gui.notify(QStringLiteral("pane.input.key"), key.toJson());
-    QVERIFY(gui.call(QStringLiteral("pane.info"), {{QStringLiteral("pane"), held}}).has_value());
+
+    // Still there after the "x", and with nothing left running a close
+    // needs no confirmation.
+    const auto heldInfo = gui.call(QStringLiteral("pane.info"), {{QStringLiteral("pane"), held}});
+    QVERIFY(heldInfo.has_value());
+    QVERIFY(heldInfo->toObject().value(QLatin1String("fg_is_shell")).toBool());
+
     key.code = QStringLiteral("Enter");
     key.text.clear();
     gui.notify(QStringLiteral("pane.input.key"), key.toJson());

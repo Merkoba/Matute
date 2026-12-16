@@ -44,6 +44,14 @@ were written up afterwards from the commit history.
   through the update. Find, program links, the cursor shape and saved
   history need a 1.8 daemon; the find bar says so when the daemon is older.
 
+### Fixed
+
+- Restart Daemon on the incompatible-daemon card works with the Nix
+  package, whose daemon runs under a wrapped name and was refused as "not
+  matuted".
+- Closing a held pane (its command ended, waiting for Enter) in a split tab
+  no longer asks to confirm with an empty "running:" line.
+
 ## 1.7.2 (2026-12-15)
 
 - The sidebar's filter menu opens under its button.

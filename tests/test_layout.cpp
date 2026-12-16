@@ -23,6 +23,7 @@ private Q_SLOTS:
     void removeLastPaneEmptiesTree();
     void removeCollapsesSingleChild();
     void removeMergesSameOrientation();
+    void removeKeepsMergedSplitsWithinLimits();
     void removeRedistributesRatios();
     void removeGivesShareBackToOrigin();
     void setRatiosValidates();
@@ -215,6 +216,31 @@ void TestLayout::withinLimitsMatchesTheParser()
     splitPane(wide, 1, 999, Orientation::Horizontal, 100);
     QVERIFY(!withinLimits(wide));
     QVERIFY(!layoutNodeFromJson(toJson(wide)));
+}
+
+// Closing the pane that kept two wide splits of one orientation apart must
+// not merge them into a split the parsers reject.
+void TestLayout::removeKeepsMergedSplitsWithinLimits()
+{
+    // H[1, 2..40] with pane 1 turned into V[H[1, 101..139], 200].
+    LayoutNode root = LayoutNode::leaf(1);
+
+    for (PaneId pane = 2; pane <= 40; ++pane) {
+        QVERIFY(splitPane(root, pane - 1, pane, Orientation::Horizontal, 1000));
+    }
+
+    QVERIFY(splitPane(root, 1, 200, Orientation::Vertical, 1001));
+    QVERIFY(splitPane(root, 1, 101, Orientation::Horizontal, 1002));
+
+    for (PaneId pane = 102; pane <= 139; ++pane) {
+        QVERIFY(splitPane(root, pane - 1, pane, Orientation::Horizontal, 1002));
+    }
+
+    QVERIFY(withinLimits(root));
+    QCOMPARE(removePane(root, 200), RemoveResult::Removed);
+    QCOMPARE(panesInOrder(root).size(), std::size_t{79});
+    QVERIFY(withinLimits(root));
+    QVERIFY(layoutNodeFromJson(toJson(root)));
 }
 
 void TestLayout::removeLastPaneEmptiesTree()
