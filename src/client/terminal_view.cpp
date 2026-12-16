@@ -722,6 +722,15 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
     }
 
     if (reportsMouse(event->modifiers())) {
+        // A Shift selection made over a mouse-tracking program goes away on a
+        // plain click like any other, even though the click is the program's:
+        // otherwise it stays next to whatever the program selects itself.
+        if (event->button() == Qt::LeftButton && m_model.hasSelection()) {
+            m_selecting = false;
+            m_model.clearSelection();
+            update();
+        }
+
         m_reportedButtons |= event->button();
         sendMouse(protocol::MouseAction::Press, toButton(event->button()), *event);
         return;

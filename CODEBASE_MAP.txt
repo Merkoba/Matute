@@ -417,7 +417,7 @@ src/client/   (library matute_client + executable matute)
                         keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
                         commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input;
                         mouse: Ctrl+hover/click on URLs (urlAtCell -> underline + PointingHandCursor -> urlActivated -> QDesktopServices::openUrl),
-                        reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion), else selection
+                        reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion; a left press clears a Shift selection), else selection
                         (click count, Alt = rectangle, drag autoscroll, PRIMARY on release + CLIPBOARD with terminal.copy-on-select), middle-click paste, right-click -> contextMenuRequested, wheel ->
                         history (scrollView, overlay scroll indicator, fetchHistory: pane.read_rows pages of kHistoryPage; refetchHistory after a color change, m_fetchStale drops the page in flight) or arrows (alt screen + 1007);
                         find: openFind/closeFind/findBar (FindBar child, top right; placeFindBar), runSearch(jump) -> pane.search ->

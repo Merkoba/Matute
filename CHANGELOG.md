@@ -67,6 +67,9 @@ were written up afterwards from the commit history.
 
 ### Fixed
 
+- A selection made with Shift held over a program that uses the mouse
+  (Claude Code, vim, htop) now goes away on the next plain click, instead
+  of staying on screen next to the program's own selection.
 - Selecting text in the settings window and releasing the button over the
   main window no longer shrinks the selection to a few characters.
 - Restart Daemon on the incompatible-daemon card works with the Nix

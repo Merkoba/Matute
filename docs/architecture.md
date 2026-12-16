@@ -598,7 +598,8 @@ MainWindow (frameless QWidget)                        main_window.cpp
     trimming trailing punctuation and unmatched brackets, `url_detect.cpp`),
     and Ctrl+click opens them via `QDesktopServices::openUrl`.
   - If the daemon reports mouse tracking on and Shift is not held: press,
-    release, motion and wheel go to the daemon (`pane.input.mouse`).
+    release, motion and wheel go to the daemon (`pane.input.mouse`). A left
+    press also clears a selection made with Shift held.
   - Otherwise: left-drag selects (character), double-click word,
     triple-click line; selection is in absolute screen coordinates so it
     works across scrollback. Selection → PRIMARY on release (and CLIPBOARD when

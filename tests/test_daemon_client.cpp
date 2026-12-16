@@ -306,7 +306,7 @@ void TestDaemonClient::initTestCase()
     QVERIFY(script.open(QIODevice::WriteOnly));
     // "sleep" starts a foreground program (close confirmations need one); set -m
     // gives it its own process group, like job control in an interactive shell.
-    script.write("#!/bin/sh\nset -m\necho \"client test ready\"\nwhile IFS= read -r line; do echo \"got:$line\"; [ \"$line\" = sleep ] && sleep 60; done\n");
+    script.write("#!/bin/sh\nset -m\necho \"client test ready\"\nwhile IFS= read -r line; do echo \"got:$line\"; [ \"$line\" = sleep ] && sleep 60; [ \"$line\" = track ] && printf '\\033[?1000h'; done\n");
     script.close();
     QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
 
@@ -649,6 +649,19 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     // Typing returns to the live output.
     QTest::keyClick(view, Qt::Key_A);
     QVERIFY(model.following());
+
+    // Over a mouse-tracking program Shift selects, and a plain click (the
+    // program's) still clears that selection.
+    QTest::keyClick(view, Qt::Key_Return);
+    QTest::keyClicks(view, QStringLiteral("track"));
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(model.modes().mouseTracking, 10000);
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, word);
+    QVERIFY(!model.hasSelection());
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::ShiftModifier, secondWord);
+    QVERIFY(model.hasSelection());
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, word);
+    QVERIFY(!model.hasSelection());
 
     DaemonClient other;
     QSignalSpy attached(&other, &DaemonClient::attached);
