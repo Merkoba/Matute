@@ -266,7 +266,7 @@ src/client/   (library matute_client + executable matute)
                         SettingsStore::save);
                         desktopNotifications setting gates notifyAgentChange/notifyFromPane; free matutectlPath() (sibling as invoked, build tree,
                         $PATH). matute_client links matute_ctl.
-  sidebar.h/.cpp        AppHeader (app icon + wordmark + chevron; compact in the title bar; click -> menuRequested, drag ->
+  sidebar.h/.cpp        AppHeader (app icon + wordmark; compact in the title bar; paintMark: icon pops on hover / menu open (m_open), wiggles once on enter (m_wiggle), tilted while open; click -> menuRequested, drag ->
                         startSystemMove, double-click -> toggle maximize); Sidebar (header + action row (actions(): ActionButtons; setHeaderVisible: both off while
                         the title bar has the menu and the buttons, the filter row then gets the top padding), filter field
                         (filterField: textChanged -> TabList::setFilter, Up/Down -> moveHighlight, focus out -> clearHighlight, Enter -> finishFilter(true), Escape clears or
@@ -274,7 +274,7 @@ src/client/   (library matute_client + executable matute)
                         backgroundSwitcher().
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         else sticky bell icon when marked; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
-                        and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill, cwd via displayDirectory (shortenHome per interface.shorten-home, home itself always in full; also title bar location + pane headers) elided left, x on
+                        and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill (hidden with tabs.pane-count off; on by default), cwd via displayDirectory (shortenHome per interface.shorten-home, home itself always in full; also title bar location + pane headers) elided left, x on
                         hover/active, active fill + accent bar, hover fade, sticky bell tint + bell flash; markBell/clearBells/hasBell), click -> activateRequested,
                         x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
                         quickCloseRequested, double-click or startRename -> inline QLineEdit rename (Enter/Escape/focus-out; renameFinished),
@@ -289,8 +289,8 @@ src/client/   (library matute_client + executable matute)
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, agentState,
                         agentName, agentMessage, hooked}.
   action_buttons.h/.cpp ActionButtons: New Tab/Go Back (goBackClicked; setGoBackEnabled/goBackEnabled: dimmed with a single tab or a
-                        filter showing no other tab)/Split Right/Split Down (middle-click: splitLeftClicked/splitUpClicked);
-                        compact = four 28px IconButtons in the TitleBar, else the Sidebar's row (labeled New Tab TextButton filling
+                        filter showing no other tab)/Split Down/Split Right (middle-click: splitUpClicked/splitLeftClicked);
+                        compact = four 28px IconButtons in the TitleBar (Go Back, New Tab, Split Down, Split Right), else the Sidebar's row (labeled New Tab TextButton filling
                         the width, shown only with interface.titlebar = false); refreshShortcuts (tooltips), newTabButton().
   about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
                         createAboutDialog (app icon, version + commit, copyright, dual license, Licenses rows with View),

@@ -185,6 +185,12 @@ constexpr std::array kSpecs = {
                "like >working stays until you clear it (Escape in the field, or Clear Filter in the filter "
                "menu). false clears the filter as soon as a tab is picked."_L1,
     },
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "pane-count"_L1,
+        .field = &Settings::tabPaneCount,
+        .doc = "Show the number of panes next to the name of a split tab in the sidebar. false hides it."_L1,
+    },
     // [panes]
     SettingSpec{
         .table = "panes"_L1,

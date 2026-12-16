@@ -1065,7 +1065,8 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         paintIcon(painter, box, Icon::Bell, kBellIconSize, theme::color(theme::kStateAttention));
     }
 
-    // Title line: name, then a muted pane count when the tab is split.
+    // Title line: name, then (unless tabs.pane-count is off) a muted pane
+    // count when the tab is split.
     const bool showClose = active || hovered || dragged || selected;
     const qreal textLeft = area.left() + kStateSlot + 6;
     const qreal textRight = area.right() - (showClose ? kCloseSize + 10 : 10);
@@ -1074,7 +1075,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     const QFontMetricsF titleMetrics(titleFont);
     const QFontMetricsF smallMetrics(smallFont);
     const auto paneCount = protocol::panesInOrder(tab.root).size();
-    const QString count = paneCount > 1 ? QString::number(paneCount) : QString();
+    const QString count = theme::settings().tabPaneCount && paneCount > 1 ? QString::number(paneCount) : QString();
     const qreal countWidth = count.isEmpty() ? 0 : smallMetrics.horizontalAdvance(count) + 10;
     const QString name = tab.name.isEmpty() ? QStringLiteral("Terminal") : tab.name;
 

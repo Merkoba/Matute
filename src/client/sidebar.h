@@ -8,6 +8,7 @@
 
 class QBoxLayout;
 class QLineEdit;
+class QVariantAnimation;
 class QWidget;
 
 namespace matute::client {
@@ -18,8 +19,8 @@ class HoverFader;
 class PopupMenu;
 class TabList;
 
-// The main menu button: app icon, "Matute" and a chevron, painted as one
-// button. Clicking opens the main menu; dragging moves the window
+// The main menu button: app icon and "Matute", painted as one button.
+// Clicking opens the main menu; dragging moves the window
 // (QWindow::startSystemMove); double-clicking toggles maximize. It sits at
 // the left of the title bar (compact) or, with interface.titlebar off, at
 // the top of the sidebar, where it is the window's only drag handle.
@@ -37,7 +38,8 @@ public:
 
     [[nodiscard]] QSize sizeHint() const override;
 
-    // Shows the hover/pressed fill while the main menu is open.
+    // Shows the hover/pressed fill while the main menu is open; the app icon
+    // stays popped and tilted meanwhile.
     void setMenuOpen(bool open);
 
     // Sets the tooltip again with the Main Menu key (after keybindings change).
@@ -56,7 +58,18 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
+    // The app icon's transform: it grows a little while hovered or open,
+    // wiggles once on enter and stays tilted while the menu is open.
+    void paintMark(QPainter& painter, const QRectF& area) const;
+
     HoverFader* m_hover;
+
+    // Eases to 1 while the main menu is open (the icon's pop and tilt).
+    HoverFader* m_open;
+
+    // Runs 0..1 once per pointer enter: the icon's wiggle.
+    QVariantAnimation* m_wiggle;
+
     bool m_compact;
     bool m_menuOpen = false;
 

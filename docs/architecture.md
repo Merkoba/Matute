@@ -334,8 +334,8 @@ See `docs/protocol.md`.
 ```
 MainWindow (frameless QWidget)                        main_window.cpp
  ├─ TitleBar (interface.titlebar)                     title_bar.cpp
- │   ├─ AppHeader, compact (app icon + "Matute" + chevron → main menu)
- │   ├─ ActionButtons, compact: New Tab | Go Back | Split Right | Split Down (IconButton)  action_buttons.cpp
+ │   ├─ AppHeader, compact (app icon + "Matute" → main menu)
+ │   ├─ ActionButtons, compact: Go Back | New Tab | Split Down | Split Right (IconButton)  action_buttons.cpp
  │   ├─ focused pane's title (centered)
  │   └─ minimize | maximize/restore | close
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp

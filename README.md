@@ -247,8 +247,8 @@ inside ssh when the remote shell reports it), its position when the tab is
 split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
-**Matute** button on its left opens the menu, the icons next to it are New
-Tab, Go Back, Split Right and Split Down, the buttons on its right
+**Matute** button on its left opens the menu, the icons next to it are Go
+Back, New Tab, Split Down and Split Right, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,
@@ -416,6 +416,14 @@ clear it instead:
 ```toml
 [tabs]
 sticky-filter = false
+```
+
+A split tab shows its number of panes next to its name in the sidebar. To
+hide it:
+
+```toml
+[tabs]
+pane-count = false
 ```
 
 #### Keyboard shortcuts

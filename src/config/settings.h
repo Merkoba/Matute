@@ -81,6 +81,7 @@ struct Settings {
     bool confirmTabClose = false;
     QString tabBell = QStringLiteral("sticky");
     bool stickyFilter = true;
+    bool tabPaneCount = true;
 
     // [panes]
     double unfocusedDim = 0.12;

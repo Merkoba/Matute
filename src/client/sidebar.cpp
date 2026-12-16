@@ -18,11 +18,14 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QVariantAnimation>
 #include <QWindow>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -31,6 +34,16 @@ namespace matute::client {
 namespace {
 
 constexpr int kMarkSize = 22;
+
+// The app icon's motion. It is drawn from a larger pixmap while transformed,
+// so growing it does not blur it.
+constexpr int kMarkPixmapSize = 26;
+constexpr qreal kMarkPop = 0.14;
+constexpr qreal kMarkOpenTilt = -9;
+constexpr qreal kMarkWiggleDegrees = 16;
+constexpr qreal kMarkWiggleSwings = 2;
+constexpr int kMarkWiggleMs = 520;
+
 constexpr int kHeaderInset = 6;
 
 // The menu button's vertical inset inside the title bar.
@@ -63,10 +76,16 @@ constexpr std::array kFilterChoices = {
 AppHeader::AppHeader(bool compact, QWidget* parent)
     : QWidget(parent)
     , m_hover(new HoverFader(this))
+    , m_open(new HoverFader(this))
+    , m_wiggle(new QVariantAnimation(this))
     , m_compact(compact)
 {
     setFixedHeight(compact ? theme::kTitleBarHeight : theme::kSidebarHeaderHeight);
     setAttribute(Qt::WA_Hover);
+    m_wiggle->setStartValue(0.0);
+    m_wiggle->setEndValue(1.0);
+    m_wiggle->setDuration(kMarkWiggleMs);
+    connect(m_wiggle, &QVariantAnimation::valueChanged, this, qOverload<>(&QWidget::update));
     refreshShortcut();
 }
 
@@ -91,15 +110,16 @@ QRect AppHeader::buttonRect() const
 
 QSize AppHeader::sizeHint() const
 {
-    // Icon, wordmark and chevron with the paddings paintEvent uses.
+    // Icon and wordmark with the paddings paintEvent uses.
     const QFont font = theme::uiFont(theme::kUiTitlePx, QFont::DemiBold);
-    const qreal content = 8 + kMarkSize + 10 + QFontMetricsF(font).horizontalAdvance(QStringLiteral("Matute")) + 6 + theme::kIconSize + 10;
+    const qreal content = 8 + kMarkSize + 10 + QFontMetricsF(font).horizontalAdvance(QStringLiteral("Matute")) + 10;
     return {(2 * kHeaderInset) + static_cast<int>(std::ceil(content)), height()};
 }
 
 void AppHeader::setMenuOpen(bool open)
 {
     m_menuOpen = open;
+    m_open->setHovered(open);
     update();
 }
 
@@ -114,23 +134,55 @@ void AppHeader::paintEvent(QPaintEvent* /*event*/)
     painter.setBrush(fill);
     painter.drawRoundedRect(button, theme::kRadiusButton, theme::kRadiusButton);
 
-    // App icon, wordmark, chevron.
+    // App icon, wordmark.
     const qreal left = button.left() + 8;
-    paintIcon(painter, QRectF(left, button.top(), kMarkSize, button.height()), Icon::AppIcon, kMarkSize);
+    paintMark(painter, QRectF(left, button.top(), kMarkSize, button.height()));
     painter.setPen(theme::color(theme::kText));
     const QFont font = theme::uiFont(theme::kUiTitlePx, QFont::DemiBold);
     painter.setFont(font);
     const qreal textLeft = left + kMarkSize + 10;
     const QRectF textRect(textLeft, button.top(), button.right() - textLeft, button.height());
     painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("Matute"));
-    const qreal chevronLeft = textLeft + QFontMetricsF(font).horizontalAdvance(QStringLiteral("Matute")) + 6;
-    const QColor chevron = mix(theme::color(theme::kTextMuted), theme::color(theme::kText), m_hover->value());
-    paintIcon(painter, QRectF(chevronLeft, button.top() + 1, theme::kIconSize, button.height()), Icon::ChevronDown, theme::kIconSize - 2, chevron);
+}
+
+void AppHeader::paintMark(QPainter& painter, const QRectF& area) const
+{
+    const qreal open = m_open->value();
+    const qreal scale = 1 + (kMarkPop * std::max(m_hover->value(), open));
+    qreal angle = kMarkOpenTilt * open;
+
+    if (m_wiggle->state() == QAbstractAnimation::Running) {
+        // Swings left and right, each swing smaller than the last.
+        const qreal t = m_wiggle->currentValue().toReal();
+        angle += kMarkWiggleDegrees * std::sin(t * kMarkWiggleSwings * 2 * std::numbers::pi) * (1 - t);
+    }
+
+    // At rest the icon is drawn untransformed, on whole pixels.
+    if (qFuzzyCompare(scale, 1.0) && qFuzzyIsNull(angle)) {
+        paintIcon(painter, area, Icon::AppIcon, kMarkSize);
+        return;
+    }
+
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.translate(area.center());
+    painter.rotate(angle);
+    painter.scale(scale * kMarkSize / kMarkPixmapSize, scale * kMarkSize / kMarkPixmapSize);
+    const qreal half = kMarkPixmapSize / 2.0;
+    paintIcon(painter, QRectF(-half, -half, kMarkPixmapSize, kMarkPixmapSize), Icon::AppIcon, kMarkPixmapSize);
+    painter.restore();
 }
 
 void AppHeader::enterEvent(QEnterEvent* event)
 {
     m_hover->setHovered(true);
+
+    // One wiggle per enter; not again while the menu holds the icon tilted.
+    if (!m_menuOpen) {
+        m_wiggle->stop();
+        m_wiggle->start();
+    }
+
     QWidget::enterEvent(event);
 }
 

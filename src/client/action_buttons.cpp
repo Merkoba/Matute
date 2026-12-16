@@ -39,7 +39,7 @@ ActionButtons::ActionButtons(bool compact, QWidget* parent)
         m_newTab = new IconButton(Icon::Plus, this);
         setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-        for (QAbstractButton* button : std::initializer_list<QAbstractButton*>{m_newTab, m_goBack, m_splitRight, m_splitDown}) {
+        for (QAbstractButton* button : std::initializer_list<QAbstractButton*>{m_goBack, m_newTab, m_splitDown, m_splitRight}) {
             button->setFixedSize(kCompactSize, kCompactSize);
         }
     } else {
@@ -59,10 +59,18 @@ ActionButtons::ActionButtons(bool compact, QWidget* parent)
     // maximizes the window and a drag moves it.
     m_goBack->setAttribute(Qt::WA_NoMousePropagation);
 
-    layout->addWidget(m_newTab);
-    layout->addWidget(m_goBack);
-    layout->addWidget(m_splitRight);
+    // Compact: Go Back leads, at the edge where it is easiest to find (in
+    // the sidebar's row it already is the first of the icon buttons).
+    if (compact) {
+        layout->addWidget(m_goBack);
+        layout->addWidget(m_newTab);
+    } else {
+        layout->addWidget(m_newTab);
+        layout->addWidget(m_goBack);
+    }
+
     layout->addWidget(m_splitDown);
+    layout->addWidget(m_splitRight);
     refreshShortcuts();
     connect(m_newTab, &QAbstractButton::clicked, this, &ActionButtons::newTabClicked);
     connect(m_goBack, &QAbstractButton::clicked, this, &ActionButtons::goBackClicked);

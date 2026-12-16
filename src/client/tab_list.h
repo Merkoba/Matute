@@ -59,7 +59,7 @@ QString agentSummary(const PaneInfo& pane);
 // agent state of its panes (spinner: working, pulsing amber dot:
 // needs_input, green check: done; tooltip with the agent's message; the
 // animations run only while the window is visible), the tab name with a
-// muted pane count when split, the
+// muted pane count when split (hidden with tabs.pane-count off), the
 // focused pane's directory (home as ~, elided from the left) and an "x"
 // visible on hover, on the active tab and on selected tabs. Click activates
 // (and clears the filter and the selection), Shift+click selects the range

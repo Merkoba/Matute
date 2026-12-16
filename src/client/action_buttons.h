@@ -11,9 +11,9 @@ namespace matute::client {
 
 class IconButton;
 
-// The window's action buttons: New Tab, Go Back, Split Right and Split Down.
+// The window's action buttons: New Tab, Go Back, Split Down and Split Right.
 // They sit in the title bar next to the main menu button (compact: four icon
-// buttons) or, with interface.titlebar off, in a row at the top of the
+// buttons, Go Back first) or, with interface.titlebar off, in a row at the top of the
 // sidebar (New Tab with its label, filling the width). MainWindow connects
 // both and keeps them in the same state; only one of the two shows.
 class ActionButtons : public QWidget {
