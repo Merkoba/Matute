@@ -487,7 +487,7 @@ void MainWindow::openColorThemeMenu(bool animate)
 
     if (overridden) {
         items.push_back(MenuItem::line());
-        items.push_back(MenuItem{.label = QStringLiteral("Your [colors] settings override the theme's"), .enabled = false});
+        items.push_back(MenuItem{.label = QStringLiteral("Your colors.* settings override the theme's"), .enabled = false});
     }
 
     m_menu->setItems(std::move(items));

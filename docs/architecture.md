@@ -781,9 +781,20 @@ state, not settings, and never ends up in the file people edit.
   schema on demand (`buildReference`, `matutectl config default`), never
   written into the user's file, so new settings and improved defaults reach
   users who never touched them. Nothing writes TOML from a parsed tree: the
-  editor edits text, and copying a setting in (`insertSetting`) adds a line
-  after the table's last value (or a dotted key, or a new `[table]` at the
-  end), so comments and layout survive.
+  editor edits text, and copying a setting in (`insertSetting`) adds one
+  line, so comments and layout survive.
+- **Full names**: a setting is written as `table.key = value` (a TOML dotted
+  key), so one line carries all of it and can be copied alone; the
+  reference, `insertSetting` and `setSetting` write that form. TOML only
+  reads such a line as a setting above the first `[section]` header, so
+  `insertSetting` puts it after the top-level values already there, else
+  above the first header (and the comment attached to it), else at the end;
+  only `[keybindings]` and `[layouts.<name>]` are written as sections. A
+  file that groups a table under a `[table]` header is the same to the
+  parser and keeps its style (the new key goes under that header). A full
+  name found below a section (`keybindings.font.size`) is reported as
+  misplaced (`Checker::misplacedSetting`) rather than as an unknown key,
+  and a bare key at the top (`size = 12`) gets its full name as a fix.
 - **SettingsStore** (GUI) loads the file at start (before the attach, so it
   carries the settings), watches the directory (editors replace files) and
   the file, and reloads after a 150 ms pause. A file with errors is not

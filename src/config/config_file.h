@@ -84,11 +84,14 @@ std::expected<void, QString> writeConfigText(const QString& path, const QString&
 // reference, no settings.
 QString newFileTemplate();
 
-// Adds a setting to the user's text under its table, with the value from
-// settings (normally the defaults), creating the table at the end if it's
-// missing. When the file already sets it, nothing changes and the result
-// points at the existing value. Fails (with a message for the user) when the
-// text doesn't parse or the table can't take a new line (an inline table).
+// Adds a setting to the user's text, with the value from settings (normally
+// the defaults), as a line that stands on its own: `table.key = value` at the
+// top level, after the settings already there and above the first [section]
+// (below one, TOML reads it as part of that section). A file that writes the
+// setting's table as a [table] section gets `key = value` under it instead.
+// When the file already sets it, nothing changes and the result points at
+// the existing value. Fails (with a message for the user) when the text
+// doesn't parse or the table can't take a new line (an inline table).
 struct Insertion {
     QString text;
 
@@ -100,7 +103,8 @@ struct Insertion {
 
 std::expected<Insertion, QString> insertSetting(const QString& text, const SettingSpec& spec, const Settings& settings);
 
-// insertSetting for an action under [keybindings], with its default keys.
+// An action added under [keybindings] (a section, started at the end of the
+// file if it's missing), with its default keys.
 std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action action);
 
 // The user's text with a setting set to its value in settings: an existing

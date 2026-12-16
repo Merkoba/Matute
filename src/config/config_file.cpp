@@ -153,7 +153,7 @@ public:
                 if (const toml::table* table = node.as_table()) {
                     checkTable(name, *table);
                 } else {
-                    add(Severity::Error, node.source(), QStringLiteral("“%1” must be a table: put its settings under [%1]").arg(name));
+                    add(Severity::Error, node.source(), QStringLiteral("“%1” is a group of settings, not one: write them as %1.name = value").arg(name));
                 }
 
                 continue;
@@ -230,7 +230,10 @@ private:
             const ActionSpec* spec = findAction(name);
 
             if (spec == nullptr) {
-                unknownAction(name, key.source());
+                if (!misplacedSetting(QStringLiteral("keybindings"), name, value, key.source())) {
+                    unknownAction(name, key.source());
+                }
+
                 continue;
             }
 
@@ -530,7 +533,7 @@ private:
                 if (panesTable == nullptr) {
                     add(Severity::Error, node.source(), QStringLiteral("%1 must be a table: write each pane as [%1.name]").arg(what));
                 }
-            } else {
+            } else if (!misplacedSetting(prefix, name, node, key.source())) {
                 unknownLayoutKey(what, name, keys, key.source());
             }
         }
@@ -605,6 +608,10 @@ private:
             }
 
             if (!names.contains(name)) {
+                if (misplacedSetting(prefix, name, node, key.source())) {
+                    continue;
+                }
+
                 const QString guess = closestMatch(name, names);
                 const QString message = QStringLiteral("“%1” isn't a pane of this layout's shape").arg(name);
                 add(Severity::Warning, key.source(), guess.isEmpty() ? message : message + QStringLiteral(". Did you mean “%1”?").arg(guess), guess);
@@ -661,6 +668,29 @@ private:
         }
     }
 
+    // A setting written with its full name below a [section] header
+    // ("font.size = 12" under [keybindings]) belongs to that section in TOML,
+    // so it reads as section.font.size and is ignored. Reports it when name
+    // (an unknown key of section) is a settings table; false otherwise.
+    bool misplacedSetting(const QString& section, const QString& name, const toml::node& node, const toml::source_region& where)
+    {
+        const toml::table* table = node.as_table();
+
+        if (table == nullptr || table->empty() || !settingTables().contains(name)) {
+            return false;
+        }
+
+        const QString setting = name + QLatin1Char('.') + fromToml(table->begin()->first.str());
+
+        add(
+            Severity::Warning,
+            where,
+            QStringLiteral("“%1” is below the [%2] header, so it is read as %2.%1 and ignored. Move the line above the first [section] of the file.").arg(setting, section)
+        );
+
+        return true;
+    }
+
     void unknownTable(const QString& name, const toml::source_region& where, const QStringList& tables)
     {
         const QString guess = closestMatch(name, tables);
@@ -672,19 +702,21 @@ private:
         }
     }
 
-    // A key at the top level, before any [table].
+    // A key at the top level without its table ("size" for "font.size").
     void settingOutsideTable(const QString& name, const toml::source_region& where)
     {
         QStringList owners;
 
         for (const SettingSpec& spec : settingSpecs()) {
             if (spec.key == name) {
-                owners.append(QLatin1Char('[') + spec.table + QLatin1Char(']'));
+                owners.append(spec.name());
             }
         }
 
+        // One setting has this key: the full name is a fix in place.
         if (!owners.isEmpty()) {
-            add(Severity::Warning, where, QStringLiteral("“%1” belongs under %2, not at the top of the file").arg(name, owners.join(QStringLiteral(" or "))));
+            const QString message = QStringLiteral("“%1” needs its full name: %2").arg(name, owners.join(QStringLiteral(" or ")));
+            add(Severity::Warning, where, message, owners.size() == 1 ? owners.front() : QString());
             return;
         }
 
@@ -694,13 +726,13 @@ private:
             keys.append(spec.key);
         }
 
-        // Settings live in tables, so the suggestion names the table too.
+        // The suggestion is the setting's full name.
         const QString guess = closestMatch(name, keys);
         QStringList guesses;
 
         for (const SettingSpec& spec : settingSpecs()) {
             if (spec.key == guess) {
-                guesses.append(QStringLiteral("“%1” under [%2]").arg(spec.key, spec.table));
+                guesses.append(spec.name());
             }
         }
 
@@ -718,7 +750,7 @@ private:
 
             if (const SettingSpec* spec = findSetting(table, name)) {
                 checkValue(*spec, node);
-            } else {
+            } else if (!misplacedSetting(table, name, node, key.source())) {
                 unknownKey(table, name, key.source());
             }
         }
@@ -739,14 +771,14 @@ private:
 
         // A typo of a key in this table can be fixed in place.
         if (const QString guess = closestMatch(name, sameTable); !guess.isEmpty()) {
-            add(Severity::Warning, where, QStringLiteral("Unknown setting “%1” in [%2]. Did you mean “%3”?").arg(name, table, guess), guess);
+            add(Severity::Warning, where, QStringLiteral("Unknown setting %2.%1. Did you mean %2.%3?").arg(name, table, guess), guess);
             return;
         }
 
-        // A setting from another table needs moving.
+        // Another table's setting.
         for (const SettingSpec& spec : settingSpecs()) {
             if (spec.key == name) {
-                add(Severity::Warning, where, QStringLiteral("“%1” belongs under [%2], not [%3]").arg(name, spec.table, table));
+                add(Severity::Warning, where, QStringLiteral("%3.%1 isn't a setting. Did you mean %2.%1?").arg(name, spec.table, table));
                 return;
             }
         }
@@ -757,11 +789,11 @@ private:
                 return candidate.key == guess && candidate.table != table;
             });
 
-            add(Severity::Warning, where, QStringLiteral("Unknown setting “%1” in [%2]. Did you mean %3?").arg(name, table, spec->name()));
+            add(Severity::Warning, where, QStringLiteral("Unknown setting %2.%1. Did you mean %3?").arg(name, table, spec->name()));
             return;
         }
 
-        add(Severity::Warning, where, QStringLiteral("Unknown setting “%1” in [%2] (settings: %3)").arg(name, table, sameTable.join(QStringLiteral(", "))));
+        add(Severity::Warning, where, QStringLiteral("Unknown setting %2.%1 (%2 settings: %3)").arg(name, table, sameTable.join(QStringLiteral(", "))));
     }
 
     void invalid(const SettingSpec& spec, const toml::node& node, const QString& detail = {})
@@ -1059,15 +1091,121 @@ QString newFileTemplate()
         "#\n"
         "# Example:\n"
         "#\n"
-        "# [font]\n"
-        "# size = 12.0\n"
+        "# font.size = 12.0\n"
     );
 }
 
 namespace {
 
-// insertSetting for any table and setting key, with the whole `key = value` line.
-std::expected<Insertion, QString> insertAssignment(const QString& text, const QString& tableKey, const QString& settingKey, const QString& assignment)
+// A "[table]" or "[[table]]" header line (1-based).
+bool isHeaderLine(const Lines& lines, int line)
+{
+    return line >= 1 && line <= lines.count() && lines.text(line).trimmed().startsWith(QLatin1Char('['));
+}
+
+// The header lines of node's tables that have one (not inline tables, nor
+// tables made of dotted keys), node's own included.
+void collectHeaderLines(const toml::node& node, const Lines& lines, std::vector<int>& out)
+{
+    if (const toml::table* table = node.as_table()) {
+        if (table->is_inline()) {
+            return;
+        }
+
+        if (const int line = static_cast<int>(table->source().begin.line); isHeaderLine(lines, line)) {
+            out.push_back(line);
+        }
+
+        for (auto&& [key, child] : *table) {
+            collectHeaderLines(child, lines, out);
+        }
+    } else if (const toml::array* array = node.as_array()) {
+        for (const toml::node& item : *array) {
+            collectHeaderLines(item, lines, out);
+        }
+    }
+}
+
+// The last line of the values written above firstHeader (the top-level dotted
+// keys, which TOML only allows there), or 0 when there are none. Taken from
+// the parsed nodes rather than the text, so a line inside a multi-line string
+// is never mistaken for the end of a value.
+int lastTopLevelLine(const toml::node& node, int firstHeader)
+{
+    const toml::table* table = node.as_table();
+
+    if (table == nullptr || table->is_inline()) {
+        const toml::source_region& where = node.source();
+        return static_cast<int>(where.begin.line) < firstHeader ? static_cast<int>(where.end.line) : 0;
+    }
+
+    int last = 0;
+
+    for (auto&& [key, child] : *table) {
+        last = std::max(last, lastTopLevelLine(child, firstHeader));
+    }
+
+    return last;
+}
+
+// Adds line (a dotted `table.key = value`) at the top level of the file:
+// after the values already there, else above the first [section] and the
+// comment right above it (below a header the line would belong to that
+// section), else at the end.
+Insertion insertTopLevelLine(const QString& text, const Lines& lines, const toml::table& root, const QString& line)
+{
+    std::vector<int> headers;
+    collectHeaderLines(root, lines, headers);
+    const int firstHeader = headers.empty() ? lines.count() + 1 : std::ranges::min(headers);
+    const int lastValue = std::min(lastTopLevelLine(root, firstHeader), lines.count());
+    const qsizetype valueOffset = line.indexOf(QStringLiteral(" = ")) + 3;
+    QString out = text;
+
+    if (lastValue > 0) {
+        const qsizetype insertAt = lines.lineEnd(lastValue);
+        QString inserted = line + QLatin1Char('\n');
+
+        // The last line of a file may lack its newline.
+        if (insertAt == out.size() && !out.endsWith(QLatin1Char('\n'))) {
+            inserted.prepend(QLatin1Char('\n'));
+        }
+
+        out.insert(insertAt, inserted);
+        return Insertion{.text = out, .position = insertAt + (inserted.startsWith(QLatin1Char('\n')) ? 1 : 0) + valueOffset, .inserted = true};
+    }
+
+    if (!headers.empty()) {
+        int start = firstHeader;
+
+        while (start > 1 && lines.text(start - 1).trimmed().startsWith(QLatin1Char('#'))) {
+            --start;
+        }
+
+        const qsizetype insertAt = lines.offset(start, 1);
+        out.insert(insertAt, line + QStringLiteral("\n\n"));
+        return Insertion{.text = out, .position = insertAt + valueOffset, .inserted = true};
+    }
+
+    if (!out.isEmpty() && !out.endsWith(QLatin1Char('\n'))) {
+        out += QLatin1Char('\n');
+    }
+
+    // Only comments so far: a blank line keeps them apart from the setting.
+    if (!out.isEmpty() && !out.endsWith(QStringLiteral("\n\n"))) {
+        out += QLatin1Char('\n');
+    }
+
+    const qsizetype position = out.size() + valueOffset;
+    out += line + QLatin1Char('\n');
+    return Insertion{.text = out, .position = position, .inserted = true};
+}
+
+// insertSetting for any table and setting key, with the whole `key = value`
+// line. A table the file doesn't have yet is started as a [table] section at
+// the end when section is set, else the line is added with a dotted key
+// (`table.key = value`) at the top level. A table the file already has keeps
+// its style: a new line under its header, or a dotted key beside its others.
+std::expected<Insertion, QString> insertAssignment(const QString& text, const QString& tableKey, const QString& settingKey, const QString& assignment, bool section)
 {
     const QByteArray utf8 = text.toUtf8();
     const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
@@ -1081,7 +1219,11 @@ std::expected<Insertion, QString> insertAssignment(const QString& text, const QS
     const std::string tableName = tableKey.toStdString();
     const toml::node* tableNode = root.get(tableName);
 
-    // No such table yet: add it at the end.
+    if (tableNode == nullptr && !section) {
+        return insertTopLevelLine(text, lines, root, tableKey + QLatin1Char('.') + assignment);
+    }
+
+    // No such section yet: add it at the end.
     if (tableNode == nullptr) {
         QString out = text;
 
@@ -1170,13 +1312,13 @@ std::expected<Insertion, QString> insertAssignment(const QString& text, const QS
 
 std::expected<Insertion, QString> insertSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
 {
-    return insertAssignment(text, spec.table, spec.key, formatAssignment(spec, settings));
+    return insertAssignment(text, spec.table, spec.key, spec.key + QStringLiteral(" = ") + formatValue(spec, settings), false);
 }
 
 std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action action)
 {
     const ActionSpec& spec = actionSpec(action);
-    return insertAssignment(text, QStringLiteral("keybindings"), spec.name, formatKeyBinding(action, defaultKeys(action)));
+    return insertAssignment(text, QStringLiteral("keybindings"), spec.name, formatKeyBinding(action, defaultKeys(action)), true);
 }
 
 std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
@@ -1214,35 +1356,6 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
 }
 
 namespace {
-
-// A "[table]" or "[[table]]" header line (1-based).
-bool isHeaderLine(const Lines& lines, int line)
-{
-    return line >= 1 && line <= lines.count() && lines.text(line).trimmed().startsWith(QLatin1Char('['));
-}
-
-// The header lines of node's tables that have one (not inline tables, nor
-// tables made of dotted keys), node's own included.
-void collectHeaderLines(const toml::node& node, const Lines& lines, std::vector<int>& out)
-{
-    if (const toml::table* table = node.as_table()) {
-        if (table->is_inline()) {
-            return;
-        }
-
-        if (const int line = static_cast<int>(table->source().begin.line); isHeaderLine(lines, line)) {
-            out.push_back(line);
-        }
-
-        for (auto&& [key, child] : *table) {
-            collectHeaderLines(child, lines, out);
-        }
-    } else if (const toml::array* array = node.as_array()) {
-        for (const toml::node& item : *array) {
-            collectHeaderLines(item, lines, out);
-        }
-    }
-}
 
 void dropTrailingBlankLines(QStringList& lines)
 {

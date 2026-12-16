@@ -110,13 +110,15 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
   schema.h/.cpp         tomlString (a TOML basic string literal); SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, choices (strings), Apply Live/NewPanes/
                         Restart (describeApply),
                         doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
-                        formatValue/formatAssignment (TOML literals), editDistance (OSA) + closestMatch (typo suggestions),
+                        formatValue (TOML literal) / formatAssignment (the full-name line `table.key = value`), editDistance (OSA) + closestMatch (typo suggestions),
                         buildReference(user, overridden) -> Reference {text, entries (line ranges -> spec, or action for
-                        [keybindings]), entryAt}, with [keybindings] (every action + default, "Yours:" for the user's) and
+                        [keybindings]), entryAt}: settings as full-name lines (no [table] headers), then [keybindings] (every action + default, "Yours:" for the user's) and
                         ending with the commented [layouts.<name>] documentation and example.
   config_file.h/.cpp    The only toml++ user (header-only, TOML_EXCEPTIONS 0). Severity Error/Warning/Hint, Diagnostic {line,
                         column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
-                        diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys,
+                        diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys
+                        (settingOutsideTable: full name as the fix), misplacedSetting (a full name below a [section] header:
+                        settings tables, [keybindings], layouts and their panes),
                         types, ranges, choices (unknown value = Warning, ignored; closest-match fix), colors, palette, same-as-default hints (against
                         m_baseline: defaults + the file's colors.theme, applied first by applyTheme; "Same as the theme's"); checkLayouts/checkLayout/checkShape (shape
                         errors mapped into the string)/checkLayoutPanes (layoutCommand: string or list; layoutFlag: exec, hold)/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
@@ -125,9 +127,12 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         actions: error, dropped from the file's action)), Lines (code point -> UTF-16 columns);
                         configDirectory/configFilePath ($MATUTE_CONFIG_DIR or XDG config + /matute/config.toml),
                         readConfigText (missing = empty, 1 MiB cap), writeConfigText (QSaveFile, mkpath, through symlinks),
-                        newFileTemplate, insertSetting -> Insertion {text, position, inserted} (after the table's last value,
-                        dotted keys for header-less tables, [table] at the end, sub-tables skipped, existing key = jump;
-                        insertAssignment does the work), insertKeyBinding (an action with its default keys);
+                        newFileTemplate, insertSetting -> Insertion {text, position, inserted} (a full-name line `table.key = value`
+                        at the top level: insertTopLevelLine, after the last top-level value (lastTopLevelLine), else above the
+                        first header and its comment, else at the end; a table the file writes as [table] gets the key under
+                        its header, after its last value; sub-tables skipped, existing key = jump; insertAssignment does the
+                        work), insertKeyBinding (an action with its default keys under [keybindings], a section started at the
+                        end); isHeaderLine/collectHeaderLines (also setLayouts);
                         setSetting (existing value replaced in place, else insertSetting; background switcher, color theme menu);
                         setLayouts(text, layouts) (the Layouts window's Save): the file cut into sections per table header
                         (collectHeaderLines, comments right above a header belong to it), each layout owning its tables'
@@ -527,7 +532,7 @@ tests/
                         symlink, missing file, backup + permissions, symlinked settings, invalid JSON, changed meanwhile).
   test_config.cpp       Settings: colors, color themes (matute = defaults, every theme: unique name, a choice, contrast, consecutive groups; file keys win, theme's hint, typo fix), suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
                         table headers (toml++ >= 3.5.1 regression), reference
-                        (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases, path + read/write; keybindings
+                        (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases (full-name lines, their place above the first section), settingBelowASection, path + read/write; keybindings
                         (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
                         (parse, errors with offsets, limits, ratios; the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
                         fields, diagnostics + fixes, too-long strings), layout editing (shapeFormatsBack, shapeEdits: split / remove /

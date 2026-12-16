@@ -171,7 +171,7 @@ constexpr std::array kSpecs = {
         .key = "theme"_L1,
         .field = &Settings::colorTheme,
         .choices = kColorThemeNames,
-        .doc = "Built-in terminal color scheme. The other [colors] settings start from it, and any of them "
+        .doc = "Built-in terminal color scheme. The other colors settings start from it, and any of them "
                "set here wins over the theme's. The sidebar and menus keep their own colors."_L1,
     },
     SettingSpec{
@@ -542,7 +542,7 @@ QString formatValue(const SettingSpec& spec, const Settings& settings)
 
 QString formatAssignment(const SettingSpec& spec, const Settings& settings)
 {
-    return spec.key + QStringLiteral(" = ") + formatValue(spec, settings);
+    return spec.name() + QStringLiteral(" = ") + formatValue(spec, settings);
 }
 
 int editDistance(QStringView a, QStringView b)
@@ -644,15 +644,15 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     );
     lines.append(QStringLiteral("#"));
     appendComment(lines, QStringLiteral("Strings and colors are quoted. Colors are \"#rrggbb\", or \"#rrggbbaa\" with transparency."));
-    QString table;
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("Each setting is one line with its full name (group.name = value), so it can be copied on its own. "
+        "In your file, keep these lines above the first [section] ([keybindings], [layouts.<name>]): below one, a line "
+        "is read as part of that section.")
+    );
 
     for (const SettingSpec& spec : kSpecs) {
-        if (spec.table != table) {
-            table = spec.table;
-            lines.append(QString());
-            lines.append(QLatin1Char('[') + table + QLatin1Char(']'));
-        }
-
         lines.append(QString());
         ReferenceEntry entry{.spec = &spec, .firstLine = static_cast<int>(lines.size())};
         appendComment(lines, spec.doc.toString());

@@ -503,16 +503,13 @@ int renderWindowScreenshots(const QString& dir, bool light)
         const QString sample = QStringLiteral(
             "# Matute settings (TOML).\n"
             "\n"
-            "[font]\n"
-            "family = \"Iosevka Term\"\n"
-            "szie = 13\n"
+            "font.family = \"Iosevka Term\"\n"
+            "font.szie = 13\n"
             "\n"
-            "[colors]\n"
-            "background = \"#101216\"\n"
-            "selection = \"#8a93ff5\"  # one digit short\n"
+            "colors.background = \"#101216\"\n"
+            "colors.selection = \"#8a93ff5\"  # one digit short\n"
             "\n"
-            "[terminal]\n"
-            "scrollback-lines = 50000\n"
+            "terminal.scrollback-lines = 50000\n"
         );
 
         if (auto written = config::writeConfigText(path, sample); !written) {
@@ -533,7 +530,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-problems-1x.png"));
         settings.setProblemsShown(false);
         settings.showReference();
-        settings.referenceView().setTextCursor(settings.referenceView().document()->find(QStringLiteral("size = ")));
+        settings.referenceView().setTextCursor(settings.referenceView().document()->find(QStringLiteral("font.size = ")));
         settings.referenceView().centerCursor();
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-reference-1x.png"));
@@ -553,8 +550,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         const QString path = configDir.filePath(QStringLiteral("config.toml"));
 
         const QString sample = QStringLiteral(
-            "[font]\n"
-            "size = 13.0\n"
+            "font.size = 13.0\n"
             "\n"
             "[layouts.dev]\n"
             "shape = \"editor:60 | (shell / logs / monitor)\"\n"

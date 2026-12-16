@@ -217,18 +217,18 @@ void TestSettingsWindow::copyFromReference()
     window.showReference();
     QVERIFY(window.isReferenceShown());
 
-    // Put the cursor on "size = 11.0" in the reference.
-    const QTextCursor found = window.referenceView().document()->find(QStringLiteral("size = "));
+    // Put the cursor on "font.size = 11.0" in the reference.
+    const QTextCursor found = window.referenceView().document()->find(QStringLiteral("font.size = "));
     QVERIFY(!found.isNull());
     window.referenceView().setTextCursor(found);
     QVERIFY(window.copyCurrentSetting());
     QVERIFY(!window.isReferenceShown());
-    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[colors]\ncursor = \"#ffffff\"\n\n[font]\nsize = 11.0\n"));
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("font.size = 11.0\n\n[colors]\ncursor = \"#ffffff\"\n"));
 
     // The value is selected, so typing replaces it.
     QCOMPARE(window.fileEditor().textCursor().selectedText(), QStringLiteral("11.0"));
     QTest::keyClicks(&window.fileEditor(), QStringLiteral("15"));
-    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("[colors]\ncursor = \"#ffffff\"\n\n[font]\nsize = 15\n"));
+    QCOMPARE(window.fileEditor().toPlainText(), QStringLiteral("font.size = 15\n\n[colors]\ncursor = \"#ffffff\"\n"));
 
     // Copying it again finds the existing line instead of adding one.
     window.showReference();
@@ -447,12 +447,12 @@ void TestSettingsWindow::backgroundSwitcherWritesTheFile()
         // to the file, the rest of it kept.
         QTest::mouseClick(arrows.at(1), Qt::LeftButton);
         QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("plasma"));
-        QCOMPARE(read(), QStringLiteral("[font]\nsize = 17  # big\n\n[background]\nanimation = \"plasma\"\n"));
+        QCOMPARE(read(), QStringLiteral("background.animation = \"plasma\"\n\n[font]\nsize = 17  # big\n"));
 
         // Then it's replaced in place.
         QTest::mouseClick(arrows.at(1), Qt::LeftButton);
         QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("drift"));
-        QVERIFY(read().endsWith(QStringLiteral("[background]\nanimation = \"drift\"\n")));
+        QCOMPARE(read(), QStringLiteral("background.animation = \"drift\"\n\n[font]\nsize = 17  # big\n"));
 
         // Previous wraps around past the first preset to the last.
         QTest::mouseClick(arrows.at(0), Qt::LeftButton);

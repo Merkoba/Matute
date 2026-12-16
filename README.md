@@ -280,7 +280,7 @@ three places for it (Left, Half, Right, or Top, Half, Bottom between stacked
 panes; Left and Top leave that side a quarter); double-clicking a
 pane's header zooms that pane, and again to show the split). In the tab list: click switches, double-click renames
 (empty = automatic name), drag reorders, the ✕ closes (asking only if something is
-running, or always with `confirm-close = true` under `[tabs]`),
+running, or always with `tabs.confirm-close = true`),
 middle-click closes (asking only if something is running), right-click opens
 a menu, and double-clicking the empty space below the tabs opens a new one
 (a list too long to fit still scrolls to a strip of empty space at its end).
@@ -290,7 +290,7 @@ confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Up and Down
 highlight a tab, Enter jumps to the highlighted one (the first match until
 you move it) and Escape clears it. The filter stays after you click a tab or
-press Enter, until you clear it; with `sticky-filter = false` under `[tabs]`
+press Enter, until you clear it; with `tabs.sticky-filter = false`
 picking a tab resets it. The tab you are on never drops out of the list
 under you: if it stops matching (opening a `>done` tab acknowledges it), it
 stays until you go to another tab. A filter that
@@ -310,11 +310,11 @@ one underlines it and shows where it leads, since its text doesn't say.
 Matute follows `http`, `https`, `mailto` and local `file` links only. Scrolling back into history shows a thin overlay
 scroll indicator on the pane's right edge. In a split tab every pane has a
 slim header with its title and a ✕ that closes that pane; dragging a header
-up or down moves the divider above it (`headers = false` under `[panes]`
+up or down moves the divider above it (`panes.headers = false`
 hides them, and stacked panes then get a divider line to drag instead).
 Dropping files onto a pane pastes their paths (quoted for the shell, like
 Konsole), so dropping an image into Claude Code attaches it; dropped text
-pastes as is. Set `copy-on-select = true` under `[terminal]` to copy mouse
+pastes as is. Set `terminal.copy-on-select = true` to copy mouse
 selections straight to the clipboard as well as the primary selection.
 
 Closing the window detaches: every shell keeps running in the daemon and the
@@ -333,8 +333,8 @@ When it has to start anew (after a reboot, a crash, Quit and Kill All
 Sessions, or that restart after an update) the first window gets the same
 tabs back, with fresh shells in the same directories. What was running in
 them is not kept; an exec pane of a layout runs its
-command again. Tabs you closed yourself stay closed. Set `restore = false`
-under `[session]` to turn this off.
+command again. Tabs you closed yourself stay closed. Set
+`session.restore = false` to turn this off.
 
 **So does their history.** Each pane's last 2000 lines of text are saved
 with the tabs (in `~/.local/state/matute/scrollback/`, readable only by
@@ -353,8 +353,7 @@ terminal text can contain anything you typed or printed, you can turn this
 off, which also deletes what was saved:
 
 ```toml
-[session]
-restore-scrollback = false
+session.restore-scrollback = false
 ```
 
 ### Settings
@@ -367,7 +366,7 @@ opens a window with two tabs:
 - **My Settings**: your file as text. It is checked as you type: problems
   are underlined, **Problems (N)** in the bottom bar lists them (the list
   also opens when Save is refused), and a misspelled setting or
-  table gets a suggestion (`szie` → “Did you mean size?”) that one click (or
+  table gets a suggestion (`font.szie` → “Did you mean font.size?”) that one click (or
   Ctrl+.) applies. Ctrl+/ comments or uncomments the selected lines, and
   Ctrl+F finds text in whichever tab is shown (Enter or F3 for the next
   match, Shift+Enter or Shift+F3 for the previous one, Escape to close). Ctrl+S saves and applies at once. A file with errors
@@ -377,7 +376,22 @@ opens a window with two tabs:
 - **Reference**: every setting with its documentation and default, generated
   by Matute itself, so it always matches the version you run. Put the cursor
   on a setting and press **Copy to My Settings** (Ctrl+Enter) to add it to
-  your file under the right table.
+  your file.
+
+Each setting is one line with its full name, so a line can be copied from
+the reference, this README or someone else's file as it is:
+
+```toml
+font.size = 12.0
+cursor.blink = false
+colors.theme = "nord"
+```
+
+Keep these lines above the first `[section]` of the file (`[keybindings]`
+and `[layouts.<name>]` are sections): below a section header TOML reads a
+line as part of that section, and Matute warns that it is ignored. Grouping
+settings under a header of their own (`[font]`, then `size = 12.0`) is the
+same thing in TOML and works too.
 
 ![The settings window: My Settings with its problem list open](img/settings.png)
 
@@ -386,8 +400,7 @@ the main menu (pointing at a theme previews it in your terminals; the one
 you choose is saved to your file), or set it yourself:
 
 ```toml
-[colors]
-theme = "tokyo-night"
+colors.theme = "tokyo-night"
 ```
 
 There are over sixty, grouped in the menu:
@@ -411,15 +424,15 @@ There are over sixty, grouped in the menu:
   `tango-light`, `xterm`.
 - **High Contrast**: `high-contrast-dark`, `high-contrast-light`.
 
-Any other `[colors]` key you set (`background`,
-`foreground`, `cursor`, `selection`, `palette`) wins over the theme's, so
+Any other `colors` setting you give (`colors.background`,
+`colors.foreground`, `colors.cursor`, `colors.selection`, `colors.palette`)
+wins over the theme's, so
 you can start from a theme and tweak it. The sidebar and menus have their
 own colors, dark by default. For a light interface (title bar, sidebar,
 menus, dialogs, the settings and layouts windows), set:
 
 ```toml
-[interface]
-theme = "light"   # dark (default), light, auto (follow the desktop)
+interface.theme = "light"   # dark (default), light, auto (follow the desktop)
 ```
 
 It takes effect the next time the window opens. The terminals keep their
@@ -428,8 +441,7 @@ own colors, so pick a light color theme to go with it.
 To make the whole interface bigger (sidebar, menus, dialogs), set a zoom:
 
 ```toml
-[interface]
-scale = 1.25
+interface.scale = 1.25
 ```
 
 It takes effect the next time the window opens (closing the window keeps
@@ -440,8 +452,7 @@ buttons then go to the top of the sidebar, which also moves the window),
 turn it off:
 
 ```toml
-[interface]
-titlebar = false
+interface.titlebar = false
 ```
 
 Directories inside your home directory show with a `~` (as in `~/code`) in
@@ -449,44 +460,39 @@ the sidebar, the title bar and pane headers; the home directory itself is
 always shown in full. To show every directory as its full path:
 
 ```toml
-[interface]
-shorten-home = false
+interface.shorten-home = false
 ```
 
 The terminal's font and cursor:
 
 ```toml
-[font]
-family = "JetBrains Mono"
-size = 11.0
-line-height = 1.0   # 1.2 adds a fifth more space between lines
-bold = true         # false draws bold text in the regular weight
-italic = true       # false draws italic text upright
+font.family = "JetBrains Mono"
+font.size = 11.0
+font.line-height = 1.0   # 1.2 adds a fifth more space between lines
+font.bold = true         # false draws bold text in the regular weight
+font.italic = true       # false draws italic text upright
 
-[cursor]
-shape = "block"     # block (default), bar, underline; programs can pick their own
-blink = true
+cursor.shape = "block"     # block (default), bar, underline; programs can pick their own
+cursor.blink = true
 ```
 
 Desktop notifications can be narrowed down to the kinds you want:
 
 ```toml
-[notifications]
-desktop = true       # false turns all of them off
-done = true          # an agent finished in a pane you can't see
-needs-input = true   # an agent waits for you
-programs = true      # notifications other programs send (OSC 9 and 777)
-sound = true         # false asks the desktop to show them silently
+notifications.desktop = true       # false turns all of them off
+notifications.done = true          # an agent finished in a pane you can't see
+notifications.needs-input = true   # an agent waits for you
+notifications.programs = true      # notifications other programs send (OSC 9 and 777)
+notifications.sound = true         # false asks the desktop to show them silently
 ```
 
 To control how terminal bells (and background OSC 9/777 notifications) show up
-on tabs in the sidebar, set `bell` under `[tabs]` (`"sticky"` by default:
+on tabs in the sidebar, set `tabs.bell` (`"sticky"` by default:
 flashes the row and keeps a bell indicator on inactive tabs until you switch to
 them; `"flash"` only flashes briefly; `"off"` ignores terminal bells):
 
 ```toml
-[tabs]
-bell = "sticky"   # sticky (default), flash, off
+tabs.bell = "sticky"   # sticky (default), flash, off
 ```
 
 The sidebar filter stays after you pick one of its tabs (so `>working` keeps
@@ -494,16 +500,14 @@ showing the working tabs as you go through them). To have a click or Enter
 clear it instead:
 
 ```toml
-[tabs]
-sticky-filter = false
+tabs.sticky-filter = false
 ```
 
 A split tab shows its number of panes next to its name in the sidebar. To
 hide it:
 
 ```toml
-[tabs]
-pane-count = false
+tabs.pane-count = false
 ```
 
 #### Keyboard shortcuts
@@ -536,13 +540,12 @@ arrows step through the animations, the name opens a list (with Off). It
 is saved to your settings like any other value:
 
 ```toml
-[background]
-animation = "drift"       # off (default), plasma, drift, ink, stars, kaleido, horizon,
-                          # aurora, rain, mist, mandala, acid
-opacity = 0.7             # the terminals' background over it: lower shows more
-speed = 1.0
-brightness = 0.7
-pause-unfocused = false   # true holds it still while the window isn't focused
+background.animation = "drift"       # off (default), plasma, drift, ink, stars, kaleido, horizon,
+                                     # aurora, rain, mist, mandala, acid
+background.opacity = 0.7             # the terminals' background over it: lower shows more
+background.speed = 1.0
+background.brightness = 0.7
+background.pause-unfocused = false   # true holds it still while the window isn't focused
 ```
 
 It is drawn with OpenGL and stops while the window is minimized.

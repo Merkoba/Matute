@@ -17,27 +17,34 @@ were written up afterwards from the commit history.
   local `file` links are followed.
 - **Command palette** (Ctrl+Shift+P, also in the main menu): every action
   with its shortcut, your tabs and your layouts in one list to type into.
-- **Light interface**: `theme = "light"` under `[interface]` (or `"auto"` to
-  follow the desktop) gives the title bar, sidebar, menus, dialogs and
+- **Light interface**: `interface.theme = "light"` (or `"auto"` to follow
+  the desktop) gives the title bar, sidebar, menus, dialogs and
   windows light colors. Applies the next time the window opens.
 - **History comes back after a restart**: with `session.restore`, each
   pane's last 2000 lines are saved too and shown above the new shell, ending
   in a line that says they are restored history and that nothing above it is
-  running. `restore-scrollback = false` under `[session]` turns it off and
-  deletes what was saved.
-- **Cursor shape**: `shape = "block"`, `"bar"` or `"underline"` under
-  `[cursor]`, used until a program picks its own.
-- **Font settings**: `line-height`, and `bold = false` / `italic = false` to
-  draw those styles with the regular face, under `[font]`.
-- **Notification settings**: `done`, `needs-input` and `programs` under
-  `[notifications]` turn off one kind of notification; `sound = false` asks
-  the desktop to show them silently.
+  running. `session.restore-scrollback = false` turns it off and deletes
+  what was saved.
+- **Cursor shape**: `cursor.shape = "block"`, `"bar"` or `"underline"`,
+  used until a program picks its own.
+- **Font settings**: `font.line-height`, and `font.bold = false` /
+  `font.italic = false` to draw those styles with the regular face.
+- **Notification settings**: `notifications.done`, `.needs-input` and
+  `.programs` turn off one kind of notification; `notifications.sound = false`
+  asks the desktop to show them silently.
 - `tabs.sticky-filter` (default on): the sidebar filter stays after you pick
   one of its tabs. `tabs.pane-count` hides the pane count of split tabs.
 - This changelog.
 
 ### Changed
 
+- **Settings are written with their full name**, one per line
+  (`font.size = 12.0` in place of `size = 12.0` under `[font]`), so a line
+  can be copied on its own. The Reference tab, Copy to My Settings, the
+  color theme menu and the background switcher all write them this way, at
+  the top of the file. Files with `[font]`-style sections keep working, and
+  a setting pasted below a `[section]` (where TOML makes it part of that
+  section) gets a warning that says to move it up.
 - The title bar and sidebar buttons start with Go Back; the app icon reacts
   to the pointer and to its menu being open.
 - The protocol version is still 5: a daemon from 1.7 keeps its sessions

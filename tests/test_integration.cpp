@@ -741,7 +741,7 @@ void TestIntegration::configCommands()
     file.close();
     result = ctl({QStringLiteral("config"), QStringLiteral("check")}, env);
     QCOMPARE(result.exitCode, 0);
-    QVERIFY(result.out.contains(path + QStringLiteral(":2:1: warning: Unknown setting “szie” in [font]. Did you mean “size”?")));
+    QVERIFY(result.out.contains(path + QStringLiteral(":2:1: warning: Unknown setting font.szie. Did you mean font.size?")));
 
     const QString other = m_dir.filePath(QStringLiteral("other.toml"));
     QFile broken(other);

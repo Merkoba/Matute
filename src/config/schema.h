@@ -89,7 +89,8 @@ QString tomlString(const QString& text);
 // a multi-line array for the palette).
 QString formatValue(const SettingSpec& spec, const Settings& settings);
 
-// The value as one TOML line: `key = value`.
+// The setting as a line that stands on its own, with a dotted key:
+// `table.key = value` (several lines for the palette).
 QString formatAssignment(const SettingSpec& spec, const Settings& settings);
 
 // The candidate closest to word if it is close enough to be a likely typo

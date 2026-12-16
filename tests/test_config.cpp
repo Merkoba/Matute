@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -41,6 +42,7 @@ private Q_SLOTS:
     void unknownKeySuggestsFixInPlace();
     void keyInTheWrongTable();
     void keyOutsideAnyTable();
+    void settingBelowASection();
     void wrongTypesAndRanges();
     void choicesAreChecked();
     void paletteChecks();
@@ -55,7 +57,7 @@ private Q_SLOTS:
     void everySpecIsInTheReference();
 
     // Copying a setting into the user's file.
-    void insertCreatesTable();
+    void insertAddsDottedLine();
     void insertUnderExistingTable();
     void insertIntoDottedTable();
     void insertBesideSubTables();
@@ -154,10 +156,10 @@ void TestConfig::setReplacesOrInserts()
     QVERIFY(dotted.has_value());
     QCOMPARE(*dotted, QStringLiteral("background.animation = \"plasma\"\n"));
 
-    // Missing: added under its table (created at the end).
+    // Missing: added with its full name, above the first section.
     const auto inserted = setSetting(QStringLiteral("[font]\nsize = 12\n"), *spec, settings);
     QVERIFY(inserted.has_value());
-    QCOMPARE(*inserted, QStringLiteral("[font]\nsize = 12\n\n[background]\nanimation = \"plasma\"\n"));
+    QCOMPARE(*inserted, QStringLiteral("background.animation = \"plasma\"\n\n[font]\nsize = 12\n"));
     QVERIFY(!parseSettings(*inserted).hasErrors());
     QCOMPARE(parseSettings(*inserted).settings.backgroundAnimation, QStringLiteral("plasma"));
 
@@ -949,7 +951,7 @@ void TestConfig::unknownKeySuggestsFixInPlace()
     QCOMPARE(warning.column, 3);
     QCOMPARE(warning.length, 4);
     QCOMPARE(warning.replacement, QStringLiteral("size"));
-    QVERIFY(warning.message.contains(QStringLiteral("Did you mean “size”")));
+    QVERIFY(warning.message.contains(QStringLiteral("Did you mean font.size?")));
 
     // The typo is ignored; the rest of the file applies.
     QCOMPARE(result.settings.fontSize, Settings{}.fontSize);
@@ -959,10 +961,10 @@ void TestConfig::keyInTheWrongTable()
 {
     const ParseResult result = parseSettings(QStringLiteral("[terminal]\nsize = 13\nforeground = \"#ffffff\"\n"));
     QCOMPARE(result.count(Severity::Warning), 2);
-    QVERIFY(result.diagnostics.at(0).message.contains(QStringLiteral("[font]")));
-    QVERIFY(result.diagnostics.at(1).message.contains(QStringLiteral("[colors]")));
+    QVERIFY(result.diagnostics.at(0).message.contains(QStringLiteral("Did you mean font.size?")));
+    QVERIFY(result.diagnostics.at(1).message.contains(QStringLiteral("Did you mean colors.foreground?")));
 
-    // Moving is needed, so there is no in-place fix.
+    // The table's name is elsewhere, so there is no in-place fix.
     QVERIFY(result.diagnostics.at(0).replacement.isEmpty());
 
     // A typo of another table's key.
@@ -974,12 +976,48 @@ void TestConfig::keyOutsideAnyTable()
 {
     const ParseResult result = parseSettings(QStringLiteral("padding = 4\nszie = 3\n"));
     QCOMPARE(result.count(Severity::Warning), 2);
-    QVERIFY(result.diagnostics.at(0).message.contains(QStringLiteral("[terminal]")));
-    QVERIFY(result.diagnostics.at(1).message.contains(QStringLiteral("“size” under [font]")));
+    QVERIFY(result.diagnostics.at(0).message.contains(QStringLiteral("terminal.padding")));
+    QVERIFY(result.diagnostics.at(1).message.contains(QStringLiteral("Did you mean font.size?")));
+
+    // One setting has that key, so its full name is a fix in place; "theme"
+    // could be two.
+    QCOMPARE(result.diagnostics.at(0).replacement, QStringLiteral("terminal.padding"));
+    QVERIFY(result.diagnostics.at(1).replacement.isEmpty());
+    const ParseResult ambiguous = parseSettings(QStringLiteral("theme = \"light\"\n"));
+    QVERIFY(ambiguous.diagnostics.front().message.contains(QStringLiteral("interface.theme or colors.theme")));
+    QVERIFY(ambiguous.diagnostics.front().replacement.isEmpty());
 
     // A known table name used as a value.
     const ParseResult value = parseSettings(QStringLiteral("font = 12\n"));
     QCOMPARE(value.count(Severity::Error), 1);
+}
+
+void TestConfig::settingBelowASection()
+{
+    // Pasted at the end of the file, a full name lands inside the last
+    // section; each kind of section says so instead of "unknown key".
+    const QStringList texts = {
+        QStringLiteral("[keybindings]\nnew-tab = \"f2\"\nfont.size = 13\n"),
+        QStringLiteral("[cursor]\nblink = false\nfont.size = 13\n"),
+        QStringLiteral("[layouts.dev]\nshape = \"a | b\"\nfont.size = 13\n"),
+        QStringLiteral("[layouts.dev]\nshape = \"a | b\"\n\n[layouts.dev.panes]\na = { command = \"htop\" }\nfont.size = 13\n"),
+    };
+
+    for (const QString& text : texts) {
+        const ParseResult result = parseSettings(text);
+        QVERIFY2(!result.hasErrors(), qPrintable(text));
+        QCOMPARE(result.count(Severity::Warning), 1);
+        const Diagnostic& warning = result.diagnostics.front();
+        QCOMPARE(warning.line, static_cast<int>(text.count(QLatin1Char('\n'))));
+        QVERIFY2(warning.message.contains(QStringLiteral("“font.size” is below the [")), qPrintable(warning.message));
+        QVERIFY(warning.message.contains(QStringLiteral("above the first [section]")));
+        QCOMPARE(result.settings.fontSize, Settings{}.fontSize);
+    }
+
+    // A pane may be named like a table, and written with dotted keys.
+    const ParseResult pane = parseSettings(QStringLiteral("[layouts.dev]\nshape = \"font | b\"\n\n[layouts.dev.panes]\nfont.command = \"htop\"\n"));
+    QVERIFY(pane.diagnostics.empty());
+    QCOMPARE(pane.settings.layouts.front().panes.at(QStringLiteral("font")).command, QStringLiteral("htop"));
 }
 
 void TestConfig::wrongTypesAndRanges()
@@ -1238,9 +1276,10 @@ void TestConfig::everySpecIsInTheReference()
 
         // Either a setting or an action, never both.
         QCOMPARE(entry.spec == nullptr, entry.action.has_value());
-        const QString key = entry.spec != nullptr ? QString(entry.spec->key) : QString(actionSpec(*entry.action).name);
+        const QString key = entry.spec != nullptr ? entry.spec->name() : QString(actionSpec(*entry.action).name);
 
-        // The value's first line is "key = ..." for this entry.
+        // The value's first line is "key = ..." for this entry: a setting's
+        // full name, an action's name under [keybindings].
         const QStringList covered = lines.mid(entry.firstLine, entry.lastLine - entry.firstLine + 1);
 
         const bool hasValue = std::ranges::any_of(covered, [&key](const QString& line) {
@@ -1252,6 +1291,10 @@ void TestConfig::everySpecIsInTheReference()
     }
 
     QVERIFY(reference.entryAt(0) == nullptr);
+
+    // Settings stand on their own lines; the only section is [keybindings].
+    QCOMPARE(lines.filter(QRegularExpression(QStringLiteral("^\\["))), QStringList{QStringLiteral("[keybindings]")});
+    QVERIFY(lines.indexOf(QStringLiteral("font.size = 11.0")) < lines.indexOf(QStringLiteral("[keybindings]")));
 }
 
 void TestConfig::actionCatalogue()
@@ -1455,20 +1498,41 @@ void TestConfig::insertKeyBindingUsesDefault()
     QVERIFY(buildReference(&mine).text.contains(QStringLiteral("# Yours: \"f2\"")));
 }
 
-void TestConfig::insertCreatesTable()
+void TestConfig::insertAddsDottedLine()
 {
     const SettingSpec& size = *findSetting(u"font", u"size");
     const auto empty = insertSetting(QString(), size, Settings{});
     QVERIFY(empty);
-    QCOMPARE(empty->text, QStringLiteral("[font]\nsize = 11.0\n"));
+    QCOMPARE(empty->text, QStringLiteral("font.size = 11.0\n"));
     QCOMPARE(empty->text.mid(empty->position, 4), QStringLiteral("11.0"));
     QVERIFY(empty->inserted);
 
-    const auto after = insertSetting(QStringLiteral("# mine\n[colors]\ncursor = \"#ffffff\"\n"), size, Settings{});
-    QVERIFY(after);
-    QCOMPARE(after->text, QStringLiteral("# mine\n[colors]\ncursor = \"#ffffff\"\n\n[font]\nsize = 11.0\n"));
-    QCOMPARE(after->text.mid(after->position, 4), QStringLiteral("11.0"));
-    QVERIFY(parseSettings(after->text).diagnostics.size() == 1);
+    // Above the first section and the comment right above it: below a header
+    // the line would belong to that section.
+    const auto above = insertSetting(QStringLiteral("# intro\n\n# mine\n[colors]\ncursor = \"#ffffff\"\n"), size, Settings{});
+    QVERIFY(above);
+    QCOMPARE(above->text, QStringLiteral("# intro\n\nfont.size = 11.0\n\n# mine\n[colors]\ncursor = \"#ffffff\"\n"));
+    QCOMPARE(above->text.mid(above->position, 4), QStringLiteral("11.0"));
+    QVERIFY(parseSettings(above->text).diagnostics.size() == 1);
+
+    // After the top-level settings already there, other tables' included.
+    const auto beside = insertSetting(QStringLiteral("cursor.blink = false\n\n[keybindings]\nnew-tab = \"f2\"\n"), size, Settings{});
+    QVERIFY(beside);
+    QCOMPARE(beside->text, QStringLiteral("cursor.blink = false\nfont.size = 11.0\n\n[keybindings]\nnew-tab = \"f2\"\n"));
+    QCOMPARE(beside->text.mid(beside->position, 4), QStringLiteral("11.0"));
+    QCOMPARE(parseSettings(beside->text).count(Severity::Warning), 0);
+
+    // A multi-line value ends at its last line, whatever that line looks like.
+    const auto multi = insertSetting(QStringLiteral("terminal.shell = \"\"\"\nfish\n# not a comment\"\"\"\n"), size, Settings{});
+    QVERIFY(multi);
+    QVERIFY(multi->text.endsWith(QStringLiteral("# not a comment\"\"\"\nfont.size = 11.0\n")));
+
+    // The palette goes in whole, with its full name.
+    const auto palette = insertSetting(QStringLiteral("[keybindings]\n"), *findSetting(u"colors", u"palette"), Settings{});
+    QVERIFY(palette);
+    QVERIFY(palette->text.startsWith(QStringLiteral("colors.palette = [\n")));
+    QVERIFY(palette->text.endsWith(QStringLiteral("]\n\n[keybindings]\n")));
+    QCOMPARE(parseSettings(palette->text).settings.palette, Settings{}.palette);
 }
 
 void TestConfig::insertUnderExistingTable()
@@ -1545,7 +1609,12 @@ void TestConfig::insertWithoutTrailingNewline()
 
     const auto table = insertSetting(QStringLiteral("# only a comment"), family, Settings{});
     QVERIFY(table);
-    QCOMPARE(table->text, QStringLiteral("# only a comment\n\n[font]\nfamily = \"JetBrains Mono\"\n"));
+    QCOMPARE(table->text, QStringLiteral("# only a comment\n\nfont.family = \"JetBrains Mono\"\n"));
+
+    const auto dotted = insertSetting(QStringLiteral("cursor.blink = false"), family, Settings{});
+    QVERIFY(dotted);
+    QCOMPARE(dotted->text, QStringLiteral("cursor.blink = false\nfont.family = \"JetBrains Mono\"\n"));
+    QCOMPARE(dotted->text.mid(dotted->position, 1), QStringLiteral("\""));
 }
 
 void TestConfig::insertRefusesBrokenOrInlineTables()
