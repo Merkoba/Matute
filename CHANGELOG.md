@@ -53,6 +53,8 @@ were written up afterwards from the commit history.
 
 ### Fixed
 
+- Selecting text in the settings window and releasing the button over the
+  main window no longer shrinks the selection to a few characters.
 - Restart Daemon on the incompatible-daemon card works with the Nix
   package, whose daemon runs under a wrapped name and was refused as "not
   matuted".

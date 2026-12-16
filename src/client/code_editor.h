@@ -6,6 +6,7 @@
 #include "config/config_file.h"
 
 #include <QPlainTextEdit>
+#include <QPointF>
 #include <QSyntaxHighlighter>
 
 #include <vector>
@@ -78,6 +79,7 @@ public:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
     bool event(QEvent* event) override;
 
 private:
@@ -88,6 +90,11 @@ private:
     QWidget* m_gutter;
     TomlHighlighter* m_highlighter;
     std::vector<config::Diagnostic> m_diagnostics;
+
+    // Where the pointer last really was during a drag (viewport and global
+    // coordinates), for the auto-scroll ticks (see mouseMoveEvent).
+    QPointF m_dragPosition;
+    QPointF m_dragGlobalPosition;
 };
 
 } // namespace matute::client

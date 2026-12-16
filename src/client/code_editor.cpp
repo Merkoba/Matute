@@ -7,6 +7,7 @@
 
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTextBlock>
 #include <QToolTip>
@@ -522,6 +523,38 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
     }
 
     QPlainTextEdit::keyPressEvent(event);
+}
+
+void CodeEditor::mouseMoveEvent(QMouseEvent* event)
+{
+    // While a drag-selection has the pointer outside the text, Qt scrolls on a
+    // timer and extends the selection with a mouse move it makes up at
+    // QCursor::pos(). On Wayland that position is relative to whichever of
+    // our windows the pointer entered last, so once the button is released
+    // over another Matute window (the main window, beside the settings) a
+    // tick that fires before the release is delivered reads that window's
+    // coordinates as ours and the selection jumps there. Those made-up moves
+    // (not spontaneous) are replayed at the last position the pointer really
+    // reported instead: the same thing while the drag goes on, and harmless
+    // after it.
+    if (event->spontaneous()) {
+        m_dragPosition = event->position();
+        m_dragGlobalPosition = event->globalPosition();
+        QPlainTextEdit::mouseMoveEvent(event);
+        return;
+    }
+
+    QMouseEvent replay(
+        QEvent::MouseMove,
+        m_dragPosition,
+        viewport()->mapTo(window(), m_dragPosition),
+        m_dragGlobalPosition,
+        event->button(),
+        event->buttons(),
+        event->modifiers()
+    );
+
+    QPlainTextEdit::mouseMoveEvent(&replay);
 }
 
 bool CodeEditor::event(QEvent* event)

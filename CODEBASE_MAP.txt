@@ -489,7 +489,7 @@ src/client/   (library matute_client + executable matute)
                         paneRect / dividerCenter for tests.
   code_editor.h/.cpp    CodeEditor (QPlainTextEdit): line gutter with problem dots, current line, diagnostics as wavy/dotted
                         underlines (ExtraSelections) + tooltips, range/diagnosticAt/goTo; toggleComment (Ctrl+/ in
-                        keyPressEvent, Shift allowed; editable only); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
+                        keyPressEvent, Shift allowed; editable only); mouseMoveEvent (auto-scroll ticks replayed at the last real pointer position: QCursor::pos() is another window's on Wayland); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
                         keys, strings, numbers; multi-line strings + array depth in the block state).
 
 src/ctl/      (library matute_ctl + executable matutectl)
@@ -539,7 +539,7 @@ tests/
                         sizes / names, layoutFormatsAsToml + normalizedLayout, setLayoutsKeepsTheRest: unchanged text kept, changed /
                         removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
                         strings, inline / dotted layouts and broken input refused).
-  test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow
+  test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves)
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow

@@ -15,11 +15,13 @@
 #include "client/title_bar.h"
 #include "config/config_file.h"
 
+#include <QApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -45,6 +47,7 @@ private Q_SLOTS:
     void saveConfirmsWarnings();
     void fixReplacesTypo();
     void copyFromReference();
+    void dragSelectionIgnoresMadeUpMoves();
     void ctrlSlashTogglesComments();
     void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
@@ -241,6 +244,39 @@ void TestSettingsWindow::copyFromReference()
     // The reference now shows the user's value.
     window.showReference();
     QVERIFY(window.referenceView().toPlainText().contains(QStringLiteral("# Yours: 15.0")));
+}
+
+void TestSettingsWindow::dragSelectionIgnoresMadeUpMoves()
+{
+    write(QStringLiteral("font.size = 13\nfont.family = \"Mono\"\ncursor.blink = false\ntabs.bell = \"off\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.resize(800, 500);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    CodeEditor& editor = window.fileEditor();
+    QWidget* viewport = editor.viewport();
+    const int lineHeight = editor.fontMetrics().lineSpacing();
+
+    // Drag from the first line down to the third and on, out to the left of
+    // the text.
+    QTest::mousePress(viewport, Qt::LeftButton, {}, QPoint(60, lineHeight / 2));
+    QTest::mouseMove(viewport, QPoint(40, (lineHeight * 5) / 2));
+    QTest::mouseMove(viewport, QPoint(-30, (lineHeight * 5) / 2));
+    const QString selected = editor.textCursor().selectedText();
+    QVERIFY(selected.contains(QStringLiteral("font.family")));
+
+    // Qt's auto-scroll tick makes up a move at QCursor::pos(), which on
+    // Wayland can be another window's coordinates (here: back on the first
+    // line). It must not move the selection.
+    const QPointF elsewhere(62, lineHeight / 2.0);
+    QMouseEvent tick(QEvent::MouseMove, elsewhere, viewport->mapTo(&window, elsewhere), viewport->mapToGlobal(elsewhere), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(viewport, &tick);
+    QCOMPARE(editor.textCursor().selectedText(), selected);
+
+    QTest::mouseRelease(viewport, Qt::LeftButton, {}, QPoint(-30, (lineHeight * 5) / 2));
+    QCOMPARE(editor.textCursor().selectedText(), selected);
 }
 
 void TestSettingsWindow::ctrlSlashTogglesComments()
