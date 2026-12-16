@@ -302,7 +302,7 @@ the GUI's: a mirror gets `-32602`.
 | `pane.input.key`    | `{"pane", "action": "press" | "repeat" | "release", "code": "KeyA", "mods": u16, "consumed_mods": u16, "text": "a", "unshifted": u32, "composing": false}` |
 | `pane.input.text`   | `{"pane", "text": "日本"}` (IME commit; written to the PTY as plain UTF-8, C0 controls dropped, never paste-bracketed) |
 | `pane.input.paste`  | `{"pane", "text": "...", "source": "clipboard" | "primary"}` (`ghostty_terminal_paste`: bracketed while mode 2004 is on; ESC and other unsafe control characters in the text are replaced, so a paste can't inject escape sequences) |
-| `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "buttons_down": bool}` — `x,y` in device pixels relative to the grid origin (inside the padding); the encoder derives cells from them |
+| `pane.input.mouse`  | `{"pane", "action": "press" | "release" | "motion", "button": "left" | "middle" | "right" | "wheel_up" | "wheel_down" | "wheel_left" | "wheel_right" | "none", "mods": u16, "x": float, "y": float, "buttons_down": bool, "cells"?: bool}` — `x,y` in device pixels relative to the grid origin (inside the padding); the encoder derives cells from them. With `"cells": true` they count cells instead (`2.5` = the middle of the third), for a client that doesn't draw the pane at its cell size (the web page); the daemon turns them into the pane's pixels |
 | `pane.input.focus`  | `{"pane", "focused": bool}` |
 
 - `code` is a W3C `KeyboardEvent.code` name (`"KeyA"`, `"Enter"`,
@@ -471,9 +471,11 @@ matutectl.
 `matute-web` relays a browser's JSON-RPC messages to the daemon over a
 mirror connection of its own, and the daemon's back, unchanged. From the
 browser it lets through the requests `session.watch` and `pane.read_rows`
-and the notifications `pane.input.key`, `pane.input.text` and
-`pane.input.paste`; any other request is answered `-32601` by the bridge,
-any other notification dropped. Before that, the browser's first message
+and the notifications `pane.input.key`, `pane.input.text`,
+`pane.input.paste` and, of `pane.input.mouse`, only a `press` of a wheel
+button (`wheel_up`, `wheel_down`, `wheel_left`, `wheel_right`; clicks,
+releases and motion are dropped); any other request is answered `-32601`
+by the bridge, any other notification dropped. Before that, the browser's first message
 must be `{"method": "web.auth", "params": {"token": "..."}}`; the bridge
 answers with the notification `web.ready` (params: the attach result plus
 `"version"`) or `web.denied {"reason": "token" | "daemon" | "version"}`

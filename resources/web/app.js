@@ -90,6 +90,19 @@
     const HISTORY_FIRST_PAGE = 300;
     const HISTORY_PAGE = 200;
 
+    // Scrolling past an edge of the terminal (see scrollPast) counts in
+    // wheel notches. One notch is this much of a finger's drag, in CSS
+    // pixels (once it has moved PULL_SLOP_PX, so that a tap isn't a drag),
+    // and this much of a wheel event's delta in pixels (touchpads send many
+    // small ones) or in lines; it is worth this many arrow keys to a program
+    // that takes those. No single event counts for more than MAX_NOTCHES.
+    const PULL_PX = 12;
+    const PULL_SLOP_PX = 16;
+    const WHEEL_NOTCH_PX = 40;
+    const WHEEL_NOTCH_LINES = 3;
+    const ARROWS_PER_NOTCH = 3;
+    const MAX_NOTCHES = 8;
+
     // Text sizes, in CSS pixels. Fitted text never gets smaller than
     // FIT_MIN: below that the pane scrolls sideways instead.
     const FONT_MIN = 4;
@@ -129,7 +142,10 @@
 
         ctrlArmed: false,
         history: null,
-        lastScroll: 0,
+
+        // Whether the view keeps up with the cursor of a pane taller than
+        // the screen: until the user scrolls it out of view.
+        follow: true,
     };
 
     // The pane's screen as last received.
@@ -140,6 +156,9 @@
         historyRows: 0,
         historyDropped: 0,
         cursor: null,
+
+        // What the program in the pane asked for (screen.update's "modes").
+        modes: {},
     };
 
     const conn = {
@@ -698,6 +717,8 @@
         term.rows = 0;
         term.rowEls = [];
         term.cursor = null;
+        term.modes = {};
+        state.follow = true;
         el.rows.replaceChildren();
         el.cursor.hidden = true;
     }
@@ -879,6 +900,7 @@
         term.historyRows = Number(update.history_rows) || 0;
         term.historyDropped = Number(update.history_dropped) || 0;
         term.cursor = update.cursor || null;
+        term.modes = update.modes || {};
 
         if (resized) {
             layoutGrid();
@@ -905,9 +927,9 @@
     }
 
     // Keeps the cursor's row in view when the pane is taller than the
-    // screen, unless the user just scrolled somewhere themselves.
+    // screen, unless the user scrolled away from it.
     function followCursor() {
-        if (state.history || !term.cursor || Date.now() - state.lastScroll < 3000) {
+        if (state.history || !state.follow || !term.cursor) {
             return;
         }
 
@@ -918,11 +940,29 @@
         }
     }
 
-    for (const type of ['wheel', 'touchmove']) {
-        el.term.addEventListener(type, () => {
-            state.lastScroll = Date.now();
-        }, { passive: true });
+    // Goes back to keeping up with the cursor: a new pane, typing, leaving
+    // the history.
+    function resumeFollowing() {
+        state.follow = true;
+        followCursor();
     }
+
+    // Following stops when a scroll leaves the cursor's row out of view and
+    // starts again when one brings it back. Scrolling to the cursor (ours)
+    // leaves it in view, so this needs no telling who scrolled, and it
+    // covers what sends no wheel or touch events: scrollbars, a pan that the
+    // browser took over, keys.
+    el.term.addEventListener('scroll', () => {
+        const row = term.cursor && term.rowEls[term.cursor.y];
+
+        if (state.history || !row) {
+            return;
+        }
+
+        const box = el.term.getBoundingClientRect();
+        const rect = row.getBoundingClientRect();
+        state.follow = rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
+    }, { passive: true });
 
     // ---------------------------------------------------------------- text size
 
@@ -968,6 +1008,16 @@
         el.grid.style.width = `${cell * cols}px`;
         el.history.style.width = `${cell * cols}px`;
         el.fit.setAttribute('aria-pressed', String(!state.fontPx));
+        updateTouchMode();
+    }
+
+    // While the whole pane fits there is nothing for a finger to pan, and a
+    // drag is ours to turn into wheel notches (see scrollPast): the browser
+    // is told so, or it may take the drag for a gesture of its own and stop
+    // reporting it halfway. A pane that scrolls keeps the browser's panning.
+    function updateTouchMode() {
+        const fits = !state.history && el.term.scrollHeight <= el.term.clientHeight && el.term.scrollWidth <= el.term.clientWidth;
+        el.term.classList.toggle('fits', fits);
     }
 
     function currentFont() {
@@ -1000,8 +1050,11 @@
 
     // History is a snapshot: the last rows of the pane (scrollback and
     // screen) as they were when it was opened, with older pages loaded as
-    // the user scrolls up. The live screen carries on underneath.
-    function openHistory() {
+    // the user scrolls up. The live screen carries on underneath. `lift` is
+    // how far above its end it opens, in pixels: the screen it opens on is
+    // the one that was there already, so a scroll that opened it has to
+    // move something.
+    function openHistory(lift = 0) {
         if (!state.pane || !conn.ready || state.history) {
             return;
         }
@@ -1024,9 +1077,10 @@
         el.grid.hidden = true;
         el.live.hidden = false;
         el.historyButton.setAttribute('aria-pressed', 'true');
+        updateTouchMode();
 
         loadHistory(from, total - from).then(() => {
-            el.term.scrollTop = el.term.scrollHeight;
+            el.term.scrollTop = el.term.scrollHeight - el.term.clientHeight - lift;
         });
     }
 
@@ -1041,8 +1095,9 @@
         el.grid.hidden = false;
         el.live.hidden = true;
         el.historyButton.setAttribute('aria-pressed', 'false');
+        updateTouchMode();
         el.term.scrollTop = el.term.scrollHeight;
-        followCursor();
+        resumeFollowing();
     }
 
     // Loads rows [from, from + count) and puts them above what is there.
@@ -1123,6 +1178,136 @@
         }
     }, { passive: true });
 
+    // The cell under a point of the window, as pane.input.mouse wants it
+    // ("cells": fractions count, 2.5 is the middle of the third cell).
+    function cellAt(clientX, clientY) {
+        const box = el.grid.getBoundingClientRect();
+        const cell = parseFloat(el.term.style.getPropertyValue('--cw')) || 1;
+        const row = parseFloat(el.term.style.getPropertyValue('--rh')) || 1;
+        const within = (value, cells) => Math.min(Math.max(value, 0), Math.max(cells, 1) - 0.01);
+        return { x: within((clientX - box.left) / cell, term.cols), y: within((clientY - box.top) / row, term.rows) };
+    }
+
+    // Scrolling past an edge of what the page shows: `direction` is -1 for
+    // up and +1 for down, `notches` how many wheel steps of it there are
+    // (may be 0: not a whole one yet) and `point` where the pointer is.
+    // Like the window, a program that asked for the mouse gets the wheel
+    // (Shift keeps it from it), one that fills the screen gets arrow keys,
+    // and a shell's screen scrolls into its history, which scrolling down
+    // past its end leaves again. So the wheel and a finger work when the
+    // whole pane fits the screen and nothing scrolls by itself.
+    function scrollPast(direction, notches, point, shift) {
+        const history = state.history;
+
+        // Positions are fractions of a pixel on a scaled screen.
+        const atTop = el.term.scrollTop < 2;
+        const atEnd = el.term.scrollTop + el.term.clientHeight > el.term.scrollHeight - 2;
+
+        if (history) {
+            if (direction > 0 && !history.loading && atEnd) {
+                closeHistory();
+            }
+
+            return;
+        }
+
+        if (!(direction < 0 ? atTop : atEnd)) {
+            return;
+        }
+
+        if (term.modes.mouse_tracking && !shift) {
+            const at = cellAt(point.x, point.y);
+
+            for (let i = 0; i < notches; i += 1) {
+                notify('pane.input.mouse', {
+                    pane: state.pane,
+                    action: 'press',
+                    button: direction < 0 ? 'wheel_up' : 'wheel_down',
+                    mods: 0,
+                    x: at.x,
+                    y: at.y,
+                    cells: true,
+                });
+            }
+        } else if (term.modes.alt_screen && term.modes.alt_scroll) {
+            for (let i = 0; i < notches * ARROWS_PER_NOTCH; i += 1) {
+                notify('pane.input.key', {
+                    pane: state.pane,
+                    action: 'press',
+                    code: direction < 0 ? 'ArrowUp' : 'ArrowDown',
+                    mods: 0,
+                    consumed_mods: 0,
+                    text: '',
+                    unshifted: 0,
+                });
+            }
+        } else if (direction < 0 && term.historyRows > 0) {
+            openHistory(3 * (parseFloat(el.term.style.getPropertyValue('--rh')) || 0));
+        }
+    }
+
+    // Wheel travel that hasn't made a whole notch yet (touchpads send small steps).
+    let wheelRest = 0;
+
+    // A wheel event comes before the scrolling it causes, so the notch that
+    // reaches an edge doesn't count as going past it. Ctrl+wheel zooms the page.
+    el.term.addEventListener('wheel', (event) => {
+        if (!event.deltaY || event.ctrlKey) {
+            return;
+        }
+
+        // In pixels, lines or pages, depending on the browser and the device.
+        const unit = [WHEEL_NOTCH_PX, WHEEL_NOTCH_LINES, 1][event.deltaMode] || WHEEL_NOTCH_PX;
+
+        // Turning back starts over.
+        if (Math.sign(wheelRest) !== Math.sign(event.deltaY)) {
+            wheelRest = 0;
+        }
+
+        wheelRest += event.deltaY / unit;
+        const notches = Math.min(Math.trunc(Math.abs(wheelRest)), MAX_NOTCHES);
+        wheelRest -= Math.sign(wheelRest) * Math.trunc(Math.abs(wheelRest));
+        scrollPast(Math.sign(event.deltaY), notches, { x: event.clientX, y: event.clientY }, event.shiftKey);
+    }, { passive: true });
+
+    // A one-finger drag: where it stood when it last counted as a notch (or
+    // started), and whether it has moved far enough to be a drag at all.
+    let pullStart = null;
+    let pulling = false;
+
+    el.term.addEventListener('touchstart', (event) => {
+        pullStart = event.touches.length === 1 ? event.touches[0].clientY : null;
+        pulling = false;
+    }, { passive: true });
+
+    // A finger moves the other way from the content: down scrolls up. Every
+    // PULL_PX of the drag is one notch, for as long as it goes on; what is
+    // left over counts toward the next one, so a slow drag loses nothing.
+    el.term.addEventListener('touchmove', (event) => {
+        if (pullStart === null || event.touches.length !== 1) {
+            return;
+        }
+
+        const touch = event.touches[0];
+
+        if (!pulling) {
+            if (Math.abs(touch.clientY - pullStart) < PULL_SLOP_PX) {
+                return;
+            }
+
+            pulling = true;
+            pullStart += Math.sign(touch.clientY - pullStart) * PULL_SLOP_PX;
+        }
+
+        const moved = touch.clientY - pullStart;
+        const whole = Math.trunc(Math.abs(moved) / PULL_PX);
+
+        if (whole > 0) {
+            pullStart += Math.sign(moved) * whole * PULL_PX;
+            scrollPast(moved > 0 ? -1 : 1, Math.min(whole, MAX_NOTCHES), { x: touch.clientX, y: touch.clientY }, false);
+        }
+    }, { passive: true });
+
     el.historyButton.addEventListener('click', () => {
         if (state.history) {
             closeHistory();
@@ -1194,6 +1379,7 @@
         }
 
         closeHistory();
+        resumeFollowing();
         const typed = text || '';
         const unshifted = unshiftedOf(code, typed);
 
@@ -1214,6 +1400,7 @@
     function sendText(text) {
         if (state.pane && text) {
             closeHistory();
+            resumeFollowing();
             notify('pane.input.text', { pane: state.pane, text });
         }
     }
@@ -1358,6 +1545,7 @@
 
         if (state.pane && text) {
             closeHistory();
+            resumeFollowing();
             notify('pane.input.paste', { pane: state.pane, text, source: 'clipboard' });
         }
     });

@@ -7,6 +7,7 @@
 #include "common/logging.h"
 #include "common/web_token.h"
 #include "protocol/messages.h"
+#include "protocol/screen.h"
 
 #include <QJsonDocument>
 #include <QLocalSocket>
@@ -51,6 +52,14 @@ constexpr std::array kAllowedNotifications = {
     method::kPaneInputPaste,
 };
 
+// The buttons a pane.input.mouse from a browser may carry.
+constexpr std::array kWheelButtons = {
+    protocol::MouseButton::WheelUp,
+    protocol::MouseButton::WheelDown,
+    protocol::MouseButton::WheelLeft,
+    protocol::MouseButton::WheelRight,
+};
+
 } // namespace
 
 bool requestAllowed(QStringView name)
@@ -60,8 +69,20 @@ bool requestAllowed(QStringView name)
     });
 }
 
-bool notificationAllowed(QStringView name)
+bool notificationAllowed(QStringView name, const QJsonObject& params)
 {
+    // Of the mouse, only the wheel: scrolling inside a program is reading,
+    // clicking in it is not what the page is for.
+    if (name == method::kPaneInputMouse) {
+        const auto mouse = protocol::MouseInput::fromJson(params);
+
+        if (!mouse || mouse->action != protocol::MouseAction::Press) {
+            return false;
+        }
+
+        return std::ranges::contains(kWheelButtons, mouse->button);
+    }
+
     return std::ranges::any_of(kAllowedNotifications, [name](QLatin1StringView allowed) {
         return name == allowed;
     });
@@ -239,7 +260,7 @@ void WebSession::relayToDaemon(const QString& message)
             m_socket->sendTextMessage(QString::fromUtf8(protocol::encodeError(request->id, error)));
         }
     } else if (const auto* notification = std::get_if<protocol::Notification>(&*parsed)) {
-        if (notificationAllowed(notification->method)) {
+        if (notificationAllowed(notification->method, notification->params)) {
             sendToDaemon(json);
         }
     }

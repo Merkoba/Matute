@@ -721,8 +721,10 @@ the internet.
 On the page, every pane is a tab (splits are not drawn; one pane fills the
 screen) with its agent's state as a colored dot. A pane keeps the size it
 has in the window, scaled to fit. Below it: Esc, Tab, arrows, `^C` and a
-text field (**Send** types and presses Enter, **Type** only types). History,
-text size and a light/dark switch are in the corner. The window on the
+text field (**Send** types and presses Enter, **Type** only types). History
+(or scroll up with the wheel or a finger; programs that scroll themselves,
+like editors, get the wheel), text size and a light/dark switch are in the
+corner. The window on the
 desktop keeps working while the page is open, and looking at a pane on the
 phone doesn't switch tabs on the desktop.
 

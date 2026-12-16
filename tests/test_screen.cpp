@@ -282,6 +282,15 @@ void TestScreen::mouseInputValidation()
     QVERIFY(decoded.has_value());
     QCOMPARE(decoded->button, MouseButton::WheelLeft);
     QCOMPARE(decoded->x, -12.5);
+    QVERIFY(!decoded->cells);
+
+    // A position in cells says so; pixels are the default and stay unmarked.
+    QVERIFY(!mouse.toJson().contains(QLatin1String("cells")));
+    mouse.cells = true;
+    decoded = MouseInput::fromJson(reparse(mouse.toJson()));
+    QVERIFY(decoded.has_value());
+    QVERIFY(decoded->cells);
+    mouse.cells = false;
 
     QJsonObject json = mouse.toJson();
     json.insert(QStringLiteral("y"), 1e12);

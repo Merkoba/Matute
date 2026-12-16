@@ -331,6 +331,10 @@ struct MouseInput {
     double x = 0;
     double y = 0;
 
+    // x and y count cells instead (2.5 = the middle of the third): from a
+    // client that doesn't draw the pane at its cell size (the web page).
+    bool cells = false;
+
     // Some button is held (for drag reports).
     bool buttonsDown = false;
 

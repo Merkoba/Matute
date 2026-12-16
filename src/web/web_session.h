@@ -17,11 +17,13 @@ class QWebSocket;
 namespace matute::web {
 
 // True for the daemon requests a browser may make, and for the
-// notifications it may send: watching panes, reading their history and
-// typing. Everything else the protocol has (closing tabs, shutting the
-// daemon down, session settings...) stays out of reach of the web client.
+// notifications it may send: watching panes, reading their history, typing
+// and turning the wheel (pane.input.mouse with a wheel button; clicks and
+// motion are refused). Everything else the protocol has (closing tabs,
+// shutting the daemon down, session settings...) stays out of reach of the
+// web client.
 bool requestAllowed(QStringView method);
-bool notificationAllowed(QStringView method);
+bool notificationAllowed(QStringView method, const QJsonObject& params);
 
 // One browser: a WebSocket on one side and a connection of its own to the
 // daemon on the other (docs/web.md). The browser first proves it has the

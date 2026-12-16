@@ -11,8 +11,9 @@ were written up afterwards from the commit history.
   only, `http://127.0.0.1:7717`) that shows your panes and lets you type
   into them from a phone or another computer. Every pane is a tab with its
   agent's state, at the size it has in the window; below it are Esc, Tab,
-  the arrows, `^C` and a text field, plus history, text size and a
-  light/dark switch. `matutectl web` prints the address and the access
+  the arrows, `^C` and a text field, plus history (also by scrolling up
+  with the wheel or a finger, which scroll inside editors and other
+  full-screen programs too), text size and a light/dark switch. `matutectl web` prints the address and the access
   token; `tailscale serve --bg 7717` puts it on your tailnet, and
   `matutectl web --qr` then draws the tailnet address as a QR code for the
   phone's camera. **Web Access…** in the main menu turns it on and shows

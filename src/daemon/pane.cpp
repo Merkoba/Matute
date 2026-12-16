@@ -13,6 +13,7 @@
 #include <QSocketNotifier>
 #include <QUrl>
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <sys/wait.h>
@@ -405,7 +406,18 @@ void Pane::handlePaste(const QString& text, bool primary)
 
 void Pane::handleMouse(const protocol::MouseInput& mouse)
 {
-    sendInput(m_terminal->encodeMouse(mouse, m_size.cellWidth, m_size.cellHeight));
+    if (!mouse.cells) {
+        sendInput(m_terminal->encodeMouse(mouse, m_size.cellWidth, m_size.cellHeight));
+        return;
+    }
+
+    // A position in cells becomes one in this pane's pixels; a pane sized
+    // without a cell size counts one pixel per cell, as the encoder does.
+    protocol::MouseInput scaled = mouse;
+    scaled.cells = false;
+    scaled.x = mouse.x * std::max<std::uint32_t>(m_size.cellWidth, 1);
+    scaled.y = mouse.y * std::max<std::uint32_t>(m_size.cellHeight, 1);
+    sendInput(m_terminal->encodeMouse(scaled, m_size.cellWidth, m_size.cellHeight));
 }
 
 void Pane::handleFocus(bool focused)

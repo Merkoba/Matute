@@ -50,6 +50,8 @@ again (ones that are connected within half a minute).
   window on the desktop (or as it last was), scaled to fit the screen's
   width. Text never gets smaller than 6 px: a wide pane scrolls sideways
   instead. `A-` / `A+` pick a size, the frame button goes back to fitting.
+  A pane taller than the screen keeps its cursor in view until you scroll
+  away from it; scrolling back to the cursor, or typing, picks that up again.
 - **Typing.** The text field with **Send** types the text and presses Enter;
   **Type** types it without Enter (answers that are one key, like `y` or `2`).
   The key row has Esc, Tab, Shift+Tab, the arrows, Enter and `^C`
@@ -58,6 +60,14 @@ again (ones that are connected within half a minute).
   the window; Ctrl+V pastes, and Ctrl+C copies when text is selected.
 - **History** (the clock) shows the pane's scrollback as it is at that
   moment, loading older lines as you scroll up. **Back to live** returns.
+  The wheel or a finger does both too: scrolling up from the top of the
+  live screen opens the history, scrolling down past its end goes back to
+  live.
+- **Scrolling inside a program** works as in the window: a program that
+  asked for the mouse (an editor, `htop`) gets the wheel, and one that
+  fills the screen without asking (`less`, `man`) gets arrow keys. A finger
+  dragged over the terminal counts as the wheel. Shift+wheel goes to the
+  history instead.
 - **Light or dark** (sun/moon) is the page's own setting, remembered per
   browser. The terminal keeps the colors of the session's color theme.
 
@@ -66,8 +76,8 @@ window keeps working while the page is open: both show the same panes, and
 both can type.
 
 What it can't do, on purpose: open, close, split or resize panes, change
-settings, or shut the daemon down. Mouse input and OSC 52 clipboard writes
-aren't forwarded either.
+settings, or shut the daemon down. Of the mouse only the wheel is forwarded
+(no clicks, no pointer motion), and OSC 52 clipboard writes aren't.
 
 ## How it works
 

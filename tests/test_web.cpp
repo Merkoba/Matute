@@ -263,9 +263,31 @@ void TestWeb::methodFilter()
     // What the page uses.
     QVERIFY(requestAllowed(u"session.watch"));
     QVERIFY(requestAllowed(u"pane.read_rows"));
-    QVERIFY(notificationAllowed(u"pane.input.key"));
-    QVERIFY(notificationAllowed(u"pane.input.text"));
-    QVERIFY(notificationAllowed(u"pane.input.paste"));
+    QVERIFY(notificationAllowed(u"pane.input.key", {}));
+    QVERIFY(notificationAllowed(u"pane.input.text", {}));
+    QVERIFY(notificationAllowed(u"pane.input.paste", {}));
+
+    // Of the mouse, the wheel only.
+    protocol::MouseInput mouse;
+    mouse.pane = 1;
+    mouse.cells = true;
+
+    for (const auto button : {protocol::MouseButton::WheelUp, protocol::MouseButton::WheelDown, protocol::MouseButton::WheelLeft, protocol::MouseButton::WheelRight}) {
+        mouse.button = button;
+        QVERIFY(notificationAllowed(u"pane.input.mouse", mouse.toJson()));
+    }
+
+    for (const auto button : {protocol::MouseButton::Left, protocol::MouseButton::Middle, protocol::MouseButton::Right, protocol::MouseButton::None}) {
+        mouse.button = button;
+        QVERIFY(!notificationAllowed(u"pane.input.mouse", mouse.toJson()));
+    }
+
+    mouse.button = protocol::MouseButton::WheelUp;
+    mouse.action = protocol::MouseAction::Motion;
+    QVERIFY(!notificationAllowed(u"pane.input.mouse", mouse.toJson()));
+    mouse.action = protocol::MouseAction::Release;
+    QVERIFY(!notificationAllowed(u"pane.input.mouse", mouse.toJson()));
+    QVERIFY(!notificationAllowed(u"pane.input.mouse", {}));
 
     // Everything that changes the session, its settings or the daemon stays out.
     for (const QStringView name : {u"daemon.shutdown", u"session.attach", u"session.configure", u"hello", u"tab.create", u"tab.close",
@@ -273,8 +295,8 @@ void TestWeb::methodFilter()
         QVERIFY2(!requestAllowed(name), qPrintable(name.toString()));
     }
 
-    for (const QStringView name : {u"pane.input.mouse", u"pane.input.focus", u"session.watch", u"daemon.shutdown", u""}) {
-        QVERIFY2(!notificationAllowed(name), qPrintable(name.toString()));
+    for (const QStringView name : {u"pane.input.focus", u"session.watch", u"daemon.shutdown", u""}) {
+        QVERIFY2(!notificationAllowed(name, {}), qPrintable(name.toString()));
     }
 }
 
@@ -514,7 +536,10 @@ void TestWeb::relaysBetweenBrowserAndDaemon()
     QCOMPARE(waitForMessage(messages, isReply(3)).value(QLatin1String("error")).toObject().value(QLatin1String("code")).toInt(), -32601);
     request(4, QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab->toObject().value(QLatin1String("tab")).toInt()}});
     QCOMPARE(waitForMessage(messages, isReply(4)).value(QLatin1String("error")).toObject().value(QLatin1String("code")).toInt(), -32601);
-    notify(QStringLiteral("pane.input.mouse"), {{QStringLiteral("pane"), pane}});
+    protocol::MouseInput click;
+    click.pane = static_cast<protocol::PaneId>(pane);
+    click.button = protocol::MouseButton::Left;
+    notify(QStringLiteral("pane.input.mouse"), click.toJson());
     socket.sendTextMessage(QStringLiteral("not json"));
     request(5, QStringLiteral("session.watch"), {{QStringLiteral("panes"), QJsonArray{pane}}});
     QVERIFY(waitForMessage(messages, isReply(5)).contains(QLatin1String("result")));

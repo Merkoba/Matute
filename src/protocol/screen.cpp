@@ -1459,7 +1459,7 @@ std::expected<TextInput, QString> TextInput::fromJson(const QJsonObject& json, b
 
 QJsonObject MouseInput::toJson() const
 {
-    return QJsonObject{
+    QJsonObject json{
         {QStringLiteral("pane"), paneValue(pane)},
         {QStringLiteral("action"), nameOf(kMouseActions, action)},
         {QStringLiteral("button"), nameOf(kMouseButtons, button)},
@@ -1468,6 +1468,12 @@ QJsonObject MouseInput::toJson() const
         {QStringLiteral("y"), y},
         {QStringLiteral("buttons_down"), buttonsDown},
     };
+
+    if (cells) {
+        json.insert(QStringLiteral("cells"), true);
+    }
+
+    return json;
 }
 
 std::expected<MouseInput, QString> MouseInput::fromJson(const QJsonObject& json)
@@ -1477,10 +1483,11 @@ std::expected<MouseInput, QString> MouseInput::fromJson(const QJsonObject& json)
     auto button = valueOf(kMouseButtons, json, QLatin1StringView("button"));
     auto modifiers = optionalInt(json, QLatin1StringView("mods"), 0, mods::kAll);
     auto buttonsDown = optionalBool(json, QLatin1StringView("buttons_down"), false);
+    auto cells = optionalBool(json, QLatin1StringView("cells"), false);
     const QJsonValue x = json.value(QLatin1String("x"));
     const QJsonValue y = json.value(QLatin1String("y"));
 
-    if (!pane || !action || !button || !modifiers || !buttonsDown || !x.isDouble() || !y.isDouble()) {
+    if (!pane || !action || !button || !modifiers || !buttonsDown || !cells || !x.isDouble() || !y.isDouble()) {
         return std::unexpected(QStringLiteral("invalid mouse event"));
     }
 
@@ -1500,6 +1507,7 @@ std::expected<MouseInput, QString> MouseInput::fromJson(const QJsonObject& json)
     mouse.x = x.toDouble();
     mouse.y = y.toDouble();
     mouse.buttonsDown = *buttonsDown;
+    mouse.cells = *cells;
     return mouse;
 }
 

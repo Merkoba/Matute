@@ -399,6 +399,12 @@ button {
     --rh: 17px;
 }
 
+/* The whole pane fits (set by the script): a finger's drag is not the
+   browser's to pan with, the script turns it into wheel steps. */
+.term.fits {
+    touch-action: pinch-zoom;
+}
+
 .grid {
     position: relative;
 }

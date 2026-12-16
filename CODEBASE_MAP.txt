@@ -70,8 +70,8 @@ resources/
                         app.js (connection + web.auth, request/notify, checkConnection (web.ping) / dropConnection,
                         gate, setLayout -> panes as tabs (renderTabs keeps each pane's element), selectPane ->
                         session.watch (none while hidden), applyUpdate/buildRow/applyStyle (rows as DOM, exact-width
-                        runs, isPlain), layoutGrid (fit or chosen font, whole-device-pixel cells), history
-                        (pane.read_rows pages, history_dropped shifts), sendKey/sendText, key row, Ctrl, keydown/paste
+                        runs, isPlain), followCursor/resumeFollowing (state.follow: off while the cursor is scrolled out of view), layoutGrid (fit or chosen font, whole-device-pixel cells), history
+                        (pane.read_rows pages, history_dropped shifts; scrollPast: wheel / touch past an edge -> pane.input.mouse wheel (mouse_tracking; cellAt, "cells") / arrow keys (alt_screen + alt_scroll) / history open and close; updateTouchMode: .term.fits -> touch-action while nothing scrolls), sendKey/sendText, key row, Ctrl, keydown/paste
                         on the terminal, theme, visualViewport).
   fonts/*.ttf           Bundled fonts (also served to the web page as :/web-fonts/, src/web/CMakeLists.txt) (:/fonts/, list in src/client/CMakeLists.txt + src/client/fonts.cpp): JetBrains Mono 2.304
                         (Regular/Bold/Italic/BoldItalic), Inter 4.1 (Regular/Medium/SemiBold), Symbols Nerd Font Mono 3.5.1.
@@ -543,7 +543,7 @@ src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + 
                         (respond: security headers, Connection: close) or hands a same-origin /ws upgrade to the
                         QWebSocketServer (handleConnection); onWebSocket -> WebSession. kMaxConnections/kMaxSessions.
   web_session.h/.cpp    WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
-                        QLocalSocket to the daemon as a mirror; relayToDaemon (requestAllowed/notificationAllowed,
+                        QLocalSocket to the daemon as a mirror; relayToDaemon (requestAllowed/notificationAllowed: of pane.input.mouse only wheel presses, kWheelButtons;
                         else -32601 / dropped; web.ping answered here), pump/handleDaemonFrame (raw JSON relay),
                         onDaemonGone (reads what is left, then closes or denies), backpressure
                         (kBackpressureHigh/Low: stops reading the daemon socket), keepalive (WebSocket ping every
@@ -723,7 +723,7 @@ Input notifications C->D (attached client only), Server::registerInputHandlers -
   pane.input.key      Pane::handleKey -> VtTerminal::encodeKey
   pane.input.text     Pane::handleText (IME commit, raw UTF-8, never bracketed)
   pane.input.paste    Pane::handlePaste -> VtTerminal::paste (bracketed under 2004)
-  pane.input.mouse    Pane::handleMouse -> VtTerminal::encodeMouse
+  pane.input.mouse    Pane::handleMouse ("cells": cell position -> the pane's pixels) -> VtTerminal::encodeMouse   (W: wheel presses only)
   pane.input.focus    Pane::handleFocus -> VtTerminal::encodeFocus
 Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
   layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached
@@ -975,7 +975,7 @@ WHERE TO CHANGE THINGS
   Scrollback default       src/config/settings.h (GUI) + src/daemon/vt_terminal.h kDefaultScrollbackLines (before attach)
   PTY read budget          src/daemon/pane.h Pane::kReadBudget
   Backpressure limits      src/daemon/client_connection.h kBackpressureHigh/Low (browsers: src/web/web_session.h)
-  Web client's allowed methods   src/web/web_session.cpp kAllowedRequests / kAllowedNotifications (+ docs/protocol.md §5.6)
+  Web client's allowed methods   src/web/web_session.cpp kAllowedRequests / kAllowedNotifications / kWheelButtons (+ docs/protocol.md §5.6)
   Web page files / served paths  resources/web/ + src/web/CMakeLists.txt + src/web/assets.cpp kEntries
   Web limits (sessions, head size, timeouts)   src/web/web_server.h, src/web/http_request.h, src/web/web_session.h
   Web port default         src/config/settings.h webPort (+ src/web/main.cpp kDefaultPort)
