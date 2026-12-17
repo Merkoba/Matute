@@ -14,7 +14,7 @@ wires up the hooks, and even without them Matute picks up Claude Code's status
 on its own. You stop babysitting terminals and start running agents in
 parallel.
 
-![Matute with Claude Code sessions in the sidebar: done tabs with a green check, a working tab with a spinner](img/screenshot.png)
+![Matute with two dozen tabs in the sidebar, each with its own colored icon, done tabs with a green check, working ones with a spinner and one waiting on input with an amber dot; the open tab is split into Claude Code, btop and a git log](img/screenshot.png)
 
 Under the hood it's a power-user terminal in its own right, free and open
 source (GPLv3), made for Linux and Wayland. Every shell lives in a background
@@ -31,7 +31,7 @@ and true color. `matutectl` lets scripts and your own tools drive it all
 from the command line, and the built-in **web client** shows your panes on
 your phone, so you can see which agent is waiting and answer it from the sofa.
 
-![A tab split into three panes, each with its own header](img/splits.png)
+![A tab split into three panes, each with its own header: lazygit, htop and a shell, over an animated background](img/splits.png)
 
 ## How it's built
 
@@ -332,7 +332,7 @@ Closing the window detaches: every shell keeps running in the daemon and the
 next `matute` shows the same tabs and splits. To end everything, use
 **Quit and Kill All Sessions…** in the main menu.
 
-<p align="center"><img src="img/menu.png" alt="The main menu" width="320"></p>
+<p align="center"><img src="img/menu.png" alt="The main menu" width="305"></p>
 
 If an older daemon is still running after an update (a different protocol
 version), the window says so and offers to restart it (its sessions end).
@@ -407,7 +407,7 @@ line as part of that section, and Matute warns that it is ignored. Grouping
 settings under a header of their own (`[font]`, then `size = 12.0`) is the
 same thing in TOML and works too.
 
-![The settings window: My Settings with its problem list open](img/settings.png)
+![The settings window: a misspelled setting and a bad color underlined, and a Nerd Font name being completed with its icons](img/settings.png)
 
 To change the terminal colors, pick a built-in theme from **Color Theme…** in
 the main menu (pointing at a theme previews it in your terminals; the one
@@ -537,6 +537,8 @@ a layout's `color`. To hide the icons:
 ```toml
 tabs.icons = false
 ```
+
+<p align="center"><img src="img/tab-icons.png" alt="Tabs in the sidebar, each with a colored icon from its name: nixos, music, a server, a rocket, docker, a lightbulb, logs, a piano" width="300"></p>
 
 The words with a symbol: systems (nix, arch, debian, fedora, ubuntu, linux,
 systemd), servers and clouds (ssh, server, remote, tailscale, vpn, network,

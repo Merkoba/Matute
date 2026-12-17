@@ -501,7 +501,8 @@ src/client/   (library matute_client + executable matute)
                         dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
                         sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), menu-pane-2x, menu-divider-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
-                        window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference}-1x,
+                        window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference,completion}-1x
+                        (sample file under a temp HOME, so the path label reads ~/.config/matute/config.toml),
                         window-settings-banner-1x; grabWidget(widget, scale).
   daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
                         notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,

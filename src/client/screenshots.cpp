@@ -544,8 +544,14 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // list closed, then open), its reference tab, and the banner the main
     // window shows for such a file.
     {
-        const QTemporaryDir configDir;
-        const QString path = configDir.filePath(QStringLiteral("config.toml"));
+        // The file sits where it would in a real home, and HOME points at the
+        // temp dir while these render, so the window's path label reads
+        // ~/.config/matute/config.toml instead of a temp path.
+        const QTemporaryDir homeDir;
+        const QByteArray savedHome = qgetenv("HOME");
+        qputenv("HOME", homeDir.path().toLocal8Bit());
+        QDir(homeDir.path()).mkpath(QStringLiteral(".config/matute"));
+        const QString path = homeDir.filePath(QStringLiteral(".config/matute/config.toml"));
 
         const QString sample = QStringLiteral(
             "# Matute settings (TOML).\n"
@@ -599,6 +605,12 @@ int renderWindowScreenshots(const QString& dir, bool light)
         fillViews(window, layout);
         failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-settings-banner-1x.png"));
         window.settingsBanner().hide();
+
+        if (savedHome.isNull()) {
+            qunsetenv("HOME");
+        } else {
+            qputenv("HOME", savedHome);
+        }
     }
 
     // The Layouts window: a layout with details selected, and with no
