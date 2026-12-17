@@ -818,6 +818,23 @@ Scripts can set a pane's state too: `matutectl notify --state working
 Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,
 `TERM_PROGRAM=matute` and `TERM_PROGRAM_VERSION`.
 
+## Made with AI
+
+Matute is fully vibe coded: AI wrote all of its code. The vision is mine,
+though: the idea, the design, how it should look and feel, and every decision
+along the way, big or small. I steered each step, said no often, and made the
+AIs double-check their own changes before anything went in.
+
+Credit where it's due:
+
+- **Claude Opus** (Anthropic) wrote most of Matute.
+- **Claude Fable** (Anthropic) wrote a big part of it too.
+- **Gemini** (Google) helped with a smaller part along the way.
+
+Thanks to all three. Matute wouldn't exist without them, and it's a good
+example of what a person with a clear picture of what they want can build
+when the machines do the typing.
+
 ## License
 
 Dual licensed: **GPL-3.0-only** or a **commercial license from Merkoba**.
