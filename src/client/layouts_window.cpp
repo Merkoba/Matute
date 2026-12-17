@@ -491,6 +491,7 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
     , m_noticeButton(new TextButton(QString(), TextButton::Kind::Primary))
     , m_id(makeField(QStringLiteral("dev"), QStringLiteral("The layout's name in the New Tab picker, and for matutectl new-tab --layout")))
     , m_tabName(makeField(QStringLiteral("Automatic"), QStringLiteral("The name of the tab it opens (empty: automatic, like any tab)")))
+    , m_color(new ColorPicker())
     , m_cwd(makeField(QStringLiteral("The current tab's directory"), QStringLiteral("Where every pane starts unless it says otherwise, e.g. ~/code/app")))
     , m_diagram(new ShapeDiagram())
     , m_splitRight(new TextButton(QStringLiteral("Split Right"), TextButton::Kind::Normal))
@@ -566,6 +567,14 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
     connect(m_tabName, &QLineEdit::textEdited, this, [this](const QString& text) {
         if (config::LayoutDefinition* layout = current()) {
             layout->name = text;
+            m_message.clear();
+            refresh();
+        }
+    });
+
+    connect(m_color, &ColorPicker::colorPicked, this, [this](const QString& color) {
+        if (config::LayoutDefinition* layout = current()) {
+            layout->color = color;
             m_message.clear();
             refresh();
         }
@@ -789,7 +798,9 @@ QWidget* LayoutsWindow::buildEditor()
     grid->addWidget(m_tabName, row, 3);
     ++row;
     grid->addWidget(caption(QStringLiteral("Directory")), row, 0);
-    grid->addWidget(m_cwd, row, 1, 1, 3);
+    grid->addWidget(m_cwd, row, 1);
+    grid->addWidget(caption(QStringLiteral("Tab color")), row, 2);
+    grid->addWidget(m_color, row, 3, Qt::AlignLeft | Qt::AlignVCenter);
     ++row;
     grid->addWidget(m_diagram, row, 0, 1, 4);
     grid->setRowStretch(row, 1);
@@ -1348,6 +1359,7 @@ void LayoutsWindow::refresh()
     }
 
     setFieldText(m_tabName, layout->name);
+    m_color->setColor(layout->color);
 
     if (m_cwd->text().trimmed() != layout->cwd) {
         m_cwd->setText(layout->cwd);

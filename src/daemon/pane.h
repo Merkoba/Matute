@@ -13,6 +13,8 @@
 #include <QObject>
 #include <QString>
 
+class QTimer;
+
 #include <expected>
 #include <memory>
 #include <optional>
@@ -95,6 +97,9 @@ public:
     // whose command still runs.
     [[nodiscard]] bool foregroundIsShell() const;
 
+    // The foreground program unless it is the shell (PaneMeta::program).
+    [[nodiscard]] QString runningProgram() const;
+
     [[nodiscard]] const AgentStatus& agentStatus() const { return m_agent; }
     [[nodiscard]] protocol::PaneMeta meta() const;
 
@@ -160,12 +165,21 @@ private:
     // Reads until EAGAIN/EOF or the budget runs out. Returns false on EOF/EIO.
     bool readAvailable(qsizetype budget);
 
+    // After output, at most every kProgramCheckMs: emits metaChanged when the
+    // running program changed (nothing else tells: starting one needn't
+    // change the title).
+    void checkProgram();
+
     protocol::PaneId m_id;
     PtyProcess m_process;
     PtySize m_size;
     std::unique_ptr<VtTerminal> m_terminal;
     QSocketNotifier* m_readNotifier = nullptr;
     QSocketNotifier* m_writeNotifier = nullptr;
+
+    // checkProgram's delay, and the program it last saw.
+    QTimer* m_programTimer = nullptr;
+    QString m_program;
 
     // Input not yet written to the PTY: bytes before m_pendingOffset are
     // written already (dropped in bulk, not per partial write).

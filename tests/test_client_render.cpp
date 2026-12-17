@@ -8,12 +8,15 @@
 #include "client/fonts.h"
 #include "client/screen_model.h"
 #include "client/screenshots.h"
+#include "client/tab_badge.h"
 #include "client/terminal_renderer.h"
 #include "client/theme.h"
+#include "config/tab_symbols.h"
 #include "client/url_detect.h"
 
 #include <QApplication>
 #include <QCursor>
+#include <QDir>
 #include <QFile>
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -21,6 +24,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QRawFont>
+#include <QSignalSpy>
 #include <QTest>
 #include <QUrl>
 #include <QWindow>
@@ -55,6 +59,8 @@ private Q_SLOTS:
     void shellQuoting();
     void dropPastesQuotedPaths();
     void urlDetection();
+    void tabBadges();
+    void colorPicker();
 
 private:
     static protocol::ScreenUpdate update(std::uint16_t cols, std::uint16_t rows, std::uint32_t history, bool full);
@@ -668,6 +674,136 @@ void TestClientRender::urlDetection()
     const auto ipv6 = client::urlAtCell(model, protocol::ScreenPoint{10, 5});
     QVERIFY(ipv6.has_value());
     QCOMPARE(ipv6->url, QStringLiteral("http://[::1]:8080/ok"));
+}
+
+void TestClientRender::tabBadges()
+{
+    const QString home = QDir::homePath();
+    protocol::TabLayout tab;
+    tab.name = QStringLiteral("zsh");
+
+    // An automatic name: the directory's last segment, home and root as such.
+    QCOMPARE(client::tabBadgeKey(tab, QStringLiteral("/mnt/code/matute/")), QStringLiteral("matute"));
+    QCOMPARE(client::tabBadgeKey(tab, home), QStringLiteral("~"));
+    QCOMPARE(client::tabBadgeKey(tab, QStringLiteral("/")), QStringLiteral("/"));
+    QCOMPARE(client::tabBadgeKey(tab, QString()), QStringLiteral("zsh"));
+
+    // A custom name wins over the directory.
+    tab.name = QStringLiteral("Real Enough Records");
+    tab.customName = true;
+    QCOMPARE(client::tabBadgeKey(tab, QStringLiteral("/mnt/code/jabo")), QStringLiteral("Real Enough Records"));
+
+    // A letter (the first letter or digit), in the key's own color.
+    client::TabBadge badge = client::tabBadge(tab, {});
+    QCOMPARE(badge.text, QStringLiteral("R"));
+    QVERIFY(!badge.symbol);
+    QCOMPARE(badge.color, client::automaticTabColor(QStringLiteral("real enough records")));
+    tab.name = QStringLiteral("4get");
+    QCOMPARE(client::tabBadge(tab, {}).text, QStringLiteral("4"));
+
+    // A known word anywhere in the key gives a symbol, whatever its case.
+    for (const QString& name : {QStringLiteral("SSH"), QStringLiteral("my-nix-box"), QStringLiteral("WeeChat")}) {
+        tab.name = name;
+        QVERIFY2(client::tabBadge(tab, {}).symbol, qPrintable(name));
+    }
+
+    // Home gets a symbol too.
+    tab.customName = false;
+    QVERIFY(client::tabBadge(tab, home).symbol);
+
+    // A chosen color wins; the automatic one is stable and always a tab color.
+    tab.color = QStringLiteral("pink");
+    QCOMPARE(client::tabBadge(tab, home).color, QStringLiteral("pink"));
+    QCOMPARE(client::automaticTabColor(QStringLiteral("Matute")), client::automaticTabColor(QStringLiteral("matute")));
+
+    for (const QString& key : {QStringLiteral("a"), QStringLiteral("gsick"), QStringLiteral("~"), QString()}) {
+        QVERIFY(protocol::isTabColor(client::automaticTabColor(key)));
+    }
+
+    // Every built-in word's glyph is in the generated table and drawn by the
+    // bundled font (a font update that drops one fails here, while the app
+    // falls back to the letter).
+    client::loadBundledFonts();
+    const QRawFont symbols = QRawFont::fromFont(client::theme::symbolFont(14));
+    tab.customName = true;
+    tab.color.clear();
+
+    for (const config::TabSymbolWord& entry : config::builtinTabSymbolWords()) {
+        const QString word = QString::fromLatin1(entry.word);
+        QVERIFY2(config::nerdFontGlyph(QString::fromLatin1(entry.glyph)).has_value(), entry.glyph.data());
+        tab.name = word;
+        badge = client::tabBadge(tab, {});
+        QVERIFY2(badge.symbol, qPrintable(word));
+        const QList<uint> codePoints = badge.text.toUcs4();
+        QCOMPARE(codePoints.size(), 1);
+        QVERIFY2(symbols.supportsCharacter(codePoints.front()), qPrintable(word));
+    }
+
+    // [tabs.symbols]: the whole name first, then a word, before the built-in
+    // words; a letter shows as a letter; a glyph the font can't draw (here a
+    // snowman, U+2603) is skipped for the next choice.
+    const std::map<QString, QString> mine = {
+        {QStringLiteral("real enough records"), QStringLiteral("\U000F0025")},
+        {QStringLiteral("ssh"), QStringLiteral("x")},
+        {QStringLiteral("jabo"), QStringLiteral("\u2603")},
+    };
+
+    tab.name = QStringLiteral("Real Enough Records");
+    QCOMPARE(client::tabBadge(tab, {}, {}, mine).text, QStringLiteral("\U000F0025"));
+    tab.name = QStringLiteral("ssh box");
+    badge = client::tabBadge(tab, {}, {}, mine);
+    QCOMPARE(badge.text, QStringLiteral("X"));
+    QVERIFY(!badge.symbol);
+    tab.name = QStringLiteral("Jabo");
+    QCOMPARE(client::tabBadge(tab, {}, {}, mine).text, QStringLiteral("J"));
+
+    // A running program wins for an automatic name (not a custom one), but
+    // the color stays the directory's; an unknown program changes nothing.
+    tab.name = QStringLiteral("Weechat");
+    const QString nvim = client::tabBadge(tab, {}, QStringLiteral("nvim")).text;
+    QCOMPARE(nvim, client::tabBadge(tab, {}).text);
+    tab.customName = false;
+    const QString project = QStringLiteral("/mnt/code/gsick");
+    badge = client::tabBadge(tab, project, QStringLiteral("nvim"));
+    QVERIFY(badge.symbol);
+    QCOMPARE(badge.color, client::automaticTabColor(QStringLiteral("gsick")));
+    QCOMPARE(client::tabBadge(tab, project, QStringLiteral("frobnicate")).text, QStringLiteral("G"));
+    QCOMPARE(client::tabBadge(tab, project).text, QStringLiteral("G"));
+    tab.customName = true;
+
+    for (const QLatin1StringView color : protocol::kTabColors) {
+        QVERIFY(client::theme::tabColor(color).isValid());
+    }
+
+    QVERIFY(!client::theme::tabColor(QStringLiteral("chartreuse")).isValid());
+}
+
+void TestClientRender::colorPicker()
+{
+    client::ColorPicker picker;
+    picker.resize(picker.sizeHint());
+    QSignalSpy picked(&picker, &client::ColorPicker::colorPicked);
+
+    // Unknown colors show as automatic; setColor doesn't emit.
+    picker.setColor(QStringLiteral("chartreuse"));
+    QVERIFY(picker.color().isEmpty());
+    picker.setColor(QStringLiteral("blue"));
+    QCOMPARE(picker.color(), QStringLiteral("blue"));
+    QCOMPARE(picked.count(), 0);
+
+    // Swatch 1 is the first color, 0 is automatic.
+    QTest::mouseClick(&picker, Qt::LeftButton, {}, picker.swatchRect(1).center());
+    QCOMPARE(picker.color(), QStringLiteral("red"));
+    QTest::mouseClick(&picker, Qt::LeftButton, {}, picker.swatchRect(0).center());
+    QVERIFY(picker.color().isEmpty());
+    QCOMPARE(picked.count(), 2);
+
+    // The arrows step through them and stop at the ends.
+    QTest::keyClick(&picker, Qt::Key_Left);
+    QVERIFY(picker.color().isEmpty());
+    QTest::keyClick(&picker, Qt::Key_Right);
+    QCOMPARE(picker.color(), QStringLiteral("red"));
+    QCOMPARE(picked.count(), 3);
 }
 
 QTEST_MAIN(TestClientRender)

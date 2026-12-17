@@ -189,4 +189,47 @@ private:
     HoverFader* m_hover;
 };
 
+// A row of round swatches to pick a tab color: "Automatic" (an empty ring
+// with a slash) and then protocol::kTabColors. The chosen one is ringed. A
+// click or Left/Right picks one; each swatch's tooltip names it.
+class ColorPicker : public QWidget {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(ColorPicker)
+
+public:
+    explicit ColorPicker(QWidget* parent = nullptr);
+    ~ColorPicker() override;
+
+    // One of protocol::kTabColors, or empty for automatic (anything else
+    // shows as automatic). Doesn't emit colorPicked.
+    void setColor(const QString& color);
+    [[nodiscard]] const QString& color() const { return m_color; }
+
+    // Where swatch `index` is drawn: 0 is Automatic, then the colors in
+    // order (tests).
+    [[nodiscard]] QRect swatchRect(int index) const;
+
+    [[nodiscard]] QSize sizeHint() const override;
+
+Q_SIGNALS:
+    // The user picked a color (empty: automatic).
+    void colorPicked(const QString& color);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    bool event(QEvent* event) override;
+
+private:
+    [[nodiscard]] int indexAt(QPoint position) const;
+    [[nodiscard]] int currentIndex() const;
+    void pick(int index);
+
+    QString m_color;
+    int m_hovered = -1;
+};
+
 } // namespace matute::client

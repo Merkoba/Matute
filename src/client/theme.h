@@ -179,6 +179,14 @@ QFont terminalFont();
 // UI font: Inter (bundled, see fonts.h) at a pixel size.
 QFont uiFont(int pixelSize, QFont::Weight weight = QFont::Normal);
 
+// The bundled Symbols Nerd Font Mono at a pixel size, for icon glyphs.
+QFont symbolFont(int pixelSize);
+
+// A tab color (one of protocol::kTabColors) in the interface theme's shade:
+// bright on the dark theme, deeper on the light one. Invalid for any other
+// name.
+QColor tabColor(const QString& name);
+
 // Application style sheet: only what QSS does more simply than painting
 // (tooltips, scroll bars). Everything else is custom painted.
 QString applicationStyleSheet();

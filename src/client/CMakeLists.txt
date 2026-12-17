@@ -59,6 +59,8 @@ add_library(matute_client STATIC
     sidebar.h
     splitter.cpp
     splitter.h
+    tab_badge.cpp
+    tab_badge.h
     tab_list.cpp
     tab_list.h
     terminal_area.cpp

@@ -311,7 +311,12 @@ int renderWindowScreenshots(const QString& dir, bool light)
     const protocol::Layout layout{
         .tabs = {
             sampleTab(1, QStringLiteral("claude"), first, 1),
-            sampleTab(2, QStringLiteral("vim README.md"), second, 2),
+            // A color picked from the tab menu (the others are automatic).
+            [&second] {
+                protocol::TabLayout tab = sampleTab(2, QStringLiteral("vim README.md"), second, 2);
+                tab.color = QStringLiteral("purple");
+                return tab;
+            }(),
             sampleTab(3, QStringLiteral("htop"), protocol::LayoutNode::leaf(3), 3),
             sampleTab(4, QStringLiteral("cargo build --release --all-features"), protocol::LayoutNode::leaf(4), 4),
         },
@@ -320,10 +325,16 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
     const QString home = QDir::homePath();
 
+    // A pane running a program (its symbol shows on the tab's icon).
+    const auto running = [](QJsonObject meta, const QString& program) {
+        meta.insert(QStringLiteral("program"), program);
+        return meta;
+    };
+
     const QList<QJsonObject> panes = {
         sampleMeta(1, QStringLiteral("claude"), home + QStringLiteral("/code/matute")),
-        sampleMeta(2, QStringLiteral("vim README.md"), home + QStringLiteral("/code/matute/docs")),
-        sampleMeta(3, QStringLiteral("htop"), home),
+        running(sampleMeta(2, QStringLiteral("vim README.md"), home + QStringLiteral("/code/matute/docs")), QStringLiteral("nvim")),
+        running(sampleMeta(3, QStringLiteral("htop"), home), QStringLiteral("htop")),
         sampleMeta(4, QStringLiteral("cargo"), home + QStringLiteral("/projects/some/very/deeply/nested/workspace/crates/engine")),
         sampleMeta(5, QStringLiteral("zsh"), home + QStringLiteral("/code/matute")),
         sampleMeta(6, QStringLiteral("vim"), home + QStringLiteral("/code/matute")),
@@ -591,6 +602,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
             "[layouts.dev]\n"
             "shape = \"editor:60 | (shell / logs / monitor)\"\n"
             "name = \"Dev\"\n"
+            "color = \"teal\"\n"
             "cwd = \"~/code/app\"\n"
             "focus = \"shell\"\n"
             "\n"
@@ -664,6 +676,10 @@ int renderWindowScreenshots(const QString& dir, bool light)
     auto* menu = window.tabList().findChild<PopupMenu*>();
     window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
     failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
+
+    // Its Color submenu, open on the tab's own color (purple).
+    menu->setCurrentItem(1, 8);
+    failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-color-2x.png"));
     menu->close();
 
     // The pane context menu, on a split tab so Zoom Pane is shown too.

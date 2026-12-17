@@ -4,6 +4,7 @@
 #include "client/theme.h"
 
 #include "client/fonts.h"
+#include "protocol/layout.h"
 
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -249,6 +250,53 @@ QFont uiFont(int pixelSize, QFont::Weight weight)
     font.setPixelSize(pixelSize);
     font.setWeight(weight);
     return font;
+}
+
+QFont symbolFont(int pixelSize)
+{
+    loadBundledFonts();
+    QFont font(QStringLiteral("Symbols Nerd Font Mono"));
+    font.setPixelSize(pixelSize);
+    return font;
+}
+
+QColor tabColor(const QString& name)
+{
+    // In protocol::kTabColors order: red, orange, yellow, green, teal, blue,
+    // purple, pink. The light shades keep their contrast as text on light
+    // surfaces, like the state colors do.
+    static constexpr std::array<QRgb, protocol::kTabColors.size()> kDark = {
+        0xFFF07178,
+        0xFFF29E61,
+        0xFFE8C468,
+        0xFF74D39A,
+        0xFF5CCFC4,
+        0xFF6CA8F5,
+        0xFFA98BF5,
+        0xFFF07FC0,
+    };
+
+    static constexpr std::array<QRgb, protocol::kTabColors.size()> kLight = {
+        0xFFD23F4C,
+        0xFFC2601A,
+        0xFF9C7A08,
+        0xFF23874C,
+        0xFF13857C,
+        0xFF2F6FD6,
+        0xFF7A4FD6,
+        0xFFC2408A,
+    };
+
+    const auto found = std::ranges::find_if(protocol::kTabColors, [name](QLatin1StringView entry) {
+        return name == entry;
+    });
+
+    if (found == protocol::kTabColors.end()) {
+        return {};
+    }
+
+    const auto index = static_cast<std::size_t>(found - protocol::kTabColors.begin());
+    return color(interfaceTheme() == InterfaceTheme::Light ? kLight.at(index) : kDark.at(index));
 }
 
 QString toolTipStyle()

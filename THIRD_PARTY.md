@@ -16,7 +16,7 @@ License 1.1, which allows bundling with any software. Keep this list in sync wit
 | [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki, C++) | 1.8.0 (pinned source: `flake.nix`, the PKGBUILD, else downloaded by `third_party/qrcodegen/CMakeLists.txt`) | MIT | Two source files compiled into `matutectl` (`matutectl web --qr`). Unmodified. |
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | 2.304 | OFL-1.1 | Font files compiled into `matute` (`resources/fonts/`, Regular/Bold/Italic/BoldItalic): the default terminal font. Unmodified. |
 | [Inter](https://github.com/rsms/inter) | 4.1 | OFL-1.1 | Font files compiled into `matute` (Regular/Medium/SemiBold): the UI font. Unmodified. |
-| [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | 3.5.1 | MIT, plus the icon sets' own licenses (below) | Font file compiled into `matute`: fallback for Nerd Font icons in the terminal. Unmodified. |
+| [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | 3.5.1 | MIT, plus the icon sets' own licenses (below) | Font file compiled into `matute`: fallback for Nerd Font icons in the terminal, and the tab icons. Unmodified. Its glyph names are also compiled into the config code (`src/config/nerd_font_glyphs.inc`, generated from the font by `tools/gen_nerd_font_names.py`). |
 
 The fonts are registered for the Matute process only
 (`src/client/fonts.cpp`); a family the system already provides is left to the

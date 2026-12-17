@@ -292,7 +292,8 @@ pane's header zooms that pane, and again to show the split). In the tab list: cl
 (empty = automatic name), drag reorders, the ✕ closes (asking only if something is
 running, or always with `tabs.confirm-close = true`),
 middle-click closes (asking only if something is running), right-click opens
-a menu, and double-clicking the empty space below the tabs opens a new one
+a menu (its **Color** submenu gives the tab, or every selected tab, one of
+eight colors, or Automatic), and double-clicking the empty space below the tabs opens a new one
 (a list too long to fit still scrolls to a strip of empty space at its end).
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
 on a selected tab, or Delete, closes the whole selection after one
@@ -520,6 +521,56 @@ hide it:
 tabs.pane-count = false
 ```
 
+Each tab has a small colored icon in front of its name, to find it at a
+glance. The icon comes from the tab's own name, or from the last part of its
+directory while the name is automatic. A word it recognizes gets a symbol;
+any other name gets its first letter. While a tab with an automatic name
+runs a program it recognizes (ssh, nvim, htop, weechat, claude, …), that
+program's symbol shows instead, and the directory's comes back at the
+prompt. The color is picked from the name or directory (so a tab keeps its
+color whatever runs in it), unless you choose one with right-click → Color or
+a layout's `color`. To hide the icons:
+
+```toml
+tabs.icons = false
+```
+
+The words with a symbol: systems (nix, arch, debian, fedora, ubuntu, linux,
+systemd), servers and clouds (ssh, server, remote, tailscale, vpn, network,
+router, raspberry, docker, podman, kubernetes, terraform, ansible, aws,
+gcloud, azure, cloud, nginx, caddy, qemu, vagrant), tools (git, lazygit,
+github, vim, nvim, neovim, emacs, nano, tmux, zellij, the shells, scripts,
+bin, yazi, ranger, lf, make, cmake, build, htop, btop, top, monitor, logs,
+tests, the databases), AI (claude, codex, gemini, ollama, llm, openai,
+agents), languages (python, rust, cargo, node, npm, javascript, typescript,
+deno, bun, golang, java, kotlin, ruby, rails, php, lua, zig, haskell, elixir,
+swift, dart, flutter, react, vue, svelte, cpp), chat and mail (weechat, irc,
+irssi, chat, matrix, signal, discord, slack, telegram, mail, aerc, mutt,
+neomutt, rss, newsboat), places (code, src, projects, config, dotfiles,
+desktop, downloads, documents, docs, notes, todo, work, web, blog, wiki, tmp,
+cache, backups, dropbox, sync, nextcloud, keys, secrets, gpg, finance,
+money, recipes, and your home directory) and media (music, cmus, ncmpcpp,
+spotify, podcasts, mpv, youtube, videos, movies, pictures, photos, books,
+games). A word matches anywhere in a name ("my-nix-box"), whatever its case.
+
+Give your own names their symbols under `[tabs.symbols]`, by a word or by a
+whole name. They win over the built-in ones. A value is any glyph of the
+bundled Symbols Nerd Font by its name on the
+[Nerd Fonts cheat sheet](https://www.nerdfonts.com/cheat-sheet) (with or
+without `nf-`; a bare name like `rocket` takes the first icon set that has
+it), a code point, the glyph itself pasted in, or a letter:
+
+```toml
+[tabs.symbols]
+jabo = "md-rocket"
+hoff = "U+F0E7"
+"real enough records" = "md-album"
+gsick = "G"
+```
+
+A name that isn't in the font is underlined with a suggestion and ignored.
+If a later font update drops a glyph, the tab simply shows its letter.
+
 #### Keyboard shortcuts
 
 Every shortcut can be changed, removed or doubled up under `[keybindings]`;
@@ -575,6 +626,7 @@ there's no precedence to remember.
 shape = "editor:60 / (shell | logs | tests | monitor)"   # editor on top, four panes below
 cwd = "~/code/app"      # where panes start (default: the current tab's directory)
 name = "app"            # tab name (optional)
+color = "teal"          # tab color (optional): red, orange, yellow, green, teal, blue, purple, pink
 focus = "editor"        # pane with the cursor (default: the first)
 
 [layouts.dev.panes]

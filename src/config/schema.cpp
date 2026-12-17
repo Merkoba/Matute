@@ -266,6 +266,15 @@ constexpr std::array kSpecs = {
         .field = &Settings::tabPaneCount,
         .doc = "Show the number of panes next to the name of a split tab in the sidebar. false hides it."_L1,
     },
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "icons"_L1,
+        .field = &Settings::tabIcons,
+        .doc = "Show a colored icon in front of each tab's name in the sidebar: a symbol for a name it knows "
+               "(nix, ssh, git, docker, music, ...) or the first letter. It comes from the tab's own name, or "
+               "from its directory while the name is automatic. Right-click a tab to pick its color. false "
+               "hides the icons."_L1,
+    },
     // [panes]
     SettingSpec{
         .table = "panes"_L1,
@@ -769,6 +778,24 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# logs = { command = \"tail -f dev.log\", cwd = \"log\" }"));
     lines.append(QStringLiteral("# tests = { command = [\"source .venv/bin/activate\", \"make test\"] }"));
     lines.append(QStringLiteral("# monitor = { command = \"htop\", exec = true, hold = true }"));
+
+    // Tab symbols have no defaults to list either (the built-in words are
+    // in the README).
+    lines.append(QString());
+    lines.append(QStringLiteral("# [tabs.symbols]"));
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("What a tab's icon (tabs.icons) shows for a word of its name or directory, or for a whole name, "
+        "before the built-in symbols. A value is a Nerd Font name from nerdfonts.com/cheat-sheet (\"nf-md-rocket\", "
+        "\"md-rocket\" or just \"rocket\"), a code point (\"U+F135\"), a glyph pasted in, or a letter or digit. "
+        "Quote names with spaces. Only glyphs of the bundled Symbols Nerd Font Mono can show. Applies at once.")
+    );
+    lines.append(QStringLiteral("#"));
+    lines.append(QStringLiteral("# [tabs.symbols]"));
+    lines.append(QStringLiteral("# jabo = \"md-rocket\""));
+    lines.append(QStringLiteral("# hoff = \"U+F0E7\""));
+    lines.append(QStringLiteral("# \"real enough records\" = \"md-album\""));
     lines.append(QString());
     return Reference{.text = lines.join(QLatin1Char('\n')), .entries = std::move(entries)};
 }

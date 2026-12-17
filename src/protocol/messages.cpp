@@ -88,6 +88,7 @@ QJsonObject PaneMeta::toJson() const
         {QStringLiteral("title"), title},
         {QStringLiteral("cwd"), cwd},
         {QStringLiteral("remote"), remoteJson},
+        {QStringLiteral("program"), optionalText(program)},
         {
             QStringLiteral("agent"),
             QJsonObject{

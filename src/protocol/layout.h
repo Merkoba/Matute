@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <array>
 #include <expected>
 #include <optional>
 #include <vector>
@@ -51,6 +52,22 @@ struct LayoutNode {
     friend bool operator==(const LayoutNode&, const LayoutNode&) = default;
 };
 
+// The colors a tab can be given (tab.set_color, tab.create, a layout's
+// color), by name; the GUI picks the shade for its light or dark theme.
+inline constexpr std::array<QLatin1StringView, 8> kTabColors = {
+    QLatin1StringView("red"),
+    QLatin1StringView("orange"),
+    QLatin1StringView("yellow"),
+    QLatin1StringView("green"),
+    QLatin1StringView("teal"),
+    QLatin1StringView("blue"),
+    QLatin1StringView("purple"),
+    QLatin1StringView("pink"),
+};
+
+// True for one of kTabColors (exact, lowercase).
+[[nodiscard]] bool isTabColor(QStringView name);
+
 struct TabLayout {
     TabId id = 0;
 
@@ -59,6 +76,11 @@ struct TabLayout {
     bool customName = false;
     PaneId focusedPane = 0;
     LayoutNode root;
+
+    // One of kTabColors, or empty for an automatic color. The explicit
+    // default keeps GCC's -Wmissing-field-initializers quiet where
+    // designated initializers leave it out.
+    QString color = {}; // NOLINT(readability-redundant-member-init)
 
     friend bool operator==(const TabLayout&, const TabLayout&) = default;
 };

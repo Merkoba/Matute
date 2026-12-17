@@ -28,6 +28,9 @@ struct SavedTab {
     // The custom name; empty for a tab with an automatic one.
     QString name;
 
+    // One of protocol::kTabColors; empty for an automatic color.
+    QString color = {}; // NOLINT(readability-redundant-member-init)
+
     // The split tree with its current ratios. Panes carry their directory
     // (absolute) and the focus flag; exec panes also their command and hold.
     protocol::LayoutTemplate layout;

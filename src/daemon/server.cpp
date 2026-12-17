@@ -371,6 +371,19 @@ void Server::registerHandlers()
         });
     });
 
+    m_handlers.insert(method::kTabSetColor, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+        auto color = protocol::requireString(p, QLatin1StringView("color"), kMaxShortText);
+
+        if (!tab || !color) {
+            return std::unexpected(invalidParams(!tab ? tab.error() : color.error()));
+        }
+
+        return m_session.setTabColor(*tab, *color).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
     m_handlers.insert(method::kTabMove, [this](ClientConnection&, const QJsonObject& p) -> Result {
         auto tab = protocol::requireId(p, QLatin1StringView("tab"));
         auto index = protocol::requireInt(p, QLatin1StringView("index"), 0, 1'000'000);
@@ -924,9 +937,14 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
 {
     auto cwdFrom = protocol::optionalId(params, QLatin1StringView("cwd_from_pane"));
     auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
+    auto color = protocol::optionalString(params, QLatin1StringView("color"), kMaxShortText);
 
-    if (!cwdFrom || !name) {
-        return std::unexpected(invalidParams(!cwdFrom ? cwdFrom.error() : name.error()));
+    if (!cwdFrom || !name || !color) {
+        return std::unexpected(invalidParams(!cwdFrom ? cwdFrom.error() : !name ? name.error() : color.error()));
+    }
+
+    if (color->has_value() && !(*color)->isEmpty() && !protocol::isTabColor(**color)) {
+        return std::unexpected(invalidParams(QStringLiteral("unknown tab color \"%1\"").arg(**color)));
     }
 
     // An optional layout to build instead of a single pane.
@@ -946,7 +964,7 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
         layout = std::move(*parsed);
     }
 
-    return m_session.createTab(*cwdFrom, layout ? &*layout : nullptr, name->value_or(QString())).transform([](const Session::NewTab& created) {
+    return m_session.createTab(*cwdFrom, layout ? &*layout : nullptr, name->value_or(QString()), color->value_or(QString())).transform([](const Session::NewTab& created) {
         return QJsonValue(QJsonObject{
             {QStringLiteral("tab"), static_cast<qint64>(created.tab)},
             {QStringLiteral("pane"), static_cast<qint64>(created.pane)},

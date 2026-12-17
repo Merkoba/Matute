@@ -39,12 +39,14 @@ public:
     // `layout` when given (its focused pane, else the first, gets focus). The
     // tab's directory comes from cwdFromPane, else the active tab's focused
     // pane, else $HOME; layout panes start there unless they name their own.
-    // A non-empty `name` becomes the tab's custom name. If a pane fails to
+    // A non-empty `name` becomes the tab's custom name, a `color` (one of
+    // protocol::kTabColors, else ignored) its color. If a pane fails to
     // start, the ones already started are closed and nothing is added.
     std::expected<NewTab, protocol::RpcError> createTab(
         std::optional<protocol::PaneId> cwdFromPane,
         const protocol::LayoutTemplate* layout = nullptr,
-        const QString& name = {}
+        const QString& name = {},
+        const QString& color = {}
     );
 
     // Splits a pane; the new pane starts in the same directory and gets focus.
@@ -58,6 +60,9 @@ public:
     std::expected<void, protocol::RpcError> closeTab(protocol::TabId tab);
 
     std::expected<void, protocol::RpcError> renameTab(protocol::TabId tab, const QString& name);
+
+    // Sets a tab's color: one of protocol::kTabColors, or empty for automatic.
+    std::expected<void, protocol::RpcError> setTabColor(protocol::TabId tab, const QString& color);
     std::expected<void, protocol::RpcError> moveTab(protocol::TabId tab, std::size_t index);
     std::expected<void, protocol::RpcError> activateTab(protocol::TabId tab);
 
@@ -130,6 +135,9 @@ private:
     struct Tab {
         protocol::TabId id = 0;
         QString customName;
+
+        // One of protocol::kTabColors, or empty (automatic).
+        QString color;
         protocol::LayoutNode root;
         protocol::PaneId focusedPane = 0;
     };
@@ -150,7 +158,7 @@ private:
 
     // Appends a tab built from `layout` (see createTab) whose panes start in
     // `directory` unless they name their own, and makes it active.
-    std::expected<NewTab, protocol::RpcError> addTab(const QString& directory, const protocol::LayoutTemplate& layout, const QString& name);
+    std::expected<NewTab, protocol::RpcError> addTab(const QString& directory, const protocol::LayoutTemplate& layout, const QString& name, const QString& color);
 
     // A saved pane or split for this part of a tab's tree.
     [[nodiscard]] protocol::LayoutTemplate snapshotNode(const protocol::LayoutNode& node, protocol::PaneId focusedPane) const;

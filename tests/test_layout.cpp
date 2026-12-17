@@ -31,6 +31,7 @@ private Q_SLOTS:
     void defaultRatiosSurviveAddedPanes();
     void normalizeMergesDefaultRatios();
     void jsonRoundTrip();
+    void jsonTabColor();
     void jsonRejectsBadInput_data();
     void jsonRejectsBadInput();
     void jsonRejectsDeepNesting();
@@ -456,6 +457,48 @@ void TestLayout::jsonRoundTrip()
     layout.tabs[0].root.children[1].splitFrom = 0;
 
     QCOMPARE(*parsed, layout);
+}
+
+void TestLayout::jsonTabColor()
+{
+    Layout layout;
+    TabLayout tab;
+    tab.id = 3;
+    tab.name = QStringLiteral("notes");
+    tab.focusedPane = 1;
+    tab.root = LayoutNode::leaf(1);
+    tab.color = QStringLiteral("teal");
+    layout.tabs.push_back(tab);
+    layout.activeTab = 3;
+
+    const auto parsed = layoutFromJson(toJson(layout));
+    QVERIFY(parsed.has_value());
+    QCOMPARE(parsed->tabs.at(0).color, QStringLiteral("teal"));
+
+    // An automatic color is left out of the JSON.
+    layout.tabs[0].color.clear();
+    QVERIFY(!toJson(layout).value(QLatin1String("tabs")).toArray().at(0).toObject().contains(QLatin1String("color")));
+
+    // A color this client doesn't know (a newer daemon's) is automatic, not an error.
+    QJsonObject json = toJson(layout);
+    QJsonArray tabs = json.value(QLatin1String("tabs")).toArray();
+    QJsonObject first = tabs.at(0).toObject();
+    first.insert(QStringLiteral("color"), QStringLiteral("chartreuse"));
+    tabs.replace(0, first);
+    json.insert(QStringLiteral("tabs"), tabs);
+    const auto unknown = layoutFromJson(json);
+    QVERIFY(unknown.has_value());
+    QVERIFY(unknown->tabs.at(0).color.isEmpty());
+
+    // Not a string at all is a broken layout.
+    first.insert(QStringLiteral("color"), 5);
+    tabs.replace(0, first);
+    json.insert(QStringLiteral("tabs"), tabs);
+    QVERIFY(!layoutFromJson(json).has_value());
+
+    QVERIFY(isTabColor(u"blue"));
+    QVERIFY(!isTabColor(u"Blue"));
+    QVERIFY(!isTabColor(u""));
 }
 
 void TestLayout::jsonRejectsBadInput_data()

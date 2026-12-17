@@ -7,6 +7,7 @@
 #include "client/icons.h"
 #include "client/key_bindings.h"
 #include "client/popup_menu.h"
+#include "client/tab_badge.h"
 #include "client/theme.h"
 
 #include <QApplication>
@@ -44,6 +45,14 @@ constexpr qreal kDotRadius = 3.5;
 constexpr qreal kHaloRadius = 7.5;
 constexpr int kCheckSize = 16;
 constexpr int kBellIconSize = 15;
+
+// The tab's icon (tabs.icons): a rounded square after the state slot, its
+// glyph sizes (a letter, a symbol), and the strength of its color's tint.
+constexpr int kBadgeSize = 22;
+constexpr int kBadgeLetterPx = 12;
+constexpr int kBadgeSymbolPx = 14;
+constexpr float kBadgeTintDark = 0.18F;
+constexpr float kBadgeTintLight = 0.14F;
 
 constexpr int kCloseSize = 22;
 constexpr int kAccentBarWidth = 2;
@@ -858,10 +867,34 @@ QRect TabList::closeButtonRect(protocol::TabId tab) const
     return {row.right() - kCloseSize - 6, row.center().y() - (kCloseSize / 2) + 1, kCloseSize, kCloseSize};
 }
 
+int TabList::textOffset()
+{
+    // After the state slot, and the icon when tabs.icons is on.
+    return kStateSlot + 6 + (theme::settings().tabIcons ? kBadgeSize + 8 : 0);
+}
+
 QRect TabList::titleRect(const QRect& row) const
 {
     // The editor covers the title line, leaving the close button free.
-    return {row.left() + kStateSlot + 4, row.top() + 3, row.width() - kStateSlot - kCloseSize - 16, 20};
+    const int left = textOffset() - 2;
+    return {row.left() + left, row.top() + 3, row.width() - left - kCloseSize - 12, 20};
+}
+
+void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, const QRectF& row) const
+{
+    const auto pane = m_panes.find(tab.focusedPane);
+    const bool known = pane != m_panes.end();
+    const TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols);
+    const QColor color = theme::tabColor(badge.color);
+    const QRectF box(row.left() + kStateSlot + 6, row.center().y() - (kBadgeSize / 2.0), kBadgeSize, kBadgeSize);
+    QColor tint = color;
+    tint.setAlphaF(theme::interfaceTheme() == theme::InterfaceTheme::Light ? kBadgeTintLight : kBadgeTintDark);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(tint);
+    painter.drawRoundedRect(box, theme::kRadiusButton, theme::kRadiusButton);
+    painter.setPen(color);
+    painter.setFont(badge.symbol ? theme::symbolFont(kBadgeSymbolPx) : theme::uiFont(kBadgeLetterPx, QFont::DemiBold));
+    painter.drawText(box, Qt::AlignCenter, badge.text);
 }
 
 int TabList::indexAt(QPoint position) const
@@ -1065,10 +1098,14 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         paintIcon(painter, box, Icon::Bell, kBellIconSize, theme::color(theme::kStateAttention));
     }
 
+    if (theme::settings().tabIcons) {
+        paintBadge(painter, tab, area);
+    }
+
     // Title line: name, then (unless tabs.pane-count is off) a muted pane
     // count when the tab is split.
     const bool showClose = active || hovered || dragged || selected;
-    const qreal textLeft = area.left() + kStateSlot + 6;
+    const qreal textLeft = area.left() + textOffset();
     const qreal textRight = area.right() - (showClose ? kCloseSize + 10 : 10);
     const QFont titleFont = theme::uiFont(theme::kUiTextPx, active || bell ? QFont::Medium : QFont::Normal);
     const QFont smallFont = theme::uiFont(theme::kUiSmallPx);
@@ -1461,6 +1498,51 @@ bool TabList::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
+std::vector<MenuItem> TabList::colorItems(protocol::TabId tab)
+{
+    const int index = indexOf(tab);
+    const QString current = index >= 0 ? tabAt(index).color : QString();
+
+    // The whole selection when the tab is in one, like Close.
+    std::vector<protocol::TabId> targets = {tab};
+
+    if (inMultiSelection(tab)) {
+        targets = selectedTabs();
+    }
+
+    const auto setColor = [this, targets](const QString& color) {
+        return [this, targets, color] {
+            for (const protocol::TabId target : targets) {
+                Q_EMIT colorRequested(target, color);
+            }
+        };
+    };
+
+    std::vector<MenuItem> items = {
+        MenuItem{
+            .label = QStringLiteral("Automatic"),
+            .run = setColor(QString()),
+            .checked = current.isEmpty(),
+        },
+        MenuItem::line(),
+    };
+
+    for (const QLatin1StringView entry : protocol::kTabColors) {
+        const QString color = entry;
+        QString label = color;
+        label[0] = label[0].toUpper();
+
+        items.push_back(MenuItem{
+            .label = label,
+            .run = setColor(color),
+            .swatch = theme::tabColor(color),
+            .checked = current == color,
+        });
+    }
+
+    return items;
+}
+
 void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate)
 {
     std::vector<MenuItem> items = {
@@ -1470,6 +1552,10 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
                 [this, tab] {
                     startRename(tab);
                 },
+        },
+        MenuItem{
+            .label = QStringLiteral("Color"),
+            .submenu = colorItems(tab),
         },
         MenuItem::line(),
         MenuItem{

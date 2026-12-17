@@ -334,6 +334,10 @@ QString formatLayout(const LayoutDefinition& layout)
         lines.append(QStringLiteral("name = ") + tomlString(clean.name));
     }
 
+    if (!clean.color.isEmpty()) {
+        lines.append(QStringLiteral("color = ") + tomlString(clean.color));
+    }
+
     if (!clean.cwd.isEmpty()) {
         lines.append(QStringLiteral("cwd = ") + tomlString(clean.cwd));
     }

@@ -310,13 +310,19 @@ QJsonObject toJson(const Layout& layout)
     QJsonArray tabs;
 
     for (const TabLayout& tab : layout.tabs) {
-        tabs.append(QJsonObject{
+        QJsonObject object{
             {QStringLiteral("id"), static_cast<qint64>(tab.id)},
             {QStringLiteral("name"), tab.name},
             {QStringLiteral("custom_name"), tab.customName},
             {QStringLiteral("focused_pane"), static_cast<qint64>(tab.focusedPane)},
             {QStringLiteral("root"), toJson(tab.root)},
-        });
+        };
+
+        if (!tab.color.isEmpty()) {
+            object.insert(QStringLiteral("color"), tab.color);
+        }
+
+        tabs.append(object);
     }
 
     return QJsonObject{
@@ -350,8 +356,9 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         auto name = requireString(tabObject, QLatin1StringView("name"), 4096);
         auto custom = optionalBool(tabObject, QLatin1StringView("custom_name"), false);
         auto focused = requireId(tabObject, QLatin1StringView("focused_pane"));
+        auto color = optionalString(tabObject, QLatin1StringView("color"), 64);
 
-        if (!id || !name || !custom || !focused) {
+        if (!id || !name || !custom || !focused || !color) {
             return std::unexpected(QStringLiteral("invalid tab"));
         }
 
@@ -366,6 +373,12 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         tab.customName = *custom;
         tab.focusedPane = *focused;
         tab.root = std::move(*root);
+
+        // A color this client doesn't know (a newer daemon's) is automatic.
+        if (color->has_value() && isTabColor(**color)) {
+            tab.color = **color;
+        }
+
         layout.tabs.push_back(std::move(tab));
     }
 
@@ -728,6 +741,13 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
 }
 
 } // namespace
+
+bool isTabColor(QStringView name)
+{
+    return std::ranges::any_of(kTabColors, [name](QLatin1StringView color) {
+        return name == color;
+    });
+}
 
 QJsonObject toJson(const LayoutTemplate& layout)
 {

@@ -11,6 +11,7 @@
 #include <QHostInfo>
 #include <QProcessEnvironment>
 #include <QSocketNotifier>
+#include <QTimer>
 #include <QUrl>
 
 #include <algorithm>
@@ -24,6 +25,9 @@ namespace matute::daemon {
 namespace {
 
 constexpr std::size_t kReadChunk = std::size_t{64} * 1024;
+
+// How long after output the running program is looked up (checkProgram).
+constexpr int kProgramCheckMs = 400;
 
 // Environment for a new shell: the daemon's own, plus Matute's variables.
 QStringList shellEnvironment(protocol::PaneId id, const QString& socketPath)
@@ -198,6 +202,20 @@ bool Pane::initTerminal(std::size_t scrollbackLines)
     m_terminal->resize(m_size.cols, m_size.rows, m_size.cellWidth, m_size.cellHeight);
     connect(m_readNotifier, &QSocketNotifier::activated, this, &Pane::onReadable);
     connect(m_writeNotifier, &QSocketNotifier::activated, this, &Pane::onWritable);
+
+    // A program starting or ending prints something (its screen, the next
+    // prompt), so output is when to look; the timer keeps that to a couple
+    // of /proc reads a second however much is printed.
+    m_programTimer = new QTimer(this);
+    m_programTimer->setSingleShot(true);
+    m_programTimer->setInterval(kProgramCheckMs);
+    connect(m_programTimer, &QTimer::timeout, this, &Pane::checkProgram);
+
+    connect(this, &Pane::outputProcessed, m_programTimer, [this] {
+        if (!m_programTimer->isActive()) {
+            m_programTimer->start();
+        }
+    });
     return true;
 }
 
@@ -315,6 +333,21 @@ bool Pane::foregroundIsShell() const
     return !m_runsCommand && (!group || *group == m_process.pid());
 }
 
+QString Pane::runningProgram() const
+{
+    return foregroundIsShell() ? QString() : foregroundCommand();
+}
+
+void Pane::checkProgram()
+{
+    QString program = runningProgram();
+
+    if (program != m_program) {
+        m_program = std::move(program);
+        Q_EMIT metaChanged(m_id);
+    }
+}
+
 protocol::PaneMeta Pane::meta() const
 {
     protocol::PaneMeta meta;
@@ -322,6 +355,7 @@ protocol::PaneMeta Pane::meta() const
     meta.title = title();
     meta.cwd = currentDirectory();
     meta.remote = decodeOsc7Remote(m_terminal->rawPwd());
+    meta.program = runningProgram();
     meta.agentState = m_agent.state;
     meta.agentName = m_agent.agent;
     meta.agentMessage = m_agent.message;

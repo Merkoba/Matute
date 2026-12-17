@@ -23,6 +23,7 @@ class QVariantAnimation;
 namespace matute::client {
 
 class PopupMenu;
+struct MenuItem;
 
 // What the GUI knows about a pane from pane.meta.
 struct PaneInfo {
@@ -33,6 +34,9 @@ struct PaneInfo {
     // (OSC 7 inside ssh); empty when local.
     QString remoteHost;
     QString remoteCwd;
+
+    // The foreground program when it isn't the shell ("nvim", "ssh").
+    QString program;
 
     protocol::AgentState agentState = protocol::AgentState::None;
     QString agentName;
@@ -173,6 +177,10 @@ Q_SIGNALS:
     // goes back to the terminal.
     void renameFinished();
     void moveRequested(protocol::TabId tab, int index);
+
+    // The menu's Color submenu: one of protocol::kTabColors, or empty for
+    // automatic. Sent for each tab of the selection when the tab is in one.
+    void colorRequested(protocol::TabId tab, const QString& color);
     void splitRequested(protocol::TabId tab, bool right);
 
     // Double-click on the empty space below the last row (an overflowing
@@ -205,6 +213,9 @@ private:
     void resetFilterAfterPick();
     [[nodiscard]] QRect rowRectAt(int index) const;
     [[nodiscard]] QRect titleRect(const QRect& row) const;
+
+    // Where a row's text starts, from its left edge.
+    [[nodiscard]] static int textOffset();
     // Height of the rows and their gaps alone.
     [[nodiscard]] int rowsHeight() const;
     // Scrollable height: the rows plus an empty tail below the last one, so
@@ -214,6 +225,9 @@ private:
 
     void paintRow(QPainter& painter, const protocol::TabLayout& tab, const QRect& row, bool dragged);
     void paintAgentState(QPainter& painter, QPointF center, protocol::AgentState state) const;
+
+    // The tab's icon (tabs.icons), after the state slot.
+    void paintBadge(QPainter& painter, const protocol::TabLayout& tab, const QRectF& row) const;
 
     // The state slot of a row.
     [[nodiscard]] static QRect stateRect(const QRect& row);
@@ -235,6 +249,9 @@ private:
     [[nodiscard]] int dropIndex() const;
 
     void finishRename(bool commit);
+
+    // The context menu's Color submenu for a tab, its current color checked.
+    [[nodiscard]] std::vector<MenuItem> colorItems(protocol::TabId tab);
 
     // Recomputes m_visible from the filter.
     void applyFilter();

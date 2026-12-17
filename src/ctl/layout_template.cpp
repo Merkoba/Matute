@@ -75,6 +75,10 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout)
         params.insert(QStringLiteral("name"), layout.name);
     }
 
+    if (!layout.color.isEmpty()) {
+        params.insert(QStringLiteral("color"), layout.color);
+    }
+
     return params;
 }
 

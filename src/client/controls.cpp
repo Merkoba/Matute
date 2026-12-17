@@ -4,13 +4,17 @@
 #include "client/controls.h"
 
 #include "client/theme.h"
+#include "protocol/layout.h"
 
 #include <QCursor>
 #include <QEnterEvent>
+#include <QHelpEvent>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QToolTip>
 #include <QVariantAnimation>
 #include <QWindow>
 
@@ -497,6 +501,196 @@ void CheckBox::leaveEvent(QEvent* event)
 {
     m_hover->setHovered(false);
     QAbstractButton::leaveEvent(event);
+}
+
+namespace {
+
+// ColorPicker: swatch diameter, the space between swatches, and the room
+// around each for the chosen-ring.
+constexpr int kSwatchDiameter = 18;
+constexpr int kSwatchGap = 8;
+constexpr int kSwatchRing = 4;
+
+constexpr int kSwatchCount = static_cast<int>(protocol::kTabColors.size()) + 1;
+
+// "Automatic", then the colors capitalized ("Blue").
+QString swatchName(int index)
+{
+    if (index == 0) {
+        return QStringLiteral("Automatic");
+    }
+
+    QString name = protocol::kTabColors.at(static_cast<std::size_t>(index - 1));
+    name[0] = name[0].toUpper();
+    return name;
+}
+
+} // namespace
+
+ColorPicker::ColorPicker(QWidget* parent)
+    : QWidget(parent)
+{
+    setFocusPolicy(Qt::StrongFocus);
+    setMouseTracking(true);
+    setCursor(Qt::PointingHandCursor);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+}
+
+ColorPicker::~ColorPicker() = default;
+
+void ColorPicker::setColor(const QString& color)
+{
+    const QString value = protocol::isTabColor(color) ? color : QString();
+
+    if (value != m_color) {
+        m_color = value;
+        update();
+    }
+}
+
+QRect ColorPicker::swatchRect(int index) const
+{
+    const int step = kSwatchDiameter + kSwatchGap;
+    return {kSwatchRing + (index * step), (height() - kSwatchDiameter) / 2, kSwatchDiameter, kSwatchDiameter};
+}
+
+QSize ColorPicker::sizeHint() const
+{
+    const int width = (kSwatchCount * kSwatchDiameter) + ((kSwatchCount - 1) * kSwatchGap) + (2 * kSwatchRing);
+    return {width, kSwatchDiameter + (2 * kSwatchRing)};
+}
+
+int ColorPicker::indexAt(QPoint position) const
+{
+    for (int index = 0; index < kSwatchCount; ++index) {
+        // The gaps count for the swatch before them, so the row has no dead spots.
+        if (swatchRect(index).adjusted(-kSwatchGap / 2, -kSwatchRing, kSwatchGap / 2, kSwatchRing).contains(position)) {
+            return index;
+        }
+    }
+
+    return -1;
+}
+
+int ColorPicker::currentIndex() const
+{
+    const auto found = std::ranges::find_if(protocol::kTabColors, [this](QLatin1StringView entry) {
+        return m_color == entry;
+    });
+
+    return found == protocol::kTabColors.end() ? 0 : static_cast<int>(found - protocol::kTabColors.begin()) + 1;
+}
+
+void ColorPicker::pick(int index)
+{
+    if (index < 0 || index >= kSwatchCount) {
+        return;
+    }
+
+    const QString color = index == 0 ? QString() : QString(protocol::kTabColors.at(static_cast<std::size_t>(index - 1)));
+
+    if (color != m_color) {
+        m_color = color;
+        update();
+        Q_EMIT colorPicked(m_color);
+    }
+}
+
+void ColorPicker::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setOpacity(isEnabled() ? 1.0 : kDisabledOpacity);
+    const int current = currentIndex();
+
+    for (int index = 0; index < kSwatchCount; ++index) {
+        const QRectF swatch = QRectF(swatchRect(index)).adjusted(0.5, 0.5, -0.5, -0.5);
+
+        // Automatic: an empty ring crossed by a slash.
+        if (index == 0) {
+            const QColor muted = theme::color(theme::kTextMuted);
+            painter.setPen(QPen(muted, 1.5));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(swatch.adjusted(1, 1, -1, -1));
+            const qreal inset = swatch.width() * 0.25;
+            painter.drawLine(QPointF(swatch.left() + inset, swatch.bottom() - inset), QPointF(swatch.right() - inset, swatch.top() + inset));
+        } else {
+            QColor fill = theme::tabColor(protocol::kTabColors.at(static_cast<std::size_t>(index - 1)));
+
+            if (index == m_hovered && index != current) {
+                fill = fill.lighter(112);
+            }
+
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(fill);
+            painter.drawEllipse(swatch);
+        }
+
+        // The chosen one is ringed; with the keyboard focus the ring is the accent.
+        if (index == current) {
+            painter.setPen(QPen(theme::color(hasFocus() ? theme::kAccent : theme::kText), 1.5));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawEllipse(swatch.adjusted(-3, -3, 3, 3));
+        }
+    }
+}
+
+void ColorPicker::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        pick(indexAt(event->position().toPoint()));
+    }
+
+    QWidget::mousePressEvent(event);
+}
+
+void ColorPicker::mouseMoveEvent(QMouseEvent* event)
+{
+    const int hovered = indexAt(event->position().toPoint());
+
+    if (hovered != m_hovered) {
+        m_hovered = hovered;
+        update();
+    }
+
+    QWidget::mouseMoveEvent(event);
+}
+
+void ColorPicker::leaveEvent(QEvent* event)
+{
+    m_hovered = -1;
+    update();
+    QWidget::leaveEvent(event);
+}
+
+void ColorPicker::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Left) {
+        pick(currentIndex() - 1);
+    } else if (event->key() == Qt::Key_Right) {
+        pick(currentIndex() + 1);
+    } else {
+        QWidget::keyPressEvent(event);
+    }
+}
+
+bool ColorPicker::event(QEvent* event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        const auto* help = dynamic_cast<QHelpEvent*>(event);
+        const int index = help == nullptr ? -1 : indexAt(help->pos());
+
+        if (index >= 0) {
+            QToolTip::showText(help->globalPos(), swatchName(index), this, swatchRect(index));
+        } else {
+            QToolTip::hideText();
+            event->ignore();
+        }
+
+        return true;
+    }
+
+    return QWidget::event(event);
 }
 
 } // namespace matute::client

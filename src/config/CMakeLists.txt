@@ -19,6 +19,8 @@ add_library(matute_config STATIC
     schema.h
     settings.cpp
     settings.h
+    tab_symbols.cpp
+    tab_symbols.h
 )
 
 # toml++ is used header-only (config_file.cpp sets TOML_HEADER_ONLY and turns
@@ -63,5 +65,6 @@ endif()
 
 target_include_directories(matute_config SYSTEM PRIVATE ${matute_toml_include_dir})
 
-target_link_libraries(matute_config PUBLIC matute_common Qt6::Core)
+# matute_protocol for the tab colors a layout can name (protocol::kTabColors).
+target_link_libraries(matute_config PUBLIC matute_common matute_protocol Qt6::Core)
 matute_target_defaults(matute_config)

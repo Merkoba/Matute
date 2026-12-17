@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 #include <sys/stat.h>
 
@@ -55,6 +56,7 @@ private Q_SLOTS:
     void interruptedHookedTurnEndsViaOsc7501();
     void sessionRestore();
     void shellExitClosesTab();
+    void paneMetaNamesTheRunningProgram();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
 
@@ -374,6 +376,19 @@ void TestIntegration::mirrorsAttachBesideTheGui()
     QVERIFY(gui.waitForNotification(QStringLiteral("layout.changed"), named).has_value());
     QVERIFY(mirror.waitForNotification(QStringLiteral("layout.changed"), named).has_value());
     QVERIFY(gui.call(QStringLiteral("tab.rename"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("name"), QString()}}).has_value());
+
+    // So do colors; an unknown one is refused, "" goes back to automatic.
+    const auto colored = [](const QJsonObject& layout) {
+        return layout.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("color")).toString() == QLatin1String("teal");
+    };
+
+    QVERIFY(gui.call(QStringLiteral("tab.set_color"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("color"), QStringLiteral("teal")}}).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("layout.changed"), colored).has_value());
+    QVERIFY(mirror.waitForNotification(QStringLiteral("layout.changed"), colored).has_value());
+    auto badColor = gui.call(QStringLiteral("tab.set_color"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("color"), QStringLiteral("Teal")}});
+    QVERIFY(!badColor.has_value());
+    QCOMPARE(badColor.error().value(QLatin1String("code")).toInt(), -32602);
+    QVERIFY(gui.call(QStringLiteral("tab.set_color"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("color"), QString()}}).has_value());
 
     // Watching nothing stops the mirror's updates, not the GUI's.
     QVERIFY(mirror.call(QStringLiteral("session.watch"), QJsonObject{{QStringLiteral("panes"), QJsonArray()}}).has_value());
@@ -867,6 +882,7 @@ void TestIntegration::newTabFromLayout()
     file.write(QStringLiteral("[layouts.dev]\n"
                               "shape = \"top:60 / (left | right | _ | held | once)\"\n"
                               "name = \"dev tab\"\n"
+                              "color = \"orange\"\n"
                               "cwd = \"%1\"\n"
                               "focus = \"right\"\n"
                               "\n"
@@ -901,6 +917,7 @@ void TestIntegration::newTabFromLayout()
 
     QCOMPARE(tab.value(QLatin1String("name")).toString(), QStringLiteral("dev tab"));
     QVERIFY(tab.value(QLatin1String("custom_name")).toBool());
+    QCOMPARE(tab.value(QLatin1String("color")).toString(), QStringLiteral("orange"));
 
     // A 60/40 stack over a row (the exec pane may already be gone from it).
     const QJsonObject root = tab.value(QLatin1String("root")).toObject();
@@ -1403,6 +1420,7 @@ void TestIntegration::sessionRestore()
         // A named tab with a split whose first pane moved to another
         // directory, then a second tab left with its automatic name.
         QVERIFY(gui.call(QStringLiteral("tab.rename"), {{QStringLiteral("tab"), tabId}, {QStringLiteral("name"), rocket}}).has_value());
+        QVERIFY(gui.call(QStringLiteral("tab.set_color"), {{QStringLiteral("tab"), tabId}, {QStringLiteral("color"), QStringLiteral("green")}}).has_value());
         QVERIFY(gui.call(QStringLiteral("pane.split"), {{QStringLiteral("pane"), pane}, {QStringLiteral("direction"), QStringLiteral("down")}}).has_value());
         QCOMPARE(ctl({QStringLiteral("send-text"), QString::number(pane), QStringLiteral("run cd %1\\n").arg(work)}, override).exitCode, 0);
 
@@ -1444,7 +1462,9 @@ void TestIntegration::sessionRestore()
         const QJsonObject named = tabs.at(0).toObject();
         QCOMPARE(named.value(QLatin1String("name")).toString(), rocket);
         QVERIFY(named.value(QLatin1String("custom_name")).toBool());
+        QCOMPARE(named.value(QLatin1String("color")).toString(), QStringLiteral("green"));
         QVERIFY(!tabs.at(1).toObject().value(QLatin1String("custom_name")).toBool());
+        QVERIFY(!tabs.at(1).toObject().contains(QLatin1String("color")));
         QCOMPARE(layout.value(QLatin1String("active_tab")).toInteger(), named.value(QLatin1String("id")).toInteger());
 
         // The split came back stacked, focus on its first pane, which starts
@@ -1509,6 +1529,50 @@ void TestIntegration::shellExitClosesTab()
     const QJsonObject list = listJson();
     QCOMPARE(list.value(QLatin1String("panes")).toArray().size(), 1);
     QCOMPARE(list.value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().size(), 1);
+}
+
+// pane.meta's "program": what runs in place of the shell (an exec pane's
+// command here: the test shell has no job control, so a command it runs
+// stays in its own process group), and nothing for a shell at its prompt.
+void TestIntegration::paneMetaNamesTheRunningProgram()
+{
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+
+    const QJsonObject layout{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("command"), QStringLiteral("sleep 30")},
+        {QStringLiteral("exec"), true},
+    };
+
+    const auto created = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), layout}});
+    QVERIFY(created.has_value());
+    const qint64 tab = created->toObject().value(QLatin1String("tab")).toInteger();
+    const qint64 pane = created->toObject().value(QLatin1String("pane")).toInteger();
+
+    const auto programs = [this] {
+        std::map<qint64, QString> out;
+
+        for (const auto& value : listJson().value(QLatin1String("panes")).toArray()) {
+            const QJsonObject meta = value.toObject();
+            out[meta.value(QLatin1String("pane")).toInteger()] = meta.value(QLatin1String("program")).toString();
+        }
+
+        return out;
+    };
+
+    QTRY_VERIFY_WITH_TIMEOUT(!programs()[pane].isEmpty(), 10000);
+
+    for (const auto& [other, program] : programs()) {
+        if (other != pane) {
+            QVERIFY2(program.isEmpty(), qPrintable(program));
+        }
+    }
+
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
+    gui.disconnect();
 }
 
 void TestIntegration::secondDaemonExitsQuietly()

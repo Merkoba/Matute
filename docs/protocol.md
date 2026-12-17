@@ -234,7 +234,11 @@ Tab = {
   "name": "vim README.md",         // effective name (custom or automatic)
   "custom_name": false,
   "focused_pane": 12,
-  "root": Node
+  "root": Node,
+  "color": "teal"                  // optional: "red" | "orange" | "yellow" |
+                                   // "green" | "teal" | "blue" | "purple" |
+                                   // "pink"; absent = automatic (the GUI
+                                   // picks one from the name or directory)
 }
 Node = {"type": "pane", "pane": 12}
      | {"type": "split", "id": 40, "orientation": "horizontal" | "vertical",
@@ -269,10 +273,11 @@ noted). "notif" = notification (no response).
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "..."}` (cwd default: focused pane of active tab; see below) | `{"tab": id, "pane": id}` (the focused pane) |
+| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "..."}` (cwd default: focused pane of active tab; see below) | `{"tab": id, "pane": id}` (the focused pane) |
 | `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first)        | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
+| `tab.set_color`   | `{"tab": id, "color": "..."}` (a §4.1 tab color, else `-32602`); `""` restores automatic | `{}` |
 | `tab.move`        | `{"tab": id, "index": n}`                                     | `{}`                   |
 | `tab.activate`    | `{"tab": id}`                                                 | `{}`                   |
 | `pane.split`      | `{"pane": id, "direction": "right" | "down" | "left" | "up"}` (left/up: new pane before this one) | `{"pane": new id}` |
@@ -452,7 +457,7 @@ uses the same `Line` shape with `y` as the absolute screen row and its own
 | Notification        | Params |
 |---------------------|--------|
 | `layout.changed`    | `<Layout>` (full layout; it is small) |
-| `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null, "hooked": bool}}` — sent when any field changes. `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh) |
+| `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "program": "nvim" | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null, "hooked": bool}}` — sent when any field changes. `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh); `program` is the foreground process's name when it isn't the shell (null at the prompt), looked up shortly after the pane prints something (at most every 400 ms) |
 | `pane.bell`         | `{"pane"}` |
 | `pane.notification` | `{"pane", "title", "body", "hooked": bool}` (OSC 9 / OSC 777) |
 | `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write; reads are always denied). To the GUI only, not to mirrors |
@@ -657,3 +662,10 @@ matcher group per event above, appended to any existing groups:
   `web_port` and `web_read_only` without a bump: the GUI works with an older daemon, minus
   the web client, and `matute-web` refuses a daemon whose `hello` doesn't
   say `mirrors`.
+- `pane.meta`'s `program` came without a bump: older clients ignore it,
+  and the GUI shows the directory's icon when an older daemon leaves it out.
+- Tab colors (`tab.set_color`, the tab's `color`, `tab.create`'s `color`)
+  came without a bump: an older daemon refuses `tab.set_color` as unknown
+  and ignores `color` in `tab.create`, so the tabs stay automatic, and an
+  older GUI ignores the field. A color a client doesn't know is shown as
+  automatic.

@@ -64,7 +64,7 @@ void TestSessionStore::roundTrip()
     session.activeTab = 1;
 
     session.tabs = {
-        SavedTab{.name = QStringLiteral("\U0001F680 deploy ñ"), .layout = pane(QStringLiteral("/home/me/code"), true)},
+        SavedTab{.name = QStringLiteral("\U0001F680 deploy ñ"), .color = QStringLiteral("orange"), .layout = pane(QStringLiteral("/home/me/code"), true)},
         SavedTab{
             .name = QString(),
             .layout = split(Orientation::Vertical, {pane(QStringLiteral("/tmp"), true), exec}, {0.25, 0.75}),
@@ -135,6 +135,20 @@ void TestSessionStore::skipsBrokenTabs()
     QCOMPARE(parseSession(withTabs(tabs, 1))->activeTab, std::size_t{0});
     QCOMPARE(parseSession(withTabs(tabs, 99))->activeTab, std::size_t{0});
     QCOMPARE(parseSession(withTabs(tabs, -3))->activeTab, std::size_t{0});
+
+    // An unknown color (or one that isn't a string) keeps the tab, automatic.
+    const QJsonArray colored{
+        QJsonObject{{QStringLiteral("color"), QStringLiteral("blue")}, {QStringLiteral("layout"), good}},
+        QJsonObject{{QStringLiteral("color"), QStringLiteral("chartreuse")}, {QStringLiteral("layout"), good}},
+        QJsonObject{{QStringLiteral("color"), 3}, {QStringLiteral("layout"), good}},
+    };
+
+    const auto withColors = parseSession(withTabs(colored, 0));
+    QVERIFY(withColors.has_value());
+    QCOMPARE(withColors->tabs.size(), std::size_t{3});
+    QCOMPARE(withColors->tabs.at(0).color, QStringLiteral("blue"));
+    QVERIFY(withColors->tabs.at(1).color.isEmpty());
+    QVERIFY(withColors->tabs.at(2).color.isEmpty());
 }
 
 void TestSessionStore::rejectsUnusableFiles()

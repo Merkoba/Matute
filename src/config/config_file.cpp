@@ -5,6 +5,8 @@
 
 #include "config/color_themes.h"
 #include "config/layout_edit.h"
+#include "config/tab_symbols.h"
+#include "protocol/layout.h"
 
 #include <QDir>
 #include <QFile>
@@ -445,6 +447,35 @@ private:
         return value;
     }
 
+    // A layout's tab color: one of protocol::kTabColors. Anything else is
+    // ignored with a warning (automatic color), like a setting's unknown
+    // choice: a color a later version dropped must not break the layout.
+    QString layoutColor(const QString& what, const toml::node& node)
+    {
+        const std::optional<QString> value = layoutString(what, node);
+
+        if (!value || value->isEmpty() || protocol::isTabColor(*value)) {
+            return value.value_or(QString());
+        }
+
+        QStringList colors;
+
+        for (const QLatin1StringView color : protocol::kTabColors) {
+            colors.append(color);
+        }
+
+        const QString guess = closestMatch(*value, colors);
+
+        if (guess.isEmpty()) {
+            add(Severity::Warning, node.source(), QStringLiteral("%1 has no “%2”, so it is ignored (it takes %3)").arg(what, *value, colors.join(QStringLiteral(", "))));
+        } else {
+            const QString message = QStringLiteral("%1 has no “%2”, so it is ignored. Did you mean “%3”?").arg(what, *value, guess);
+            add(Severity::Warning, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
+        }
+
+        return {};
+    }
+
     // A true/false value of a layout pane; false (with an error) for another type.
     bool layoutFlag(const QString& what, const toml::node& node)
     {
@@ -496,6 +527,7 @@ private:
         static const QStringList keys = {
             QStringLiteral("shape"),
             QStringLiteral("name"),
+            QStringLiteral("color"),
             QStringLiteral("cwd"),
             QStringLiteral("focus"),
             QStringLiteral("panes"),
@@ -522,6 +554,8 @@ private:
                 }
             } else if (name == QLatin1String("name")) {
                 layout.name = layoutString(what, node).value_or(QString());
+            } else if (name == QLatin1String("color")) {
+                layout.color = layoutColor(what, node);
             } else if (name == QLatin1String("cwd")) {
                 layout.cwd = layoutString(what, node).value_or(QString());
             } else if (name == QLatin1String("focus")) {
@@ -748,10 +782,60 @@ private:
         for (auto&& [key, node] : values) {
             const QString name = fromToml(key.str());
 
-            if (const SettingSpec* spec = findSetting(table, name)) {
+            if (table == QLatin1String("tabs") && name == QLatin1String("symbols")) {
+                checkTabSymbols(node);
+            } else if (const SettingSpec* spec = findSetting(table, name)) {
                 checkValue(*spec, node);
             } else if (!misplacedSetting(table, name, node, key.source())) {
                 unknownKey(table, name, key.source());
+            }
+        }
+    }
+
+    // [tabs.symbols]: word or name = "md-rocket" | "U+F0E7" | "" | "J". A
+    // value that doesn't resolve is ignored with a warning (the default
+    // symbol or letter stays), like an unknown choice.
+    void checkTabSymbols(const toml::node& node)
+    {
+        const toml::table* table = node.as_table();
+
+        if (table == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("“tabs.symbols” must be a table: put the words under [tabs.symbols], like jabo = \"md-rocket\""));
+            return;
+        }
+
+        for (auto&& [key, value] : *table) {
+            const QString word = fromToml(key.str());
+            const QString what = QStringLiteral("tabs.symbols.") + word;
+            const auto* text = value.as_string();
+
+            if (text == nullptr) {
+                if (!misplacedSetting(QStringLiteral("tabs.symbols"), word, value, key.source())) {
+                    add(Severity::Warning, value.source(), QStringLiteral("%1 must be a string, like \"md-rocket\", so it is ignored").arg(what));
+                }
+
+                continue;
+            }
+
+            if (word.trimmed().isEmpty()) {
+                add(Severity::Warning, key.source(), QStringLiteral("An empty name in [tabs.symbols] matches no tab, so it is ignored"));
+                continue;
+            }
+
+            const auto symbol = parseTabSymbol(fromToml(text->get()));
+
+            if (symbol) {
+                result.settings.tabSymbols[word.trimmed().toLower()] = *symbol;
+                continue;
+            }
+
+            const QString message = QStringLiteral("%1 %2, so it is ignored").arg(what, symbol.error().message);
+
+            if (symbol.error().suggestion.isEmpty()) {
+                add(Severity::Warning, value.source(), message);
+            } else {
+                const QString& guess = symbol.error().suggestion;
+                add(Severity::Warning, value.source(), message + QStringLiteral(". Did you mean “%1”?").arg(guess), QStringLiteral("\"%1\"").arg(guess));
             }
         }
     }

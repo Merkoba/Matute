@@ -111,6 +111,10 @@ struct LayoutDefinition {
     // The tab's name (empty: automatic, like any tab).
     QString name;
 
+    // The tab's color, one of protocol::kTabColors (empty: automatic, like
+    // any tab).
+    QString color;
+
     // Where every pane starts unless it says otherwise (empty: the current
     // tab's directory, like New Tab).
     QString cwd;

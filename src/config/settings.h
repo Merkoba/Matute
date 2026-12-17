@@ -93,6 +93,7 @@ struct Settings {
     QString tabBell = QStringLiteral("sticky");
     bool stickyFilter = true;
     bool tabPaneCount = true;
+    bool tabIcons = true;
 
     // [panes]
     double unfocusedDim = 0.12;
@@ -115,6 +116,12 @@ struct Settings {
     // [layouts.<id>], in file order. Not in the schema table: they are
     // named by the user and checked by config_file.cpp itself.
     std::vector<LayoutDefinition> layouts;
+
+    // [tabs.symbols]: what a tab icon shows for a word or a whole name
+    // (lowercased) instead of the default: the icon text, one character (a
+    // glyph of the bundled symbols font, or a letter or digit). Checked by
+    // config_file.cpp (tab_symbols.h parseTabSymbol).
+    std::map<QString, QString> tabSymbols;
 
     // [keybindings]: the keys of the actions the file sets (an empty list
     // unbinds one); every other action keeps its default keys. Not in the

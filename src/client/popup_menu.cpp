@@ -4,6 +4,7 @@
 #include "client/popup_menu.h"
 
 #include "client/controls.h"
+#include "client/icons.h"
 #include "client/theme.h"
 
 #include <QGuiApplication>
@@ -27,6 +28,13 @@ constexpr int kCardPadding = 6;
 constexpr int kItemPadding = 12;
 constexpr int kShortcutGap = 32;
 constexpr int kMinWidth = 200;
+
+// A swatch item's color dot, and the room it takes before the label.
+constexpr qreal kSwatchSize = 10;
+constexpr int kSwatchSpace = 20;
+
+// The check mark of a checked item.
+constexpr int kCheckSize = 14;
 
 // Space between the main card and a submenu's card.
 constexpr int kSubmenuGap = 2;
@@ -129,8 +137,14 @@ QSize PopupMenu::sizeOf(const Items& items)
         height += kItemHeight;
         int itemWidth = (2 * kItemPadding) + metrics.horizontalAdvance(item.label) + (2 * kCardPadding);
 
+        if (item.swatch.isValid()) {
+            itemWidth += kSwatchSpace;
+        }
+
         if (const QString trailing = trailingText(item); !trailing.isEmpty()) {
             itemWidth += kShortcutGap + small.horizontalAdvance(trailing);
+        } else if (item.checked) {
+            itemWidth += kShortcutGap + kCheckSize;
         }
 
         width = std::max(width, itemWidth);
@@ -273,14 +287,27 @@ void PopupMenu::paintItems(QPainter& painter, const QRectF& card, const Items& i
         }
 
         const QRectF textArea = area.adjusted(kItemPadding, 0, -kItemPadding, 0);
+        QRectF labelArea = textArea;
+
+        if (item.swatch.isValid()) {
+            const QRectF dot(textArea.left(), textArea.center().y() - (kSwatchSize / 2), kSwatchSize, kSwatchSize);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(item.swatch);
+            painter.drawEllipse(dot);
+            labelArea.setLeft(textArea.left() + kSwatchSpace);
+        }
+
         painter.setPen(text);
         painter.setFont(font());
-        painter.drawText(textArea, Qt::AlignVCenter | Qt::AlignLeft, item.label);
+        painter.drawText(labelArea, Qt::AlignVCenter | Qt::AlignLeft, item.label);
 
         if (const QString trailing = trailingText(item); !trailing.isEmpty()) {
             painter.setPen(theme::color(theme::kTextMuted));
             painter.setFont(small);
             painter.drawText(textArea, Qt::AlignVCenter | Qt::AlignRight, trailing);
+        } else if (item.checked) {
+            const QRectF check(textArea.right() - kCheckSize, textArea.center().y() - (kCheckSize / 2.0), kCheckSize, kCheckSize);
+            paintIcon(painter, check, Icon::Check, kCheckSize, theme::color(theme::kAccent));
         }
     }
 }

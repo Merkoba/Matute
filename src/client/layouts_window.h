@@ -22,6 +22,7 @@ class QStackedWidget;
 namespace matute::client {
 
 class CheckBox;
+class ColorPicker;
 class SettingsStore;
 class TextButton;
 
@@ -165,6 +166,7 @@ public:
     [[nodiscard]] QLineEdit& idField() const { return *m_id; }
     [[nodiscard]] QLineEdit& tabNameField() const { return *m_tabName; }
     [[nodiscard]] QLineEdit& directoryField() const { return *m_cwd; }
+    [[nodiscard]] ColorPicker& colorPicker() const { return *m_color; }
     [[nodiscard]] QLineEdit& shapeField() const { return *m_shape; }
     [[nodiscard]] QLineEdit& paneNameField() const { return *m_paneName; }
     [[nodiscard]] QPlainTextEdit& commandEdit() const { return *m_command; }
@@ -234,6 +236,7 @@ private:
     TextButton* m_noticeButton;
     QLineEdit* m_id;
     QLineEdit* m_tabName;
+    ColorPicker* m_color;
     QLineEdit* m_cwd;
     ShapeDiagram* m_diagram;
     TextButton* m_splitRight;

@@ -7,6 +7,18 @@ were written up afterwards from the commit history.
 
 ### Added
 
+- **Tab icons and colors**: each tab in the sidebar has a small colored
+  icon in front of its name: a symbol for a name it recognizes (nix, ssh,
+  git, docker, weechat, home, …), else the first letter. It comes from the
+  tab's own name, or from its directory while the name is automatic. Its
+  color comes from the same text, or pick one with right-click → **Color**
+  (for every selected tab at once too); a layout can set `color = "teal"`,
+  also from the Layouts window. Colors are kept across session restore.
+  `tabs.icons = false` hides the icons. Around 200 words have a symbol
+  (tools, languages, chat, clouds, media, common folders); while a tab with
+  an automatic name runs a program it knows (ssh, nvim, htop, …), that
+  program's symbol shows. `[tabs.symbols]` gives your own words or names a
+  symbol, by Nerd Fonts name (`jabo = "md-rocket"`), code point or letter.
 - **Web client**: `web.enabled = true` serves a page (on this computer
   only, `http://127.0.0.1:7717`) that shows your panes and lets you type
   into them from a phone or another computer. Every pane is a tab with its

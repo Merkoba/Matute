@@ -7,6 +7,7 @@
 #include "config/layouts.h"
 #include "config/schema.h"
 #include "config/settings.h"
+#include "config/tab_symbols.h"
 #include "ctl/layout_template.h"
 #include "protocol/layout.h"
 
@@ -72,6 +73,7 @@ private Q_SLOTS:
     void shapeRatiosShareTheRest();
     void layoutsParseInFileOrder();
     void layoutDiagnostics();
+    void tabSymbols();
     void shapeFormatsBack();
     void shapeEdits();
     void layoutFormatsAsToml();
@@ -293,6 +295,7 @@ void TestConfig::layoutsParseInFileOrder()
         "[layouts.alpha]\n"
         "shape = \"editor:60 / (shell | logs)\"\n"
         "name = \"app\"\n"
+        "color = \"teal\"\n"
         "cwd = \"~/code\"\n"
         "focus = \"editor\"\n"
         "\n"
@@ -309,6 +312,9 @@ void TestConfig::layoutsParseInFileOrder()
     QCOMPARE(alpha.id, QStringLiteral("alpha"));
     QCOMPARE(alpha.shapeText, QStringLiteral("editor:60 / (shell | logs)"));
     QCOMPARE(alpha.name, QStringLiteral("app"));
+    QCOMPARE(alpha.color, QStringLiteral("teal"));
+    QCOMPARE(matute::ctl::tabCreateParams(alpha).value(QLatin1String("color")).toString(), QStringLiteral("teal"));
+    QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(0)).contains(QLatin1String("color")));
     QCOMPARE(alpha.cwd, QStringLiteral("~/code"));
     QCOMPARE(alpha.focus, QStringLiteral("editor"));
     QCOMPARE(alpha.panes.at(QStringLiteral("editor")).command, QStringLiteral("nvim ."));
@@ -447,6 +453,7 @@ void TestConfig::layoutFormatsAsToml()
 {
     LayoutDefinition layout = makeLayout(QStringLiteral("dev"), QStringLiteral("editor:60 | (shell / logs)"));
     layout.name = QStringLiteral("Dev");
+    layout.color = QStringLiteral("blue");
     layout.cwd = QStringLiteral("~/code");
     layout.focus = QStringLiteral("shell");
     layout.panes[QStringLiteral("editor")] = LayoutPane{.command = QStringLiteral("nvim \"a b\""), .exec = false, .hold = false, .cwd = {}};
@@ -464,6 +471,7 @@ void TestConfig::layoutFormatsAsToml()
             "[layouts.dev]\n"
             "shape = \"editor:60 | (shell / logs)\"\n"
             "name = \"Dev\"\n"
+            "color = \"blue\"\n"
             "cwd = \"~/code\"\n"
             "focus = \"shell\"\n"
             "\n"
@@ -713,6 +721,72 @@ void TestConfig::setLayoutsHandlesOddFiles()
     QVERIFY(refused.error().contains(QStringLiteral("never closed")));
 }
 
+void TestConfig::tabSymbols()
+{
+    // Names: with or without "nf-", bare (md first), any case.
+    QCOMPARE(matute::config::nerdFontGlyph(u"md-rocket"), std::optional<char32_t>(0xF0463));
+    QCOMPARE(matute::config::nerdFontGlyph(u"nf-md-rocket"), std::optional<char32_t>(0xF0463));
+    QCOMPARE(matute::config::nerdFontGlyph(u"Rocket"), std::optional<char32_t>(0xF0463));
+    QCOMPARE(matute::config::nerdFontGlyph(u"fa-rocket"), std::optional<char32_t>(0xF135));
+    QVERIFY(!matute::config::nerdFontGlyph(u"md-nonexistent_thing").has_value());
+    QVERIFY(!matute::config::nerdFontGlyph(u"ñ-rocket").has_value());
+    QVERIFY(std::ranges::is_sorted(matute::config::nerdFontGlyphs(), {}, &matute::config::NerdFontGlyph::name));
+
+    // Every built-in word is lowercase letters and names a glyph the font has.
+    for (const matute::config::TabSymbolWord& entry : matute::config::builtinTabSymbolWords()) {
+        const QString word = QString::fromLatin1(entry.word);
+        QCOMPARE(matute::config::tabSymbolWords(word), QStringList{word});
+        QVERIFY2(matute::config::builtinTabSymbol(word).has_value(), entry.word.data());
+    }
+
+    QVERIFY(!matute::config::builtinTabSymbol(u"frobnicate").has_value());
+    QCOMPARE(matute::config::tabSymbolWords(u"Real-Enough Records 2"), (QStringList{QStringLiteral("real"), QStringLiteral("enough"), QStringLiteral("records")}));
+
+    // Values: a name, a code point in three spellings, one glyph, a letter.
+    QCOMPARE(*matute::config::parseTabSymbol(u"md-rocket"), QStringLiteral("\U000F0463"));
+    QCOMPARE(*matute::config::parseTabSymbol(u"U+F135"), QStringLiteral("\uF135"));
+    QCOMPARE(*matute::config::parseTabSymbol(u"0xf135"), QStringLiteral("\uF135"));
+    QCOMPARE(*matute::config::parseTabSymbol(u"f135"), QStringLiteral("\uF135"));
+    QCOMPARE(*matute::config::parseTabSymbol(u"\uF135"), QStringLiteral("\uF135"));
+    QCOMPARE(*matute::config::parseTabSymbol(u"J"), QStringLiteral("J"));
+
+    // Not in the bundled font, or nothing at all.
+    QVERIFY(!matute::config::parseTabSymbol(u"U+2603").has_value());
+    QVERIFY(!matute::config::parseTabSymbol(u"\u2603").has_value());
+    QVERIFY(!matute::config::parseTabSymbol(u"").has_value());
+    QVERIFY(!matute::config::parseTabSymbol(u"U+D800").has_value());
+    QCOMPARE(matute::config::parseTabSymbol(u"md-rocekt").error().suggestion, QStringLiteral("md-rocket"));
+
+    // [tabs.symbols]: keys lowercased (quoted ones may have spaces), bad
+    // values ignored with a warning, and a misplaced setting caught.
+    const ParseResult result = parseSettings(QStringLiteral(
+        "tabs.icons = true\n"
+        "\n"
+        "[tabs.symbols]\n"
+        "Jabo = \"md-rocket\"\n"
+        "\"real enough records\" = \"U+F135\"\n"
+        "hoff = \"md-rocekt\"\n"
+        "gsick = 5\n"
+        "font.size = 12\n"
+    ));
+
+    QCOMPARE(result.settings.tabSymbols.size(), std::size_t{2});
+    QCOMPARE(result.settings.tabSymbols.at(QStringLiteral("jabo")), QStringLiteral("\U000F0463"));
+    QCOMPARE(result.settings.tabSymbols.at(QStringLiteral("real enough records")), QStringLiteral("\uF135"));
+    QCOMPARE(findDiagnostic(result, Severity::Warning, 6)->replacement, QStringLiteral("\"md-rocket\""));
+    QVERIFY(findDiagnostic(result, Severity::Warning, 7)->message.contains(QStringLiteral("must be a string")));
+    QVERIFY(findDiagnostic(result, Severity::Warning, 8)->message.contains(QStringLiteral("below the [tabs.symbols] header")));
+
+    // The dotted form is the same table.
+    const ParseResult dotted = parseSettings(QStringLiteral("tabs.symbols.jabo = \"rocket\"\n"));
+    QVERIFY(dotted.diagnostics.empty());
+    QCOMPARE(dotted.settings.tabSymbols.at(QStringLiteral("jabo")), QStringLiteral("\U000F0463"));
+    QVERIFY(Settings{}.tabSymbols.empty());
+
+    // Not a table.
+    QVERIFY(findDiagnostic(parseSettings(QStringLiteral("tabs.symbols = \"x\"\n")), Severity::Error, 1) != nullptr);
+}
+
 void TestConfig::layoutDiagnostics()
 {
     const ParseResult result = parseSettings(QStringLiteral(
@@ -751,6 +825,13 @@ void TestConfig::layoutDiagnostics()
     QCOMPARE(result.settings.layouts.size(), std::size_t{1});
     QCOMPARE(result.settings.layouts.front().id, QStringLiteral("typos"));
     QVERIFY(result.settings.layouts.front().focus.isEmpty());
+
+    // An unknown color is ignored with a warning (the layout stays, automatic).
+    const ParseResult colors = parseSettings(QStringLiteral("[layouts.a]\nshape = \"x\"\ncolor = \"grean\"\n\n[layouts.b]\nshape = \"x\"\ncolor = \"chartreuse\"\n"));
+    QCOMPARE(colors.settings.layouts.size(), std::size_t{2});
+    QVERIFY(colors.settings.layouts.at(0).color.isEmpty());
+    QCOMPARE(findDiagnostic(colors, Severity::Warning, 3)->replacement, QStringLiteral("\"green\""));
+    QVERIFY(findDiagnostic(colors, Severity::Warning, 7)->message.contains(QStringLiteral("it takes red, orange")));
 
     // A string the daemon would refuse is an error here already.
     const QString longCommand = QString(kMaxLayoutText + 1, QLatin1Char('x'));
@@ -823,6 +904,7 @@ void TestConfig::validValuesApply()
         "bell = \"flash\"\n"
         "sticky-filter = false\n"
         "pane-count = false\n"
+        "icons = false\n"
         "\n"
         "[notifications]\n"
         "desktop = false\n"
@@ -855,6 +937,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(Settings{}.stickyFilter, true);
     QCOMPARE(result.settings.tabPaneCount, false);
     QCOMPARE(Settings{}.tabPaneCount, true);
+    QCOMPARE(result.settings.tabIcons, false);
+    QCOMPARE(Settings{}.tabIcons, true);
     QCOMPARE(result.settings.unfocusedDim, 0.3);
     QCOMPARE(result.settings.paneHeaders, false);
     QCOMPARE(result.settings.desktopNotifications, false);

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QColor>
 #include <QElapsedTimer>
 #include <QRect>
 #include <QWidget>
@@ -37,6 +38,12 @@ struct MenuItem {
     std::vector<MenuItem> submenu{};
 
     bool enabled = true;
+
+    // A color dot before the label (a tab color); none when invalid.
+    QColor swatch{};
+
+    // A check mark where the shortcut goes: the current choice of a list.
+    bool checked = false;
 
     // Red label (Quit and Kill All Sessions…).
     bool destructive = false;

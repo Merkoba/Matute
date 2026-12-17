@@ -39,6 +39,7 @@ inline constexpr QLatin1StringView kTabCreate{"tab.create"};
 inline constexpr QLatin1StringView kTabClose{"tab.close"};
 inline constexpr QLatin1StringView kTabCloseInfo{"tab.close_info"};
 inline constexpr QLatin1StringView kTabRename{"tab.rename"};
+inline constexpr QLatin1StringView kTabSetColor{"tab.set_color"};
 inline constexpr QLatin1StringView kTabMove{"tab.move"};
 inline constexpr QLatin1StringView kTabActivate{"tab.activate"};
 inline constexpr QLatin1StringView kPaneSplit{"pane.split"};
@@ -113,6 +114,10 @@ struct PaneMeta {
     // Set only when OSC 7 names another host; cwd stays the local directory
     // (new tabs and splits start there).
     std::optional<RemoteLocation> remote;
+
+    // The foreground program when it isn't the pane's shell ("nvim", "ssh",
+    // or an exec pane's command); empty at the shell prompt.
+    QString program;
 
     AgentState agentState = AgentState::None;
     QString agentName;

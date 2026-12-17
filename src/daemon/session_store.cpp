@@ -79,6 +79,10 @@ QByteArray serializeSession(const SavedSession& session)
             object.insert(QStringLiteral("name"), tab.name);
         }
 
+        if (!tab.color.isEmpty()) {
+            object.insert(QStringLiteral("color"), tab.color);
+        }
+
         if (!tab.history.isEmpty()) {
             object.insert(QStringLiteral("history"), QJsonArray::fromStringList(tab.history));
         }
@@ -156,7 +160,15 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
             history.append(isHistoryFileName(file) ? file : QString());
         }
 
-        out.tabs.push_back(SavedTab{.name = name.toString(), .layout = std::move(*layout), .history = history});
+        // A color is a nicety too: an unknown one leaves the tab automatic.
+        const QString color = object.value(QLatin1String("color")).toString();
+
+        out.tabs.push_back(SavedTab{
+            .name = name.toString(),
+            .color = protocol::isTabColor(color) ? color : QString(),
+            .layout = std::move(*layout),
+            .history = history,
+        });
     }
 
     return out;

@@ -275,6 +275,10 @@ MainWindow::MainWindow(QWidget* parent)
         m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});
     });
 
+    connect(m_tabs, &TabList::colorRequested, this, [this](protocol::TabId tab, const QString& color) {
+        m_daemon->request(method::kTabSetColor, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("color"), color}});
+    });
+
     connect(m_tabs, &TabList::renameFinished, this, [this] {
         if (m_hideSidebarAfterRename) {
             m_hideSidebarAfterRename = false;
@@ -662,6 +666,7 @@ void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
     const QJsonObject remote = meta.value(QLatin1String("remote")).toObject();
     info.remoteHost = remote.value(QLatin1String("host")).toString();
     info.remoteCwd = remote.value(QLatin1String("cwd")).toString();
+    info.program = meta.value(QLatin1String("program")).toString();
     const QJsonObject agent = meta.value(QLatin1String("agent")).toObject();
     info.agentState = protocol::agentStateFromString(agent.value(QLatin1String("state")).toString()).value_or(protocol::AgentState::None);
     info.agentName = agent.value(QLatin1String("name")).toString();
