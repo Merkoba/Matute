@@ -312,7 +312,9 @@ void TestSettingsWindow::tabSymbolNamesComplete()
 
     // Escape closes it; Ctrl+Space opens it with nothing typed, and a
     // closing quote already there is kept (Tab accepts too).
-    QTest::keyClicks(&editor, QStringLiteral("\nhoff = \"\""));
+    // keyClicks can't type "\n" (QTest has no key for it), so Return goes alone.
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QTest::keyClicks(&editor, QStringLiteral("hoff = \"\""));
     QTest::keyClick(&editor, Qt::Key_Left);
     QVERIFY(editor.completionItems().empty());
     QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);

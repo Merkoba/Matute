@@ -287,7 +287,7 @@ QColor tabColor(const QString& name)
         0xFFC2408A,
     };
 
-    const auto found = std::ranges::find_if(protocol::kTabColors, [name](QLatin1StringView entry) {
+    const auto* const found = std::ranges::find_if(protocol::kTabColors, [name](QLatin1StringView entry) {
         return name == entry;
     });
 

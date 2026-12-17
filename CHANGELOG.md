@@ -3,7 +3,7 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
-## 1.8.0 (unreleased)
+## 1.9.0 (unreleased)
 
 ### Added
 
@@ -21,6 +21,11 @@ were written up afterwards from the commit history.
   symbol, by Nerd Fonts name (`jabo = "md-rocket"`), code point or letter;
   the settings editor completes the names, showing each icon. The web
   client's tabs show the same icons.
+
+## 1.8.0 (2026-12-16)
+
+### Added
+
 - **Web client**: `web.enabled = true` serves a page (on this computer
   only, `http://127.0.0.1:7717`) that shows your panes and lets you type
   into them from a phone or another computer. Every pane is a tab with its

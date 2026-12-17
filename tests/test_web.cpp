@@ -414,7 +414,7 @@ void TestWeb::servesFilesAndRefusesTheRest()
     QVERIFY(exchange("GET / HTTP/1.1\r\nX: " + QByteArray(kMaxHeadBytes, 'a')).startsWith("HTTP/1.1 431 "));
 
     // A body is never read, nor kept: the answer comes all the same.
-    QVERIFY(exchange("POST / HTTP/1.1\r\nHost: x\r\n\r\n" + QByteArray(1024 * 1024, 'a')).startsWith("HTTP/1.1 405 "));
+    QVERIFY(exchange("POST / HTTP/1.1\r\nHost: x\r\n\r\n" + QByteArray(qsizetype{1024} * 1024, 'a')).startsWith("HTTP/1.1 405 "));
 
     // A WebSocket only for /ws, and only from a page of this server.
     const QByteArray upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";

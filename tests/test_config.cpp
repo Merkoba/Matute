@@ -757,6 +757,10 @@ void TestConfig::tabSymbols()
     QVERIFY(!matute::config::parseTabSymbol(u"U+D800").has_value());
     QCOMPARE(matute::config::parseTabSymbol(u"md-rocekt").error().suggestion, QStringLiteral("md-rocket"));
 
+    // A word made of hex digits is a name to correct, not a code point.
+    QVERIFY(matute::config::parseTabSymbol(u"cafe").error().message.contains(QStringLiteral("Nerd Font name")));
+    QVERIFY(matute::config::parseTabSymbol(u"U+CAFE").error().message.contains(QStringLiteral("code point")));
+
     // [tabs.symbols]: keys lowercased (quoted ones may have spaces), bad
     // values ignored with a warning, and a misplaced setting caught.
     const ParseResult result = parseSettings(QStringLiteral(
@@ -998,7 +1002,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.notificationSound, false);
     QCOMPARE(result.settings.interfaceTheme, QStringLiteral("light"));
     QCOMPARE(Settings{}.interfaceTheme, QStringLiteral("dark"));
-    QCOMPARE(result.present.size(), std::size_t{29});
+    QCOMPARE(result.present.size(), std::size_t{30});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));

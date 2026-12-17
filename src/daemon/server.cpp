@@ -939,8 +939,16 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
     auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
     auto color = protocol::optionalString(params, QLatin1StringView("color"), kMaxShortText);
 
-    if (!cwdFrom || !name || !color) {
-        return std::unexpected(invalidParams(!cwdFrom ? cwdFrom.error() : !name ? name.error() : color.error()));
+    if (!cwdFrom) {
+        return std::unexpected(invalidParams(cwdFrom.error()));
+    }
+
+    if (!name) {
+        return std::unexpected(invalidParams(name.error()));
+    }
+
+    if (!color) {
+        return std::unexpected(invalidParams(color.error()));
     }
 
     if (color->has_value() && !(*color)->isEmpty() && !protocol::isTabColor(**color)) {

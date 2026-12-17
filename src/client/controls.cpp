@@ -574,7 +574,7 @@ int ColorPicker::indexAt(QPoint position) const
 
 int ColorPicker::currentIndex() const
 {
-    const auto found = std::ranges::find_if(protocol::kTabColors, [this](QLatin1StringView entry) {
+    const auto* const found = std::ranges::find_if(protocol::kTabColors, [this](QLatin1StringView entry) {
         return m_color == entry;
     });
 

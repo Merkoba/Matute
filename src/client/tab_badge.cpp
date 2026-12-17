@@ -120,7 +120,7 @@ QString tabBadgeKey(const protocol::TabLayout& tab, const QString& cwd)
     }
 
     if (path == QLatin1String("/")) {
-        return path;
+        return QStringLiteral("/");
     }
 
     return path.section(QLatin1Char('/'), -1);
@@ -162,7 +162,7 @@ TabBadge tabBadge(const protocol::TabLayout& tab, const QString& cwd, const QStr
         return badge;
     }
 
-    const auto first = std::ranges::find_if(key, [](QChar character) {
+    const auto* const first = std::ranges::find_if(key, [](QChar character) {
         return character.isLetterOrNumber();
     });
 

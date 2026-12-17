@@ -85,8 +85,6 @@ QString plural(int count, const QString& word)
     return QStringLiteral("%1 %2%3").arg(count).arg(word, count == 1 ? QString() : QStringLiteral("s"));
 }
 
-// A search field for a tab's bar. Escape goes back to the text it
-// searches, the caret where the match was (no selection left behind).
 // Nerd Font names for a [tabs.symbols] value being typed, each shown with its
 // glyph. Something typed first, unless asked with Ctrl+Space.
 std::optional<Completion> tabSymbolCompletion(const QString& text, int position, bool explicitly)
@@ -108,6 +106,8 @@ std::optional<Completion> tabSymbolCompletion(const QString& text, int position,
     return out;
 }
 
+// A search field for a tab's bar. Escape goes back to the text it
+// searches, the caret where the match was (no selection left behind).
 QLineEdit* setUpSearchField(QLineEdit* field, const QString& placeholder, CodeEditor* editor)
 {
     field->setPlaceholderText(placeholder);

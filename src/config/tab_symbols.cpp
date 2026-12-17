@@ -18,9 +18,8 @@ namespace matute::config {
 
 namespace {
 
-constexpr std::array kGlyphs = {
+// kGlyphs: every named glyph, sorted by name.
 #include "config/nerd_font_glyphs.inc"
-};
 
 // The sets a bare name ("rocket") is looked up in, most complete first.
 constexpr std::array<std::string_view, 10> kBareNameSets = {"md", "fa", "dev", "cod", "oct", "seti", "linux", "custom", "fae", "weather"};
@@ -217,7 +216,7 @@ constexpr std::array kWords = {
 
 std::optional<char32_t> findExact(std::string_view name)
 {
-    const auto found = std::ranges::lower_bound(kGlyphs, name, {}, &NerdFontGlyph::name);
+    const auto* const found = std::ranges::lower_bound(kGlyphs, name, {}, &NerdFontGlyph::name);
 
     if (found == kGlyphs.end() || found->name != name) {
         return std::nullopt;
@@ -359,7 +358,13 @@ std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value)
             return textOf(*codePoint);
         }
 
-        return std::unexpected(TabSymbolError{.message = QStringLiteral("isn't a code point of the bundled symbols font"), .suggestion = {}});
+        // Only a prefixed value is surely a code point: bare hex digits may
+        // be a misspelled name ("face", "cafe"), which gets a suggestion below.
+        const bool prefixed = text.startsWith(u"U+", Qt::CaseInsensitive) || text.startsWith(u"0x", Qt::CaseInsensitive);
+
+        if (prefixed || std::ranges::all_of(text, [](QChar character) { return character.isDigit(); })) {
+            return std::unexpected(TabSymbolError{.message = QStringLiteral("isn't a code point of the bundled symbols font"), .suggestion = {}});
+        }
     }
 
     // A misspelled name: suggest one of the same set when it names one.
