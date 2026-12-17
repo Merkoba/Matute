@@ -785,6 +785,45 @@ void TestConfig::tabSymbols()
 
     // Not a table.
     QVERIFY(findDiagnostic(parseSettings(QStringLiteral("tabs.symbols = \"x\"\n")), Severity::Error, 1) != nullptr);
+
+    // Completion: only inside an open value of a [tabs.symbols] entry (quoted
+    // keys too, comments after the header allowed) or of the dotted form.
+    const auto completionAtEnd = [](const QString& text) {
+        return matute::config::tabSymbolCompletionAt(text, text.size());
+    };
+
+    const QString table = QStringLiteral("a.b = 1\n[tabs.symbols]  # mine\n\"real one\" = \"md-ro");
+    const auto inTable = completionAtEnd(table);
+    QVERIFY(inTable.has_value());
+    QCOMPARE(inTable->typed, QStringLiteral("md-ro"));
+    QCOMPARE(inTable->start, table.size() - 5);
+    QVERIFY(completionAtEnd(QStringLiteral("tabs.symbols.jabo = \"")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[font]\nfamily = \"md")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[tabs.symbols]\njabo = \"md\"")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[tabs.symbols]\njabo")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[tabs.symbols]\n[font]\nsize = \"")).has_value());
+    QVERIFY(completionAtEnd(QStringLiteral("[tabs]\nsymbols.jabo = \"")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[tabs]\nicons = \"")).has_value());
+    QVERIFY(!matute::config::tabSymbolCompletionAt(u"x", 5).has_value());
+
+    // Candidates: with a set, by prefix; without, by the name after the set
+    // (shorter first), then sets that start with it; at most the limit.
+    const auto names = [](QStringView typed, std::size_t limit) {
+        QStringList out;
+
+        for (const matute::config::NerdFontGlyph& glyph : matute::config::tabSymbolCandidates(typed, limit)) {
+            out.append(QString::fromLatin1(glyph.name));
+        }
+
+        return out;
+    };
+
+    QCOMPARE(names(u"nf-MD-rocket", 1), QStringList{QStringLiteral("md-rocket")});
+    const QStringList bare = names(u"rocket", 50);
+    QVERIFY(bare.contains(QStringLiteral("md-rocket")) && bare.contains(QStringLiteral("fa-rocket")));
+    QVERIFY(bare.indexOf(QStringLiteral("fa-rocket")) < bare.indexOf(QStringLiteral("md-rocket_launch")));
+    QCOMPARE(names(u"md", 3).size(), 3);
+    QVERIFY(names(u"zzzzzz", 10).isEmpty());
 }
 
 void TestConfig::layoutDiagnostics()

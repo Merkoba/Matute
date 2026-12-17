@@ -18,7 +18,9 @@ were written up afterwards from the commit history.
   (tools, languages, chat, clouds, media, common folders); while a tab with
   an automatic name runs a program it knows (ssh, nvim, htop, …), that
   program's symbol shows. `[tabs.symbols]` gives your own words or names a
-  symbol, by Nerd Fonts name (`jabo = "md-rocket"`), code point or letter.
+  symbol, by Nerd Fonts name (`jabo = "md-rocket"`), code point or letter;
+  the settings editor completes the names, showing each icon. The web
+  client's tabs show the same icons.
 - **Web client**: `web.enabled = true` serves a page (on this computer
   only, `http://127.0.0.1:7717`) that shows your panes and lets you type
   into them from a phone or another computer. Every pane is a tab with its

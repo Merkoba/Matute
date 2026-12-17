@@ -9,6 +9,7 @@
 #include "client/settings_store.h"
 #include "client/theme.h"
 #include "config/config_file.h"
+#include "config/tab_symbols.h"
 
 #include <QCloseEvent>
 #include <QDesktopServices>
@@ -86,6 +87,27 @@ QString plural(int count, const QString& word)
 
 // A search field for a tab's bar. Escape goes back to the text it
 // searches, the caret where the match was (no selection left behind).
+// Nerd Font names for a [tabs.symbols] value being typed, each shown with its
+// glyph. Something typed first, unless asked with Ctrl+Space.
+std::optional<Completion> tabSymbolCompletion(const QString& text, int position, bool explicitly)
+{
+    constexpr std::size_t kLimit = 60;
+    const auto at = config::tabSymbolCompletionAt(text, position);
+
+    if (!at || (at->typed.isEmpty() && !explicitly)) {
+        return std::nullopt;
+    }
+
+    Completion out{.start = static_cast<int>(at->start), .items = {}};
+
+    for (const config::NerdFontGlyph& glyph : config::tabSymbolCandidates(at->typed, kLimit)) {
+        const QString name = QString::fromLatin1(glyph.name);
+        out.items.push_back(CompletionItem{.label = QString::fromUcs4(&glyph.codePoint, 1) + QStringLiteral("  ") + name, .insert = name});
+    }
+
+    return out;
+}
+
 QLineEdit* setUpSearchField(QLineEdit* field, const QString& placeholder, CodeEditor* editor)
 {
     field->setPlaceholderText(placeholder);
@@ -274,6 +296,7 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     });
 
     connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, &SettingsWindow::updateFixButton);
+    m_editor->setCompletionProvider(&tabSymbolCompletion);
 
     connect(m_problems, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const auto index = item->data(Qt::UserRole).toInt();

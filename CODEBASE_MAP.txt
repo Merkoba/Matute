@@ -70,7 +70,8 @@ resources/
                         src/web/assets.cpp): index.html (tabs, info line + tools, terminal, key row, text field, gate card),
                         app.css (dark/light tokens from client/theme.cpp, @font-face for /fonts/*), icon.svg,
                         app.js (connection + web.auth, request/notify, checkConnection (web.ping) / dropConnection,
-                        gate, setLayout -> panes as tabs (renderTabs keeps each pane's element), selectPane ->
+                        gate, setLayout -> panes as tabs (renderTabs keeps each pane's element; tab icon: iconsFrom (web.ready
+                        "icons"), badgeOf/badgeKey/symbolFor/automaticColor = client/tab_badge.cpp per pane), selectPane ->
                         session.watch (none while hidden), applyUpdate/buildRow/applyStyle (rows as DOM, exact-width
                         runs, isPlain), followCursor/resumeFollowing (state.follow: off while the cursor is scrolled out of view), layoutGrid (fit or chosen font, whole-device-pixel cells), history
                         (pane.read_rows pages, history_dropped shifts; scrollPast: wheel / touch past an edge -> pane.input.mouse wheel (mouse_tracking; cellAt, "cells") / arrow keys (alt_screen + alt_scroll) / history open and close; updateTouchMode: .term.fits -> touch-action while nothing scrolls), sendKey/sendText, key row, Ctrl, keydown/paste
@@ -127,7 +128,9 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         tools/gen_nerd_font_names.py, sorted by name) + nerdFontGlyph (name, "nf-" prefix, bare name via kBareNameSets)
                         / nerdFontHas; kWords built-in word -> glyph name (builtinTabSymbolWords, builtinTabSymbol: resolved once, a
                         missing glyph drops the word); parseTabSymbol ([tabs.symbols] value: one char / name / code point;
-                        TabSymbolError with suggestion); tabSymbolWords (letter runs, lowercased).
+                        TabSymbolError with suggestion); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
+                        an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted) + tabSymbolCandidates
+                        (prefix match, shorter first; the settings editor's completion).
   layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
@@ -528,7 +531,8 @@ src/client/   (library matute_client + executable matute)
                         lastResult/rejected/readError/text.
   settings_window.h/.cpp  SettingsWindow (top-level, main menu / Action::Settings): QTabBar My Settings | Reference; CodeEditor + problem
                         list (hidden until the bar's Problems (N) toggle or a refused Save: setProblemsShown,
-                        updateProblemsToggle) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
+                        updateProblemsToggle), tabSymbolCompletion (the editor's CompletionProvider: Nerd Font names with
+                        their glyphs) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
                         Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
                         (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting / insertKeyBinding (referenceEntryAtCursor), value
                         selected); startSearch (Ctrl+F: the shown tab's field, prefilled from a one-line selection) +
@@ -555,7 +559,12 @@ src/client/   (library matute_client + executable matute)
   code_editor.h/.cpp    CodeEditor (QPlainTextEdit): line gutter with problem dots, current line, diagnostics as wavy/dotted
                         underlines (ExtraSelections) + tooltips, range/diagnosticAt/goTo; toggleComment (Ctrl+/ in
                         keyPressEvent, Shift allowed; editable only); mouseMoveEvent (auto-scroll ticks replayed at the last real pointer position: QCursor::pos() is another window's on Wayland); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
-                        keys, strings, numbers; multi-line strings + array depth in the block state).
+                        keys, strings, numbers; multi-line strings + array depth in the block state). Completion:
+                        setCompletionProvider (CompletionProvider -> Completion {start, CompletionItem {label, insert}}),
+                        CompletionList (child card, no focus; moveHighlight, click accepts, wheel), refreshCompletion
+                        (after typing / Backspace / Delete, Ctrl+Space = explicitly; cursor moves refilter or close),
+                        acceptCompletion (replaces [start, cursor), closes the string), ShortcutOverride keeps Escape/Enter/
+                        Tab/Up/Down while open; completionItems/completionIndex (tests).
 
 src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + QtWebSockets)
   main.cpp              Arg parsing (--port, --with-parent, --version), ensureWebToken, WebServer::listen, prints the address.
@@ -567,7 +576,8 @@ src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + 
   web_server.h/.cpp     WebServer: QTcpServer on 127.0.0.1; onReadable peeks the head (request timer), answers files
                         (respond: security headers, Connection: close) or hands a same-origin /ws upgrade to the
                         QWebSocketServer (handleConnection); onWebSocket -> WebSession. kMaxConnections/kMaxSessions.
-  web_session.h/.cpp    WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
+  web_session.h/.cpp    tabIconsJson (web.ready "icons": tabs.icons, home, home/root/no-letter symbols, built-in words,
+                        [tabs.symbols]; config.toml read at each Ready). WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
                         QLocalSocket to the daemon as a mirror; relayToDaemon (requestAllowed/notificationAllowed: of pane.input.mouse only wheel presses, kWheelButtons;
                         else -32601 / dropped; web.ping answered here), pump/handleDaemonFrame (raw JSON relay),
                         onDaemonGone (reads what is left, then closes or denies), backpressure
@@ -634,7 +644,7 @@ tests/
                         sizes / names, layoutFormatsAsToml + normalizedLayout, setLayoutsKeepsTheRest: unchanged text kept, changed /
                         removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
                         strings, inline / dotted layouts and broken input refused).
-  test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves)
+  test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves, tabSymbolNamesComplete)
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
@@ -653,7 +663,7 @@ tests/
                         servedAddress (Tailscale's JSON, other ports/paths/hosts, junk), serveForwardsAndCommands
                         (serveForwards, serveRootTaken, the serve arguments, tailscaleFailure), pageAddress.
   test_web.cpp          matute-web: requestHeads (parser, malformed list, bounds), upgradesAndOrigins, tokens (shape, 0600,
-                        matching, renew, damaged file), methodFilter, assets (every font the CSS names; no other paths),
+                        matching, renew, damaged file), methodFilter, tabIcons (tabIconsJson; web.ready icons from a test config.toml), assets (every font the CSS names; no other paths),
                         servesFilesAndRefusesTheRest (in-process WebServer over a raw socket: 200/404/405/400/431/403),
                         wrongTokenIsDenied (delay, close), relaysBetweenBrowserAndDaemon (QWebSocket -> WebServer -> real
                         matuted: web.ready, session.watch, typing, read_rows, refused methods, new token, daemon exit).

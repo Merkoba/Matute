@@ -82,6 +82,16 @@
     --done: #74d39a;
     --working: #6f9bf0;
     --danger: #f07178;
+
+    /* Tab colors (client/theme.cpp tabColor). */
+    --tab-red: #f07178;
+    --tab-orange: #f29e61;
+    --tab-yellow: #e8c468;
+    --tab-green: #74d39a;
+    --tab-teal: #5ccfc4;
+    --tab-blue: #6ca8f5;
+    --tab-purple: #a98bf5;
+    --tab-pink: #f07fc0;
     --overlay: rgba(0, 0, 0, 0.55);
     --shadow: rgba(0, 0, 0, 0.4);
 
@@ -111,6 +121,14 @@
     --done: #23874c;
     --working: #2f63c9;
     --danger: #d23f4c;
+    --tab-red: #d23f4c;
+    --tab-orange: #c2601a;
+    --tab-yellow: #9c7a08;
+    --tab-green: #23874c;
+    --tab-teal: #13857c;
+    --tab-blue: #2f6fd6;
+    --tab-purple: #7a4fd6;
+    --tab-pink: #c2408a;
     --overlay: rgba(24, 27, 33, 0.35);
     --shadow: rgba(24, 27, 33, 0.2);
 }
@@ -207,6 +225,41 @@ button {
     border-color: var(--border);
     color: var(--text);
 }
+
+/* The tab's icon, as in the desktop sidebar: a glyph on a tint of its color. */
+.tab-badge {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    color: var(--tab-color);
+    background: color-mix(in srgb, var(--tab-color) 18%, transparent);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.tab-badge[hidden] {
+    display: none;
+}
+
+.tab-badge.symbol {
+    font-family: "Matute Symbols", var(--ui);
+    font-size: 13px;
+    font-weight: 400;
+}
+
+.tab-badge[data-color="red"] { --tab-color: var(--tab-red); }
+.tab-badge[data-color="orange"] { --tab-color: var(--tab-orange); }
+.tab-badge[data-color="yellow"] { --tab-color: var(--tab-yellow); }
+.tab-badge[data-color="green"] { --tab-color: var(--tab-green); }
+.tab-badge[data-color="teal"] { --tab-color: var(--tab-teal); }
+.tab-badge[data-color="blue"] { --tab-color: var(--tab-blue); }
+.tab-badge[data-color="purple"] { --tab-color: var(--tab-purple); }
+.tab-badge[data-color="pink"] { --tab-color: var(--tab-pink); }
 
 .tab-label {
     overflow: hidden;

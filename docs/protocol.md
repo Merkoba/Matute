@@ -496,7 +496,7 @@ releases and motion are dropped); any other request is answered `-32601`
 by the bridge, any other notification dropped. Before that, the browser's first message
 must be `{"method": "web.auth", "params": {"token": "..."}}`; the bridge
 answers with the notification `web.ready` (params: the attach result plus
-`"version"`) or `web.denied {"reason": "token" | "daemon" | "version"}`
+`"version"` and `"icons"`, what the page needs to draw the tab icons; see docs/web.md) or `web.denied {"reason": "token" | "daemon" | "version"}`
 and, when denied, closes. Once in, the request `web.ping` is answered `{}`
 by the bridge itself (the page's check that the connection is alive). See
 docs/web.md.

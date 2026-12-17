@@ -10,10 +10,12 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QTextBlock>
+#include <QWheelEvent>
 #include <QToolTip>
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace matute::client {
 
@@ -89,6 +91,110 @@ private:
 };
 
 } // namespace
+
+// The completion choices under the cursor: a card with up to kVisibleRows
+// rows, the highlighted one filled. It never takes the focus: the editor
+// keeps the keys and moves the highlight (setIndex).
+class CompletionList : public QWidget {
+public:
+    static constexpr int kVisibleRows = 8;
+    static constexpr int kRowHeight = 22;
+    static constexpr int kPadding = 4;
+    static constexpr int kMaxWidth = 360;
+
+    explicit CompletionList(CodeEditor* editor)
+        : QWidget(editor)
+        , m_editor(editor)
+    {
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::ArrowCursor);
+        hide();
+    }
+
+    void setItems(std::vector<CompletionItem> items)
+    {
+        m_items = std::move(items);
+        m_index = 0;
+        m_first = 0;
+        const QFontMetrics metrics(m_editor->font());
+        int width = 160;
+
+        for (const CompletionItem& item : m_items) {
+            width = std::max(width, metrics.horizontalAdvance(item.label) + (6 * kPadding));
+        }
+
+        const int rows = std::min(static_cast<int>(m_items.size()), kVisibleRows);
+        resize(std::min(width, kMaxWidth), (rows * kRowHeight) + (2 * kPadding));
+        update();
+    }
+
+    [[nodiscard]] const std::vector<CompletionItem>& items() const { return m_items; }
+    [[nodiscard]] int index() const { return m_index; }
+
+    // Moves the highlight by `delta` rows, stopping at the ends, and keeps
+    // it in view.
+    void moveHighlight(int delta)
+    {
+        if (m_items.empty()) {
+            return;
+        }
+
+        m_index = std::clamp(m_index + delta, 0, static_cast<int>(m_items.size()) - 1);
+        m_first = std::clamp(m_first, m_index - kVisibleRows + 1, m_index);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(theme::color(theme::kBorder), 1));
+        painter.setBrush(theme::color(theme::kBgCard));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), theme::kRadiusButton, theme::kRadiusButton);
+        painter.setFont(m_editor->font());
+        const int last = std::min(m_first + kVisibleRows, static_cast<int>(m_items.size()));
+
+        for (int row = m_first; row < last; ++row) {
+            const QRect area(kPadding, kPadding + ((row - m_first) * kRowHeight), width() - (2 * kPadding), kRowHeight);
+
+            if (row == m_index) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(theme::color(theme::kBgActive));
+                painter.drawRoundedRect(area, 4, 4);
+            }
+
+            painter.setPen(theme::color(row == m_index ? theme::kText : theme::kTextMuted));
+            const QRect text = area.adjusted(kPadding * 2, 0, -kPadding, 0);
+            const QString label = painter.fontMetrics().elidedText(m_items.at(static_cast<std::size_t>(row)).label, Qt::ElideRight, text.width());
+            painter.drawText(text, Qt::AlignVCenter | Qt::AlignLeft, label);
+        }
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        const int row = m_first + static_cast<int>((event->position().y() - kPadding) / kRowHeight);
+
+        if (row >= 0 && std::cmp_less(row, m_items.size())) {
+            m_editor->acceptCompletion(row);
+        }
+    }
+
+    void wheelEvent(QWheelEvent* event) override
+    {
+        const int maxFirst = std::max(0, static_cast<int>(m_items.size()) - kVisibleRows);
+        m_first = std::clamp(m_first + (event->angleDelta().y() > 0 ? -1 : 1), 0, maxFirst);
+        update();
+    }
+
+private:
+    CodeEditor* m_editor;
+    std::vector<CompletionItem> m_items;
+    int m_index = 0;
+
+    // The first row shown.
+    int m_first = 0;
+};
 
 TomlHighlighter::TomlHighlighter(QTextDocument* document)
     : QSyntaxHighlighter(document)
@@ -221,6 +327,7 @@ CodeEditor::CodeEditor(QWidget* parent)
     : QPlainTextEdit(parent)
     , m_gutter(new Gutter(this))
     , m_highlighter(new TomlHighlighter(document()))
+    , m_completion(new CompletionList(this))
 {
     QFont font = theme::terminalFont();
     font.setPixelSize(kEditorTextPx);
@@ -236,6 +343,14 @@ CodeEditor::CodeEditor(QWidget* parent)
     connect(this, &QPlainTextEdit::blockCountChanged, this, &CodeEditor::updateGutterWidth);
     connect(this, &QPlainTextEdit::updateRequest, this, &CodeEditor::updateGutter);
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updateSelections);
+
+    // Moving away (arrows, a click) refilters or closes an open list.
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] {
+        if (m_completion->isVisible()) {
+            refreshCompletion(m_completionExplicit);
+        }
+    });
+
     updateGutterWidth();
     updateSelections();
 }
@@ -512,8 +627,141 @@ void CodeEditor::updateSelections()
     m_gutter->update();
 }
 
+void CodeEditor::setCompletionProvider(CompletionProvider provider)
+{
+    m_completionProvider = std::move(provider);
+    closeCompletion();
+}
+
+std::vector<CompletionItem> CodeEditor::completionItems() const
+{
+    return m_completion->isVisible() ? m_completion->items() : std::vector<CompletionItem>{};
+}
+
+int CodeEditor::completionIndex() const
+{
+    return m_completion->isVisible() ? m_completion->index() : -1;
+}
+
+void CodeEditor::refreshCompletion(bool explicitly)
+{
+    if (!m_completionProvider || isReadOnly()) {
+        closeCompletion();
+        return;
+    }
+
+    const int position = textCursor().position();
+    std::optional<Completion> found = m_completionProvider(toPlainText(), position, explicitly);
+
+    if (!found || found->items.empty() || textCursor().hasSelection()) {
+        closeCompletion();
+        return;
+    }
+
+    m_completionStart = found->start;
+    m_completionExplicit = explicitly;
+    m_completion->setItems(std::move(found->items));
+
+    // Under the start of the typed text, or above the line when there is no
+    // room below; kept inside the editor.
+    QTextCursor start = textCursor();
+    start.setPosition(std::clamp(m_completionStart, 0, position));
+    const QRect line = cursorRect(start).translated(viewport()->pos());
+    const QRect area = contentsRect();
+    int y = line.bottom() + 2;
+
+    if (y + m_completion->height() > area.bottom() && line.top() - m_completion->height() - 2 >= area.top()) {
+        y = line.top() - m_completion->height() - 2;
+    }
+
+    const int x = std::clamp(line.left() - CompletionList::kPadding * 3, area.left(), std::max(area.left(), area.right() - m_completion->width()));
+    m_completion->move(x, y);
+    m_completion->show();
+    m_completion->raise();
+}
+
+void CodeEditor::closeCompletion()
+{
+    m_completion->hide();
+    m_completionExplicit = false;
+}
+
+void CodeEditor::acceptCompletion(int index)
+{
+    const std::vector<CompletionItem> items = completionItems();
+
+    if (index < 0 || std::cmp_greater_equal(index, items.size())) {
+        return;
+    }
+
+    closeCompletion();
+
+    // The choice replaces what was typed; the string is closed (unless a
+    // quote follows already) and the cursor goes after it.
+    QTextCursor cursor = textCursor();
+    const int end = cursor.position();
+    cursor.beginEditBlock();
+    cursor.setPosition(std::clamp(m_completionStart, 0, end));
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(items.at(static_cast<std::size_t>(index)).insert);
+
+    if (document()->characterAt(cursor.position()) == QLatin1Char('"')) {
+        cursor.movePosition(QTextCursor::NextCharacter);
+    } else {
+        cursor.insertText(QStringLiteral("\""));
+    }
+
+    cursor.endEditBlock();
+    setTextCursor(cursor);
+
+    // setTextCursor's position change mustn't reopen it.
+    closeCompletion();
+}
+
+void CodeEditor::focusOutEvent(QFocusEvent* event)
+{
+    closeCompletion();
+    QPlainTextEdit::focusOutEvent(event);
+}
+
 void CodeEditor::keyPressEvent(QKeyEvent* event)
 {
+    const bool control = event->modifiers().testFlag(Qt::ControlModifier);
+
+    if (control && event->key() == Qt::Key_Space) {
+        refreshCompletion(true);
+        event->accept();
+        return;
+    }
+
+    // The open list takes the keys that move through it or choose.
+    if (m_completion->isVisible()) {
+        switch (event->key()) {
+        case Qt::Key_Up:
+            m_completion->moveHighlight(-1);
+            return;
+        case Qt::Key_Down:
+            m_completion->moveHighlight(1);
+            return;
+        case Qt::Key_PageUp:
+            m_completion->moveHighlight(-CompletionList::kVisibleRows);
+            return;
+        case Qt::Key_PageDown:
+            m_completion->moveHighlight(CompletionList::kVisibleRows);
+            return;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Tab:
+            acceptCompletion(m_completion->index());
+            return;
+        case Qt::Key_Escape:
+            closeCompletion();
+            return;
+        default:
+            break;
+        }
+    }
+
     // Ctrl+/ toggles comments. Shift is allowed because some layouts only
     // type '/' with it (Shift+7 on Spanish and German ones).
     if (event->key() == Qt::Key_Slash && event->modifiers().testFlag(Qt::ControlModifier) && !isReadOnly()) {
@@ -523,6 +771,14 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
     }
 
     QPlainTextEdit::keyPressEvent(event);
+
+    // Typing (or erasing) asks for choices; other keys leave the list to
+    // the cursor's moves.
+    const bool typed = !event->text().isEmpty() && event->text().front().isPrint() && !control;
+
+    if (typed || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete) {
+        refreshCompletion(m_completion->isVisible() && m_completionExplicit);
+    }
 }
 
 void CodeEditor::mouseMoveEvent(QMouseEvent* event)
@@ -559,6 +815,21 @@ void CodeEditor::mouseMoveEvent(QMouseEvent* event)
 
 bool CodeEditor::event(QEvent* event)
 {
+    // While the list is open its keys (and Ctrl+Space) reach keyPressEvent
+    // before any window shortcut (Escape, Enter in the search fields' bars).
+    if (event->type() == QEvent::ShortcutOverride) {
+        const auto* key = dynamic_cast<QKeyEvent*>(event);
+        const bool listKey = key != nullptr && m_completion->isVisible()
+            && (key->key() == Qt::Key_Escape || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_Tab
+                || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down);
+        const bool askKey = key != nullptr && key->key() == Qt::Key_Space && key->modifiers().testFlag(Qt::ControlModifier) && m_completionProvider;
+
+        if (listKey || askKey) {
+            event->accept();
+            return true;
+        }
+    }
+
     // Hovering a marked range shows its message.
     if (auto* help = dynamic_cast<QHelpEvent*>(event); help != nullptr && event->type() == QEvent::ToolTip) {
         const QPoint point = help->pos() - QPoint(viewportMargins().left(), viewportMargins().top());

@@ -9,9 +9,31 @@
 #include <QPointF>
 #include <QSyntaxHighlighter>
 
+#include <functional>
+#include <optional>
 #include <vector>
 
 namespace matute::client {
+
+class CompletionList;
+
+// One completion choice: what the list shows (in the editor's font, which
+// falls back to the bundled Nerd Font symbols) and what replaces the typed
+// text.
+struct CompletionItem {
+    QString label;
+    QString insert;
+};
+
+// The choices for the text being typed: they replace [start, cursor).
+struct Completion {
+    int start = 0;
+    std::vector<CompletionItem> items;
+};
+
+// Asked after each edit, and on Ctrl+Space (`explicitly`): the choices at a
+// cursor position of the text, or nullopt for none.
+using CompletionProvider = std::function<std::optional<Completion>(const QString& text, int position, bool explicitly)>;
 
 // TOML syntax colors: comments, [table] headers, keys, strings, numbers
 // and booleans. Multi-line strings and arrays continue across lines (block
@@ -32,7 +54,9 @@ protected:
 // terminal background, a line number gutter with a colored dot on lines
 // that have problems, the problems underlined (red errors, amber warnings,
 // dotted hints) with their message as a tooltip, and the current line
-// highlighted.
+// highlighted. With a completion provider, a list of choices opens under the
+// cursor while typing where it has some (Ctrl+Space asks for it): Up/Down
+// pick, Enter or Tab (or a click) inserts, Escape closes.
 class CodeEditor : public QPlainTextEdit {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(CodeEditor)
@@ -72,6 +96,16 @@ public:
     // False, leaving the cursor alone, if there is none.
     bool findText(const QString& text, FindStep step);
 
+    void setCompletionProvider(CompletionProvider provider);
+
+    // The open completion list's choices and the highlighted one (tests);
+    // empty when it is closed.
+    [[nodiscard]] std::vector<CompletionItem> completionItems() const;
+    [[nodiscard]] int completionIndex() const;
+
+    // Inserts a choice of the open list, closing it (Enter, Tab, a click).
+    void acceptCompletion(int index);
+
     // Paints the gutter (called by its widget).
     void paintGutter(QPaintEvent* event);
     [[nodiscard]] int gutterWidth() const;
@@ -79,6 +113,7 @@ public:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     bool event(QEvent* event) override;
 
@@ -87,9 +122,21 @@ private:
     void updateGutter(const QRect& rect, int dy);
     void updateSelections();
 
+    // Asks the provider again for the cursor's position: opens, refilters
+    // or closes the list. `explicitly`: Ctrl+Space.
+    void refreshCompletion(bool explicitly);
+    void closeCompletion();
+
     QWidget* m_gutter;
     TomlHighlighter* m_highlighter;
     std::vector<config::Diagnostic> m_diagnostics;
+
+    CompletionProvider m_completionProvider;
+    CompletionList* m_completion;
+    int m_completionStart = 0;
+
+    // Opened with Ctrl+Space: stays open with nothing typed yet.
+    bool m_completionExplicit = false;
 
     // Where the pointer last really was during a drag (viewport and global
     // coordinates), for the auto-scroll ticks (see mouseMoveEvent).

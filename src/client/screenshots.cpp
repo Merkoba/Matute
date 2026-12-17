@@ -581,6 +581,17 @@ int renderWindowScreenshots(const QString& dir, bool light)
         settings.referenceView().centerCursor();
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-reference-1x.png"));
+
+        // Completing a Nerd Font name under [tabs.symbols] (not saved): the
+        // last letter is a real key press, which is what opens the list.
+        settings.showFile(9, 1);
+        CodeEditor& editor = settings.fileEditor();
+        editor.moveCursor(QTextCursor::End);
+        editor.insertPlainText(QStringLiteral("\n[tabs.symbols]\njabo = \"md-rock"));
+        QKeyEvent press(QEvent::KeyPress, Qt::Key_E, Qt::NoModifier, QStringLiteral("e"));
+        QCoreApplication::sendEvent(&editor, &press);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-completion-1x.png"));
         settings.close();
         window.settingsBanner().setMessage(SettingsBanner::messageFor(store, true), store.rejected());
         window.settingsBanner().show();

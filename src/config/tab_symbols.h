@@ -4,12 +4,14 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QStringView>
 
 #include <expected>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 // The symbols a tab's icon can show (tabs.icons): glyphs of the bundled
 // Symbols Nerd Font Mono by their Nerd Fonts name, the words that get one
@@ -59,6 +61,25 @@ struct TabSymbolError {
 };
 
 std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value);
+
+// Where a [tabs.symbols] value is being typed in a settings file: the
+// cursor (`position`) is inside the opening quote of a string value of an
+// entry whose full name is tabs.symbols.<name> (under [tabs.symbols], a
+// "symbols.<name> =" line under [tabs], or the dotted line before any
+// header), with no closing quote before it. `start` is
+// where the value's text begins and `typed` the text up to the cursor.
+struct TabSymbolCompletion {
+    qsizetype start = 0;
+    QString typed;
+};
+
+std::optional<TabSymbolCompletion> tabSymbolCompletionAt(QStringView text, qsizetype position);
+
+// Glyph names that complete `typed` (case-insensitive, "nf-" ignored): with
+// a set ("md-roc"), the names that start with it; without ("roc"), the
+// names whose part after the set does, then the sets that do. Shorter names
+// first, at most `limit`.
+std::vector<NerdFontGlyph> tabSymbolCandidates(QStringView typed, std::size_t limit);
 
 // The words of a tab's name or directory: runs of letters, lowercased
 // ("Real-Enough Records" -> real, enough, records).

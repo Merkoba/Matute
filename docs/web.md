@@ -84,8 +84,10 @@ again (ones that are connected within half a minute).
 
 - **Tabs are panes.** Every pane of every tab gets a tab of its own, in the
   order of the sidebar, with the dot of its agent's state (amber: needs
-  input, blue: working, green: done). A pane of a split tab says which one
-  it is (`2/3`). Splits are not drawn: one pane fills the screen.
+  input, blue: working, green: done) and the same icon as in the sidebar
+  (tabs.icons: symbol or letter, color, the running program's symbol;
+  worked out per pane from its own directory and program). A pane of a
+  split tab says which one it is (`2/3`). Splits are not drawn: one pane fills the screen.
 - **The pane keeps its size.** It is as many columns and rows as in the
   window on the desktop (or as it last was), scaled to fit the screen's
   width. Text never gets smaller than 6 px: a wide pane scrolls sideways
@@ -141,7 +143,13 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   `session.configure`, also sent by `matutectl web --on`): the daemon drops
   input from mirrors in `Server::inputTarget`, the one place all five
   `pane.input.*` notifications pass, and a mirror's attach result says
-  `"read_only": true`, which reaches the page in `web.ready`. When the
+  `"read_only": true`, which reaches the page in `web.ready`.
+- **Tab icons**: `web.ready` also carries `"icons"` (web_session.cpp
+  `tabIconsJson`): `tabs.icons`, the home directory, the home / root /
+  no-letter symbols, every built-in word's symbol and the user's
+  `[tabs.symbols]`, read from config.toml each time a browser gets in. Only
+  after the token, like everything else about the machine; the page's
+  `badgeOf` repeats `client/tab_badge.cpp` (same FNV-1a color hash). When the
   setting changes the daemon closes its mirror connections; `matute-web`
   then closes the browsers' sockets and the page reconnects. `matute-web`'s
   own method filter is unchanged: the daemon is where it is enforced.

@@ -5,6 +5,7 @@
 
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
+#include "config/settings.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -24,6 +25,12 @@ namespace matute::web {
 // web client.
 bool requestAllowed(QStringView method);
 bool notificationAllowed(QStringView method, const QJsonObject& params);
+
+// What the page needs to draw the same tab icons as the window (web.ready's
+// "icons"): whether tabs.icons is on, the home directory, the symbols of
+// home, the root and a name without letters, every built-in word's symbol
+// and the user's [tabs.symbols]. Only sent to a browser that gave the token.
+QJsonObject tabIconsJson(const config::Settings& settings, const QString& home);
 
 // One browser: a WebSocket on one side and a connection of its own to the
 // daemon on the other (docs/web.md). The browser first proves it has the

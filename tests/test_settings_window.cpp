@@ -49,6 +49,7 @@ private Q_SLOTS:
     void copyFromReference();
     void dragSelectionIgnoresMadeUpMoves();
     void ctrlSlashTogglesComments();
+    void tabSymbolNamesComplete();
     void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
     void restartSettingsAreNamedOnSave();
@@ -277,6 +278,61 @@ void TestSettingsWindow::dragSelectionIgnoresMadeUpMoves()
 
     QTest::mouseRelease(viewport, Qt::LeftButton, {}, QPoint(-30, (lineHeight * 5) / 2));
     QCOMPARE(editor.textCursor().selectedText(), selected);
+}
+
+void TestSettingsWindow::tabSymbolNamesComplete()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    window.show();
+    CodeEditor& editor = window.fileEditor();
+    editor.setPlainText(QStringLiteral("font.size = 13\n\n[tabs.symbols]\n"));
+    editor.moveCursor(QTextCursor::End);
+
+    // Typing a value opens the list; more letters narrow it.
+    QTest::keyClicks(&editor, QStringLiteral("jabo = \"md-rock"));
+    QVERIFY(!editor.completionItems().empty());
+    QTest::keyClick(&editor, Qt::Key_E);
+    std::vector<CompletionItem> items = editor.completionItems();
+    QCOMPARE(items.front().insert, QStringLiteral("md-rocket"));
+    QVERIFY(items.front().label.endsWith(QStringLiteral("md-rocket")));
+
+    QVERIFY(std::ranges::all_of(items, [](const CompletionItem& item) {
+        return item.insert.startsWith(QStringLiteral("md-rocke"));
+    }));
+
+    // Down, then Enter: that name replaces what was typed and the string closes.
+    QTest::keyClick(&editor, Qt::Key_Down);
+    QCOMPARE(editor.completionIndex(), 1);
+    const QString chosen = items.at(1).insert;
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QVERIFY(editor.completionItems().empty());
+    QCOMPARE(editor.toPlainText(), QStringLiteral("font.size = 13\n\n[tabs.symbols]\njabo = \"%1\"").arg(chosen));
+
+    // Escape closes it; Ctrl+Space opens it with nothing typed, and a
+    // closing quote already there is kept (Tab accepts too).
+    QTest::keyClicks(&editor, QStringLiteral("\nhoff = \"\""));
+    QTest::keyClick(&editor, Qt::Key_Left);
+    QVERIFY(editor.completionItems().empty());
+    QTest::keyClick(&editor, Qt::Key_Space, Qt::ControlModifier);
+    QVERIFY(!editor.completionItems().empty());
+    QTest::keyClick(&editor, Qt::Key_Escape);
+    QVERIFY(editor.completionItems().empty());
+    QTest::keyClicks(&editor, QStringLiteral("fa-rock"));
+    QTest::keyClick(&editor, Qt::Key_Tab);
+    QVERIFY(editor.toPlainText().endsWith(QStringLiteral("hoff = \"fa-rocket\"")));
+
+    // Anywhere else (another table, a key, a closed string): nothing.
+    editor.setPlainText(QStringLiteral("[font]\n"));
+    editor.moveCursor(QTextCursor::End);
+    QTest::keyClicks(&editor, QStringLiteral("family = \"md-rock"));
+    QVERIFY(editor.completionItems().empty());
+
+    // The dotted form before any header completes too.
+    editor.setPlainText(QString());
+    QTest::keyClicks(&editor, QStringLiteral("tabs.symbols.jabo = \"rocke"));
+    QVERIFY(!editor.completionItems().empty());
 }
 
 void TestSettingsWindow::ctrlSlashTogglesComments()

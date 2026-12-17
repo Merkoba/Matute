@@ -139,6 +139,10 @@
         // A font size the user picked, or null to fit the pane to the screen.
         fontPx: null,
 
+        // The tab icons' settings and symbols (web.ready's "icons"), null
+        // until then or when the bridge sends none.
+        icons: null,
+
         // Width of one character per pixel of font size (0.6 for JetBrains Mono).
         ratio: 0.6,
 
@@ -354,6 +358,7 @@
             conn.ready = true;
             conn.attempt = 0;
             setReadOnly(params.read_only === true);
+            state.icons = iconsFrom(params.icons);
             state.meta.clear();
 
             for (const meta of params.panes || []) {
@@ -565,6 +570,134 @@
         return (meta && meta.title) || entry.tab.name || 'shell';
     }
 
+    // The tab colors, in the window's order (protocol::kTabColors): the
+    // automatic color of a name is the same one there.
+    const TAB_COLORS = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
+
+    // web.ready's "icons" with its word lists as Maps (a word like
+    // "constructor" must not find an Object's own properties).
+    function iconsFrom(icons) {
+        if (!icons || typeof icons !== 'object') {
+            return null;
+        }
+
+        const map = (object) => new Map(Object.entries(object && typeof object === 'object' ? object : {}).filter(([, text]) => typeof text === 'string'));
+
+        return {
+            enabled: icons.enabled !== false,
+            home: typeof icons.home === 'string' ? icons.home : '',
+            homeSymbol: String(icons.home_symbol || ''),
+            rootSymbol: String(icons.root_symbol || ''),
+            noLetterSymbol: String(icons.no_letter_symbol || ''),
+            words: map(icons.words),
+            mine: map(icons.mine),
+        };
+    }
+
+    // "/a//b/" -> "/a/b".
+    function cleanPath(path) {
+        const cleaned = path.replace(/\/{2,}/g, '/');
+        return cleaned.length > 1 ? cleaned.replace(/\/$/, '') : cleaned;
+    }
+
+    // What a pane's icon comes from, like the window's (client/tab_badge.cpp):
+    // the tab's own name, else the last part of the pane's directory ("~" for
+    // home), else the tab's name.
+    function badgeKey(entry, meta) {
+        if (entry.tab.custom_name || !meta || !meta.cwd) {
+            return String(entry.tab.name || '').trim();
+        }
+
+        const path = cleanPath(String(meta.cwd));
+
+        if (state.icons.home && path === cleanPath(state.icons.home)) {
+            return '~';
+        }
+
+        return path === '/' ? '/' : path.slice(path.lastIndexOf('/') + 1);
+    }
+
+    // A [tabs.symbols] value: a letter or digit shows as the letter.
+    function userSymbol(value) {
+        if ([...value].length !== 1) {
+            return null;
+        }
+
+        return /[\p{L}\p{N}]/u.test(value) ? { text: value.toUpperCase(), symbol: false } : { text: value, symbol: true };
+    }
+
+    // [tabs.symbols] by the whole text, home and root, [tabs.symbols] by a
+    // word, then the built-in words.
+    function symbolFor(text) {
+        const icons = state.icons;
+        const whole = icons.mine.get(text.trim().toLowerCase());
+        const found = whole === undefined ? null : userSymbol(whole);
+
+        if (found) {
+            return found;
+        }
+
+        if (text === '~' && icons.homeSymbol) {
+            return { text: icons.homeSymbol, symbol: true };
+        }
+
+        if (text === '/' && icons.rootSymbol) {
+            return { text: icons.rootSymbol, symbol: true };
+        }
+
+        const words = text.toLowerCase().match(/\p{L}+/gu) || [];
+
+        for (const word of words) {
+            const mine = icons.mine.has(word) ? userSymbol(icons.mine.get(word)) : null;
+
+            if (mine) {
+                return mine;
+            }
+        }
+
+        for (const word of words) {
+            if (icons.words.has(word)) {
+                return { text: icons.words.get(word), symbol: true };
+            }
+        }
+
+        return null;
+    }
+
+    // FNV-1a over the UTF-16 code units, as the window does.
+    function automaticColor(key) {
+        const lower = key.toLowerCase();
+        let hash = 0x811c9dc5;
+
+        for (let index = 0; index < lower.length; index += 1) {
+            hash = Math.imul((hash ^ lower.charCodeAt(index)) >>> 0, 16777619) >>> 0;
+        }
+
+        return TAB_COLORS[hash % TAB_COLORS.length];
+    }
+
+    // A pane's icon: its running program's symbol while the tab's name is
+    // automatic, else the key's, else the key's first letter or digit.
+    function badgeOf(entry) {
+        const meta = state.meta.get(entry.pane);
+        const key = badgeKey(entry, meta);
+        const color = TAB_COLORS.includes(entry.tab.color) ? entry.tab.color : automaticColor(key);
+        const program = !entry.tab.custom_name && meta && typeof meta.program === 'string' ? meta.program : '';
+        const found = (program && symbolFor(program)) || symbolFor(key);
+
+        if (found) {
+            return { ...found, color };
+        }
+
+        const letter = key.match(/[\p{L}\p{N}]/u);
+
+        if (letter) {
+            return { text: letter[0].toUpperCase(), symbol: false, color };
+        }
+
+        return { text: state.icons.noLetterSymbol || '·', symbol: state.icons.noLetterSymbol !== '', color };
+    }
+
     function createTab(pane) {
         const tab = document.createElement('button');
         tab.type = 'button';
@@ -572,11 +705,14 @@
         tab.dataset.pane = String(pane);
         const dot = document.createElement('span');
         dot.className = 'dot';
+        const badge = document.createElement('span');
+        badge.className = 'tab-badge';
+        badge.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
         label.className = 'tab-label';
         const count = document.createElement('span');
         count.className = 'tab-count';
-        tab.append(dot, label, count);
+        tab.append(dot, badge, label, count);
         return tab;
     }
 
@@ -594,7 +730,7 @@
         const nodes = state.panes.map((entry) => {
             const agent = agentOf(entry.pane);
             const tab = existing.get(entry.pane) || createTab(entry.pane);
-            const [dot, label, count] = tab.children;
+            const [dot, badge, label, count] = tab.children;
             const text = labelOf(entry);
 
             // Panes of a split tab say which one of how many they are.
@@ -604,6 +740,18 @@
             tab.setAttribute('aria-current', String(entry.pane === state.pane));
             tab.title = text;
             dot.dataset.state = agent.state;
+            badge.hidden = !state.icons || !state.icons.enabled;
+
+            if (!badge.hidden) {
+                const icon = badgeOf(entry);
+
+                if (badge.textContent !== icon.text) {
+                    badge.textContent = icon.text;
+                }
+
+                badge.dataset.color = icon.color;
+                badge.classList.toggle('symbol', icon.symbol);
+            }
 
             if (label.textContent !== text) {
                 label.textContent = text;

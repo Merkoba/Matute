@@ -6,9 +6,12 @@
 #include "version.h"
 #include "common/logging.h"
 #include "common/web_token.h"
+#include "config/config_file.h"
+#include "config/tab_symbols.h"
 #include "protocol/messages.h"
 #include "protocol/screen.h"
 
+#include <QDir>
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QTimer>
@@ -60,7 +63,43 @@ constexpr std::array kWheelButtons = {
     protocol::MouseButton::WheelRight,
 };
 
+// A glyph by name as text; empty if the font has no such glyph.
+QString glyphText(QStringView name)
+{
+    const auto codePoint = config::nerdFontGlyph(name);
+    return codePoint ? QString::fromUcs4(&*codePoint, 1) : QString();
+}
+
 } // namespace
+
+QJsonObject tabIconsJson(const config::Settings& settings, const QString& home)
+{
+    QJsonObject words;
+
+    for (const config::TabSymbolWord& entry : config::builtinTabSymbolWords()) {
+        const QString word = QString::fromLatin1(entry.word);
+
+        if (const auto codePoint = config::builtinTabSymbol(word)) {
+            words.insert(word, QString::fromUcs4(&*codePoint, 1));
+        }
+    }
+
+    QJsonObject mine;
+
+    for (const auto& [word, text] : settings.tabSymbols) {
+        mine.insert(word, text);
+    }
+
+    return QJsonObject{
+        {QStringLiteral("enabled"), settings.tabIcons},
+        {QStringLiteral("home"), QDir::cleanPath(home)},
+        {QStringLiteral("home_symbol"), glyphText(u"fa-house")},
+        {QStringLiteral("root_symbol"), glyphText(u"fa-hdd_o")},
+        {QStringLiteral("no_letter_symbol"), glyphText(u"fa-terminal")},
+        {QStringLiteral("words"), words},
+        {QStringLiteral("mine"), mine},
+    };
+}
 
 bool requestAllowed(QStringView name)
 {
@@ -356,6 +395,12 @@ bool WebSession::handleDaemonFrame(const protocol::Frame& frame)
 
         QJsonObject ready = response->outcome->toObject();
         ready.insert(QStringLiteral("version"), QStringLiteral(MATUTE_VERSION));
+
+        // Read now, so a browser that connects again sees the file's
+        // current [tabs.symbols]; a file that can't be read gives defaults.
+        const auto text = config::readConfigText(config::configFilePath());
+        const config::Settings settings = text ? config::parseSettings(*text).settings : config::Settings{};
+        ready.insert(QStringLiteral("icons"), tabIconsJson(settings, QDir::homePath()));
         m_state = State::Ready;
         m_timer->stop();
         m_silence.start();

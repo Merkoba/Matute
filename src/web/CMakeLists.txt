@@ -13,7 +13,8 @@ add_library(matute_web STATIC
     web_session.h
 )
 
-target_link_libraries(matute_web PUBLIC matute_protocol Qt6::Core Qt6::Network Qt6::WebSockets)
+# matute_config: the tab icon settings and symbols the page gets in web.ready.
+target_link_libraries(matute_web PUBLIC matute_protocol matute_config Qt6::Core Qt6::Network Qt6::WebSockets)
 matute_target_defaults(matute_web)
 
 # The web client (:/web/...): one page, one stylesheet, one script, no build step.

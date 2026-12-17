@@ -568,7 +568,10 @@ hoff = "U+F0E7"
 gsick = "G"
 ```
 
-A name that isn't in the font is underlined with a suggestion and ignored.
+In the settings editor, typing a value there lists the matching names with
+their icons (Ctrl+Space shows the list before you type): Up and Down pick,
+Enter or Tab inserts. A name that isn't in the font is underlined with a
+suggestion and ignored.
 If a later font update drops a glyph, the tab simply shows its letter.
 
 #### Keyboard shortcuts

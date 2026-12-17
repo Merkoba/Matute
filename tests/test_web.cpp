@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Merkoba
 
 #include "common/web_token.h"
+#include "config/tab_symbols.h"
 #include "protocol/screen.h"
 #include "test_client.h"
 #include "web/assets.h"
@@ -43,6 +44,7 @@ private Q_SLOTS:
     void upgradesAndOrigins();
     void tokens();
     void methodFilter();
+    void tabIcons();
     void assets();
     void servesFilesAndRefusesTheRest();
     void wrongTokenIsDenied();
@@ -96,6 +98,16 @@ void TestWeb::initTestCase()
     // server, the token functions) and the daemon alike.
     qputenv("MATUTE_STATE_DIR", m_dir.filePath(QStringLiteral("state")).toLocal8Bit());
     qputenv("MATUTE_RUNTIME_DIR", runtime.toLocal8Bit());
+
+    // The bridge reads config.toml for the tab icons: a test one, with a
+    // [tabs.symbols] entry.
+    const QString configDir = m_dir.filePath(QStringLiteral("config"));
+    QVERIFY(QDir().mkpath(configDir + QStringLiteral("/matute")));
+    QFile config(configDir + QStringLiteral("/matute/config.toml"));
+    QVERIFY(config.open(QIODevice::WriteOnly));
+    config.write("[tabs.symbols]\njabo = \"md-rocket\"\n");
+    config.close();
+    qputenv("MATUTE_CONFIG_DIR", configDir.toLocal8Bit());
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("MATUTE_SHELL"), shell);
     env.insert(QStringLiteral("MATUTE_SESSION_RESTORE"), QStringLiteral("0"));
@@ -300,6 +312,24 @@ void TestWeb::methodFilter()
     }
 }
 
+void TestWeb::tabIcons()
+{
+    matute::config::Settings settings;
+    settings.tabIcons = false;
+    settings.tabSymbols[QStringLiteral("real enough records")] = QStringLiteral("R");
+    const QJsonObject icons = matute::web::tabIconsJson(settings, QStringLiteral("/home/me/"));
+    QVERIFY(!icons.value(QLatin1String("enabled")).toBool());
+    QCOMPARE(icons.value(QLatin1String("home")).toString(), QStringLiteral("/home/me"));
+    QCOMPARE(icons.value(QLatin1String("mine")).toObject().value(QLatin1String("real enough records")).toString(), QStringLiteral("R"));
+    QVERIFY(!icons.value(QLatin1String("home_symbol")).toString().isEmpty());
+    QVERIFY(!icons.value(QLatin1String("no_letter_symbol")).toString().isEmpty());
+
+    // Every built-in word, each one glyph.
+    const QJsonObject words = icons.value(QLatin1String("words")).toObject();
+    QCOMPARE(static_cast<std::size_t>(words.size()), matute::config::builtinTabSymbolWords().size());
+    QCOMPARE(words.value(QLatin1String("ssh")).toString().toUcs4().size(), 1);
+}
+
 void TestWeb::assets()
 {
     const auto page = findAsset("/");
@@ -502,6 +532,11 @@ void TestWeb::relaysBetweenBrowserAndDaemon()
     QCOMPARE(ready.value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().size(), 1);
     QCOMPARE(ready.value(QLatin1String("panes")).toArray().size(), 1);
     QVERIFY(!ready.value(QLatin1String("version")).toString().isEmpty());
+
+    // And what it needs for the tab icons, the file's [tabs.symbols] included.
+    const QJsonObject icons = ready.value(QLatin1String("icons")).toObject();
+    QVERIFY(icons.value(QLatin1String("enabled")).toBool());
+    QCOMPARE(icons.value(QLatin1String("mine")).toObject().value(QLatin1String("jabo")).toString(), QStringLiteral("\U000F0463"));
 
     // Watching the pane brings its screen.
     request(1, QStringLiteral("session.watch"), {{QStringLiteral("panes"), QJsonArray{pane}}});

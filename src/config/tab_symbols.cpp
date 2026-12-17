@@ -6,6 +6,7 @@
 #include "config/schema.h"
 
 #include <QHash>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 
@@ -384,6 +385,93 @@ std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value)
         .message = QStringLiteral("isn't a Nerd Font name (see nerdfonts.com/cheat-sheet), a code point or one character"),
         .suggestion = closestMatch(lower, candidates),
     });
+}
+
+std::optional<TabSymbolCompletion> tabSymbolCompletionAt(QStringView text, qsizetype position)
+{
+    if (position < 0 || position > text.size()) {
+        return std::nullopt;
+    }
+
+    const qsizetype lineStart = text.left(position).lastIndexOf(QLatin1Char('\n')) + 1;
+    const QString before = text.mid(lineStart, position - lineStart).toString();
+
+    // key = "typed: a bare or quoted key (dotted for the full-name form),
+    // then an unclosed string.
+    static const QRegularExpression entry(QStringLiteral(R"(^\s*((?:[A-Za-z0-9_-]+|"[^"]*")(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"[^"]*"))*)\s*=\s*"([^"\\]*)$)"));
+    const QRegularExpressionMatch match = entry.match(before);
+
+    if (!match.hasMatch()) {
+        return std::nullopt;
+    }
+
+    // The table the line belongs to: the last [header] above it.
+    QString table;
+    qsizetype end = lineStart - 1;
+
+    while (end > 0) {
+        const qsizetype begin = text.left(end).lastIndexOf(QLatin1Char('\n')) + 1;
+        const QString line = text.mid(begin, end - begin).trimmed().toString();
+
+        if (line.startsWith(QLatin1Char('[')) && !line.startsWith(QStringLiteral("[["))) {
+            const qsizetype close = line.indexOf(QLatin1Char(']'));
+            table = line.mid(1, close < 0 ? -1 : close - 1);
+            table.remove(QLatin1Char(' '));
+            break;
+        }
+
+        end = begin - 1;
+    }
+
+    // The key's full name: the table's, then the line's dotted key.
+    QString key = match.captured(1);
+    key.remove(QLatin1Char(' '));
+    const QString full = table.isEmpty() ? key : table + QLatin1Char('.') + key;
+
+    if (!full.startsWith(QLatin1String("tabs.symbols.")) || full.size() == 13) {
+        return std::nullopt;
+    }
+
+    const QString typed = match.captured(2);
+    return TabSymbolCompletion{.start = position - typed.size(), .typed = typed};
+}
+
+std::vector<NerdFontGlyph> tabSymbolCandidates(QStringView typed, std::size_t limit)
+{
+    QString prefix = typed.trimmed().toString().toLower();
+
+    if (prefix.startsWith(QLatin1String("nf-"))) {
+        prefix.remove(0, 3);
+    }
+
+    const std::string key = prefix.toStdString();
+    const bool hasSet = key.find('-') != std::string::npos;
+    std::vector<NerdFontGlyph> named;
+    std::vector<NerdFontGlyph> sets;
+
+    for (const NerdFontGlyph& glyph : kGlyphs) {
+        const std::size_t dash = glyph.name.find('-');
+
+        if (hasSet ? glyph.name.starts_with(key) : glyph.name.substr(dash + 1).starts_with(key)) {
+            named.push_back(glyph);
+        } else if (!hasSet && glyph.name.starts_with(key)) {
+            sets.push_back(glyph);
+        }
+    }
+
+    const auto shorter = [](const NerdFontGlyph& a, const NerdFontGlyph& b) {
+        return std::pair(a.name.size(), a.name) < std::pair(b.name.size(), b.name);
+    };
+
+    std::ranges::stable_sort(named, shorter);
+    std::ranges::stable_sort(sets, shorter);
+    named.insert(named.end(), sets.begin(), sets.end());
+
+    if (named.size() > limit) {
+        named.resize(limit);
+    }
+
+    return named;
 }
 
 QStringList tabSymbolWords(QStringView text)
