@@ -21,6 +21,10 @@ were written up afterwards from the commit history.
   symbol, by Nerd Fonts name (`jabo = "md-rocket"`), code point or letter;
   the settings editor completes the names, showing each icon. The web
   client's tabs show the same icons.
+- **Line keys in the settings editor**, as in VS Code: Ctrl+Shift+K deletes
+  the selected lines, Alt+Up/Down moves them, Alt+Shift+Up/Down copies them
+  up or down, and with nothing selected Ctrl+C copies the whole line and
+  Ctrl+X or Shift+Delete cut it (pasting it puts it above the cursor's line).
 
 ## 1.8.0 (2026-12-16)
 

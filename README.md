@@ -379,7 +379,10 @@ opens a window with two tabs:
   also opens when Save is refused), and a misspelled setting or
   table gets a suggestion (`font.szie` → “Did you mean font.size?”) that one click (or
   Ctrl+.) applies. Ctrl+/ comments or uncomments the selected lines, and
-  Ctrl+F finds text in whichever tab is shown (Enter or F3 for the next
+  the line keys work as in VS Code: Ctrl+Shift+K deletes the lines,
+  Alt+Up/Down moves them, Alt+Shift+Up/Down copies them up or down, and
+  with nothing selected Ctrl+C copies the whole line, Ctrl+X or Shift+Delete
+  cut it (pasting puts it above the cursor's line). Ctrl+F finds text in whichever tab is shown (Enter or F3 for the next
   match, Shift+Enter or Shift+F3 for the previous one, Escape to close). Ctrl+S saves and applies at once. A file with errors
   (bad syntax, wrong types, values out of range) can't be saved; with
   warnings (unknown settings) the first Save explains and the second saves

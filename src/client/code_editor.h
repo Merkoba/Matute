@@ -8,9 +8,11 @@
 #include <QPlainTextEdit>
 #include <QPointF>
 #include <QSyntaxHighlighter>
+#include <QTextBlock>
 
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace matute::client {
@@ -82,6 +84,28 @@ public:
     // comment already, like VS Code's Ctrl+/. One undo step.
     void toggleComment();
 
+    // Line commands, like VS Code's, on the lines the cursor or selection
+    // touches. Each is one undo step; the editing ones do nothing in a
+    // read-only editor.
+
+    // Removes the lines; the cursor keeps its column on the line that takes
+    // their place (Ctrl+Shift+K).
+    void deleteLines();
+
+    // Swaps the lines with the one above (direction -1) or below (+1),
+    // keeping the selection on them (Alt+Up / Alt+Down).
+    void moveLines(int direction);
+
+    // Copies the lines above (direction -1, the selection stays on the upper
+    // copy) or below (+1, the selection goes to the lower copy)
+    // (Alt+Shift+Up / Alt+Shift+Down).
+    void duplicateLines(int direction);
+
+    // Copies (or cuts) the lines whole, marked as whole lines: pasting them
+    // with nothing selected puts them above the cursor's line instead of
+    // inside it. Ctrl+C / Ctrl+X / Shift+Delete with nothing selected.
+    void copyLines(bool cut);
+
     // Where findText looks from.
     enum class FindStep {
         // The selection's start, so typing more keeps the same match.
@@ -116,8 +140,16 @@ protected:
     void focusOutEvent(QFocusEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     bool event(QEvent* event) override;
+    void insertFromMimeData(const QMimeData* source) override;
 
 private:
+    // The first and last lines the cursor or selection touches; a selection
+    // ending at the start of a line doesn't take that line.
+    [[nodiscard]] std::pair<QTextBlock, QTextBlock> selectedLines() const;
+
+    // Handles the line command keys; false for any other key.
+    bool lineCommandKey(QKeyEvent* event);
+
     void updateGutterWidth();
     void updateGutter(const QRect& rect, int dy);
     void updateSelections();

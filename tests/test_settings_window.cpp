@@ -16,6 +16,7 @@
 #include "config/config_file.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
 #include <QLabel>
@@ -49,6 +50,7 @@ private Q_SLOTS:
     void copyFromReference();
     void dragSelectionIgnoresMadeUpMoves();
     void ctrlSlashTogglesComments();
+    void lineCommands();
     void tabSymbolNamesComplete();
     void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
@@ -381,6 +383,122 @@ void TestSettingsWindow::ctrlSlashTogglesComments()
     const QString reference = window.referenceView().toPlainText();
     QTest::keyClick(&window.referenceView(), Qt::Key_Slash, Qt::ControlModifier);
     QCOMPARE(window.referenceView().toPlainText(), reference);
+}
+
+void TestSettingsWindow::lineCommands()
+{
+    SettingsStore store(m_path);
+    store.load();
+    SettingsWindow window(store);
+    CodeEditor& editor = window.fileEditor();
+    const QString text = QStringLiteral("a = 1\nbb = 2\nccc = 3\nd = 4");
+    const auto line = [&editor](int number) {
+        return editor.document()->findBlockByNumber(number).position();
+    };
+
+    // Ctrl+Shift+K: the cursor's line goes, the cursor keeps its column on the
+    // line that takes its place; one undo step brings it back.
+    editor.setPlainText(text);
+    editor.goTo(2, 4);
+    QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nccc = 3\nd = 4"));
+    QCOMPARE(editor.textCursor().position(), line(1) + 3);
+    editor.undo();
+    QCOMPARE(editor.toPlainText(), text);
+
+    // The last line takes the line break before it.
+    editor.goTo(4, 1);
+    QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nbb = 2\nccc = 3"));
+    QCOMPARE(editor.textCursor().blockNumber(), 2);
+
+    // Lines 2-3 selected down to the start of line 4, which isn't taken.
+    editor.setPlainText(text);
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(line(1) + 1);
+    cursor.setPosition(line(3), QTextCursor::KeepAnchor);
+    editor.setTextCursor(cursor);
+    QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nd = 4"));
+
+    // Alt+Up/Down move the selected lines and keep them selected.
+    editor.setPlainText(text);
+    cursor = QTextCursor(editor.document());
+    cursor.setPosition(line(1) + 1);
+    cursor.setPosition(line(2) + 2, QTextCursor::KeepAnchor);
+    editor.setTextCursor(cursor);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nd = 4\nbb = 2\nccc = 3"));
+    QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("b = 2 cc"));
+
+    // Nothing below the last line: no change.
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nd = 4\nbb = 2\nccc = 3"));
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier);
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("bb = 2\nccc = 3\na = 1\nd = 4"));
+    QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("b = 2 cc"));
+
+    // Just the cursor: up then down brings the line and the cursor back.
+    editor.setPlainText(text);
+    editor.goTo(3, 2);
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\nccc = 3\nbb = 2\nd = 4"));
+    QCOMPARE(editor.textCursor().position(), line(1) + 1);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), text);
+    QCOMPARE(editor.textCursor().position(), line(2) + 1);
+
+    // Alt+Shift+Down copies below and selects the copy; Alt+Shift+Up copies
+    // and keeps the selection on the upper one.
+    editor.setPlainText(text);
+    editor.goTo(1, 3);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\na = 1\nbb = 2\nccc = 3\nd = 4"));
+    QCOMPARE(editor.textCursor().position(), line(1) + 2);
+    editor.goTo(5, 2);
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a = 1\na = 1\nbb = 2\nccc = 3\nd = 4\nd = 4"));
+    QCOMPARE(editor.textCursor().position(), line(4) + 1);
+
+    // Ctrl+X with nothing selected cuts the whole line; pasting it with
+    // nothing selected puts it above the cursor's line.
+    editor.setPlainText(text);
+    editor.goTo(1, 2);
+    QTest::keyClick(&editor, Qt::Key_X, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("bb = 2\nccc = 3\nd = 4"));
+    editor.goTo(3, 3);
+    editor.paste();
+    QCOMPARE(editor.toPlainText(), QStringLiteral("bb = 2\nccc = 3\na = 1\nd = 4"));
+    QCOMPARE(editor.textCursor().position(), line(3) + 2);
+
+    // Shift+Delete cuts too; with a selection it's the usual cut.
+    editor.goTo(2, 1);
+    QTest::keyClick(&editor, Qt::Key_Delete, Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("bb = 2\na = 1\nd = 4"));
+    cursor = QTextCursor(editor.document());
+    cursor.setPosition(0);
+    cursor.setPosition(2, QTextCursor::KeepAnchor);
+    editor.setTextCursor(cursor);
+    QTest::keyClick(&editor, Qt::Key_Delete, Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral(" = 2\na = 1\nd = 4"));
+
+    // A plain paste of that goes inside the line.
+    editor.goTo(2, 2);
+    editor.paste();
+    QCOMPARE(editor.toPlainText(), QStringLiteral(" = 2\nabb = 1\nd = 4"));
+
+    // Ctrl+C copies the line in the read-only reference, which doesn't change.
+    window.showReference();
+    CodeEditor& reference = window.referenceView();
+    const QString before = reference.toPlainText();
+    reference.goTo(1, 1);
+    QTest::keyClick(&reference, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(QGuiApplication::clipboard()->text(), reference.document()->firstBlock().text() + QLatin1Char('\n'));
+    QTest::keyClick(&reference, Qt::Key_X, Qt::ControlModifier);
+    QTest::keyClick(&reference, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::keyClick(&reference, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(reference.toPlainText(), before);
 }
 
 void TestSettingsWindow::searchFollowsTheShownTab()

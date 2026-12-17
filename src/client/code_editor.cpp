@@ -5,16 +5,22 @@
 
 #include "client/theme.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QStringList>
 #include <QTextBlock>
 #include <QWheelEvent>
 #include <QToolTip>
 
 #include <algorithm>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <utility>
 
 namespace matute::client {
@@ -65,6 +71,41 @@ int firstNonSpace(const QString& text)
     });
 
     return static_cast<int>(found - text.begin());
+}
+
+// Clipboard format marking text copied as whole lines (with nothing
+// selected), so pasting it goes above the cursor's line.
+const QString kWholeLinesFormat = QStringLiteral("application/x-matute-whole-lines");
+
+// The lines first..last joined with newlines (no newline after the last).
+QString linesText(const QTextBlock& first, const QTextBlock& last)
+{
+    QStringList lines;
+
+    for (QTextBlock block = first; block.isValid() && block.blockNumber() <= last.blockNumber(); block = block.next()) {
+        lines.append(block.text());
+    }
+
+    return lines.join(QLatin1Char('\n'));
+}
+
+// Position of the end of a line's text, before its line break.
+int lineEnd(const QTextBlock& block)
+{
+    return block.position() + block.length() - 1;
+}
+
+// Puts an editor's cursor at position, selecting from anchor when given.
+void selectRange(QPlainTextEdit& editor, int anchor, std::optional<int> position = std::nullopt)
+{
+    QTextCursor cursor(editor.document());
+    cursor.setPosition(anchor);
+
+    if (position) {
+        cursor.setPosition(*position, QTextCursor::KeepAnchor);
+    }
+
+    editor.setTextCursor(cursor);
 }
 
 bool isBareKeyChar(QChar c)
@@ -418,17 +459,10 @@ void CodeEditor::toggleComment()
     }
 
     const QTextCursor current = textCursor();
-    const QTextBlock first = document()->findBlock(current.selectionStart());
-    QTextBlock last = document()->findBlock(current.selectionEnd());
-
-    // A selection ending at the start of a line doesn't take that line.
-    if (current.hasSelection() && last != first && current.selectionEnd() == last.position()) {
-        last = last.previous();
-    }
-
+    const auto [first, last] = selectedLines();
     const int lastNumber = last.blockNumber();
 
-    const auto forEachLine = [&first, lastNumber](auto run) {
+    const auto forEachLine = [first, lastNumber](auto run) {
         for (QTextBlock block = first; block.isValid() && block.blockNumber() <= lastNumber; block = block.next()) {
             run(block);
         }
@@ -496,6 +530,184 @@ void CodeEditor::toggleComment()
         after.setPosition(forward ? end : first.position(), QTextCursor::KeepAnchor);
         setTextCursor(after);
     }
+}
+
+std::pair<QTextBlock, QTextBlock> CodeEditor::selectedLines() const
+{
+    const QTextCursor current = textCursor();
+    const QTextBlock first = document()->findBlock(current.selectionStart());
+    QTextBlock last = document()->findBlock(current.selectionEnd());
+
+    // A selection ending at the start of a line doesn't take that line.
+    if (current.hasSelection() && last != first && current.selectionEnd() == last.position()) {
+        last = last.previous();
+    }
+
+    return {first, last};
+}
+
+void CodeEditor::deleteLines()
+{
+    if (isReadOnly()) {
+        return;
+    }
+
+    const auto [first, last] = selectedLines();
+    const int column = textCursor().positionInBlock();
+    int start = first.position();
+    int end = lineEnd(last);
+
+    // Take the line break after the lines, or the one before them when they
+    // run to the end of the text.
+    if (last.next().isValid()) {
+        end += 1;
+    } else if (first.previous().isValid()) {
+        start -= 1;
+    }
+
+    QTextCursor edit(document());
+    edit.setPosition(start);
+    edit.setPosition(end, QTextCursor::KeepAnchor);
+    edit.removeSelectedText();
+    const QTextBlock landed = document()->findBlock(start);
+    selectRange(*this, landed.position() + std::min(column, landed.length() - 1));
+}
+
+void CodeEditor::moveLines(int direction)
+{
+    if (isReadOnly()) {
+        return;
+    }
+
+    const auto [first, last] = selectedLines();
+    const QTextBlock neighbor = direction < 0 ? first.previous() : last.next();
+
+    if (!neighbor.isValid()) {
+        return;
+    }
+
+    // Plain positions: a QTextCursor copy would follow the edit below.
+    const int anchor = textCursor().anchor();
+    const int position = textCursor().position();
+
+    const QString lines = linesText(first, last);
+    const QString other = neighbor.text();
+    const QTextBlock top = direction < 0 ? neighbor : first;
+    const QTextBlock bottom = direction < 0 ? last : neighbor;
+
+    // The neighbor and the lines rewritten in their new order (one undo
+    // step); the selection moves by the neighbor's line.
+    QTextCursor edit(document());
+    edit.setPosition(top.position());
+    edit.setPosition(lineEnd(bottom), QTextCursor::KeepAnchor);
+    edit.insertText(direction < 0 ? lines + QLatin1Char('\n') + other : other + QLatin1Char('\n') + lines);
+
+    const auto shift = static_cast<int>(direction < 0 ? -(other.size() + 1) : other.size() + 1);
+    selectRange(*this, anchor + shift, position + shift);
+}
+
+void CodeEditor::duplicateLines(int direction)
+{
+    if (isReadOnly()) {
+        return;
+    }
+
+    const auto [first, last] = selectedLines();
+    // Plain positions: a QTextCursor copy would follow the edit below.
+    const int anchor = textCursor().anchor();
+    const int position = textCursor().position();
+
+    const QString lines = linesText(first, last);
+
+    // The copy goes below the lines; going down, the selection follows it.
+    QTextCursor edit(document());
+    edit.setPosition(lineEnd(last));
+    edit.insertText(QLatin1Char('\n') + lines);
+
+    const auto shift = static_cast<int>(direction < 0 ? 0 : lines.size() + 1);
+    selectRange(*this, anchor + shift, position + shift);
+}
+
+void CodeEditor::copyLines(bool cut)
+{
+    if (cut && isReadOnly()) {
+        return;
+    }
+
+    const auto [first, last] = selectedLines();
+    auto clip = std::make_unique<QMimeData>();
+    clip->setText(linesText(first, last) + QLatin1Char('\n'));
+    clip->setData(kWholeLinesFormat, QByteArrayLiteral("1"));
+
+    // The clipboard takes ownership.
+    QGuiApplication::clipboard()->setMimeData(clip.release());
+
+    if (cut) {
+        deleteLines();
+    }
+}
+
+void CodeEditor::insertFromMimeData(const QMimeData* source)
+{
+    // Whole lines (copied with nothing selected) go above the cursor's line,
+    // which keeps its column, as in VS Code.
+    if (source->hasFormat(kWholeLinesFormat) && source->hasText() && !textCursor().hasSelection() && !isReadOnly()) {
+        const QTextCursor current = textCursor();
+        const int column = current.positionInBlock();
+        QTextCursor edit(current.block());
+        edit.insertText(source->text());
+        selectRange(*this, edit.position() + column);
+        ensureCursorVisible();
+        return;
+    }
+
+    QPlainTextEdit::insertFromMimeData(source);
+}
+
+bool CodeEditor::lineCommandKey(QKeyEvent* event)
+{
+    const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    const int key = event->key();
+
+    // Shift+Delete is checked by hand as well: not every platform theme maps
+    // it to Cut. With a selection these are the usual copy and cut; without
+    // one they take the whole line.
+    const bool cutKey = (key == Qt::Key_Delete && modifiers == Qt::ShiftModifier) || event->matches(QKeySequence::Cut);
+
+    if (cutKey || event->matches(QKeySequence::Copy)) {
+        if (!textCursor().hasSelection()) {
+            copyLines(cutKey);
+        } else if (cutKey) {
+            cut();
+        } else {
+            copy();
+        }
+
+        return true;
+    }
+
+    if (key == Qt::Key_K && modifiers == (Qt::ControlModifier | Qt::ShiftModifier)) {
+        deleteLines();
+        return true;
+    }
+
+    if (key != Qt::Key_Up && key != Qt::Key_Down) {
+        return false;
+    }
+
+    const int direction = key == Qt::Key_Up ? -1 : 1;
+
+    if (modifiers == Qt::AltModifier) {
+        moveLines(direction);
+        return true;
+    }
+
+    if (modifiers == (Qt::AltModifier | Qt::ShiftModifier)) {
+        duplicateLines(direction);
+        return true;
+    }
+
+    return false;
 }
 
 bool CodeEditor::findText(const QString& text, FindStep step)
@@ -730,6 +942,13 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
 
     if (control && event->key() == Qt::Key_Space) {
         refreshCompletion(true);
+        event->accept();
+        return;
+    }
+
+    // Line commands (Alt+Up/Down included) win over the open list.
+    if (lineCommandKey(event)) {
+        closeCompletion();
         event->accept();
         return;
     }
