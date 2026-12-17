@@ -829,7 +829,7 @@ Credit where it's due:
 
 - **Claude Opus** (Anthropic) wrote most of Matute.
 - **Claude Fable** (Anthropic) wrote a big part of it too.
-- **Gemini** (Google) helped with a smaller part along the way.
+- **Gemini Neon** (Google) helped with a smaller part along the way.
 
 Thanks to all three. Matute wouldn't exist without them, and it's a good
 example of what a person with a clear picture of what they want can build
