@@ -62,7 +62,8 @@ QString agentSummary(const PaneInfo& pane);
 // theme::kTabRowHeight). A row shows a fixed state slot with the most urgent
 // agent state of its panes (spinner: working, pulsing amber dot:
 // needs_input, green check: done; tooltip with the agent's message; the
-// animations run only while the window is visible), the tab name with a
+// animations run only while the window is visible; with tabs.icons on the
+// slot goes away and the state is a ring around the icon), the tab name with a
 // muted pane count when split (hidden with tabs.pane-count off), the
 // focused pane's directory (home as ~, elided from the left) and an "x"
 // visible on hover, on the active tab and on selected tabs. Click activates
@@ -226,10 +227,18 @@ private:
     void paintRow(QPainter& painter, const protocol::TabLayout& tab, const QRect& row, bool dragged);
     void paintAgentState(QPainter& painter, QPointF center, protocol::AgentState state) const;
 
-    // The tab's icon (tabs.icons), after the state slot.
+    // The tab's icon (tabs.icons) at the row's start.
     void paintBadge(QPainter& painter, const protocol::TabLayout& tab, const QRectF& row) const;
 
-    // The state slot of a row.
+    // With tabs.icons on, the agent state as a ring around the icon: an arc
+    // running along it (working), a breathing amber ring (needs input), a
+    // still green ring (done), else a still amber ring for a sticky bell.
+    void paintStateRing(QPainter& painter, const QRectF& badge, protocol::AgentState state, bool bell) const;
+
+    // The icon's square in a row.
+    [[nodiscard]] static QRectF badgeRect(const QRectF& row);
+
+    // The state slot of a row (with tabs.icons on: the icon and its ring).
     [[nodiscard]] static QRect stateRect(const QRect& row);
 
     // Starts the state animation timer while a tab is working or needs

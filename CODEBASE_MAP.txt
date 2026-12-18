@@ -352,7 +352,8 @@ src/client/   (library matute_client + executable matute)
                         font can't draw (QRawFont, drawable) are skipped; else first letter/digit; color: the tab's, else
                         automaticTabColor = FNV-1a of the key, never the program).
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
-                        else sticky bell icon when marked; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
+                        else sticky bell icon when marked; with tabs.icons on no slot: paintStateRing around badgeRect ->
+                        dash running along the rounded border / breathing amber ring / green ring / still amber ring for a bell; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
                         and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill (hidden with tabs.pane-count off; on by default), cwd via displayDirectory (shortenHome per interface.shorten-home, home itself always in full; also title bar location + pane headers) elided left, x on
                         hover/active, active fill + accent bar, hover fade, sticky bell tint + bell flash; markBell/clearBells/hasBell), click -> activateRequested,
                         x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
@@ -365,8 +366,8 @@ src/client/   (library matute_client + executable matute)
                         Delete -> closeSelectedRequested, Escape -> clear + focus terminal), visibleTabs,
                         double-click below the last row -> newTabRequested (MainWindow -> NewTab; contentHeight = rowsHeight + kTailSpace, so an overflowing list keeps empty space at its end),
                         drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Color submenu (colorItems: Automatic + kTabColors swatches, current checked; the selection
-                        if the tab is in one) -> colorRequested/Split/Close Tab or Close N Tabs), paintBadge (tabs.icons: tab_badge.h icon after
-                        the state slot; textOffset moves the text and the rename editor),
+                        if the tab is in one) -> colorRequested/Split/Close Tab or Close N Tabs), paintBadge (tabs.icons: tab_badge.h icon at the
+                        row's start, replacing the state slot; textOffset moves the text and the rename editor),
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, program, agentState,
                         agentName, agentMessage, hooked}.
   action_buttons.h/.cpp ActionButtons: New Tab/Go Back (goBackClicked; setGoBackEnabled/goBackEnabled: dimmed with a single tab or a

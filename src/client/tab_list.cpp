@@ -16,6 +16,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QPainter>
+#include <QPainterPath>
 #include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
@@ -26,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 
 namespace matute::client {
@@ -46,13 +48,24 @@ constexpr qreal kHaloRadius = 7.5;
 constexpr int kCheckSize = 16;
 constexpr int kBellIconSize = 15;
 
-// The tab's icon (tabs.icons): a rounded square after the state slot, its
-// glyph sizes (a letter, a symbol), and the strength of its color's tint.
+// The tab's icon (tabs.icons): a rounded square at the row's start (the
+// state slot goes away; the agent state becomes a ring around the icon),
+// its glyph sizes (a letter, a symbol), and the strength of its color's tint.
 constexpr int kBadgeSize = 22;
+constexpr int kBadgeLeft = 10;
 constexpr int kBadgeLetterPx = 12;
 constexpr int kBadgeSymbolPx = 14;
 constexpr float kBadgeTintDark = 0.18F;
 constexpr float kBadgeTintLight = 0.14F;
+
+// The state ring around the icon: gap from the icon's edge, stroke, the
+// working arc's share of the perimeter, its track's alpha and the needs-input
+// pulse's lowest alpha.
+constexpr qreal kRingGap = 2.5;
+constexpr qreal kRingStroke = 1.75;
+constexpr qreal kRingArc = 0.3;
+constexpr float kRingTrackAlpha = 0.2F;
+constexpr qreal kRingPulseMin = 0.25;
 
 constexpr int kCloseSize = 22;
 constexpr int kAccentBarWidth = 2;
@@ -737,7 +750,74 @@ void TabList::updateAnimation()
 
 QRect TabList::stateRect(const QRect& row)
 {
+    // With icons on, the state is the ring around the icon.
+    if (theme::settings().tabIcons) {
+        const int ring = static_cast<int>(std::ceil(kRingGap + kRingStroke)) + 1;
+        return badgeRect(row).toAlignedRect().adjusted(-ring, -ring, ring, ring);
+    }
+
     return {row.left() + 4, row.top(), kStateSlot, row.height()};
+}
+
+QRectF TabList::badgeRect(const QRectF& row)
+{
+    return {row.left() + kBadgeLeft, row.center().y() - (kBadgeSize / 2.0), kBadgeSize, kBadgeSize};
+}
+
+void TabList::paintStateRing(QPainter& painter, const QRectF& badge, protocol::AgentState state, bool bell) const
+{
+    const auto t = static_cast<qreal>(animationMs());
+    const qreal inset = kRingGap + (kRingStroke / 2);
+    const QRectF ring = badge.adjusted(-inset, -inset, inset, inset);
+    const qreal radius = theme::kRadiusButton + inset;
+    QPainterPath path;
+    path.addRoundedRect(ring, radius, radius);
+    painter.setBrush(Qt::NoBrush);
+
+    switch (state) {
+    case protocol::AgentState::Working: {
+        // A faint track with an arc running clockwise along it: a dash one
+        // kRingArc of the perimeter long, its offset moving with time (dash
+        // lengths are in stroke widths).
+        QColor track = theme::color(theme::kAccent);
+        track.setAlphaF(kRingTrackAlpha);
+        painter.setPen(QPen(track, kRingStroke));
+        painter.drawPath(path);
+        const qreal length = path.length() / kRingStroke;
+        const qreal turn = std::fmod(t, theme::kSpinnerTurnMs * 1.6) / (theme::kSpinnerTurnMs * 1.6);
+        QPen arc(theme::color(theme::kAccent), kRingStroke, Qt::CustomDashLine, Qt::RoundCap);
+        arc.setDashPattern({length * kRingArc, length * (1 - kRingArc)});
+        arc.setDashOffset(-turn * length);
+        painter.setPen(arc);
+        painter.drawPath(path);
+        break;
+    }
+    case protocol::AgentState::NeedsInput: {
+        // The ring breathes: its alpha eases between kRingPulseMin and 1.
+        const qreal phase = std::fmod(t, theme::kAttentionPulseMs) / theme::kAttentionPulseMs;
+        const qreal wave = 0.5 - (0.5 * std::cos(phase * 2 * std::numbers::pi));
+        QColor color = theme::color(theme::kStateAttention);
+        color.setAlphaF(static_cast<float>(kRingPulseMin + ((1 - kRingPulseMin) * wave)));
+        painter.setPen(QPen(color, kRingStroke));
+        painter.drawPath(path);
+        break;
+    }
+    case protocol::AgentState::Done:
+        painter.setPen(QPen(theme::color(theme::kStateDone), kRingStroke));
+        painter.drawPath(path);
+        break;
+    case protocol::AgentState::None:
+    case protocol::AgentState::Idle:
+        // A sticky bell: a still ring in the attention color.
+        if (bell) {
+            painter.setPen(QPen(theme::color(theme::kStateAttention), kRingStroke));
+            painter.drawPath(path);
+        }
+
+        break;
+    }
+
+    painter.setPen(Qt::NoPen);
 }
 
 void TabList::paintAgentState(QPainter& painter, QPointF center, protocol::AgentState state) const
@@ -869,8 +949,9 @@ QRect TabList::closeButtonRect(protocol::TabId tab) const
 
 int TabList::textOffset()
 {
-    // After the state slot, and the icon when tabs.icons is on.
-    return kStateSlot + 6 + (theme::settings().tabIcons ? kBadgeSize + 8 : 0);
+    // After the icon when tabs.icons is on (its ring replaces the state
+    // slot), else after the state slot.
+    return theme::settings().tabIcons ? kBadgeLeft + kBadgeSize + 10 : kStateSlot + 6;
 }
 
 QRect TabList::titleRect(const QRect& row) const
@@ -886,7 +967,7 @@ void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, cons
     const bool known = pane != m_panes.end();
     const TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols);
     const QColor color = theme::tabColor(badge.color);
-    const QRectF box(row.left() + kStateSlot + 6, row.center().y() - (kBadgeSize / 2.0), kBadgeSize, kBadgeSize);
+    const QRectF box = badgeRect(row);
     QColor tint = color;
     tint.setAlphaF(theme::interfaceTheme() == theme::InterfaceTheme::Light ? kBadgeTintLight : kBadgeTintDark);
     painter.setPen(Qt::NoPen);
@@ -1089,17 +1170,18 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         painter.drawRoundedRect(QRectF(area.left(), area.top() + 8, kAccentBarWidth, barHeight), 1, 1);
     }
 
-    // Agent state: the most urgent of the tab's panes; else a sticky bell icon.
-    if (const protocol::PaneId pane = mostUrgentPane(tab, m_panes)) {
+    // Agent state: the most urgent of the tab's panes; else a sticky bell
+    // icon. With icons on, both become a ring around the icon.
+    if (theme::settings().tabIcons) {
+        const protocol::PaneId pane = mostUrgentPane(tab, m_panes);
+        paintBadge(painter, tab, area);
+        paintStateRing(painter, badgeRect(area), pane != 0 ? m_panes.at(pane).agentState : protocol::AgentState::None, bell);
+    } else if (const protocol::PaneId pane = mostUrgentPane(tab, m_panes)) {
         paintAgentState(painter, QRectF(stateRect(row)).center(), m_panes.at(pane).agentState);
     } else if (bell) {
         const QPointF center = QRectF(stateRect(row)).center();
         const QRectF box(center.x() - (kBellIconSize / 2.0), center.y() - (kBellIconSize / 2.0), kBellIconSize, kBellIconSize);
         paintIcon(painter, box, Icon::Bell, kBellIconSize, theme::color(theme::kStateAttention));
-    }
-
-    if (theme::settings().tabIcons) {
-        paintBadge(painter, tab, area);
     }
 
     // Title line: name, then (unless tabs.pane-count is off) a muted pane
