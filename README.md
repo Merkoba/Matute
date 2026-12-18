@@ -2,7 +2,7 @@
 
 # Matute
 
-https://github.com/user-attachments/assets/d689cab6-f713-4afd-bb1f-56f0594763bf
+https://github.com/user-attachments/assets/16dc2090-f9e5-4efc-b875-f395da589362
 
 **An agentic terminal for Linux.** Matute is a fast, native terminal emulator
 and multiplexer built around the way you actually work with coding agents
