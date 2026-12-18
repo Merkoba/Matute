@@ -94,7 +94,8 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     std::optional<protocol::PaneId> cwdFromPane,
     const protocol::LayoutTemplate* layout,
     const QString& name,
-    const QString& color
+    const QString& color,
+    const QString& icon
 )
 {
     QString cwd;
@@ -111,10 +112,16 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     }
 
     const protocol::LayoutTemplate single;
-    return addTab(cwd.isEmpty() ? QDir::homePath() : cwd, layout != nullptr ? *layout : single, name, color);
+    return addTab(cwd.isEmpty() ? QDir::homePath() : cwd, layout != nullptr ? *layout : single, name, color, icon);
 }
 
-std::expected<Session::NewTab, RpcError> Session::addTab(const QString& directory, const protocol::LayoutTemplate& layout, const QString& name, const QString& color)
+std::expected<Session::NewTab, RpcError> Session::addTab(
+    const QString& directory,
+    const protocol::LayoutTemplate& layout,
+    const QString& name,
+    const QString& color,
+    const QString& icon
+)
 {
     // The GUI's layout parser rejects more tabs than this.
     if (std::cmp_greater_equal(m_tabs.size(), protocol::kMaxLayoutTabs)) {
@@ -144,6 +151,7 @@ std::expected<Session::NewTab, RpcError> Session::addTab(const QString& director
     tab.id = m_nextId++;
     tab.customName = name.trimmed();
     tab.color = protocol::isTabColor(color) ? color : QString();
+    tab.icon = protocol::isTabIcon(icon) ? icon : QString();
     tab.root = std::move(*root);
     tab.focusedPane = focus != 0 ? focus : spawned.front();
     m_tabs.push_back(tab);
@@ -304,6 +312,26 @@ std::expected<void, RpcError> Session::setTabColor(protocol::TabId tabId, const 
     return {};
 }
 
+std::expected<void, RpcError> Session::setTabIcon(protocol::TabId tabId, const QString& icon)
+{
+    Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    if (!icon.isEmpty() && !protocol::isTabIcon(icon)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidParams, QStringLiteral("a tab icon is one character")));
+    }
+
+    if (tab->icon != icon) {
+        tab->icon = icon;
+        Q_EMIT layoutChanged();
+    }
+
+    return {};
+}
+
 std::expected<void, RpcError> Session::moveTab(protocol::TabId tabId, std::size_t index)
 {
     const auto it = std::ranges::find(m_tabs, tabId, &Tab::id);
@@ -398,6 +426,7 @@ protocol::Layout Session::layout() const
         tabLayout.focusedPane = tab.focusedPane;
         tabLayout.root = tab.root;
         tabLayout.color = tab.color;
+        tabLayout.icon = tab.icon;
 
         if (tabLayout.customName) {
             tabLayout.name = tab.customName;
@@ -426,7 +455,7 @@ SavedSession Session::snapshot() const
             history.append(historyFileName(id));
         }
 
-        out.tabs.push_back(SavedTab{.name = tab.customName, .color = tab.color, .layout = snapshotNode(tab.root, tab.focusedPane), .history = history});
+        out.tabs.push_back(SavedTab{.name = tab.customName, .color = tab.color, .icon = tab.icon, .layout = snapshotNode(tab.root, tab.focusedPane), .history = history});
     }
 
     return out;
@@ -469,7 +498,7 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
         const SavedTab& tab = saved.tabs[i];
 
         // Saved directories are absolute; $HOME stands in for one that is gone.
-        const auto created = addTab(QDir::homePath(), tab.layout, tab.name, tab.color);
+        const auto created = addTab(QDir::homePath(), tab.layout, tab.name, tab.color, tab.icon);
 
         if (!created) {
             qCWarning(lcDaemon) << "restoring tab" << i << "failed:" << created.error().message;

@@ -235,10 +235,15 @@ Tab = {
   "custom_name": false,
   "focused_pane": 12,
   "root": Node,
-  "color": "teal"                  // optional: "red" | "orange" | "yellow" |
+  "color": "teal",                 // optional: "red" | "orange" | "yellow" |
                                    // "green" | "teal" | "blue" | "purple" |
                                    // "pink"; absent = automatic (the GUI
                                    // picks one from the name or directory)
+  "icon": "\uf135"                 // optional: one character the GUI shows as
+                                   // the tab's icon (a symbol-font glyph, or a
+                                   // letter or digit shown uppercase); absent =
+                                   // automatic (from the name, directory or
+                                   // running program)
 }
 Node = {"type": "pane", "pane": 12}
      | {"type": "split", "id": 40, "orientation": "horizontal" | "vertical",
@@ -273,11 +278,12 @@ noted). "notif" = notification (no response).
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "..."}` (cwd default: focused pane of active tab; see below) | `{"tab": id, "pane": id}` (the focused pane) |
+| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "..."}` (cwd default: focused pane of active tab; see below) | `{"tab": id, "pane": id}` (the focused pane) |
 | `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first)        | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
 | `tab.set_color`   | `{"tab": id, "color": "..."}` (a §4.1 tab color, else `-32602`); `""` restores automatic | `{}` |
+| `tab.set_icon`    | `{"tab": id, "icon": "..."}` (one printable, non-space character, §4.1, else `-32602`); `""` restores automatic | `{}` |
 | `tab.move`        | `{"tab": id, "index": n}`                                     | `{}`                   |
 | `tab.activate`    | `{"tab": id}`                                                 | `{}`                   |
 | `pane.split`      | `{"pane": id, "direction": "right" | "down" | "left" | "up"}` (left/up: new pane before this one) | `{"pane": new id}` |
@@ -669,3 +675,10 @@ matcher group per event above, appended to any existing groups:
   and ignores `color` in `tab.create`, so the tabs stay automatic, and an
   older GUI ignores the field. A color a client doesn't know is shown as
   automatic.
+- Tab icons (`tab.set_icon`, the tab's `icon`, `tab.create`'s `icon`) came
+  the same way: an older daemon refuses `tab.set_icon` and ignores `icon`
+  in `tab.create` (the tab keeps its automatic icon), and an older GUI
+  ignores the field. The session file keeps a tab's `icon` like its
+  `color`. The daemon stores the character itself, so the glyph's name
+  stays a GUI matter (a layout's `icon = "md-rocket"` is resolved before
+  `tab.create`).

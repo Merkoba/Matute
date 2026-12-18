@@ -123,6 +123,11 @@ struct Settings {
     // config_file.cpp (tab_symbols.h parseTabSymbol).
     std::map<QString, QString> tabSymbols;
 
+    // [tabs.colors]: the color of a tab whose word or whole name (lowercased)
+    // is listed, instead of the automatic one: one of protocol::kTabColors.
+    // Checked by config_file.cpp.
+    std::map<QString, QString> tabColors;
+
     // [keybindings]: the keys of the actions the file sets (an empty list
     // unbinds one); every other action keeps its default keys. Not in the
     // schema table either: keybindings.cpp has the actions.

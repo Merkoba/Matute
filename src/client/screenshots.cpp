@@ -11,6 +11,7 @@
 #include "client/command_palette.h"
 #include "client/controls.h"
 #include "client/find_bar.h"
+#include "client/icon_picker.h"
 #include "client/icons.h"
 #include "client/layouts_window.h"
 #include "client/main_window.h"
@@ -626,6 +627,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
             "shape = \"editor:60 | (shell / logs / monitor)\"\n"
             "name = \"Dev\"\n"
             "color = \"teal\"\n"
+            "icon = \"md-rocket\"\n"
             "cwd = \"~/code/app\"\n"
             "focus = \"shell\"\n"
             "\n"
@@ -704,6 +706,22 @@ int renderWindowScreenshots(const QString& dir, bool light)
     menu->setCurrentItem(1, 8);
     failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-color-2x.png"));
     menu->close();
+
+    // Its Icon… dialog: on a chosen icon (searched by its name), and empty
+    // (the built-in symbols).
+    const std::array<std::pair<QString, QString>, 2> iconDialogs = {
+        std::pair{QStringLiteral("\U000F0463"), QStringLiteral("dialog-tab-icon")},
+        std::pair{QString(), QStringLiteral("dialog-tab-icon-empty")},
+    };
+
+    for (const auto& [value, name] : iconDialogs) {
+        window.showOverlay(createIconPickerDialog(&window, QStringLiteral("Tab Icon"), value, [](const QString&) {}), false);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/%2-1x.png").arg(dir, name));
+        failures += saveImage(grabWidget(*window.overlay(), 2.0), QStringLiteral("%1/%2-2x.png").arg(dir, name));
+        window.overlay()->dismiss();
+        QCoreApplication::processEvents();
+    }
 
     // The pane context menu, on a split tab so Zoom Pane is shown too.
     window.openPaneContextMenu(1, window.mapToGlobal(QPoint(360, 180)), false);

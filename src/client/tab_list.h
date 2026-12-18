@@ -182,6 +182,11 @@ Q_SIGNALS:
     // The menu's Color submenu: one of protocol::kTabColors, or empty for
     // automatic. Sent for each tab of the selection when the tab is in one.
     void colorRequested(protocol::TabId tab, const QString& color);
+
+    // The menu's Icon…: the picker should open for these tabs (the
+    // selection when the tab is in one), starting at the tab's own icon
+    // (TabLayout::icon; empty: automatic).
+    void iconRequested(const std::vector<protocol::TabId>& tabs, const QString& current);
     void splitRequested(protocol::TabId tab, bool right);
 
     // Double-click on the empty space below the last row (an overflowing

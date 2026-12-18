@@ -761,7 +761,8 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("#"));
     appendComment(
         lines,
-        QStringLiteral("Optional: name (the tab's name), cwd (where panes start; default: the current tab's directory), "
+        QStringLiteral("Optional: name (the tab's name), color and icon (the tab's; values as in [tabs.colors] and "
+        "[tabs.symbols]), cwd (where panes start; default: the current tab's directory), "
         "focus (the pane with the cursor; default: the first), and per pane under [layouts.<name>.panes]: command "
         "(typed into its shell; a list types several, one after the other), cwd (relative paths are under the "
         "layout's cwd), exec (true runs the command in place of the shell, so the pane closes when it ends) and hold "
@@ -771,6 +772,7 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# [layouts.dev]"));
     lines.append(QStringLiteral("# shape = \"editor:60 / (shell | logs | tests | monitor)\""));
     lines.append(QStringLiteral("# cwd = \"~/code/app\""));
+    lines.append(QStringLiteral("# icon = \"md-rocket\""));
     lines.append(QStringLiteral("# focus = \"editor\""));
     lines.append(QStringLiteral("#"));
     lines.append(QStringLiteral("# [layouts.dev.panes]"));
@@ -796,6 +798,19 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# jabo = \"md-rocket\""));
     lines.append(QStringLiteral("# hoff = \"U+F0E7\""));
     lines.append(QStringLiteral("# \"real enough records\" = \"md-album\""));
+    lines.append(QString());
+    lines.append(QStringLiteral("# [tabs.colors]"));
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("The color of a tab's icon for a word of its name or directory, or for a whole name, instead of the "
+        "automatic one: red, orange, yellow, green, teal, blue, purple or pink. A color chosen for the tab itself "
+        "(its menu, a layout's color) wins. Quote names with spaces. Applies at once.")
+    );
+    lines.append(QStringLiteral("#"));
+    lines.append(QStringLiteral("# [tabs.colors]"));
+    lines.append(QStringLiteral("# jabo = \"pink\""));
+    lines.append(QStringLiteral("# \"real enough records\" = \"purple\""));
     lines.append(QString());
     return Reference{.text = lines.join(QLatin1Char('\n')), .entries = std::move(entries)};
 }

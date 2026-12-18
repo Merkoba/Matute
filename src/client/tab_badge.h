@@ -8,6 +8,7 @@
 #include <QString>
 
 #include <map>
+#include <optional>
 
 namespace matute::client {
 
@@ -19,8 +20,9 @@ struct TabBadge {
     QString text;
     bool symbol = false;
 
-    // One of protocol::kTabColors: the tab's own color, else one picked from
-    // the key (the same key always gets the same color).
+    // One of protocol::kTabColors: the tab's own color, else the key's from
+    // [tabs.colors], else one picked from the key (the same key always gets
+    // the same color).
     QString color;
 };
 
@@ -31,6 +33,8 @@ struct TabBadge {
 QString tabBadgeKey(const protocol::TabLayout& tab, const QString& cwd);
 
 // The badge of a tab. Its symbol, first found:
+//   - the tab's own icon (TabLayout::icon: a layout's icon, or Icon… in
+//     the tab's menu), whatever its name or program;
 //   - for an automatic name, the symbol of `program` (the focused pane's
 //     running program, empty at the prompt), so "ssh" or "nvim" shows
 //     while it runs;
@@ -40,9 +44,21 @@ QString tabBadgeKey(const protocol::TabLayout& tab, const QString& cwd);
 //   - else the key's first letter or digit.
 // A glyph the bundled font can't draw is skipped, so a dropped icon falls
 // back to the next choice instead of a blank box. The color comes from the
-// key only (not the program), so a tab keeps it while programs come and go;
-// the tab's own color wins.
-TabBadge tabBadge(const protocol::TabLayout& tab, const QString& cwd, const QString& program = {}, const std::map<QString, QString>& symbols = {});
+// key only (not the program), so a tab keeps it while programs come and go:
+// the tab's own color, else `colors` ([tabs.colors], by the whole key, then
+// by any of its words), else automaticTabColor.
+TabBadge tabBadge(
+    const protocol::TabLayout& tab,
+    const QString& cwd,
+    const QString& program = {},
+    const std::map<QString, QString>& symbols = {},
+    const std::map<QString, QString>& colors = {}
+);
+
+// How an icon text (a [tabs.symbols] value, a tab's own icon) shows: a
+// letter or digit as the uppercase letter, else the glyph if the bundled
+// symbols font can draw it. Nullopt for anything else.
+std::optional<TabBadge> iconBadge(const QString& text);
 
 // The automatic color of a key, stable across runs (case-insensitive).
 QString automaticTabColor(const QString& key);

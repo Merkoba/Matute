@@ -37,6 +37,10 @@ std::optional<char32_t> nerdFontGlyph(QStringView name);
 // True if the bundled font has a glyph at this code point.
 bool nerdFontHas(char32_t codePoint);
 
+// A name of the glyph at this code point (the first in name order when
+// several sets share it, "md-rocket"), or empty if the font has none.
+QString nerdFontGlyphName(char32_t codePoint);
+
 // A word that gets a symbol by default (lowercase letters only) and the
 // glyph's name.
 struct TabSymbolWord {
@@ -66,7 +70,8 @@ std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value);
 // cursor (`position`) is inside the opening quote of a string value of an
 // entry whose full name is tabs.symbols.<name> (under [tabs.symbols], a
 // "symbols.<name> =" line under [tabs], or the dotted line before any
-// header), with no closing quote before it. `start` is
+// header) or layouts.<id>.icon (a layout's icon takes the same values),
+// with no closing quote before it. `start` is
 // where the value's text begins and `typed` the text up to the cursor.
 struct TabSymbolCompletion {
     qsizetype start = 0;

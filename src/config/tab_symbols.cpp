@@ -306,6 +306,14 @@ bool nerdFontHas(char32_t codePoint)
     return codePoints.contains(codePoint);
 }
 
+QString nerdFontGlyphName(char32_t codePoint)
+{
+    // A linear scan: the table is sorted by name, and this runs when a
+    // picker opens, not per frame.
+    const auto* const found = std::ranges::find(kGlyphs, codePoint, &NerdFontGlyph::codePoint);
+    return found == kGlyphs.end() ? QString() : QString::fromLatin1(found->name);
+}
+
 std::span<const TabSymbolWord> builtinTabSymbolWords()
 {
     return kWords;
@@ -433,7 +441,12 @@ std::optional<TabSymbolCompletion> tabSymbolCompletionAt(QStringView text, qsize
     key.remove(QLatin1Char(' '));
     const QString full = table.isEmpty() ? key : table + QLatin1Char('.') + key;
 
-    if (!full.startsWith(QLatin1String("tabs.symbols.")) || full.size() == 13) {
+    // A [tabs.symbols] entry, or a layout's icon (layouts.<id>.icon; the id
+    // may be quoted, and a pane can't have an icon).
+    const bool symbol = full.startsWith(QLatin1String("tabs.symbols.")) && full.size() > 13;
+    const bool layoutIcon = full.startsWith(QLatin1String("layouts.")) && full.endsWith(QLatin1String(".icon")) && full.size() > 13 && !full.contains(QLatin1String(".panes."));
+
+    if (!symbol && !layoutIcon) {
         return std::nullopt;
     }
 

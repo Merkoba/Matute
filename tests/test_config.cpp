@@ -296,6 +296,7 @@ void TestConfig::layoutsParseInFileOrder()
         "shape = \"editor:60 / (shell | logs)\"\n"
         "name = \"app\"\n"
         "color = \"teal\"\n"
+        "icon = \"rocket\"\n"
         "cwd = \"~/code\"\n"
         "focus = \"editor\"\n"
         "\n"
@@ -315,6 +316,11 @@ void TestConfig::layoutsParseInFileOrder()
     QCOMPARE(alpha.color, QStringLiteral("teal"));
     QCOMPARE(matute::ctl::tabCreateParams(alpha).value(QLatin1String("color")).toString(), QStringLiteral("teal"));
     QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(0)).contains(QLatin1String("color")));
+
+    // The icon stays as written; tab.create gets the glyph itself.
+    QCOMPARE(alpha.icon, QStringLiteral("rocket"));
+    QCOMPARE(matute::ctl::tabCreateParams(alpha).value(QLatin1String("icon")).toString(), QStringLiteral("\U000F0463"));
+    QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(0)).contains(QLatin1String("icon")));
     QCOMPARE(alpha.cwd, QStringLiteral("~/code"));
     QCOMPARE(alpha.focus, QStringLiteral("editor"));
     QCOMPARE(alpha.panes.at(QStringLiteral("editor")).command, QStringLiteral("nvim ."));
@@ -454,6 +460,7 @@ void TestConfig::layoutFormatsAsToml()
     LayoutDefinition layout = makeLayout(QStringLiteral("dev"), QStringLiteral("editor:60 | (shell / logs)"));
     layout.name = QStringLiteral("Dev");
     layout.color = QStringLiteral("blue");
+    layout.icon = QStringLiteral("md-rocket");
     layout.cwd = QStringLiteral("~/code");
     layout.focus = QStringLiteral("shell");
     layout.panes[QStringLiteral("editor")] = LayoutPane{.command = QStringLiteral("nvim \"a b\""), .exec = false, .hold = false, .cwd = {}};
@@ -472,6 +479,7 @@ void TestConfig::layoutFormatsAsToml()
             "shape = \"editor:60 | (shell / logs)\"\n"
             "name = \"Dev\"\n"
             "color = \"blue\"\n"
+            "icon = \"md-rocket\"\n"
             "cwd = \"~/code\"\n"
             "focus = \"shell\"\n"
             "\n"
@@ -808,6 +816,38 @@ void TestConfig::tabSymbols()
     QVERIFY(!completionAtEnd(QStringLiteral("[tabs.symbols]\n[font]\nsize = \"")).has_value());
     QVERIFY(completionAtEnd(QStringLiteral("[tabs]\nsymbols.jabo = \"")).has_value());
     QVERIFY(!completionAtEnd(QStringLiteral("[tabs]\nicons = \"")).has_value());
+
+    // A layout's icon takes the same values; a pane's keys don't.
+    QVERIFY(completionAtEnd(QStringLiteral("[layouts.dev]\nicon = \"md")).has_value());
+    QVERIFY(completionAtEnd(QStringLiteral("[layouts.\"my one\"]\nicon = \"")).has_value());
+    QVERIFY(completionAtEnd(QStringLiteral("layouts.dev.icon = \"")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[layouts.dev]\nname = \"")).has_value());
+    QVERIFY(!completionAtEnd(QStringLiteral("[layouts.dev.panes]\nicon = \"")).has_value());
+
+    // The way back from a glyph to a name (the icon picker).
+    QCOMPARE(matute::config::nerdFontGlyphName(0xF0463), QStringLiteral("md-rocket"));
+    QVERIFY(matute::config::nerdFontGlyphName(0x2603).isEmpty());
+
+    // [tabs.colors]: keys lowercased, values only the tab colors (unknown
+    // ones ignored with the closest as the fix), a misplaced setting caught.
+    const ParseResult tabColors = parseSettings(QStringLiteral(
+        "[tabs.colors]\n"
+        "Jabo = \"pink\"\n"
+        "\"real enough records\" = \"teal\"\n"
+        "hoff = \"pinc\"\n"
+        "gsick = 5\n"
+        "font.size = 12\n"
+    ));
+
+    QCOMPARE(tabColors.settings.tabColors.size(), std::size_t{2});
+    QCOMPARE(tabColors.settings.tabColors.at(QStringLiteral("jabo")), QStringLiteral("pink"));
+    QCOMPARE(tabColors.settings.tabColors.at(QStringLiteral("real enough records")), QStringLiteral("teal"));
+    QCOMPARE(findDiagnostic(tabColors, Severity::Warning, 4)->replacement, QStringLiteral("\"pink\""));
+    QVERIFY(findDiagnostic(tabColors, Severity::Warning, 5)->message.contains(QStringLiteral("must be a string")));
+    QVERIFY(findDiagnostic(tabColors, Severity::Warning, 6)->message.contains(QStringLiteral("below the [tabs.colors] header")));
+    QVERIFY(parseSettings(QStringLiteral("tabs.colors.jabo = \"blue\"\n")).diagnostics.empty());
+    QVERIFY(findDiagnostic(parseSettings(QStringLiteral("tabs.colors = \"x\"\n")), Severity::Error, 1) != nullptr);
+    QVERIFY(Settings{}.tabColors.empty());
     QVERIFY(!matute::config::tabSymbolCompletionAt(u"x", 5).has_value());
 
     // Candidates: with a set, by prefix; without, by the name after the set
@@ -875,6 +915,12 @@ void TestConfig::layoutDiagnostics()
     QVERIFY(colors.settings.layouts.at(0).color.isEmpty());
     QCOMPARE(findDiagnostic(colors, Severity::Warning, 3)->replacement, QStringLiteral("\"green\""));
     QVERIFY(findDiagnostic(colors, Severity::Warning, 7)->message.contains(QStringLiteral("it takes red, orange")));
+
+    // So is an icon that isn't one (with the closest name as the fix).
+    const ParseResult icons = parseSettings(QStringLiteral("[layouts.a]\nshape = \"x\"\nicon = \"md-rocekt\"\n"));
+    QCOMPARE(icons.settings.layouts.size(), std::size_t{1});
+    QVERIFY(icons.settings.layouts.front().icon.isEmpty());
+    QCOMPARE(findDiagnostic(icons, Severity::Warning, 3)->replacement, QStringLiteral("\"md-rocket\""));
 
     // A string the daemon would refuse is an error here already.
     const QString longCommand = QString(kMaxLayoutText + 1, QLatin1Char('x'));

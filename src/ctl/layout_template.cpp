@@ -3,6 +3,8 @@
 
 #include "ctl/layout_template.h"
 
+#include "config/tab_symbols.h"
+
 #include <QDir>
 
 #include <algorithm>
@@ -77,6 +79,15 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout)
 
     if (!layout.color.isEmpty()) {
         params.insert(QStringLiteral("color"), layout.color);
+    }
+
+    // The daemon takes the icon text itself (one character), not the name.
+    // One it would refuse is left out: the daemon refuses the whole
+    // tab.create over a bad icon, and the layout should still open.
+    if (!layout.icon.isEmpty()) {
+        if (const auto icon = config::parseTabSymbol(layout.icon); icon && protocol::isTabIcon(*icon)) {
+            params.insert(QStringLiteral("icon"), *icon);
+        }
     }
 
     return params;

@@ -591,6 +591,7 @@
             noLetterSymbol: String(icons.no_letter_symbol || ''),
             words: map(icons.words),
             mine: map(icons.mine),
+            colors: map(icons.colors),
         };
     }
 
@@ -664,6 +665,24 @@
         return null;
     }
 
+    // [tabs.colors] by the whole text, then by a word; null for none.
+    function colorFor(text) {
+        const colors = state.icons.colors;
+        const whole = colors.get(text.trim().toLowerCase());
+
+        if (TAB_COLORS.includes(whole)) {
+            return whole;
+        }
+
+        for (const word of text.toLowerCase().match(/\p{L}+/gu) || []) {
+            if (TAB_COLORS.includes(colors.get(word))) {
+                return colors.get(word);
+            }
+        }
+
+        return null;
+    }
+
     // FNV-1a over the UTF-16 code units, as the window does.
     function automaticColor(key) {
         const lower = key.toLowerCase();
@@ -676,14 +695,17 @@
         return TAB_COLORS[hash % TAB_COLORS.length];
     }
 
-    // A pane's icon: its running program's symbol while the tab's name is
-    // automatic, else the key's, else the key's first letter or digit.
+    // A pane's icon: the tab's own icon, else its running program's symbol
+    // while the tab's name is automatic, else the key's, else the key's
+    // first letter or digit. Its color: the tab's, else [tabs.colors], else
+    // the automatic one.
     function badgeOf(entry) {
         const meta = state.meta.get(entry.pane);
         const key = badgeKey(entry, meta);
-        const color = TAB_COLORS.includes(entry.tab.color) ? entry.tab.color : automaticColor(key);
+        const color = TAB_COLORS.includes(entry.tab.color) ? entry.tab.color : colorFor(key) || automaticColor(key);
         const program = !entry.tab.custom_name && meta && typeof meta.program === 'string' ? meta.program : '';
-        const found = (program && symbolFor(program)) || symbolFor(key);
+        const own = typeof entry.tab.icon === 'string' && entry.tab.icon !== '' ? userSymbol(entry.tab.icon) : null;
+        const found = own || (program && symbolFor(program)) || symbolFor(key);
 
         if (found) {
             return { ...found, color };

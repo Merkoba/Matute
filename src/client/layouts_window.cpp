@@ -4,6 +4,7 @@
 #include "client/layouts_window.h"
 
 #include "client/controls.h"
+#include "client/icon_picker.h"
 #include "client/overlay.h"
 #include "client/settings_store.h"
 #include "client/theme.h"
@@ -492,6 +493,7 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
     , m_id(makeField(QStringLiteral("dev"), QStringLiteral("The layout's name in the New Tab picker, and for matutectl new-tab --layout")))
     , m_tabName(makeField(QStringLiteral("Automatic"), QStringLiteral("The name of the tab it opens (empty: automatic, like any tab)")))
     , m_color(new ColorPicker())
+    , m_icon(new TabIconField())
     , m_cwd(makeField(QStringLiteral("The current tab's directory"), QStringLiteral("Where every pane starts unless it says otherwise, e.g. ~/code/app")))
     , m_diagram(new ShapeDiagram())
     , m_splitRight(new TextButton(QStringLiteral("Split Right"), TextButton::Kind::Normal))
@@ -578,6 +580,10 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
             m_message.clear();
             refresh();
         }
+    });
+
+    connect(m_icon, &TabIconField::clicked, this, [this] {
+        openIconPicker();
     });
 
     connect(m_cwd, &QLineEdit::textEdited, this, [this](const QString& text) {
@@ -783,6 +789,11 @@ QWidget* LayoutsWindow::buildEditor()
     options->addWidget(m_exec);
     options->addWidget(m_hold);
     options->addStretch(1);
+    // The tab's icon before its name, as the sidebar shows them.
+    auto* tabName = new QHBoxLayout();
+    tabName->setSpacing(6);
+    tabName->addWidget(m_icon);
+    tabName->addWidget(m_tabName, 1);
     auto* paneTitle = makeLabel(QStringLiteral("Selected pane"), theme::kText);
     paneTitle->setFont(theme::uiFont(theme::kUiTextPx, QFont::DemiBold));
     auto* grid = new QGridLayout(page);
@@ -795,7 +806,7 @@ QWidget* LayoutsWindow::buildEditor()
     grid->addWidget(caption(QStringLiteral("Layout")), row, 0);
     grid->addWidget(m_id, row, 1);
     grid->addWidget(caption(QStringLiteral("Tab name")), row, 2);
-    grid->addWidget(m_tabName, row, 3);
+    grid->addLayout(tabName, row, 3);
     ++row;
     grid->addWidget(caption(QStringLiteral("Directory")), row, 0);
     grid->addWidget(m_cwd, row, 1);
@@ -1360,6 +1371,7 @@ void LayoutsWindow::refresh()
 
     setFieldText(m_tabName, layout->name);
     m_color->setColor(layout->color);
+    m_icon->setTabIcon(layout->icon, layout->color);
 
     if (m_cwd->text().trimmed() != layout->cwd) {
         m_cwd->setText(layout->cwd);
@@ -1504,6 +1516,24 @@ void LayoutsWindow::revert()
     loadFromStore();
     setMessage(QStringLiteral("Back to the layouts of the file."), theme::kTextMuted);
     refresh();
+}
+
+Overlay* LayoutsWindow::openIconPicker(bool animate)
+{
+    if (current() == nullptr) {
+        return nullptr;
+    }
+
+    Overlay* dialog = createIconPickerDialog(this, QStringLiteral("Tab Icon"), current()->icon, [this](const QString& value) {
+        if (config::LayoutDefinition* layout = current()) {
+            layout->icon = value;
+            m_message.clear();
+            refresh();
+        }
+    });
+
+    dialog->open(animate);
+    return dialog;
 }
 
 void LayoutsWindow::closeEvent(QCloseEvent* event)

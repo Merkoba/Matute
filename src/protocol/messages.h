@@ -40,6 +40,7 @@ inline constexpr QLatin1StringView kTabClose{"tab.close"};
 inline constexpr QLatin1StringView kTabCloseInfo{"tab.close_info"};
 inline constexpr QLatin1StringView kTabRename{"tab.rename"};
 inline constexpr QLatin1StringView kTabSetColor{"tab.set_color"};
+inline constexpr QLatin1StringView kTabSetIcon{"tab.set_icon"};
 inline constexpr QLatin1StringView kTabMove{"tab.move"};
 inline constexpr QLatin1StringView kTabActivate{"tab.activate"};
 inline constexpr QLatin1StringView kPaneSplit{"pane.split"};

@@ -71,7 +71,7 @@ resources/
                         app.css (dark/light tokens from client/theme.cpp, @font-face for /fonts/*), icon.svg,
                         app.js (connection + web.auth, request/notify, checkConnection (web.ping) / dropConnection,
                         gate, setLayout -> panes as tabs (renderTabs keeps each pane's element; tab icon: iconsFrom (web.ready
-                        "icons"), badgeOf/badgeKey/symbolFor/automaticColor = client/tab_badge.cpp per pane), selectPane ->
+                        "icons"), badgeOf/badgeKey/symbolFor/colorFor/automaticColor = client/tab_badge.cpp per pane; the tab's icon first), selectPane ->
                         session.watch (none while hidden), applyUpdate/buildRow/applyStyle (rows as DOM, exact-width
                         runs, isPlain), followCursor/resumeFollowing (state.follow: off while the cursor is scrolled out of view), layoutGrid (fit or chosen font, whole-device-pixel cells), history
                         (pane.read_rows pages, history_dropped shifts; scrollPast: wheel / touch past an edge -> pane.input.mouse wheel (mouse_tracking; cellAt, "cells") / arrow keys (alt_screen + alt_scroll) / history open and close; updateTouchMode: .term.fits -> touch-action while nothing scrolls), sendKey/sendText, key row, Ctrl, keydown/paste
@@ -111,7 +111,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
                         LayoutDefinition, file order; not in kSpecs); keyBindings (map Action -> keys the file sets, not in
                         kSpecs) + keysFor(action) (own list or the default); colorTheme (colors.theme); tabSymbols ([tabs.symbols]:
-                        lowercased word/name -> icon text, not in kSpecs).
+                        lowercased word/name -> icon text, not in kSpecs); tabColors ([tabs.colors]: lowercased word/name -> kTabColors name, not in kSpecs).
                         webEnabled/webPort/webReadOnly ([web]: the web client, docs/web.md).
   color_themes.h/.cpp   ColorTheme {name, title, group (picker submenu; empty = default, top level), foreground, background,
                         cursor, selection, palette}; kColorThemeCount + kColorThemeNames (colors.theme choices, derived from
@@ -126,15 +126,15 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         formatKeysValue/formatKeyBinding (TOML).
   tab_symbols.h/.cpp    Tab icon symbols: NerdFontGlyph table (nerd_font_glyphs.inc, generated from the bundled font by
                         tools/gen_nerd_font_names.py, sorted by name) + nerdFontGlyph (name, "nf-" prefix, bare name via kBareNameSets)
-                        / nerdFontHas; kWords built-in word -> glyph name (builtinTabSymbolWords, builtinTabSymbol: resolved once, a
+                        / nerdFontHas / nerdFontGlyphName (code point -> first name; the icon picker); kWords built-in word -> glyph name (builtinTabSymbolWords, builtinTabSymbol: resolved once, a
                         missing glyph drops the word); parseTabSymbol ([tabs.symbols] value: one char / name / code point;
                         TabSymbolError with suggestion); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
-                        an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted) + tabSymbolCandidates
+                        an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted; or of layouts.<id>.icon) + tabSymbolCandidates
                         (prefix match, shorter first; the settings editor's completion).
   layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
-                        {command (lines joined with "\n"), cwd, exec, hold}, LayoutDefinition {id, shapeText, shape, name, color (protocol::kTabColors; config_file layoutColor: unknown -> warning, ignored), cwd, focus, panes}, expandHome.
+                        {command (lines joined with "\n"), cwd, exec, hold}, LayoutDefinition {id, shapeText, shape, name, color (protocol::kTabColors; config_file layoutColor: unknown -> warning, ignored), icon ([tabs.symbols] value as written; config_file layoutIcon: unresolvable -> warning, ignored), cwd, focus, panes}, expandHome.
   layout_edit.h/.cpp    Editing layouts without their text (the Layouts window): ShapePath (child indexes from the root),
                         shapeNodeAt, shapePanePaths, formatShape (ShapeNode -> canonical shape text), splitShapePane (sibling in a
                         group of that kind, else a group of two in place), removeShapePane (a group of one collapses; fitSizes
@@ -152,8 +152,9 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
                         diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys
                         (settingOutsideTable: full name as the fix), misplacedSetting (a full name below a [section] header:
-                        settings tables, [keybindings], layouts and their panes, [tabs.symbols]), checkTabSymbols (tabs.symbols
-                        table via checkTable; values through parseTabSymbol, bad ones = Warning + suggestion, ignored),
+                        settings tables, [keybindings], layouts and their panes, [tabs.symbols], [tabs.colors]), checkTabSymbols (tabs.symbols
+                        table via checkTable; values through parseTabSymbol, bad ones = symbolWarning + suggestion, ignored), checkTabColors
+                        (tabs.colors table; values through layoutColor, unknown = Warning + closest color, ignored),
                         types, ranges, choices (unknown value = Warning, ignored; closest-match fix), colors, palette, same-as-default hints (against
                         m_baseline: defaults + the file's colors.theme, applied first by applyTheme; "Same as the theme's"); checkLayouts/checkLayout/checkShape (shape
                         errors mapped into the string)/checkLayoutPanes (layoutCommand: string or list; layoutFlag: exec, hold)/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
@@ -180,8 +181,8 @@ src/protocol/ (library matute_protocol)
   rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
   messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure, kSessionWatch), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta (+RemoteLocation remote, program: foreground process unless the shell).
-  layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout (+ color),
-                        kTabColors/isTabColor (tab color names; unknown in JSON -> automatic), Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
+  layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout (+ color, icon),
+                        kTabColors/isTabColor (tab color names; unknown in JSON -> automatic), isTabIcon (one visible character, private use ok; else automatic), Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
                         containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
                         bounds the daemon must stay inside) (pure, unit-tested); LayoutTemplate (tab.create "layout":
@@ -226,14 +227,14 @@ src/daemon/   (library matute_daemon + executable matuted)
                         applyHookedProgramStatus, only ends working/needs_input)/PromptStart (hooked mid-turn -> none),
                         sanitizeAgentText.
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; createTab (optional LayoutTemplate via buildTemplate: spawns
-                        depth-first, rolls back on failure, normalize; name -> customName, color)/splitPane/closePane/closeTab/renameTab/setTabColor/moveTab/activateTab/
+                        depth-first, rolls back on failure, normalize; name -> customName, color, icon)/splitPane/closePane/closeTab/renameTab/setTabColor/setTabIcon/moveTab/activateTab/
                         focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
                         setScrollbackLines (new panes), setCursorStyle (every pane, now and later); owns panes (retired
                         panes destroyed next loop turn). addTab (shared by createTab and restore), snapshot()/snapshotNode
-                        (tabs -> SavedSession: names, colors, trees + ratios, pane cwd, exec command/hold, focus), restore(SavedSession)
+                        (tabs -> SavedSession: names, colors, icons, trees + ratios, pane cwd, exec command/hold, focus), restore(SavedSession)
                         (tabs appended, saved active tab if the session was empty; with a HistoryLoader each new pane first
                         replays its saved text), paneExited (a process ended by itself).
-  session_store.h/.cpp  The session file (saved tabs): SavedTab {name, color (unknown -> automatic), LayoutTemplate, history (file name per pane)}, SavedSession {tabs, activeTab, skippedTabs},
+  session_store.h/.cpp  The session file (saved tabs): SavedTab {name, color (unknown -> automatic), icon (not isTabIcon -> automatic), LayoutTemplate, history (file name per pane)}, SavedSession {tabs, activeTab, skippedTabs},
                         SavedHistory {text, note} + HistoryLoader, historyFileName / isHistoryFileName ("pane-<id>.vt"), kSavedHistoryRows;
                         setHistoryEnabled (session.restore-scrollback; off = files removed), historyDirectory (<state>/scrollback, 0700),
                         writeHistory(HistoryScope) (panes with output since their last file: m_unsaved; every kHistoryIntervalMs and at
@@ -347,10 +348,19 @@ src/client/   (library matute_client + executable matute)
                         finishFilter(false), filterResetRequested -> clear) + filter button (Icon::Filter -> showFilterMenu: filterMenu() PopupMenu of kFilterChoices below the button, an item types ">mode" into it, Clear Filter), tab list, BackgroundSwitcher at the bottom);
                         backgroundSwitcher().
   tab_badge.h/.cpp      TabBadge {text, symbol, color}: tabBadgeKey (custom name, else the focused pane's cwd's last segment,
-                        "~" / "/"), tabBadge (automatic name: PaneInfo::program's symbol first; then the key's: [tabs.symbols]
+                        "~" / "/"), tabBadge (the tab's own icon (TabLayout::icon) first; automatic name: PaneInfo::program's symbol; then the key's: [tabs.symbols]
                         whole key, home/root, [tabs.symbols] words, built-in words (config/tab_symbols.h); glyphs the bundled
                         font can't draw (QRawFont, drawable) are skipped; else first letter/digit; color: the tab's, else
-                        automaticTabColor = FNV-1a of the key, never the program).
+                        colorFor ([tabs.colors] whole key, then words), else automaticTabColor = FNV-1a of the key, never the program);
+                        iconBadge (an icon text as it shows: letter uppercased, or a drawable glyph; the icon picker).
+  icon_picker.h/.cpp    IconPicker (search QLineEdit + IconGrid of glyph cells (kColumns x kVisibleRows, wheel scrolls rows) + name
+                        label; empty: builtinItems = built-in words' glyphs; typed: parseTabSymbol's exact value, then
+                        tabSymbolCandidates; Up/Down a row, Left/Right an item on an empty field, Enter / double-click -> chosen;
+                        value() = highlighted cell's [tabs.symbols] value; setValue takes a value or a glyph (shown by name));
+                        createIconPickerDialog (Overlay: Cancel / Automatic -> done("") / Choose -> done(value), Enter presses
+                        Choose, disabled without a highlight); TabIconField (square button: icon on a tint of the tab color, or the
+                        slashed ring of automatic, red-edged when the font can't show it; tooltip names the value; click -> the owner
+                        opens the picker; the Layouts window).
   tab_list.h/.cpp       TabList: painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         else sticky bell icon when marked; with tabs.icons on no slot: paintStateRing around badgeRect ->
                         dash running along the rounded border / breathing amber ring / green ring / still amber ring for a bell; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
@@ -366,7 +376,7 @@ src/client/   (library matute_client + executable matute)
                         Delete -> closeSelectedRequested, Escape -> clear + focus terminal), visibleTabs,
                         double-click below the last row -> newTabRequested (MainWindow -> NewTab; contentHeight = rowsHeight + kTailSpace, so an overflowing list keeps empty space at its end),
                         drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Color submenu (colorItems: Automatic + kTabColors swatches, current checked; the selection
-                        if the tab is in one) -> colorRequested/Split/Close Tab or Close N Tabs), paintBadge (tabs.icons: tab_badge.h icon at the
+                        if the tab is in one) -> colorRequested/Icon… -> iconRequested (selection or tab, the tab's icon)/Split/Close Tab or Close N Tabs), paintBadge (tabs.icons: tab_badge.h icon at the
                         row's start, replacing the state slot; textOffset moves the text and the rename editor),
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, program, agentState,
                         agentName, agentMessage, hooked}.
@@ -501,7 +511,7 @@ src/client/   (library matute_client + executable matute)
                         menu-main-2x, menu-color-theme-2x (a submenu open), dialog-hooks-install-{1,2}x + dialog-hooks-installed-2x (temp CLAUDE_CONFIG_DIR),
                         dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), menu-pane-2x, menu-divider-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
+                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), dialog-tab-icon-{1,2}x + dialog-tab-icon-empty-{1,2}x (createIconPickerDialog), menu-pane-2x, menu-divider-2x, sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference,completion}-1x
                         (sample file under a temp HOME, so the path label reads ~/.config/matute/config.toml),
                         window-settings-banner-1x; grabWidget(widget, scale).
@@ -545,7 +555,7 @@ src/client/   (library matute_client + executable matute)
   layouts_window.h/.cpp  LayoutsWindow (top-level; main menu "Layouts…" / Action::Layouts / the New Tab picker's "Edit Layouts…"):
                         tab layouts edited without writing them. Side panel: QListWidget of layouts + New / Duplicate / Move Up /
                         Move Down / Remove (addLayout, duplicateLayout, moveLayout, removeLayout); editor page: id, tab name,
-                        cwd fields, tab color (ColorPicker), ShapeDiagram, Split Right / Split Down / Remove Pane (splitPane, removePane via editShape:
+                        tab icon (TabIconField square before the tab name -> openIconPicker: createIconPickerDialog over the window), cwd fields, tab color (ColorPicker), ShapeDiagram, Split Right / Split Down / Remove Pane (splitPane, removePane via editShape:
                         the change runs on a copy and must re-parse within the shape limits), shape text field (both ways;
                         a broken text keeps the last shape drawn), shape message, selected pane: name (renamePane; a refused
                         name stays in the field as a draft), command (QPlainTextEdit, one per line, commandFromText), cwd,
@@ -581,7 +591,7 @@ src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + 
                         (respond: security headers, Connection: close) or hands a same-origin /ws upgrade to the
                         QWebSocketServer (handleConnection); onWebSocket -> WebSession. kMaxConnections/kMaxSessions.
   web_session.h/.cpp    tabIconsJson (web.ready "icons": tabs.icons, home, home/root/no-letter symbols, built-in words,
-                        [tabs.symbols]; config.toml read at each Ready). WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
+                        [tabs.symbols] as "mine", [tabs.colors] as "colors"; config.toml read at each Ready). WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
                         QLocalSocket to the daemon as a mirror; relayToDaemon (requestAllowed/notificationAllowed: of pane.input.mouse only wheel presses, kWheelButtons;
                         else -32601 / dropped; web.ping answered here), pump/handleDaemonFrame (raw JSON relay),
                         onDaemonGone (reads what is left, then closes or denies), backpressure
@@ -616,7 +626,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
                         followed, parse, edit), applyClaudeHooks (changed-meanwhile check, backup, QSaveFile, mode),
                         describeHookChanges.
   layout_template.h/.cpp  Shared by matutectl and the GUI: layoutTemplate (config::LayoutDefinition -> protocol::LayoutTemplate;
-                        joinDirectory, ~ expanded; static_asserts: config limits fit the template bounds), tabCreateParams (layout + name + color), findLayout.
+                        joinDirectory, ~ expanded; static_asserts: config limits fit the template bounds), tabCreateParams (layout + name + color + icon resolved by parseTabSymbol), findLayout.
   json_document.h/.cpp  json:: ordered JSON for settings.json (QJsonObject sorts keys): Value (variant null/bool/Number
                         text/QString/Array/Object = vector<Member>), find/findOrAppend/remove, parse (RFC 8259, kMaxDepth,
                         ParseError with line), serialize (2-space indent like JSON.stringify, final newline).
@@ -628,7 +638,7 @@ tests/
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit, fontconfig config pattern after an application font).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
-  test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color JSON (unknown -> automatic), LayoutTemplate round trip + rejects.
+  test_layout.cpp       Split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color + icon JSON (unknown / not isTabIcon -> automatic), LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds; searchResultRoundTrip, hyperlinkRoundTrip (+ rejects).
   test_session_store.cpp  Session file format: round trip (emoji names, exec panes), tabs beyond the tab.create template limits,
@@ -643,7 +653,7 @@ tests/
                         table headers (toml++ >= 3.5.1 regression), reference
                         (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases (full-name lines, their place above the first section), settingBelowASection, path + read/write; keybindings
                         (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
-                        (parse, errors with offsets, limits, ratios; tabSymbols: glyph names, built-in words, values, [tabs.symbols] diagnostics); the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
+                        (parse, errors with offsets, limits, ratios; tabSymbols: glyph names, built-in words, values, [tabs.symbols] + [tabs.colors] diagnostics, layout icon completion, nerdFontGlyphName); the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
                         fields, diagnostics + fixes, too-long strings), layout editing (shapeFormatsBack, shapeEdits: split / remove /
                         sizes / names, layoutFormatsAsToml + normalizedLayout, setLayoutsKeepsTheRest: unchanged text kept, changed /
                         removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
@@ -653,7 +663,7 @@ tests/
                         comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
                         applies settings + banner; switcher tooltips above the buttons; title bar follows
-                        interface.titlebar (kept in fullscreen); LayoutsWindow (edit + save keeps the rest of the file,
+                        interface.titlebar (kept in fullscreen); LayoutsWindow (layoutsWindowIcon: picker search/keys/Automatic -> icon saved; edit + save keeps the rest of the file,
                         diagram clicks / gap drag / double-click / split limits, pane details + naming + focus, list buttons +
                         name problems, blocked files + outside changes, opened from MainWindow).
   test_json_document.cpp  Ordered JSON: member order, stringify layout, number text, escapes/surrogates, edits,
@@ -667,7 +677,7 @@ tests/
                         servedAddress (Tailscale's JSON, other ports/paths/hosts, junk), serveForwardsAndCommands
                         (serveForwards, serveRootTaken, the serve arguments, tailscaleFailure), pageAddress.
   test_web.cpp          matute-web: requestHeads (parser, malformed list, bounds), upgradesAndOrigins, tokens (shape, 0600,
-                        matching, renew, damaged file), methodFilter, tabIcons (tabIconsJson; web.ready icons from a test config.toml), assets (every font the CSS names; no other paths),
+                        matching, renew, damaged file), methodFilter, tabIcons (tabIconsJson incl. [tabs.colors]; web.ready icons from a test config.toml), assets (every font the CSS names; no other paths),
                         servesFilesAndRefusesTheRest (in-process WebServer over a raw socket: 200/404/405/400/431/403),
                         wrongTokenIsDenied (delay, close), relaysBetweenBrowserAndDaemon (QWebSocket -> WebServer -> real
                         matuted: web.ready, session.watch, typing, read_rows, refused methods, new token, daemon exit).
@@ -690,7 +700,7 @@ tests/
                         selection) and TerminalRenderer
                         (bundled fonts available + used by terminalFont/uiFont + PUA glyph, whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, Powerline separators fill their cell + braille dot pitch even across cells + sextants seamless + missing font.family falls back to JetBrains Mono, valid sample screen),
                         shellQuoting + dropPastesQuotedPaths (drop_text), tabBadges (keys, letters/symbols, colors, every built-in glyph drawn by the bundled font, [tabs.symbols] order + letters +
-                        undrawable skipped, running program vs custom name), colorPicker.
+                        undrawable skipped, running program vs custom name, the tab's own icon first, [tabs.colors] order), colorPicker.
   test_key_map.cpp      evdev/Qt-key -> W3C codes, isModifierKey, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings (+ tabNumber, Enter/Backtab), configuredBindings (several/none, US-position fallback, AZERTY letters), helpCoversEveryAction.
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
@@ -753,11 +763,12 @@ Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser),
   session.list        T->D    Server::handleList                  (T: commands.cpp runList)
   daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown / C: MainWindow::confirmQuitAll)
   tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab / C: MainWindow::runAction NewTab,
-                              MainWindow::newTabWithLayout with "layout" + "name" + "color")
+                              MainWindow::newTabWithLayout with "layout" + "name" + "color" + "icon")
   tab.close           C->D    lambda -> Session::closeTab               (C: MainWindow::closeTab, after confirmation)
   tab.close_info      C->D    Server::handleTabCloseInfo                (C: MainWindow::closeTab, confirmation text)
   tab.rename          C->D    lambda -> Session::renameTab              (C: TabList::renameRequested -> MainWindow)
   tab.set_color       C->D    lambda -> Session::setTabColor            (C: TabList::colorRequested -> MainWindow)
+  tab.set_icon        C->D    lambda -> Session::setTabIcon             (C: TabList::iconRequested -> MainWindow: createIconPickerDialog -> parseTabSymbol -> per tab)
   tab.move            C->D    lambda -> Session::moveTab                (C: TabList::moveRequested -> MainWindow)
   tab.activate        C->D    lambda -> Session::activateTab            (C: MainWindow::activateTab, cycleTab)
   pane.split          C->D    Server::handlePaneSplit -> Session::splitPane   (C: MainWindow::splitPane)
@@ -983,7 +994,8 @@ Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> s
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
 Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
   row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
-  rename -> renameRequested -> tab.rename; menu Color -> colorRequested -> tab.set_color; drag -> moveRequested -> tab.move; x/menu -> closeRequested -> closeTab;
+  rename -> renameRequested -> tab.rename; menu Color -> colorRequested -> tab.set_color; menu Icon… -> iconRequested -> MainWindow
+  icon picker overlay -> tab.set_icon (the glyph itself; Automatic sends ""); drag -> moveRequested -> tab.move; x/menu -> closeRequested -> closeTab;
   middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
 Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Up/Down -> moveHighlight (m_highlighted,
   wraps; starts on the first match, or from the active tab without a filter); Enter -> finishFilter(true) -> highlighted tab (else first match)
@@ -1004,7 +1016,7 @@ Split: title bar (or sidebar) ActionButtons (middle click: left/up) / pane or ta
 New tab (GUI): Ctrl+Shift+T / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.
 New Tab button: ActionButtons::newTabClicked -> MainWindow::openNewTab -> no layouts: runAction(NewTab); else PopupMenu below
   MainWindow::newTabButton (title bar's or sidebar's; Single Pane, line, layouts by layouts/recent; setCurrentItem = last choice) ->
-  newTabWithLayout -> ctl::tabCreateParams + cwd_from_pane -> tab.create {layout, name} -> Session::createTab ->
+  newTabWithLayout -> ctl::tabCreateParams + cwd_from_pane -> tab.create {layout, name, color, icon (parseTabSymbol of the layout's icon)} -> Session::createTab ->
   buildTemplate (spawnPane per pane, Pane::typeCommand or exec = spawned with the command; split defaultRatios = template ratios) -> normalize -> layoutChanged. matutectl new-tab --layout: same params.
 Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
   -> (middle-click, or x / menu with tabs.confirm-close false, with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close

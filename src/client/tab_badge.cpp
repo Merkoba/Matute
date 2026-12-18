@@ -105,6 +105,27 @@ std::optional<Found> symbolFor(const QString& text, const std::map<QString, QStr
     return std::nullopt;
 }
 
+// The [tabs.colors] color of a name or directory: by the whole text, then
+// by its words. The config parser kept only known colors.
+std::optional<QString> colorFor(const QString& text, const std::map<QString, QString>& colors)
+{
+    if (colors.empty()) {
+        return std::nullopt;
+    }
+
+    if (const auto whole = colors.find(text.trimmed().toLower()); whole != colors.end()) {
+        return whole->second;
+    }
+
+    for (const QString& word : config::tabSymbolWords(text)) {
+        if (const auto mine = colors.find(word); mine != colors.end()) {
+            return mine->second;
+        }
+    }
+
+    return std::nullopt;
+}
+
 } // namespace
 
 QString tabBadgeKey(const protocol::TabLayout& tab, const QString& cwd)
@@ -126,6 +147,17 @@ QString tabBadgeKey(const protocol::TabLayout& tab, const QString& cwd)
     return path.section(QLatin1Char('/'), -1);
 }
 
+std::optional<TabBadge> iconBadge(const QString& text)
+{
+    const auto found = userSymbol(text);
+
+    if (!found) {
+        return std::nullopt;
+    }
+
+    return TabBadge{.text = found->text, .symbol = found->symbol, .color = {}};
+}
+
 QString automaticTabColor(const QString& key)
 {
     // FNV-1a over the UTF-16 code units: qHash is seeded per process, and
@@ -140,15 +172,23 @@ QString automaticTabColor(const QString& key)
     return protocol::kTabColors.at(hash % protocol::kTabColors.size());
 }
 
-TabBadge tabBadge(const protocol::TabLayout& tab, const QString& cwd, const QString& program, const std::map<QString, QString>& symbols)
+TabBadge tabBadge(
+    const protocol::TabLayout& tab,
+    const QString& cwd,
+    const QString& program,
+    const std::map<QString, QString>& symbols,
+    const std::map<QString, QString>& colors
+)
 {
     const QString key = tabBadgeKey(tab, cwd);
     TabBadge badge;
-    badge.color = protocol::isTabColor(tab.color) ? tab.color : automaticTabColor(key);
-    std::optional<Found> found;
+    badge.color = protocol::isTabColor(tab.color) ? tab.color : colorFor(key, colors).value_or(automaticTabColor(key));
+
+    // An icon chosen for the tab wins over everything it could be derived from.
+    std::optional<Found> found = tab.icon.isEmpty() ? std::nullopt : userSymbol(tab.icon);
 
     // A custom name is what the user chose to see, whatever runs in the tab.
-    if (!tab.customName && !program.isEmpty()) {
+    if (!found && !tab.customName && !program.isEmpty()) {
         found = symbolFor(program, symbols);
     }
 

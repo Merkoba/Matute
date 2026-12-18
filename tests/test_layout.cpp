@@ -32,6 +32,7 @@ private Q_SLOTS:
     void normalizeMergesDefaultRatios();
     void jsonRoundTrip();
     void jsonTabColor();
+    void jsonTabIcon();
     void jsonRejectsBadInput_data();
     void jsonRejectsBadInput();
     void jsonRejectsDeepNesting();
@@ -498,6 +499,57 @@ void TestLayout::jsonTabColor()
 
     QVERIFY(isTabColor(u"blue"));
     QVERIFY(!isTabColor(u"Blue"));
+}
+
+void TestLayout::jsonTabIcon()
+{
+    Layout layout;
+    TabLayout tab;
+    tab.id = 3;
+    tab.name = QStringLiteral("notes");
+    tab.focusedPane = 1;
+    tab.root = LayoutNode::leaf(1);
+    tab.icon = QStringLiteral("\U000F0463");
+    layout.tabs.push_back(tab);
+    layout.activeTab = 3;
+
+    const auto parsed = layoutFromJson(toJson(layout));
+    QVERIFY(parsed.has_value());
+    QCOMPARE(parsed->tabs.at(0).icon, QStringLiteral("\U000F0463"));
+
+    // An automatic icon is left out of the JSON.
+    layout.tabs[0].icon.clear();
+    QVERIFY(!toJson(layout).value(QLatin1String("tabs")).toArray().at(0).toObject().contains(QLatin1String("icon")));
+
+    // Something that isn't one character is automatic, not an error.
+    QJsonObject json = toJson(layout);
+    QJsonArray tabs = json.value(QLatin1String("tabs")).toArray();
+    QJsonObject first = tabs.at(0).toObject();
+    first.insert(QStringLiteral("icon"), QStringLiteral("md-rocket"));
+    tabs.replace(0, first);
+    json.insert(QStringLiteral("tabs"), tabs);
+    const auto unknown = layoutFromJson(json);
+    QVERIFY(unknown.has_value());
+    QVERIFY(unknown->tabs.at(0).icon.isEmpty());
+
+    // Not a string at all is a broken layout.
+    first.insert(QStringLiteral("icon"), 5);
+    tabs.replace(0, first);
+    json.insert(QStringLiteral("tabs"), tabs);
+    QVERIFY(!layoutFromJson(json).has_value());
+
+    // One visible character: a letter, a symbol-font glyph (private use),
+    // an emoji; not blank, invisible or several.
+    QVERIFY(isTabIcon(u"J"));
+    QVERIFY(isTabIcon(u"\uF135"));
+    QVERIFY(isTabIcon(QStringLiteral("\U000F0463")));
+    QVERIFY(isTabIcon(QStringLiteral("\U0001F680")));
+    QVERIFY(!isTabIcon(u""));
+    QVERIFY(!isTabIcon(u" "));
+    QVERIFY(!isTabIcon(u"\t"));
+    QVERIFY(!isTabIcon(u"\u200B"));
+    QVERIFY(!isTabIcon(u"ab"));
+    QVERIFY(!isTabIcon(QStringView(u"\xD800")));
     QVERIFY(!isTabColor(u""));
 }
 

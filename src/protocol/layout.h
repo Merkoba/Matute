@@ -68,6 +68,12 @@ inline constexpr std::array<QLatin1StringView, 8> kTabColors = {
 // True for one of kTabColors (exact, lowercase).
 [[nodiscard]] bool isTabColor(QStringView name);
 
+// True for a tab icon (tab.set_icon, tab.create, a layout's icon): one
+// printable character, the icon text a GUI shows (a glyph of its symbols
+// font, or a letter or digit shown as the letter). The empty string is not
+// an icon (it means automatic).
+[[nodiscard]] bool isTabIcon(QStringView icon);
+
 struct TabLayout {
     TabId id = 0;
 
@@ -81,6 +87,9 @@ struct TabLayout {
     // default keeps GCC's -Wmissing-field-initializers quiet where
     // designated initializers leave it out.
     QString color = {}; // NOLINT(readability-redundant-member-init)
+
+    // An icon chosen for the tab (isTabIcon), or empty for the automatic one.
+    QString icon = {}; // NOLINT(readability-redundant-member-init)
 
     friend bool operator==(const TabLayout&, const TabLayout&) = default;
 };

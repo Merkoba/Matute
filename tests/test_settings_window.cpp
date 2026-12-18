@@ -5,8 +5,10 @@
 #include "client/background_switcher.h"
 #include "client/code_editor.h"
 #include "client/controls.h"
+#include "client/icon_picker.h"
 #include "client/layouts_window.h"
 #include "client/main_window.h"
+#include "client/overlay.h"
 #include "client/settings_store.h"
 #include "client/settings_window.h"
 #include "client/sidebar.h"
@@ -65,6 +67,7 @@ private Q_SLOTS:
     // The Layouts window.
     void layoutsWindowEditsAndSaves();
     void layoutsWindowDiagram();
+    void layoutsWindowIcon();
     void layoutsWindowPaneDetails();
     void layoutsWindowListAndProblems();
     void layoutsWindowBlockedAndOutsideChanges();
@@ -925,6 +928,71 @@ void TestSettingsWindow::layoutsWindowEditsAndSaves()
     QVERIFY(window.save());
     QCOMPARE(read(), QStringLiteral("[font]\nsize = 14\n"));
     QVERIFY(store.settings().layouts.empty());
+}
+
+void TestSettingsWindow::layoutsWindowIcon()
+{
+    write(kLayoutsFile);
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.selectLayout(1);
+    QVERIFY(window.iconField().value().isEmpty());
+
+    // The picker starts empty: the built-in symbols, nothing highlighted, so
+    // Choose is off.
+    Overlay* dialog = window.openIconPicker(false);
+    QVERIFY(dialog != nullptr);
+    auto* picker = dialog->findChild<IconPicker*>();
+    QVERIFY(picker != nullptr);
+    QVERIFY(!picker->items().empty());
+    QCOMPARE(picker->currentIndex(), -1);
+    QVERIFY(!dialog->button(QStringLiteral("Choose"))->isEnabled());
+
+    // Typing narrows it, the exact name first; Down moves a row; Enter chooses.
+    QTest::keyClicks(&picker->field(), QStringLiteral("rocket"));
+    QCOMPARE(picker->currentIndex(), 0);
+    QCOMPARE(picker->value(), QStringLiteral("rocket"));
+    QVERIFY(dialog->button(QStringLiteral("Choose"))->isEnabled());
+
+    if (picker->items().size() > 10) {
+        QTest::keyClick(&picker->field(), Qt::Key_Down);
+        QCOMPARE(picker->currentIndex(), 10);
+        QTest::keyClick(&picker->field(), Qt::Key_Up);
+    }
+
+    QTest::keyClick(&picker->field(), Qt::Key_Return);
+    QCOMPARE(window.layouts().at(1).icon, QStringLiteral("rocket"));
+    QCOMPARE(window.iconField().value(), QStringLiteral("rocket"));
+    QVERIFY(window.hasUnsavedChanges());
+    QVERIFY(window.save());
+    QVERIFY(read().contains(QStringLiteral("[layouts.pair]\nshape = \"_ | _\"\nicon = \"rocket\"\n")));
+    QCOMPARE(store.settings().layouts.at(1).icon, QStringLiteral("rocket"));
+
+    // Nothing matches: nothing to choose, and Enter does nothing.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    dialog = window.openIconPicker(false);
+    picker = dialog->findChild<IconPicker*>();
+    QCOMPARE(picker->field().text(), QStringLiteral("rocket"));
+    picker->field().setText(QStringLiteral("zzzzqqqq"));
+    QCOMPARE(picker->currentIndex(), -1);
+    QTest::keyClick(&picker->field(), Qt::Key_Return);
+    QVERIFY(dialog->isVisible());
+
+    // A letter is a value too; Automatic clears it.
+    picker->field().setText(QStringLiteral("j"));
+    QCOMPARE(picker->items().front().text, QStringLiteral("J"));
+    QVERIFY(!picker->items().front().symbol);
+    dialog->button(QStringLiteral("Automatic"))->click();
+    QVERIFY(window.layouts().at(1).icon.isEmpty());
+
+    // A tab's icon (the glyph itself) shows by its name.
+    IconPicker standalone;
+    standalone.setValue(QStringLiteral("\U000F0463"));
+    QCOMPARE(standalone.field().text(), QStringLiteral("md-rocket"));
+    QCOMPARE(standalone.value(), QStringLiteral("md-rocket"));
 }
 
 void TestSettingsWindow::layoutsWindowDiagram()

@@ -64,7 +64,7 @@ void TestSessionStore::roundTrip()
     session.activeTab = 1;
 
     session.tabs = {
-        SavedTab{.name = QStringLiteral("\U0001F680 deploy ñ"), .color = QStringLiteral("orange"), .layout = pane(QStringLiteral("/home/me/code"), true)},
+        SavedTab{.name = QStringLiteral("\U0001F680 deploy ñ"), .color = QStringLiteral("orange"), .icon = QStringLiteral("\uF135"), .layout = pane(QStringLiteral("/home/me/code"), true)},
         SavedTab{
             .name = QString(),
             .layout = split(Orientation::Vertical, {pane(QStringLiteral("/tmp"), true), exec}, {0.25, 0.75}),

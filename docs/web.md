@@ -147,7 +147,8 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
 - **Tab icons**: `web.ready` also carries `"icons"` (web_session.cpp
   `tabIconsJson`): `tabs.icons`, the home directory, the home / root /
   no-letter symbols, every built-in word's symbol and the user's
-  `[tabs.symbols]`, read from config.toml each time a browser gets in. Only
+  `[tabs.symbols]` and `[tabs.colors]`, read from config.toml each time a
+  browser gets in (a tab's own `icon` and `color` come with the layout). Only
   after the token, like everything else about the machine; the page's
   `badgeOf` repeats `client/tab_badge.cpp` (same FNV-1a color hash). When the
   setting changes the daemon closes its mirror connections; `matute-web`

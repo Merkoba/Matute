@@ -322,6 +322,10 @@ QJsonObject toJson(const Layout& layout)
             object.insert(QStringLiteral("color"), tab.color);
         }
 
+        if (!tab.icon.isEmpty()) {
+            object.insert(QStringLiteral("icon"), tab.icon);
+        }
+
         tabs.append(object);
     }
 
@@ -357,8 +361,9 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         auto custom = optionalBool(tabObject, QLatin1StringView("custom_name"), false);
         auto focused = requireId(tabObject, QLatin1StringView("focused_pane"));
         auto color = optionalString(tabObject, QLatin1StringView("color"), 64);
+        auto icon = optionalString(tabObject, QLatin1StringView("icon"), 64);
 
-        if (!id || !name || !custom || !focused || !color) {
+        if (!id || !name || !custom || !focused || !color || !icon) {
             return std::unexpected(QStringLiteral("invalid tab"));
         }
 
@@ -377,6 +382,11 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         // A color this client doesn't know (a newer daemon's) is automatic.
         if (color->has_value() && isTabColor(**color)) {
             tab.color = **color;
+        }
+
+        // Likewise an icon that isn't one: the automatic icon shows.
+        if (icon->has_value() && isTabIcon(**icon)) {
+            tab.icon = **icon;
         }
 
         layout.tabs.push_back(std::move(tab));
@@ -747,6 +757,23 @@ bool isTabColor(QStringView name)
     return std::ranges::any_of(kTabColors, [name](QLatin1StringView color) {
         return name == color;
     });
+}
+
+bool isTabIcon(QStringView icon)
+{
+    const QList<uint> codePoints = icon.toUcs4();
+
+    if (codePoints.size() != 1) {
+        return false;
+    }
+
+    // Not QChar::isPrint: the symbol fonts' glyphs are private-use code
+    // points, which it rejects. Spaces, controls and format characters
+    // would show as nothing; toUcs4 turns a lone surrogate into U+FFFD.
+    const auto codePoint = static_cast<char32_t>(codePoints.front());
+    const QChar::Category category = QChar::category(codePoint);
+    const bool invisible = category == QChar::Other_Control || category == QChar::Other_Format || category == QChar::Other_Surrogate;
+    return !invisible && !QChar::isSpace(codePoint) && codePoint != 0xFFFD;
 }
 
 QJsonObject toJson(const LayoutTemplate& layout)

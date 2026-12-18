@@ -90,6 +90,12 @@ QJsonObject tabIconsJson(const config::Settings& settings, const QString& home)
         mine.insert(word, text);
     }
 
+    QJsonObject colors;
+
+    for (const auto& [word, color] : settings.tabColors) {
+        colors.insert(word, color);
+    }
+
     return QJsonObject{
         {QStringLiteral("enabled"), settings.tabIcons},
         {QStringLiteral("home"), QDir::cleanPath(home)},
@@ -98,6 +104,7 @@ QJsonObject tabIconsJson(const config::Settings& settings, const QString& home)
         {QStringLiteral("no_letter_symbol"), glyphText(u"fa-terminal")},
         {QStringLiteral("words"), words},
         {QStringLiteral("mine"), mine},
+        {QStringLiteral("colors"), colors},
     };
 }
 
@@ -397,7 +404,8 @@ bool WebSession::handleDaemonFrame(const protocol::Frame& frame)
         ready.insert(QStringLiteral("version"), QStringLiteral(MATUTE_VERSION));
 
         // Read now, so a browser that connects again sees the file's
-        // current [tabs.symbols]; a file that can't be read gives defaults.
+        // current [tabs.symbols] and [tabs.colors]; a file that can't be
+        // read gives defaults.
         const auto text = config::readConfigText(config::configFilePath());
         const config::Settings settings = text ? config::parseSettings(*text).settings : config::Settings{};
         ready.insert(QStringLiteral("icons"), tabIconsJson(settings, QDir::homePath()));

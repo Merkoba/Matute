@@ -27,6 +27,8 @@ add_library(matute_client STATIC
     find_bar.h
     fonts.cpp
     fonts.h
+    icon_picker.cpp
+    icon_picker.h
     icons.cpp
     icons.h
     key_bindings.cpp

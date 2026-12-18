@@ -115,6 +115,11 @@ struct LayoutDefinition {
     // any tab).
     QString color;
 
+    // The tab's icon as written: a [tabs.symbols] value (glyph name, code
+    // point, glyph or letter; tab_symbols.h parseTabSymbol). Empty:
+    // automatic, like any tab.
+    QString icon;
+
     // Where every pane starts unless it says otherwise (empty: the current
     // tab's directory, like New Tab).
     QString cwd;

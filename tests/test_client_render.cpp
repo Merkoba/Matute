@@ -769,7 +769,39 @@ void TestClientRender::tabBadges()
     QCOMPARE(badge.color, client::automaticTabColor(QStringLiteral("gsick")));
     QCOMPARE(client::tabBadge(tab, project, QStringLiteral("frobnicate")).text, QStringLiteral("G"));
     QCOMPARE(client::tabBadge(tab, project).text, QStringLiteral("G"));
+
+    // The tab's own icon wins over its program, its name and [tabs.symbols]
+    // (a letter shows uppercase); one the font can't draw is skipped.
+    tab.icon = QStringLiteral("\uF135");
+    QCOMPARE(client::tabBadge(tab, project, QStringLiteral("nvim"), mine).text, QStringLiteral("\uF135"));
+    tab.icon = QStringLiteral("q");
+    badge = client::tabBadge(tab, project, QStringLiteral("nvim"));
+    QCOMPARE(badge.text, QStringLiteral("Q"));
+    QVERIFY(!badge.symbol);
+    tab.icon = QStringLiteral("\u2603");
+    QCOMPARE(client::tabBadge(tab, project).text, QStringLiteral("G"));
+    tab.icon.clear();
+    QVERIFY(client::iconBadge(QStringLiteral("\uF135")).has_value());
+    QVERIFY(!client::iconBadge(QStringLiteral("\u2603")).has_value());
+
+    // [tabs.colors]: the whole key first, then a word; the tab's own color
+    // wins; the program never picks it.
+    const std::map<QString, QString> colors = {
+        {QStringLiteral("gsick"), QStringLiteral("teal")},
+        {QStringLiteral("real enough records"), QStringLiteral("orange")},
+        {QStringLiteral("records"), QStringLiteral("blue")},
+        {QStringLiteral("nvim"), QStringLiteral("red")},
+    };
+
+    QCOMPARE(client::tabBadge(tab, project, QStringLiteral("nvim"), {}, colors).color, QStringLiteral("teal"));
+    QCOMPARE(client::tabBadge(tab, QStringLiteral("/mnt/old-records"), {}, {}, colors).color, QStringLiteral("blue"));
+    QCOMPARE(client::tabBadge(tab, QStringLiteral("/mnt/elsewhere"), {}, {}, colors).color, client::automaticTabColor(QStringLiteral("elsewhere")));
     tab.customName = true;
+    tab.name = QStringLiteral("Real Enough Records");
+    QCOMPARE(client::tabBadge(tab, {}, {}, {}, colors).color, QStringLiteral("orange"));
+    tab.color = QStringLiteral("purple");
+    QCOMPARE(client::tabBadge(tab, {}, {}, {}, colors).color, QStringLiteral("purple"));
+    tab.color.clear();
 
     for (const QLatin1StringView color : protocol::kTabColors) {
         QVERIFY(client::theme::tabColor(color).isValid());

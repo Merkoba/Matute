@@ -8,6 +8,7 @@
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
 #include "client/command_palette.h"
+#include "client/icon_picker.h"
 #include "client/layouts_window.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
@@ -26,6 +27,7 @@
 #include "common/logging.h"
 #include "common/web_token.h"
 #include "config/color_themes.h"
+#include "config/tab_symbols.h"
 #include "ctl/hook_setup.h"
 #include "ctl/layout_template.h"
 #include "ctl/web_address.h"
@@ -277,6 +279,24 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_tabs, &TabList::colorRequested, this, [this](protocol::TabId tab, const QString& color) {
         m_daemon->request(method::kTabSetColor, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("color"), color}});
+    });
+
+    connect(m_tabs, &TabList::iconRequested, this, [this](const std::vector<protocol::TabId>& tabs, const QString& current) {
+        const QString title = tabs.size() == 1 ? QStringLiteral("Tab Icon") : QStringLiteral("Icon of %1 Tabs").arg(tabs.size());
+
+        showOverlay(createIconPickerDialog(this, title, current, [this, tabs](const QString& value) {
+            // The daemon keeps the icon text itself (one character), not
+            // the name; empty is automatic.
+            const QString icon = value.isEmpty() ? QString() : config::parseTabSymbol(value).value_or(QString());
+
+            if (!value.isEmpty() && !protocol::isTabIcon(icon)) {
+                return;
+            }
+
+            for (const protocol::TabId tab : tabs) {
+                m_daemon->request(method::kTabSetIcon, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("icon"), icon}});
+            }
+        }));
     });
 
     connect(m_tabs, &TabList::renameFinished, this, [this] {

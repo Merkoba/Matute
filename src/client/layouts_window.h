@@ -23,7 +23,9 @@ namespace matute::client {
 
 class CheckBox;
 class ColorPicker;
+class Overlay;
 class SettingsStore;
+class TabIconField;
 class TextButton;
 
 // A layout's shape drawn as the panes it opens: each pane a box with its
@@ -110,7 +112,7 @@ private:
 // The Layouts window (main menu, Action::Layouts or the New Tab picker's
 // "Edit Layouts…"): the tab layouts of config.toml without writing them by
 // hand. On the left the layouts (New, Duplicate, Remove, Move Up / Down); on
-// the right the selected one: its name, tab name and directory, its shape as
+// the right the selected one: its name, tab name, icon, color and directory, its shape as
 // a diagram (select a pane, Split Right / Split Down / Remove Pane, drag a
 // gap to resize) with the shape text below it, in step both ways, and the
 // selected pane's name, command, directory and options.
@@ -167,6 +169,12 @@ public:
     [[nodiscard]] QLineEdit& tabNameField() const { return *m_tabName; }
     [[nodiscard]] QLineEdit& directoryField() const { return *m_cwd; }
     [[nodiscard]] ColorPicker& colorPicker() const { return *m_color; }
+    [[nodiscard]] TabIconField& iconField() const { return *m_icon; }
+
+    // The icon field's picker (over this window); its choice becomes the
+    // layout's icon. Returns the dialog, already open (null without a
+    // layout shown; tests, screenshots).
+    Overlay* openIconPicker(bool animate = true);
     [[nodiscard]] QLineEdit& shapeField() const { return *m_shape; }
     [[nodiscard]] QLineEdit& paneNameField() const { return *m_paneName; }
     [[nodiscard]] QPlainTextEdit& commandEdit() const { return *m_command; }
@@ -237,6 +245,7 @@ private:
     QLineEdit* m_id;
     QLineEdit* m_tabName;
     ColorPicker* m_color;
+    TabIconField* m_icon;
     QLineEdit* m_cwd;
     ShapeDiagram* m_diagram;
     TextButton* m_splitRight;

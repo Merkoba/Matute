@@ -534,8 +534,11 @@ any other name gets its first letter. While a tab with an automatic name
 runs a program it recognizes (ssh, nvim, htop, weechat, claude, …), that
 program's symbol shows instead, and the directory's comes back at the
 prompt. The color is picked from the name or directory (so a tab keeps its
-color whatever runs in it), unless you choose one with right-click → Color or
-a layout's `color`. To hide the icons:
+color whatever runs in it), unless you choose one with right-click → Color,
+a layout's `color` or `[tabs.colors]` (below). Right-click → Icon… picks a
+tab's own icon from the bundled symbols (search by name, or type a letter);
+it stays whatever the tab is called or runs, until you choose Automatic. To
+hide the icons:
 
 ```toml
 tabs.icons = false
@@ -581,6 +584,17 @@ their icons (Ctrl+Space shows the list before you type): Up and Down pick,
 Enter or Tab inserts. A name that isn't in the font is underlined with a
 suggestion and ignored.
 If a later font update drops a glyph, the tab simply shows its letter.
+
+Colors work the same way under `[tabs.colors]`: by a word or a whole name,
+one of red, orange, yellow, green, teal, blue, purple or pink. A color set
+on the tab itself (right-click → Color, a layout's `color`) still wins:
+
+```toml
+[tabs.colors]
+jabo = "pink"
+nix = "blue"
+"real enough records" = "purple"
+```
 
 #### Keyboard shortcuts
 
@@ -638,6 +652,7 @@ shape = "editor:60 / (shell | logs | tests | monitor)"   # editor on top, four p
 cwd = "~/code/app"      # where panes start (default: the current tab's directory)
 name = "app"            # tab name (optional)
 color = "teal"          # tab color (optional): red, orange, yellow, green, teal, blue, purple, pink
+icon = "md-rocket"      # tab icon (optional): any [tabs.symbols] value
 focus = "editor"        # pane with the cursor (default: the first)
 
 [layouts.dev.panes]
@@ -668,7 +683,8 @@ adds, edits, duplicates, reorders and removes them.
 
 ![The Layouts window: the layouts on the left, the selected one's shape as a diagram, and its selected pane's options](img/layouts.png)
 
-Pick a layout on the left; on the right are its name, tab name and
+Pick a layout on the left; on the right are its name, the tab's name, icon
+(the square before the name opens the icon picker) and color, its
 directory, and its shape as a diagram. Click a pane to select it, then
 **Split Right**, **Split Down** or **Remove Pane**; drag the gap between
 two panes to resize them (double-click it to even them out). The shape's

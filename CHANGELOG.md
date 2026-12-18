@@ -22,8 +22,11 @@ were written up afterwards from the commit history.
   an automatic name runs a program it knows (ssh, nvim, htop, …), that
   program's symbol shows. `[tabs.symbols]` gives your own words or names a
   symbol, by Nerd Fonts name (`jabo = "md-rocket"`), code point or letter;
-  the settings editor completes the names, showing each icon. The web
-  client's tabs show the same icons.
+  the settings editor completes the names, showing each icon. `[tabs.colors]`
+  does the same for colors (`jabo = "pink"`). Right-click → **Icon…** picks a
+  tab's own icon from a searchable grid of the bundled symbols (or a letter),
+  kept across session restore; a layout can set `icon = "md-rocket"`, also
+  from the Layouts window. The web client's tabs show the same icons.
 - **Line keys in the settings editor**, as in VS Code: Ctrl+Shift+K deletes
   the selected lines, Alt+Up/Down moves them, Alt+Shift+Up/Down copies them
   up or down, and with nothing selected Ctrl+C copies the whole line and

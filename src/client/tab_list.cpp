@@ -967,7 +967,7 @@ void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, cons
 {
     const auto pane = m_panes.find(tab.focusedPane);
     const bool known = pane != m_panes.end();
-    const TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols);
+    const TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols, theme::settings().tabColors);
     const QColor color = theme::tabColor(badge.color);
     const QRectF box = badgeRect(row);
     QColor tint = color;
@@ -1640,6 +1640,16 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
         MenuItem{
             .label = QStringLiteral("Color"),
             .submenu = colorItems(tab),
+        },
+        MenuItem{
+            .label = QStringLiteral("Icon…"),
+            .run =
+                [this, tab] {
+                    // The whole selection when the tab is in one, like Color.
+                    const int index = indexOf(tab);
+                    const std::vector<protocol::TabId> targets = inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab};
+                    Q_EMIT iconRequested(targets, index >= 0 ? tabAt(index).icon : QString());
+                },
         },
         MenuItem::line(),
         MenuItem{

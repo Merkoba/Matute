@@ -476,6 +476,38 @@ private:
         return {};
     }
 
+    // A layout's tab icon: a [tabs.symbols] value, kept as written (the
+    // Layouts window shows and saves it so). One that doesn't resolve is
+    // ignored with a warning (automatic icon), like a bad color.
+    QString layoutIcon(const QString& what, const toml::node& node)
+    {
+        const std::optional<QString> value = layoutString(what, node);
+
+        if (!value || value->isEmpty()) {
+            return {};
+        }
+
+        if (const auto symbol = parseTabSymbol(*value); !symbol) {
+            symbolWarning(what, symbol.error(), node);
+            return {};
+        }
+
+        return *value;
+    }
+
+    // A tab icon value that didn't resolve: the warning, with the closest
+    // glyph name as the fix when there is one.
+    void symbolWarning(const QString& what, const TabSymbolError& error, const toml::node& node)
+    {
+        const QString message = QStringLiteral("%1 %2, so it is ignored").arg(what, error.message);
+
+        if (error.suggestion.isEmpty()) {
+            add(Severity::Warning, node.source(), message);
+        } else {
+            add(Severity::Warning, node.source(), message + QStringLiteral(". Did you mean “%1”?").arg(error.suggestion), QStringLiteral("\"%1\"").arg(error.suggestion));
+        }
+    }
+
     // A true/false value of a layout pane; false (with an error) for another type.
     bool layoutFlag(const QString& what, const toml::node& node)
     {
@@ -528,6 +560,7 @@ private:
             QStringLiteral("shape"),
             QStringLiteral("name"),
             QStringLiteral("color"),
+            QStringLiteral("icon"),
             QStringLiteral("cwd"),
             QStringLiteral("focus"),
             QStringLiteral("panes"),
@@ -556,6 +589,8 @@ private:
                 layout.name = layoutString(what, node).value_or(QString());
             } else if (name == QLatin1String("color")) {
                 layout.color = layoutColor(what, node);
+            } else if (name == QLatin1String("icon")) {
+                layout.icon = layoutIcon(what, node);
             } else if (name == QLatin1String("cwd")) {
                 layout.cwd = layoutString(what, node).value_or(QString());
             } else if (name == QLatin1String("focus")) {
@@ -784,6 +819,8 @@ private:
 
             if (table == QLatin1String("tabs") && name == QLatin1String("symbols")) {
                 checkTabSymbols(node);
+            } else if (table == QLatin1String("tabs") && name == QLatin1String("colors")) {
+                checkTabColors(node);
             } else if (const SettingSpec* spec = findSetting(table, name)) {
                 checkValue(*spec, node);
             } else if (!misplacedSetting(table, name, node, key.source())) {
@@ -826,16 +863,43 @@ private:
 
             if (symbol) {
                 result.settings.tabSymbols[word.trimmed().toLower()] = *symbol;
+            } else {
+                symbolWarning(what, symbol.error(), value);
+            }
+        }
+    }
+
+    // [tabs.colors]: word or name = one of protocol::kTabColors. Anything
+    // else is ignored with a warning (the automatic color stays).
+    void checkTabColors(const toml::node& node)
+    {
+        const toml::table* table = node.as_table();
+
+        if (table == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("“tabs.colors” must be a table: put the words under [tabs.colors], like jabo = \"teal\""));
+            return;
+        }
+
+        for (auto&& [key, value] : *table) {
+            const QString word = fromToml(key.str());
+            const QString what = QStringLiteral("tabs.colors.") + word;
+
+            if (value.as_string() == nullptr) {
+                if (!misplacedSetting(QStringLiteral("tabs.colors"), word, value, key.source())) {
+                    add(Severity::Warning, value.source(), QStringLiteral("%1 must be a string, like \"teal\", so it is ignored").arg(what));
+                }
+
                 continue;
             }
 
-            const QString message = QStringLiteral("%1 %2, so it is ignored").arg(what, symbol.error().message);
+            if (word.trimmed().isEmpty()) {
+                add(Severity::Warning, key.source(), QStringLiteral("An empty name in [tabs.colors] matches no tab, so it is ignored"));
+                continue;
+            }
 
-            if (symbol.error().suggestion.isEmpty()) {
-                add(Severity::Warning, value.source(), message);
-            } else {
-                const QString& guess = symbol.error().suggestion;
-                add(Severity::Warning, value.source(), message + QStringLiteral(". Did you mean “%1”?").arg(guess), QStringLiteral("\"%1\"").arg(guess));
+            // Same check and message as a layout's color; empty is no color.
+            if (const QString color = layoutColor(what, value); !color.isEmpty()) {
+                result.settings.tabColors[word.trimmed().toLower()] = color;
             }
         }
     }

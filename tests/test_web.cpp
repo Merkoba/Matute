@@ -317,10 +317,12 @@ void TestWeb::tabIcons()
     matute::config::Settings settings;
     settings.tabIcons = false;
     settings.tabSymbols[QStringLiteral("real enough records")] = QStringLiteral("R");
+    settings.tabColors[QStringLiteral("jabo")] = QStringLiteral("pink");
     const QJsonObject icons = matute::web::tabIconsJson(settings, QStringLiteral("/home/me/"));
     QVERIFY(!icons.value(QLatin1String("enabled")).toBool());
     QCOMPARE(icons.value(QLatin1String("home")).toString(), QStringLiteral("/home/me"));
     QCOMPARE(icons.value(QLatin1String("mine")).toObject().value(QLatin1String("real enough records")).toString(), QStringLiteral("R"));
+    QCOMPARE(icons.value(QLatin1String("colors")).toObject().value(QLatin1String("jabo")).toString(), QStringLiteral("pink"));
     QVERIFY(!icons.value(QLatin1String("home_symbol")).toString().isEmpty());
     QVERIFY(!icons.value(QLatin1String("no_letter_symbol")).toString().isEmpty());
 
