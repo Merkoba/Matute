@@ -59,11 +59,13 @@ constexpr float kBadgeTintDark = 0.18F;
 constexpr float kBadgeTintLight = 0.14F;
 
 // The state ring around the icon: gap from the icon's edge, stroke, the
-// working arc's share of the perimeter, its track's alpha and the needs-input
-// pulse's lowest alpha.
+// working arc's share of the perimeter and the time of one lap (slower than
+// the round spinner, since the path is longer), its track's alpha and the
+// needs-input pulse's lowest alpha.
 constexpr qreal kRingGap = 2.5;
 constexpr qreal kRingStroke = 1.75;
 constexpr qreal kRingArc = 0.3;
+constexpr qreal kRingLapMs = theme::kSpinnerTurnMs * 1.6;
 constexpr float kRingTrackAlpha = 0.2F;
 constexpr qreal kRingPulseMin = 0.25;
 
@@ -784,7 +786,7 @@ void TabList::paintStateRing(QPainter& painter, const QRectF& badge, protocol::A
         painter.setPen(QPen(track, kRingStroke));
         painter.drawPath(path);
         const qreal length = path.length() / kRingStroke;
-        const qreal turn = std::fmod(t, theme::kSpinnerTurnMs * 1.6) / (theme::kSpinnerTurnMs * 1.6);
+        const qreal turn = std::fmod(t, kRingLapMs) / kRingLapMs;
         QPen arc(theme::color(theme::kAccent), kRingStroke, Qt::CustomDashLine, Qt::RoundCap);
         arc.setDashPattern({length * kRingArc, length * (1 - kRingArc)});
         arc.setDashOffset(-turn * length);

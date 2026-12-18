@@ -14,7 +14,10 @@ were written up afterwards from the commit history.
   color comes from the same text, or pick one with right-click → **Color**
   (for every selected tab at once too); a layout can set `color = "teal"`,
   also from the Layouts window. Colors are kept across session restore.
-  `tabs.icons = false` hides the icons. Around 200 words have a symbol
+  With icons on, a tab's agent state is a ring around its icon (a dash
+  running around it while working, a breathing amber ring when it needs
+  input, green when done, still amber for a bell) in place of the state
+  slot. `tabs.icons = false` hides the icons. Around 200 words have a symbol
   (tools, languages, chat, clouds, media, common folders); while a tab with
   an automatic name runs a program it knows (ssh, nvim, htop, …), that
   program's symbol shows. `[tabs.symbols]` gives your own words or names a
@@ -67,8 +70,8 @@ were written up afterwards from the commit history.
 - **Notification settings**: `notifications.done`, `.needs-input` and
   `.programs` turn off one kind of notification; `notifications.sound = false`
   asks the desktop to show them silently.
-- `tabs.sticky-filter` (default on): the sidebar filter stays after you pick
-  one of its tabs. `tabs.pane-count` hides the pane count of split tabs.
+- `tabs.sticky-filter` (default off): the sidebar filter stays after you
+  pick one of its tabs instead of clearing. `tabs.pane-count` hides the pane count of split tabs.
 - This changelog.
 
 ### Changed
