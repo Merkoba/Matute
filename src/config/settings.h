@@ -91,7 +91,7 @@ struct Settings {
     // [tabs]
     bool confirmTabClose = false;
     QString tabBell = QStringLiteral("sticky");
-    bool stickyFilter = true;
+    bool stickyFilter = false;
     bool tabPaneCount = true;
     bool tabIcons = true;
 

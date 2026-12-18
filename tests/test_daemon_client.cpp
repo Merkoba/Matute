@@ -207,7 +207,7 @@ void setConfirmTabClose(bool on)
     matute::client::theme::setSettings(settings);
 }
 
-// Sets tabs.sticky-filter (on by default) in the GUI's settings; after
+// Sets tabs.sticky-filter (off by default) in the GUI's settings; after
 // MainWindow::start, which applies the settings file.
 void setStickyFilter(bool on)
 {
@@ -1588,7 +1588,7 @@ void TestDaemonClient::tabFilter()
     const TabId beta = layout.tabs.at(1).id;
     const TabId gamma = layout.tabs.at(2).id;
 
-    // Typing filters (case-insensitive); with tabs.sticky-filter off, Enter
+    // Typing filters (case-insensitive); with tabs.sticky-filter off (the default), Enter
     // activates the first match and clears the field.
     setStickyFilter(false);
     filter->setText(QStringLiteral("BET"));
@@ -1632,7 +1632,7 @@ void TestDaemonClient::tabFilter()
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, alpha, 5000);
     QVERIFY(filter->text().isEmpty());
 
-    // tabs.sticky-filter (the default) keeps the filter through a click and
+    // tabs.sticky-filter = true keeps the filter through a click and
     // through Enter; Escape still clears it.
     setStickyFilter(true);
     filter->setText(QStringLiteral("a"));

@@ -945,7 +945,7 @@ void TestConfig::validValuesApply()
         "[tabs]\n"
         "confirm-close = true\n"
         "bell = \"flash\"\n"
-        "sticky-filter = false\n"
+        "sticky-filter = true\n"
         "pane-count = false\n"
         "icons = false\n"
         "\n"
@@ -976,8 +976,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.cursorBlink, false);
     QCOMPARE(result.settings.titleBar, false);
     QCOMPARE(result.settings.shortenHome, false);
-    QCOMPARE(result.settings.stickyFilter, false);
-    QCOMPARE(Settings{}.stickyFilter, true);
+    QCOMPARE(result.settings.stickyFilter, true);
+    QCOMPARE(Settings{}.stickyFilter, false);
     QCOMPARE(result.settings.tabPaneCount, false);
     QCOMPARE(Settings{}.tabPaneCount, true);
     QCOMPARE(result.settings.tabIcons, false);

@@ -303,10 +303,9 @@ on a selected tab, or Delete, closes the whole selection after one
 confirmation (Escape clears it). The
 field above the list filters the tabs by name, title or directory: Up and Down
 highlight a tab, Enter jumps to the highlighted one (the first match until
-you move it) and Escape clears it. The filter stays after you click a tab or
-press Enter, until you clear it; with `tabs.sticky-filter = false`
-picking a tab resets it. The tab you are on never drops out of the list
-under you: if it stops matching (opening a `>done` tab acknowledges it), it
+you move it) and Escape clears it. Clicking a tab or pressing Enter clears
+the filter; with `tabs.sticky-filter = true` it stays until you clear it.
+The tab you are on never drops out of the list under you: if it stops matching (opening a `>done` tab acknowledges it), it
 stays until you go to another tab. A filter that
 starts with `>` picks tabs by what is going on in them instead: `>working`
 (an agent is working, the running ring), `>done` (an agent finished, the green ring),
@@ -513,12 +512,12 @@ flashes briefly, and `"off"` ignores terminal bells:
 tabs.bell = "sticky"   # sticky (default), flash, off
 ```
 
-The sidebar filter stays after you pick one of its tabs (so `>working` keeps
-showing the working tabs as you go through them). To have a click or Enter
-clear it instead:
+Picking a tab from the sidebar filter (a click or Enter) clears the filter.
+To keep it until you clear it yourself (so `>working` keeps showing the
+working tabs as you go through them):
 
 ```toml
-tabs.sticky-filter = false
+tabs.sticky-filter = true
 ```
 
 A split tab shows its number of panes next to its name in the sidebar. To
