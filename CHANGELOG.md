@@ -3,7 +3,27 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
-## 1.9.0 (unreleased)
+## 2.0.0 (unreleased)
+
+### Added
+
+- **Command Palette button** in the title bar, right of Split Right.
+
+### Changed
+
+- **Title bar off**: the sidebar's top is now one row, the Matute menu
+  button with the same icon buttons as the title bar right of it (New Tab
+  lost its label). The "Matute" label hides when the sidebar is too narrow
+  for the row, and the row's empty part moves the window.
+- **Fewer default keys**: Find (Ctrl+Shift+F), the command palette
+  (Ctrl+Shift+P) and font size (Ctrl+= / Ctrl+- / Ctrl+0) are no longer
+  bound by default, so editors and TUI apps in the panes (Flow's own
+  palette, find in files, …) get those keys back. They are in the command
+  palette and the main menu, and `find = "ctrl+shift+f"`,
+  `command-palette = "ctrl+shift+p"`, `font-bigger = "ctrl+="` etc. under
+  `[keybindings]` bring them back.
+
+## 1.9.0 (2026-12-17)
 
 ### Added
 

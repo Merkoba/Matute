@@ -411,14 +411,14 @@ See `docs/protocol.md`.
 ```
 MainWindow (frameless QWidget)                        main_window.cpp
  ├─ TitleBar (interface.titlebar)                     title_bar.cpp
- │   ├─ AppHeader, compact (app icon + "Matute" → main menu)
- │   ├─ ActionButtons, compact: Go Back | New Tab | Split Down | Split Right (IconButton)  action_buttons.cpp
+ │   ├─ AppHeader (app icon + "Matute" → main menu)
+ │   ├─ ActionButtons: Go Back | New Tab | Split Down | Split Right | Command Palette (IconButton)  action_buttons.cpp
  │   ├─ focused pane's title (centered)
  │   └─ minimize | maximize/restore | close
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
  │   ├─ Sidebar                                       sidebar.cpp
- │   │   ├─ AppHeader (only with interface.titlebar = false; drag handle)
- │   │   ├─ ActionButtons row (only with interface.titlebar = false; New Tab with its label)
+ │   │   ├─ header row (only with interface.titlebar = false; empty part = drag handle):
+ │   │   │   AppHeader (wordmark hidden when the row is too narrow) + ActionButtons
  │   │   ├─ tab filter field + filter menu button
  │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
@@ -493,9 +493,9 @@ MainWindow (frameless QWidget)                        main_window.cpp
   shares with `split.set_ratios`.
 - Key bindings: the actions, their file names, labels and default keys are
   one catalogue in `config/keybindings.cpp` (QtCore only, so `matutectl
-  config check` validates `[keybindings]` too). Only the 11 core terminal
-  actions (`copy`, `paste`, `scroll-page-up`/`down`, `new-tab`, `close-pane`,
-  `find`, `command-palette`, `font-bigger`/`smaller`/`reset`) have default keys so TUI apps and editors
+  config check` validates `[keybindings]` too). Only the 6 core terminal
+  actions (`copy`, `paste`, `scroll-page-up`/`down`, `new-tab`, `close-pane`)
+  have default keys so TUI apps and editors
   keep their keys; everything else starts unbound. The GUI's live table
   (`client/key_bindings.cpp`) is rebuilt from the settings on every apply;
   an action may have several keys or none. A pressed key matches as Qt
@@ -617,7 +617,7 @@ MainWindow (frameless QWidget)                        main_window.cpp
     presses.
 - Focus in/out → `pane.input.focus` (the daemon only writes it if mode 1004
   is on).
-- **Find** (`Action::Find`, Ctrl+Shift+F; `find_bar.h`): a `FindBar` child
+- **Find** (`Action::Find`, unbound by default; `find_bar.h`): a `FindBar` child
   widget in the pane's top right corner. Its text goes to the daemon as
   `pane.search` 120 ms after the last key; the view keeps the matches
   (absolute coordinates plus the `history_dropped` they were numbered
@@ -653,8 +653,11 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   menu button start `windowHandle()->startSystemMove()` once a press moves
   past the drag distance; a double-click toggles maximize; a click on the
   menu button opens the main menu. With the title bar off, the same menu
-  button (`AppHeader`) sits at the top of the sidebar and is the only drag
-  handle. Because the first click of a double-click already opened the
+  button (`AppHeader`) and the same action buttons sit in a row at the top
+  of the sidebar, whose empty part moves the window like the title bar's;
+  the menu button drops its "Matute" wordmark (`setWordmarkVisible`, from
+  `Sidebar::fitHeaderRow`) when the row is too narrow for it, and the sidebar
+  stays at least as wide as the row's icons. Because the first click of a double-click already opened the
   menu, the menu passes a second press on the header (within the
   double-click interval) back as "maximize" (`PopupMenu::setDoubleClickZone`).
 - Tooltips of the sidebar's bottom row (the background switcher) go
@@ -701,7 +704,7 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   next to `matute` as invoked, else the build tree's, else `$PATH`), then a
   result card (backup path, or the error; invalid files are never touched).
 - The command palette (`command_palette.h`, `Action::CommandPalette`,
-  Ctrl+Shift+P, also in the main menu): a field over a list of every action
+  unbound by default; the title bar's button and the main menu): a field over a list of every action
   with its shortcut, "Go to Tab: <name>" for the other tabs, "New Tab:
   <layout>" for the configured layouts, the hooks item and About. Every
   word typed must occur in a row's label; rows starting with the text come

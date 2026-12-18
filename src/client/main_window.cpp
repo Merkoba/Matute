@@ -209,6 +209,10 @@ MainWindow::MainWindow(QWidget* parent)
         connect(actions, &ActionButtons::splitUpClicked, this, [this] {
             splitPane(m_area->focusedPane(), false, true);
         });
+
+        connect(actions, &ActionButtons::commandPaletteClicked, this, [this] {
+            openCommandPalette();
+        });
     }
 
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);

@@ -28,6 +28,7 @@ enum class Icon {
     Maximize,
     Restore,
     Search,
+    Palette,
 
     // The full-color app icon (the window icon PNG), as in the launcher. Keeps
     // its own colors; the others are tinted.

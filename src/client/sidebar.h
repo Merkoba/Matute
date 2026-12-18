@@ -22,21 +22,30 @@ class TabList;
 // The main menu button: app icon and "Matute", painted as one button.
 // Clicking opens the main menu; dragging moves the window
 // (QWindow::startSystemMove); double-clicking toggles maximize. It sits at
-// the left of the title bar (compact) or, with interface.titlebar off, at
-// the top of the sidebar, where it is the window's only drag handle.
+// the left of the title bar or, with interface.titlebar off, at the top left
+// of the sidebar, where a narrow sidebar hides the "Matute" wordmark
+// (setWordmarkVisible) and only the app icon shows.
 class AppHeader : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(AppHeader)
 
 public:
-    // compact: the title bar's shorter size, as wide as its content.
-    explicit AppHeader(bool compact, QWidget* parent = nullptr);
+    explicit AppHeader(QWidget* parent = nullptr);
     ~AppHeader() override;
 
     // The rounded button area (the menu opens below it).
     [[nodiscard]] QRect buttonRect() const;
 
+    // The size of what it shows; the minimum is the icon alone.
     [[nodiscard]] QSize sizeHint() const override;
+    [[nodiscard]] QSize minimumSizeHint() const override;
+
+    // Width with the wordmark, whether it shows or not.
+    [[nodiscard]] int fullWidth() const;
+
+    // Shows or hides the "Matute" wordmark (shown by default).
+    void setWordmarkVisible(bool visible);
+    [[nodiscard]] bool wordmarkVisible() const { return m_wordmark; }
 
     // Shows the hover/pressed fill while the main menu is open; the app icon
     // stays popped and tilted meanwhile.
@@ -70,17 +79,17 @@ private:
     // Runs 0..1 once per pointer enter: the icon's wiggle.
     QVariantAnimation* m_wiggle;
 
-    bool m_compact;
     bool m_menuOpen = false;
+    bool m_wordmark = true;
 
     // A press that may become a click (menu) or a drag (window move).
     bool m_pressed = false;
     QPoint m_pressPosition;
 };
 
-// The left sidebar: the header and the action row (New Tab, Go Back, Split
-// Right, Split Down; both only while the title bar is off, which otherwise
-// has them), the tab filter field with its menu button, the tab list and, at
+// The left sidebar: the header row (the main menu button and the action
+// buttons right of it; only while the title bar is off, which otherwise has
+// them; its empty part moves the window), the tab filter field with its menu button, the tab list and, at
 // the bottom, the background switcher, on bg.sidebar. Typing in the
 // field filters the list; Up/Down highlight a tab, Enter goes to the
 // highlighted one (the first match until the arrows move it), Escape clears the
@@ -95,12 +104,13 @@ public:
 
     [[nodiscard]] AppHeader* header() const { return m_header; }
 
-    // The action row under the header.
+    // The action buttons right of the main menu button.
     [[nodiscard]] ActionButtons& actions() const { return *m_actions; }
 
-    // Shows or hides the header and the action row (hidden while the title
-    // bar has the menu and the buttons); the filter field gets some room at
-    // the top instead.
+    // Shows or hides the header row (hidden while the title bar has the menu
+    // and the buttons); the filter field gets some room at the top instead.
+    // While shown, the sidebar is at least as wide as the row's icons, and
+    // the menu button's wordmark shows only when the whole row fits.
     void setHeaderVisible(bool visible);
 
     // Tooltips again with the current keys (after keybindings change).
@@ -127,8 +137,16 @@ private:
     // the field.
     void showFilterMenu();
 
+    // Shows the menu button's wordmark when the header row has room for it.
+    void fitHeaderRow();
+
+    QWidget* m_headerRow;
     AppHeader* m_header;
     ActionButtons* m_actions;
+
+    // A press on the header row's empty part that may become a window move.
+    bool m_rowPressed = false;
+    QPoint m_rowPressPosition;
     QBoxLayout* m_filterRow = nullptr;
     QLineEdit* m_filter;
     QWidget* m_filterButton = nullptr;

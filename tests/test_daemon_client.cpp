@@ -2525,7 +2525,11 @@ void TestDaemonClient::findInScrollback()
 
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("got:needle")) == 2, 10000);
 
-    // The Find binding (Ctrl+Shift+F) opens the bar with the focus in its field.
+    // Find has no default key: bind Ctrl+Shift+F, which opens the bar with
+    // the focus in its field.
+    QVERIFY(matute::client::shortcutText(matute::client::Action::Find).isEmpty());
+    QVERIFY(window.settingsStore().save(QStringLiteral("[keybindings]\nfind = \"ctrl+shift+f\"\n")));
+    QTRY_COMPARE_WITH_TIMEOUT(matute::client::shortcutText(matute::client::Action::Find), QStringLiteral("Ctrl+Shift+F"), 5000);
     QVERIFY(view->findBar() == nullptr);
     QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
     matute::client::FindBar* bar = view->findBar();
@@ -2565,6 +2569,10 @@ void TestDaemonClient::findInScrollback()
     QTest::keyClicks(view, QStringLiteral("after"));
     QTest::keyClick(view, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:after")), 10000);
+
+    // Back to the defaults.
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(matute::client::shortcutText(matute::client::Action::Find).isEmpty(), 5000);
 }
 
 void TestDaemonClient::commandPaletteRunsActions()
@@ -2594,8 +2602,18 @@ void TestDaemonClient::commandPaletteRunsActions()
     QVERIFY(view != nullptr);
     QVERIFY(window.sidebar().isVisible());
 
-    // The binding (Ctrl+Shift+P) opens it; every action is listed, not itself.
-    QTest::keyClick(view, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    // Ctrl+Shift+P is left to the programs in the panes (no default key);
+    // the title bar's button opens it. Every action is listed, not itself.
+    QAbstractButton* paletteButton = nullptr;
+
+    for (auto* button : window.titleBar().actions().findChildren<matute::client::IconButton*>()) {
+        if (button->accessibleName() == QLatin1String("Command Palette")) {
+            paletteButton = button;
+        }
+    }
+
+    QVERIFY(paletteButton != nullptr);
+    QTest::mouseClick(paletteButton, Qt::LeftButton);
     matute::client::CommandPalette* palette = window.commandPalette();
     QVERIFY(palette != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(palette->field()->hasFocus(), 5000);
@@ -2638,6 +2656,15 @@ void TestDaemonClient::commandPaletteRunsActions()
     window.openCommandPalette();
     window.openCommandPalette();
     QVERIFY(window.commandPalette() == nullptr);
+
+    // A key bound in the settings opens it.
+    QVERIFY(window.settingsStore().save(QStringLiteral("[keybindings]\ncommand-palette = \"ctrl+shift+p\"\n")));
+    QTRY_COMPARE_WITH_TIMEOUT(matute::client::shortcutText(matute::client::Action::CommandPalette), QStringLiteral("Ctrl+Shift+P"), 5000);
+    QTest::keyClick(view, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(window.commandPalette() != nullptr);
+    QTest::keyClick(window.commandPalette()->field(), Qt::Key_Escape);
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(matute::client::shortcutText(matute::client::Action::CommandPalette).isEmpty(), 5000);
 
     // The sidebar's visibility is remembered: put it back for the next test.
     window.runAction(matute::client::Action::ToggleSidebar);

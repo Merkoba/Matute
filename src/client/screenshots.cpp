@@ -432,6 +432,22 @@ int renderWindowScreenshots(const QString& dir, bool light)
     window.resize(kWindowSize);
     QCoreApplication::processEvents();
 
+    // interface.titlebar = false: the menu button and the action buttons at
+    // the top of the sidebar; at the default width only the app icon shows,
+    // a wider sidebar has room for the wordmark too.
+    window.titleBar().hide();
+    window.sidebar().setHeaderVisible(true);
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-header-2x.png"));
+    const QSize sidebarSize = window.sidebar().size();
+    window.sidebar().resize(320, sidebarSize.height());
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-header-wide-2x.png"));
+    window.sidebar().resize(sidebarSize);
+    window.sidebar().setHeaderVisible(false);
+    window.titleBar().show();
+    QCoreApplication::processEvents();
+
     // The focused pane is inside ssh: OSC 7 names the remote host.
     QList<QJsonObject> remotePanes = agentPanes;
     remotePanes[0] = sampleMeta(1, QStringLiteral("htop"), home + QStringLiteral("/code/matute"));
@@ -676,7 +692,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 1.9.0, protocol 5).");
+                                                "Matute (version 2.0.0, protocol 5).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();

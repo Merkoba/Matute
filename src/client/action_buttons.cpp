@@ -6,7 +6,6 @@
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/key_bindings.h"
-#include "client/theme.h"
 
 #include <QBoxLayout>
 
@@ -16,40 +15,33 @@ namespace matute::client {
 
 namespace {
 
-// Space between the sidebar row's buttons, and between the title bar's.
-constexpr int kActionGap = 4;
-constexpr int kCompactGap = 2;
+// Space between the buttons.
+constexpr int kButtonGap = 2;
 
-// The title bar's buttons are as tall as the menu button next to them.
-constexpr int kCompactSize = 28;
+// Extra room before the Command Palette button, setting it apart from the
+// tab and split buttons.
+constexpr int kPaletteGap = 6;
+
+// The buttons are as tall as the menu button next to them.
+constexpr int kButtonSize = 28;
 
 } // namespace
 
-ActionButtons::ActionButtons(bool compact, QWidget* parent)
+ActionButtons::ActionButtons(QWidget* parent)
     : QWidget(parent)
+    , m_newTab(new IconButton(Icon::Plus, this))
     , m_goBack(new IconButton(Icon::GoBack, this))
     , m_splitRight(new IconButton(Icon::SplitRight, this))
     , m_splitDown(new IconButton(Icon::SplitDown, this))
+    , m_palette(new IconButton(Icon::Palette, this))
 {
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(compact ? kCompactGap : kActionGap);
+    layout->setSpacing(kButtonGap);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-    if (compact) {
-        m_newTab = new IconButton(Icon::Plus, this);
-        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-
-        for (QAbstractButton* button : std::initializer_list<QAbstractButton*>{m_goBack, m_newTab, m_splitDown, m_splitRight}) {
-            button->setFixedSize(kCompactSize, kCompactSize);
-        }
-    } else {
-        // New Tab fills the width; the other three are square.
-        auto* newTab = new TextButton(QStringLiteral("New Tab"), TextButton::Kind::Flat, this);
-        newTab->setIcon(Icon::Plus);
-        newTab->setTextAlignment(Qt::AlignLeft);
-        newTab->setFixedHeight(theme::kActionRowHeight);
-        newTab->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        m_newTab = newTab;
+    for (IconButton* button : std::initializer_list<IconButton*>{m_goBack, m_newTab, m_splitDown, m_splitRight, m_palette}) {
+        button->setFixedSize(kButtonSize, kButtonSize);
     }
 
     m_goBack->setEnabled(false);
@@ -59,18 +51,13 @@ ActionButtons::ActionButtons(bool compact, QWidget* parent)
     // maximizes the window and a drag moves it.
     m_goBack->setAttribute(Qt::WA_NoMousePropagation);
 
-    // Compact: Go Back leads, at the edge where it is easiest to find (in
-    // the sidebar's row it already is the first of the icon buttons).
-    if (compact) {
-        layout->addWidget(m_goBack);
-        layout->addWidget(m_newTab);
-    } else {
-        layout->addWidget(m_newTab);
-        layout->addWidget(m_goBack);
-    }
-
+    // Go Back leads, at the edge where it is easiest to find.
+    layout->addWidget(m_goBack);
+    layout->addWidget(m_newTab);
     layout->addWidget(m_splitDown);
     layout->addWidget(m_splitRight);
+    layout->addSpacing(kPaletteGap);
+    layout->addWidget(m_palette);
     refreshShortcuts();
     connect(m_newTab, &QAbstractButton::clicked, this, &ActionButtons::newTabClicked);
     connect(m_goBack, &QAbstractButton::clicked, this, &ActionButtons::goBackClicked);
@@ -78,26 +65,18 @@ ActionButtons::ActionButtons(bool compact, QWidget* parent)
     connect(m_splitDown, &QAbstractButton::clicked, this, &ActionButtons::splitDownClicked);
     connect(m_splitRight, &IconButton::middleClicked, this, &ActionButtons::splitLeftClicked);
     connect(m_splitDown, &IconButton::middleClicked, this, &ActionButtons::splitUpClicked);
+    connect(m_palette, &QAbstractButton::clicked, this, &ActionButtons::commandPaletteClicked);
 }
 
 ActionButtons::~ActionButtons() = default;
 
 void ActionButtons::refreshShortcuts()
 {
-    const QString newTab = shortcutText(Action::NewTab);
-
-    // The compact New Tab is an icon button; the labeled one gets the same
-    // "Name  Shortcut" tip by hand.
-    if (auto* icon = qobject_cast<IconButton*>(m_newTab)) {
-        icon->setAction(QStringLiteral("New Tab"), newTab);
-    } else {
-        const QString muted = theme::color(theme::kTextMuted).name();
-        m_newTab->setToolTip(newTab.isEmpty() ? QStringLiteral("New Tab") : QStringLiteral("New Tab  <span style='color:%1'>%2</span>").arg(muted, newTab.toHtmlEscaped()));
-    }
-
+    m_newTab->setAction(QStringLiteral("New Tab"), shortcutText(Action::NewTab));
     m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), QStringLiteral("To the tab used before; click again to go further back"));
     m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
     m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
+    m_palette->setAction(QStringLiteral("Command Palette"), shortcutText(Action::CommandPalette), QStringLiteral("Every action, tab and layout"));
 }
 
 void ActionButtons::setGoBackEnabled(bool enabled)
@@ -108,6 +87,11 @@ void ActionButtons::setGoBackEnabled(bool enabled)
 bool ActionButtons::goBackEnabled() const
 {
     return m_goBack->isEnabled();
+}
+
+QAbstractButton* ActionButtons::newTabButton() const
+{
+    return m_newTab;
 }
 
 } // namespace matute::client

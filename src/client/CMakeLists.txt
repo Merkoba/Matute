@@ -98,6 +98,7 @@ set(MATUTE_ICONS
     filter.svg
     maximize.svg
     minimize.svg
+    palette.svg
     plus.svg
     restore.svg
     search.svg

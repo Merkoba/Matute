@@ -168,7 +168,16 @@ void TestKeyMap::bindings()
     const auto altThree = press(Qt::Key_3, Qt::AltModifier, 12, QString());
     QVERIFY(!actionForKey(*altThree).has_value());
 
-    // By default only the 11 core actions have keys, and no two share keys.
+    // Find, the command palette and font zoom are unbound too (editors like
+    // Flow use Ctrl+Shift+P / Ctrl+Shift+F themselves).
+    const auto palette = press(Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier, 33, QString());
+    QVERIFY(!actionForKey(*palette).has_value());
+    const auto find = press(Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier, 41, QString());
+    QVERIFY(!actionForKey(*find).has_value());
+    const auto fontBigger = press(Qt::Key_Equal, Qt::ControlModifier, 21, QStringLiteral("="));
+    QVERIFY(!actionForKey(*fontBigger).has_value());
+
+    // By default only the 6 core actions have keys, and no two share keys.
     QSet<int> actions;
     QSet<int> keys;
 
@@ -179,7 +188,7 @@ void TestKeyMap::bindings()
         keys.insert(binding.keys.toCombined());
     }
 
-    QCOMPARE(actions.size(), 11);
+    QCOMPARE(actions.size(), 6);
     QVERIFY(keysFor(Action::CloseTab).empty());
     QVERIFY(keysFor(Action::SplitRight).empty());
     QCOMPARE(shortcutText(Action::NewTab), QStringLiteral("Ctrl+Shift+T"));
@@ -199,6 +208,11 @@ void TestKeyMap::bindings()
     QVERIFY(!actionForKey(*moveUp).has_value());
 
     // Keypad +, - and 0 change the font size like the main-row keys.
+    matute::config::Settings fontKeys;
+    fontKeys.keyBindings[Action::FontBigger] = {QKeyCombination(Qt::ControlModifier, Qt::Key_Equal)};
+    fontKeys.keyBindings[Action::FontSmaller] = {QKeyCombination(Qt::ControlModifier, Qt::Key_Minus)};
+    fontKeys.keyBindings[Action::FontReset] = {QKeyCombination(Qt::ControlModifier, Qt::Key_0)};
+    setKeyBindings(fontKeys);
     const auto keypadPlus = press(Qt::Key_Plus, Qt::ControlModifier | Qt::KeypadModifier, 78, QStringLiteral("+"));
     QCOMPARE(actionForKey(*keypadPlus), std::optional(Action::FontBigger));
     const auto keypadMinus = press(Qt::Key_Minus, Qt::ControlModifier | Qt::KeypadModifier, 74, QStringLiteral("-"));
@@ -226,6 +240,7 @@ void TestKeyMap::configuredBindings()
     settings.keyBindings[Action::Copy] = {};
     settings.keyBindings[Action::GoToTab1] = {QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_1)};
     settings.keyBindings[Action::GoToTab3] = {QKeyCombination(Qt::AltModifier, Qt::Key_3)};
+    settings.keyBindings[Action::FontSmaller] = {QKeyCombination(Qt::ControlModifier, Qt::Key_Minus)};
     setKeyBindings(settings);
 
     const auto f2 = press(Qt::Key_F2, {}, 60, QString());

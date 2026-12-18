@@ -60,7 +60,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 1.9.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+Version 2.0.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
 brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
@@ -252,26 +252,24 @@ Zig; later builds are incremental.
 | Ctrl+Shift+T | New tab (in the focused pane's directory) |
 | Ctrl+Shift+W | Close the focused pane (the last pane closes the tab; asks first if something runs) |
 | Shift+PageUp / Shift+PageDown | Scroll history by a page |
-| Ctrl+Shift+F | Find in the focused pane, history included |
-| Ctrl+Shift+P | Command palette: every action, tab and layout in one list |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Bigger / smaller / default font (until Matute closes) |
 
 Only this core set is bound by default so terminal programs and TUI editors keep
-their keys (including `Ctrl+Shift+…` and `Alt+1…9`). Every other action—tab
+their keys (including `Ctrl+Shift+…`, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` and
+`Alt+1…9`). Every other action—find, the command palette, font size, tab
 switching, splits, pane focus, divider resize, zoom, sidebar, fullscreen,
 menu, settings—can be bound under `[keybindings]` (see
 [Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card in
 the main menu always shows the keys in use.
 
-**Find** (Ctrl+Shift+F) opens a small bar in the pane's top right corner.
+**Find** (command palette or `find` under `[keybindings]`) opens a small bar in the pane's top right corner.
 It searches the pane's whole history as you type (letters match in either
 case), highlights every match and scrolls to the one it is on, starting
 with the last one on screen: Enter goes up to the previous match,
 Shift+Enter (or the arrows) down to the next, and both wrap around. The bar
 keeps up while the pane prints. Escape closes it.
 
-The **command palette** (Ctrl+Shift+P, or **Command Palette…** in the main
-menu) lists every action with its shortcut, your other tabs (`Go to Tab:
+The **command palette** (the title bar's list button, **Command Palette…** in
+the main menu, or `command-palette` under `[keybindings]`) lists every action with its shortcut, your other tabs (`Go to Tab:
 api`) and your layouts (`New Tab: dev`). Type a few letters of any of its
 words, pick with Up and Down, run with Enter. It is the quick way to
 everything that has no key by default.
@@ -282,7 +280,7 @@ split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the icons next to it are Go
-Back, New Tab, Split Down and Split Right, the buttons on its right
+Back, New Tab, Split Down and Split Right, then the Command Palette, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,
@@ -463,8 +461,9 @@ interface.scale = 1.25
 It takes effect the next time the window opens (closing the window keeps
 your sessions running); terminal text keeps its `font.size`.
 
-To drop the title bar (the menu button and the New Tab, Go Back and split
-buttons then go to the top of the sidebar, which also moves the window),
+To drop the title bar (the menu button and the same buttons then sit in a
+row at the top of the sidebar, whose empty part also moves the window; the
+"Matute" label hides when the sidebar is too narrow for the whole row),
 turn it off:
 
 ```toml

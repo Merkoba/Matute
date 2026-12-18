@@ -159,7 +159,8 @@ Overlay* createShortcutsDialog(QWidget* window)
     dialog->setCardWidth(kCardWidth);
     dialog->setTitle(QStringLiteral("Keyboard Shortcuts"));
     dialog->setMessage(
-        QStringLiteral("These keys go to Matute, never to the program in the terminal. More actions can be bound under [keybindings] in Settings.")
+        QStringLiteral("These keys go to Matute, never to the program in the terminal. Everything else (find, font size, splits, "
+                       "tab switching, …) is in the command palette and can get a key under [keybindings] in Settings.")
     );
 
     // Show only bound shortcuts (and mouse gestures); unbound actions stay out

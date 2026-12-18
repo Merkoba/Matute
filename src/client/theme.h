@@ -101,7 +101,6 @@ inline constexpr int kResizeMargin = 6;
 inline constexpr int kSidebarWidth = 232;
 inline constexpr int kSidebarMinWidth = 180;
 inline constexpr int kSidebarMaxWidth = 420;
-inline constexpr int kSidebarHeaderHeight = 52;
 inline constexpr int kTitleBarHeight = 40;
 inline constexpr int kWindowButtonWidth = 46;
 inline constexpr int kSidebarPadding = 10;

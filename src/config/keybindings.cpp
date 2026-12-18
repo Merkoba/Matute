@@ -180,7 +180,7 @@ constexpr std::array kActions = {
         .action = Action::Find,
         .name = "find"_L1,
         .label = "Find"_L1,
-        .defaultKey = "ctrl+shift+f"_L1,
+        .defaultKey = {},
         .doc = "Find text in the focused pane, history included: Enter goes to the previous match (up), "
                "Shift+Enter to the next, Escape closes."_L1,
     },
@@ -188,11 +188,11 @@ constexpr std::array kActions = {
         .action = Action::FontBigger,
         .name = "font-bigger"_L1,
         .label = "Bigger Font"_L1,
-        .defaultKey = "ctrl+="_L1,
+        .defaultKey = {},
         .doc = "Font size changes last until Matute closes; font.size sets it for good."_L1,
     },
-    ActionSpec{.action = Action::FontSmaller, .name = "font-smaller"_L1, .label = "Smaller Font"_L1, .defaultKey = "ctrl+-"_L1, .doc = {}},
-    ActionSpec{.action = Action::FontReset, .name = "font-reset"_L1, .label = "Reset Font Size"_L1, .defaultKey = "ctrl+0"_L1, .doc = {}},
+    ActionSpec{.action = Action::FontSmaller, .name = "font-smaller"_L1, .label = "Smaller Font"_L1, .defaultKey = {}, .doc = {}},
+    ActionSpec{.action = Action::FontReset, .name = "font-reset"_L1, .label = "Reset Font Size"_L1, .defaultKey = {}, .doc = {}},
     // Window
     ActionSpec{
         .action = Action::ToggleSidebar,
@@ -213,9 +213,9 @@ constexpr std::array kActions = {
         .action = Action::CommandPalette,
         .name = "command-palette"_L1,
         .label = "Command Palette"_L1,
-        .defaultKey = "ctrl+shift+p"_L1,
+        .defaultKey = {},
         .doc = "A list of every action, your tabs and your layouts to type into and run, with or without a "
-               "shortcut (also in the main menu)."_L1,
+               "shortcut (also in the main menu and the title bar)."_L1,
     },
     ActionSpec{
         .action = Action::ColorTheme,
@@ -237,7 +237,7 @@ constexpr std::array kActions = {
         .name = "shortcuts"_L1,
         .label = "Keyboard Shortcuts"_L1,
         .defaultKey = {},
-        .doc = "The card listing every shortcut (also in the main menu)."_L1,
+        .doc = "The card listing every shortcut (also in the main menu and the title bar)."_L1,
     },
 };
 

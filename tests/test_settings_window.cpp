@@ -750,6 +750,26 @@ void TestSettingsWindow::titleBarFollowsTheSetting()
         QVERIFY(window.titleBar().isVisibleTo(&window));
     }
 
+    // The sidebar's header row: the action buttons sit right of the menu
+    // button, which shows its wordmark only when the whole row fits, and the
+    // sidebar never gets narrower than the row's icons.
+    {
+        Sidebar sidebar;
+        sidebar.setHeaderVisible(true);
+        sidebar.resize(theme::kSidebarWidth, 600);
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        QTRY_VERIFY(!sidebar.header()->wordmarkVisible());
+        QVERIFY(sidebar.actions().x() > sidebar.header()->geometry().right());
+        QVERIFY(sidebar.actions().x() - sidebar.header()->geometry().right() < 10);
+        QVERIFY(sidebar.minimumWidth() >= sidebar.header()->minimumSizeHint().width() + sidebar.actions().sizeHint().width());
+        sidebar.resize(400, 600);
+        QTRY_VERIFY(sidebar.header()->wordmarkVisible());
+        QTRY_COMPARE(sidebar.header()->width(), sidebar.header()->fullWidth());
+        sidebar.setHeaderVisible(false);
+        QCOMPARE(sidebar.minimumWidth(), theme::kSidebarMinWidth);
+    }
+
     theme::setSettings(config::Settings{});
     qputenv("MATUTE_CONFIG_DIR", saved);
 }

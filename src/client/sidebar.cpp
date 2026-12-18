@@ -46,8 +46,11 @@ constexpr int kMarkWiggleMs = 520;
 
 constexpr int kHeaderInset = 6;
 
-// The menu button's vertical inset inside the title bar.
-constexpr int kCompactInset = 6;
+// The menu button's vertical inset, and the room left of the app icon
+// inside it (also right of it when the wordmark is hidden).
+constexpr int kInset = 6;
+constexpr int kMarkPadding = 8;
+
 constexpr int kActionGap = 4;
 
 // An item of the filter button's menu: its label and the
@@ -73,14 +76,14 @@ constexpr std::array kFilterChoices = {
 
 } // namespace
 
-AppHeader::AppHeader(bool compact, QWidget* parent)
+AppHeader::AppHeader(QWidget* parent)
     : QWidget(parent)
     , m_hover(new HoverFader(this))
     , m_open(new HoverFader(this))
     , m_wiggle(new QVariantAnimation(this))
-    , m_compact(compact)
 {
-    setFixedHeight(compact ? theme::kTitleBarHeight : theme::kSidebarHeaderHeight);
+    setFixedHeight(theme::kTitleBarHeight);
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     setAttribute(Qt::WA_Hover);
     m_wiggle->setStartValue(0.0);
     m_wiggle->setEndValue(1.0);
@@ -99,21 +102,34 @@ void AppHeader::refreshShortcut()
 
 QRect AppHeader::buttonRect() const
 {
-    // The sidebar's tall header sits the button a little low, closer to the
-    // action row; the title bar centers it.
-    if (m_compact) {
-        return rect().adjusted(kHeaderInset, kCompactInset, -kHeaderInset, -kCompactInset);
-    }
-
-    return rect().adjusted(kHeaderInset, kHeaderInset + 2, -kHeaderInset, -kHeaderInset + 2);
+    return rect().adjusted(kHeaderInset, kInset, -kHeaderInset, -kInset);
 }
 
 QSize AppHeader::sizeHint() const
 {
+    return m_wordmark ? QSize(fullWidth(), theme::kTitleBarHeight) : minimumSizeHint();
+}
+
+QSize AppHeader::minimumSizeHint() const
+{
+    return {(2 * kHeaderInset) + (2 * kMarkPadding) + kMarkSize, theme::kTitleBarHeight};
+}
+
+int AppHeader::fullWidth() const
+{
     // Icon and wordmark with the paddings paintEvent uses.
     const QFont font = theme::uiFont(theme::kUiTitlePx, QFont::DemiBold);
-    const qreal content = 8 + kMarkSize + 10 + QFontMetricsF(font).horizontalAdvance(QStringLiteral("Matute")) + 10;
-    return {(2 * kHeaderInset) + static_cast<int>(std::ceil(content)), height()};
+    const qreal content = kMarkPadding + kMarkSize + 10 + QFontMetricsF(font).horizontalAdvance(QStringLiteral("Matute")) + 10;
+    return (2 * kHeaderInset) + static_cast<int>(std::ceil(content));
+}
+
+void AppHeader::setWordmarkVisible(bool visible)
+{
+    if (visible != m_wordmark) {
+        m_wordmark = visible;
+        updateGeometry();
+        update();
+    }
 }
 
 void AppHeader::setMenuOpen(bool open)
@@ -134,9 +150,14 @@ void AppHeader::paintEvent(QPaintEvent* /*event*/)
     painter.setBrush(fill);
     painter.drawRoundedRect(button, theme::kRadiusButton, theme::kRadiusButton);
 
-    // App icon, wordmark.
-    const qreal left = button.left() + 8;
+    // App icon, wordmark (when there is room for it).
+    const qreal left = button.left() + kMarkPadding;
     paintMark(painter, QRectF(left, button.top(), kMarkSize, button.height()));
+
+    if (!m_wordmark) {
+        return;
+    }
+
     painter.setPen(theme::color(theme::kText));
     const QFont font = theme::uiFont(theme::kUiTitlePx, QFont::DemiBold);
     painter.setFont(font);
@@ -237,8 +258,9 @@ void AppHeader::mouseDoubleClickEvent(QMouseEvent* event)
 
 Sidebar::Sidebar(QWidget* parent)
     : QWidget(parent)
-    , m_header(new AppHeader(false, this))
-    , m_actions(new ActionButtons(false, this))
+    , m_headerRow(new QWidget(this))
+    , m_header(new AppHeader(m_headerRow))
+    , m_actions(new ActionButtons(m_headerRow))
     , m_filter(new QLineEdit(this))
     , m_filterMenu(new PopupMenu(this))
     , m_switcher(new BackgroundSwitcher(this))
@@ -248,12 +270,18 @@ Sidebar::Sidebar(QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(m_header);
 
-    // The action row's own margins, so they go away with it when hidden.
-    m_actions->layout()->setContentsMargins(theme::kSidebarPadding - 2, 4, theme::kSidebarPadding - 2, 10);
-
-    layout->addWidget(m_actions);
+    // The header row: menu button, action buttons, empty space (a drag
+    // handle). fitHeaderRow drops the wordmark when the row is too narrow.
+    auto* headerLayout = new QHBoxLayout(m_headerRow);
+    headerLayout->setContentsMargins(2, 4, theme::kSidebarPadding - 2, 4);
+    headerLayout->setSpacing(0);
+    headerLayout->addWidget(m_header);
+    headerLayout->addSpacing(kActionGap);
+    headerLayout->addWidget(m_actions);
+    headerLayout->addStretch(1);
+    m_headerRow->installEventFilter(this);
+    layout->addWidget(m_headerRow);
 
     // The tab filter, a quiet field until focused.
     m_filter->setPlaceholderText(QStringLiteral("Filter tabs"));
@@ -282,9 +310,7 @@ Sidebar::Sidebar(QWidget* parent)
     filterRow->setSpacing(kActionGap);
     filterRow->addWidget(m_filter);
 
-    // The menu of ">mode" filters: as tall as the field and as wide as the
-    // action buttons, so its icon lines up with Split Down when the action
-    // row shows above it.
+    // The menu of ">mode" filters, as tall as the field.
     auto* filterButton = new IconButton(Icon::Filter, this);
     filterButton->setAction(QStringLiteral("Filter Menu"), {}, QStringLiteral("Tabs by what is going on in them"));
     filterButton->setFixedSize(theme::kActionRowHeight, m_filter->sizeHint().height());
@@ -302,8 +328,14 @@ Sidebar::~Sidebar() = default;
 
 void Sidebar::setHeaderVisible(bool visible)
 {
-    m_header->setVisible(visible);
-    m_actions->setVisible(visible);
+    m_headerRow->setVisible(visible);
+
+    // The row's icons (menu button without its wordmark, action buttons)
+    // must fit; the explicit minimum keeps the layout from enforcing it.
+    const QMargins margins = m_headerRow->layout()->contentsMargins();
+    const int rowMinimum = margins.left() + m_header->minimumSizeHint().width() + kActionGap + m_actions->sizeHint().width() + margins.right();
+    setMinimumWidth(visible ? std::max(theme::kSidebarMinWidth, rowMinimum) : theme::kSidebarMinWidth);
+    fitHeaderRow();
     m_filterRow->setContentsMargins(theme::kSidebarPadding - 2, visible ? 0 : theme::kSidebarPadding, theme::kSidebarPadding - 2, 4);
 }
 
@@ -376,8 +408,55 @@ void Sidebar::setTabList(TabList* list)
     });
 }
 
+void Sidebar::fitHeaderRow()
+{
+    const QMargins margins = m_headerRow->layout()->contentsMargins();
+    const int needed = margins.left() + m_header->fullWidth() + kActionGap + m_actions->sizeHint().width() + margins.right();
+    m_header->setWordmarkVisible(m_headerRow->width() >= needed);
+}
+
 bool Sidebar::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_headerRow && event->type() == QEvent::Resize) {
+        fitHeaderRow();
+    }
+
+    // The header row's empty part works like the title bar: a drag moves the
+    // window (past the drag threshold the compositor takes the pointer, so
+    // no release follows), a double-click toggles maximize.
+    if (watched == m_headerRow) {
+        const auto* mouse = dynamic_cast<QMouseEvent*>(event);
+
+        if (mouse != nullptr && event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+            m_rowPressed = true;
+            m_rowPressPosition = mouse->position().toPoint();
+            return true;
+        }
+
+        if (mouse != nullptr && event->type() == QEvent::MouseMove && m_rowPressed) {
+            if ((mouse->position().toPoint() - m_rowPressPosition).manhattanLength() >= QApplication::startDragDistance()) {
+                m_rowPressed = false;
+
+                if (QWindow* handle = window()->windowHandle()) {
+                    handle->startSystemMove();
+                }
+            }
+
+            return true;
+        }
+
+        if (mouse != nullptr && event->type() == QEvent::MouseButtonRelease) {
+            m_rowPressed = false;
+            return true;
+        }
+
+        if (mouse != nullptr && event->type() == QEvent::MouseButtonDblClick && mouse->button() == Qt::LeftButton) {
+            m_rowPressed = false;
+            window()->setWindowState(window()->windowState() ^ Qt::WindowMaximized);
+            return true;
+        }
+    }
+
     // Leaving the filter field drops the arrows' highlight.
     if (watched == m_filter && event->type() == QEvent::FocusOut && m_list != nullptr) {
         m_list->clearHighlight();
