@@ -522,7 +522,12 @@ void TabIconField::paintEvent(QPaintEvent* /*event*/)
     const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     const bool highlighted = hasFocus() || underMouse();
     const bool broken = !m_value.isEmpty() && !m_badge;
-    const theme::Token border = broken ? theme::kDanger : (highlighted ? theme::kAccent : theme::kBorder);
+    theme::Token border = highlighted ? theme::kAccent : theme::kBorder;
+
+    if (broken) {
+        border = theme::kDanger;
+    }
+
     painter.setPen(QPen(theme::color(border), 1));
     painter.setBrush(theme::color(theme::kBgCard));
     painter.drawRoundedRect(frame, theme::kRadiusButton, theme::kRadiusButton);
