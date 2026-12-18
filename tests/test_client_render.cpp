@@ -164,10 +164,21 @@ void TestClientRender::historyCacheAndScrolling()
     model.scrollToBottom();
     QCOMPARE(model.viewTop(), 104U);
 
-    // A page fetched for an older state is ignored.
-    page.rows = {line(50, QStringLiteral("stale"))};
+    // A page read before the scrollback grew is still numbered the same
+    // (the pane printed meanwhile): its scrollback rows are kept, not the
+    // rows that were on the screen when it was read.
+    page.rows = {line(50, QStringLiteral("older")), line(101, QStringLiteral("screen"))};
     model.storeHistory(page);
-    QVERIFY(model.rowAt(50) == nullptr);
+    QCOMPARE(model.rowAt(50)->runs.at(0).run.text, QStringLiteral("older"));
+    QVERIFY(model.rowAt(101) == nullptr);
+
+    // One read after it grew further: only what is scrollback here already.
+    page.historyRows = 110;
+    page.rows = {line(60, QStringLiteral("newer")), line(105, QStringLiteral("ahead"))};
+    model.storeHistory(page);
+    QCOMPARE(model.rowAt(60)->runs.at(0).run.text, QStringLiteral("newer"));
+    model.apply(update(10, 3, 110, false));
+    QVERIFY(model.rowAt(105) == nullptr);
 }
 
 void TestClientRender::historyInvalidatedByReflow()
@@ -181,9 +192,34 @@ void TestClientRender::historyInvalidatedByReflow()
     model.storeHistory(page);
     QVERIFY(model.rowAt(5) != nullptr);
 
-    // New width: the daemon reflowed, cached row numbers are meaningless.
+    // New width: the daemon reflowed, cached row numbers are meaningless,
+    // and so is a page asked for before that (the epoch tells).
+    const std::uint64_t epoch = model.historyEpoch();
     model.apply(update(20, 3, 6, true));
     QVERIFY(model.rowAt(5) == nullptr);
+    QVERIFY(model.historyEpoch() != epoch);
+
+    // So do new colors, a scrollback that shrank and a counter that went
+    // back (another daemon); plain output doesn't.
+    std::uint64_t last = model.historyEpoch();
+    model.apply(update(20, 3, 8, false));
+    QCOMPARE(model.historyEpoch(), last);
+    model.clearHistory();
+    QVERIFY(model.historyEpoch() != last);
+    last = model.historyEpoch();
+    model.apply(update(20, 3, 2, false));
+    QVERIFY(model.historyEpoch() != last);
+    last = model.historyEpoch();
+    auto dropped = update(20, 3, 2, false);
+    dropped.historyDropped = 5;
+    model.apply(dropped);
+    QCOMPARE(model.historyEpoch(), last);
+    dropped.historyDropped = 0;
+    model.apply(dropped);
+    QVERIFY(model.historyEpoch() != last);
+    last = model.historyEpoch();
+    model.reset();
+    QVERIFY(model.historyEpoch() != last);
 }
 
 void TestClientRender::historyShiftsWhenRowsAreDropped()
@@ -212,13 +248,23 @@ void TestClientRender::historyShiftsWhenRowsAreDropped()
     QCOMPARE(model.viewTop(), 40U);
     QCOMPARE(model.selectionRange()->first, (protocol::ScreenPoint{0, 40}));
 
-    // A page read with the old numbering is ignored; one with the new is kept.
+    // A page read with the old numbering lands ten rows higher, and what it
+    // read of the dropped rows is left out; one with the new is kept as is.
+    page.rows = {line(4, QStringLiteral("dropped")), line(30, QStringLiteral("before"))};
+    model.storeHistory(page);
+    QCOMPARE(model.rowAt(20)->runs.at(0).run.text, QStringLiteral("before"));
+    QVERIFY(model.rowAt(4) == nullptr);
+    page.historyDropped = 10;
     page.rows = {line(60, QStringLiteral("stale"))};
     model.storeHistory(page);
-    QVERIFY(model.rowAt(60) == nullptr);
-    page.historyDropped = 10;
-    model.storeHistory(page);
     QCOMPARE(model.rowAt(60)->runs.at(0).run.text, QStringLiteral("stale"));
+
+    // A page read after rows the model hasn't heard of were dropped lands
+    // lower, where the next update's shift picks it up.
+    page.historyDropped = 13;
+    page.rows = {line(67, QStringLiteral("early"))};
+    model.storeHistory(page);
+    QCOMPARE(model.rowAt(70)->runs.at(0).run.text, QStringLiteral("early"));
 
     // Dropping the rows under the view stops it at the oldest row left; a
     // selection that lost its rows goes away.

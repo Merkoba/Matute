@@ -24,6 +24,7 @@ private Q_SLOTS:
     void modifierKeys();
     void unshifted();
     void translateCtrlLetter();
+    void translateCtrlOnOtherLayouts();
     void translateShiftedSymbol();
     void translateRightModifier();
     void translateWithoutScanCode();
@@ -115,6 +116,31 @@ void TestKeyMap::translateCtrlLetter()
     QVERIFY(key.text.isEmpty());
     QCOMPARE(key.unshifted, std::uint32_t{'c'});
     QCOMPARE(key.consumedMods, std::uint16_t{0});
+}
+
+void TestKeyMap::translateCtrlOnOtherLayouts()
+{
+    // Dvorak's C sits on the US "I" key: Ctrl+C must not become Ctrl+I.
+    const auto dvorak = press(Qt::Key_C, Qt::ControlModifier, 23, QStringLiteral("\x03"));
+    const protocol::KeyInput letter = translateKey(*dvorak, protocol::KeyAction::Press);
+    QCOMPARE(letter.code, QStringLiteral("KeyC"));
+    QCOMPARE(letter.unshifted, std::uint32_t{'c'});
+
+    // ...and its "[" on the US "-" key: Ctrl+[ is Esc there too.
+    const auto bracket = press(Qt::Key_BracketLeft, Qt::ControlModifier, 12, QStringLiteral("\x1b"));
+    QCOMPARE(translateKey(*bracket, protocol::KeyAction::Press).code, QStringLiteral("BracketLeft"));
+
+    // A Cyrillic letter has no ASCII key: its position decides, as before.
+    const auto cyrillic = press(0x0421, Qt::ControlModifier, 46, QString());
+    QCOMPARE(translateKey(*cyrillic, protocol::KeyAction::Press).code, QStringLiteral("KeyC"));
+
+    // Without Ctrl the text says it all: the physical key stays.
+    const auto plain = press(Qt::Key_C, Qt::NoModifier, 23, QStringLiteral("c"));
+    QCOMPARE(translateKey(*plain, protocol::KeyAction::Press).code, QStringLiteral("KeyI"));
+
+    // The keypad keeps its own keys.
+    const auto keypad = press(Qt::Key_5, Qt::ControlModifier | Qt::KeypadModifier, 76, QString());
+    QCOMPARE(translateKey(*keypad, protocol::KeyAction::Press).code, QStringLiteral("Numpad5"));
 }
 
 void TestKeyMap::translateShiftedSymbol()

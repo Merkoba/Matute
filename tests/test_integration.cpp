@@ -425,6 +425,24 @@ void TestIntegration::mirrorsAttachBesideTheGui()
     QVERIFY(second.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
     QVERIFY(gui.waitForNotification(QStringLiteral("session.detached")).has_value());
     QVERIFY(mirror.call(QStringLiteral("session.watch"), watchPane).has_value());
+
+    // A GUI that attaches with other colors changes them for the mirror too,
+    // which is sent its panes again without any output.
+    TerminalTheme theme;
+    theme.foreground = Rgb{0x12, 0x34, 0x56};
+    TestClient third;
+    QVERIFY(third.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(third.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}, {QStringLiteral("theme"), theme.toJson()}}).has_value());
+    QVERIFY(second.waitForNotification(QStringLiteral("session.detached")).has_value());
+
+    const auto recolored = [&theme](const QJsonObject& json) {
+        const auto update = ScreenUpdate::fromJson(json);
+        return update && update->full && update->colors && update->colors->foreground == theme.foreground;
+    };
+
+    QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), recolored).has_value());
+    third.disconnect();
+    QVERIFY(second.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
     type(second, QStringLiteral("after-takeover"));
     QVERIFY(mirror.waitForNotification(QStringLiteral("screen.update"), shows(QStringLiteral("got:after-takeover"))).has_value());
 

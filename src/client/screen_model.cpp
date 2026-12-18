@@ -66,9 +66,14 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
     std::uint64_t dropped = 0;
 
     if (update.historyDropped != m_historyDropped) {
-        dropped = update.historyDropped > m_historyDropped ? update.historyDropped - m_historyDropped : std::numeric_limits<std::uint64_t>::max();
+        const bool renumbered = update.historyDropped < m_historyDropped;
+        dropped = renumbered ? std::numeric_limits<std::uint64_t>::max() : update.historyDropped - m_historyDropped;
         m_historyDropped = update.historyDropped;
         shiftHistory(dropped);
+
+        if (renumbered) {
+            invalidateHistory();
+        }
     }
 
     // Reflow (new width) or scrollback that shrank by more than the dropped
@@ -77,7 +82,7 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
     const bool shrank = std::uint64_t{update.historyRows} + std::min<std::uint64_t>(dropped, m_historyRows) < m_historyRows;
 
     if (update.cols != m_cols || shrank) {
-        m_history.clear();
+        invalidateHistory();
 
         // Reflowed or cleared text no longer sits where the selection was made.
         m_selection.reset();
@@ -119,15 +124,25 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
 
 void ScreenModel::storeHistory(const protocol::RowsPage& page)
 {
-    // The page may be stale: rows that have meanwhile been cleared or dropped
-    // (numbered differently), or a differently sized screen, are ignored.
-    if (page.historyRows != m_historyRows || page.historyDropped != m_historyDropped) {
-        return;
-    }
+    // The daemon read the page between two of its updates, so while a pane
+    // prints the page is rarely numbered like the model: rows dropped on one
+    // side and not yet on the other move its rows by as many. (Waiting for a
+    // page that matches exactly would leave a scrolled-back view blank for
+    // as long as the output lasts.)
+    const bool ahead = page.historyDropped >= m_historyDropped;
+    const std::uint64_t moved = ahead ? page.historyDropped - m_historyDropped : m_historyDropped - page.historyDropped;
 
     for (const protocol::Line& line : page.rows) {
-        if (line.y < m_historyRows) {
-            m_history[line.y] = toRow(line, page.styles);
+        // Scrollback when it was read, in the page's numbering...
+        if (line.y >= page.historyRows || (!ahead && line.y < moved)) {
+            continue;
+        }
+
+        // ...and still scrollback here, in the model's.
+        const std::uint64_t y = ahead ? line.y + moved : line.y - moved;
+
+        if (y < m_historyRows) {
+            m_history[static_cast<std::uint32_t>(y)] = toRow(line, page.styles);
         }
     }
 
@@ -136,12 +151,21 @@ void ScreenModel::storeHistory(const protocol::RowsPage& page)
 
 void ScreenModel::reset()
 {
+    // The epoch goes on: a page in flight for the pane shown before is stale.
+    const std::uint64_t epoch = m_historyEpoch + 1;
     *this = ScreenModel();
+    m_historyEpoch = epoch;
 }
 
 void ScreenModel::clearHistory()
 {
+    invalidateHistory();
+}
+
+void ScreenModel::invalidateHistory()
+{
     m_history.clear();
+    ++m_historyEpoch;
 }
 
 const Row* ScreenModel::rowAt(std::uint32_t absolute) const

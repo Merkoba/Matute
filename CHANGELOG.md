@@ -25,6 +25,19 @@ were written up afterwards from the commit history.
 
 ### Fixed
 
+- **Leftover pixels from tall glyphs**: a row's text is now kept inside
+  the row, so stacked combining marks or a taller fallback font can't leave
+  marks in the rows around it (or in the padding) once the row changes.
+- **Ctrl keys on other layouts**: Ctrl+C, Ctrl+D and the rest now follow
+  the layout's letters on Dvorak, AZERTY, Colemak and the like, instead of
+  the US position of the key.
+- **Link tooltips**: the address shown for a program's link (OSC 8) is
+  plain text, so markup in it can't disguise where the link goes.
+- **Scrolling back while a pane prints**: the rows scrolled to now show up
+  during nonstop output, instead of staying blank until it pauses.
+- **Web client colors**: a window that starts with another color theme (or
+  cursor shape) while browsers are connected now recolors what they show at
+  once, instead of only the text printed afterwards.
 - **File permissions in panes**: shells started by the daemon the GUI
   launches no longer run under umask 077, so files made in a pane get the
   user's usual permissions (0644 rather than 0600), as under the systemd

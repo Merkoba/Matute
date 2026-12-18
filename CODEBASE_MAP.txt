@@ -474,7 +474,7 @@ src/client/   (library matute_client + executable matute)
                         mouse: Ctrl+hover/click on URLs (urlAtCell -> underline + PointingHandCursor -> urlActivated -> QDesktopServices::openUrl),
                         reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion; a left press clears a Shift selection), else selection
                         (click count, Alt = rectangle, drag autoscroll, PRIMARY on release + CLIPBOARD with terminal.copy-on-select), middle-click paste, right-click -> contextMenuRequested, wheel ->
-                        history (scrollView, overlay scroll indicator, fetchHistory: pane.read_rows pages of kHistoryPage; refetchHistory after a color change, m_fetchStale drops the page in flight) or arrows (alt screen + 1007);
+                        history (scrollView, overlay scroll indicator, fetchHistory: pane.read_rows pages of kHistoryPage; a page asked for before ScreenModel::historyEpoch changed is dropped and asked for again; refetchHistory after a color change) or arrows (alt screen + 1007);
                         find: openFind/closeFind/findBar (FindBar child, top right; placeFindBar), runSearch(jump) -> pane.search ->
                         applySearchResult (m_matches + m_matchesDropped, m_currentMatch: last match at or above the view's bottom, or kept by
                         position on a refresh), stepMatch/showMatch (scrolls it to the middle), matchRow (history_dropped shift), paintMatches,
@@ -499,7 +499,7 @@ src/client/   (library matute_client + executable matute)
   box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F, braille U+2800-U+28FF (paintBraille), sextants U+1FB00-U+1FB3B (paintSextant) and Powerline separators U+E0B0-U+E0BF (paintPowerline) drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
                         blocks/eighths/quadrants/shades) so lines join across cells and rows.
   screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
-                        (storeHistory, missingHistory, clearHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
+                        (storeHistory: a page read before or after the last update is renumbered by the rows dropped in between; historyEpoch: bumped whenever the cache is thrown away; missingHistory, clearHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
                         cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
   key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
                         codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,

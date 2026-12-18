@@ -856,7 +856,11 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         return std::unexpected(invalidParams(settings.error()));
     }
 
-    applySessionSettings(*settings);
+    // New colors reach the mirrors now: only this client starts over with
+    // full snapshots, and the cells they show may never be written again.
+    if (applySessionSettings(*settings)) {
+        m_flusher->colorsChanged();
+    }
 
     // The first GUI of a new daemon gets the saved tabs back; now that its
     // shell and scrollback settings are known, and before the fallback tab.

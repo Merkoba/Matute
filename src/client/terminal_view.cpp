@@ -26,6 +26,7 @@
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPointer>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
 #include <QVariantAnimation>
@@ -201,7 +202,6 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_reportedButtons = Qt::NoButton;
     m_fetching = false;
     m_fetchAgain = false;
-    m_fetchStale = false;
     m_pressedUrl.reset();
     clearHoveredUrl();
     closeFind();
@@ -293,7 +293,6 @@ void TerminalView::applySettings()
 void TerminalView::refetchHistory()
 {
     m_model.clearHistory();
-    m_fetchStale = m_fetching;
     fetchHistory();
     repaintAll();
 }
@@ -1066,7 +1065,9 @@ void TerminalView::requestHyperlink(protocol::ScreenPoint cell)
         setCursor(Qt::PointingHandCursor);
 
         // The text of such a link doesn't say where it leads; this does.
-        QToolTip::showText(QCursor::pos(), link->uri, this);
+        // As plain text: a URI may hold markup, which would dress up the
+        // address this is here to show.
+        QToolTip::showText(QCursor::pos(), Qt::convertFromPlainText(link->uri, Qt::WhiteSpaceNormal), this);
 
         update();
     });
@@ -1326,8 +1327,9 @@ void TerminalView::fetchHistory()
     // The view can be deleted (its pane closed) before the reply arrives; the
     // DaemonClient outlives it and would otherwise call into a dead object.
     const QPointer<TerminalView> self(this);
+    const std::uint64_t epoch = m_model.historyEpoch();
 
-    m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, self, pane](const DaemonClient::Reply& reply) {
+    m_daemon.request(method::kPaneReadRows, protocol::ReadRowsRequest{pane, first, count}.toJson(), [this, self, pane, epoch](const DaemonClient::Reply& reply) {
         // A reply for a previous pane: setPane() already reset the fetch
         // state, and a fetch for the new pane may be in flight.
         if (self.isNull() || pane != m_pane) {
@@ -1336,8 +1338,9 @@ void TerminalView::fetchHistory()
 
         m_fetching = false;
 
-        // Rows read before a color change: ask again instead.
-        if (std::exchange(m_fetchStale, false)) {
+        // Rows read before the cache was thrown away (a reflow, a cleared
+        // scrollback, new colors): they don't belong in it. Ask again.
+        if (epoch != m_model.historyEpoch()) {
             m_fetchAgain = false;
             fetchHistory();
             return;

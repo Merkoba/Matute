@@ -62,7 +62,11 @@ public:
     // Applies an update. Returns the viewport rows whose contents changed.
     ModelDamage apply(const protocol::ScreenUpdate& update);
 
-    // Stores fetched scrollback rows (only those above the viewport).
+    // Stores fetched scrollback rows (only those above the viewport). The
+    // page may have been read a moment before or after the last update, as
+    // it is whenever the pane prints: its rows are renumbered by the rows
+    // dropped in between. A page asked for before the cache was invalidated
+    // (historyEpoch() changed since) must not be stored at all.
     void storeHistory(const protocol::RowsPage& page);
 
     // Forgets everything (a different pane is shown).
@@ -78,6 +82,11 @@ public:
 
     // The daemon's dropped-rows counter the absolute row numbers are based on.
     [[nodiscard]] std::uint64_t historyDropped() const { return m_historyDropped; }
+
+    // Changes whenever the cached scrollback is thrown away (reflow, a
+    // cleared or renumbered scrollback, new colors, another pane): rows read
+    // before that no longer belong in it.
+    [[nodiscard]] std::uint64_t historyEpoch() const { return m_historyEpoch; }
 
     [[nodiscard]] const protocol::Cursor& cursor() const { return m_cursor; }
     [[nodiscard]] const protocol::Modes& modes() const { return m_modes; }
@@ -127,6 +136,9 @@ private:
     // Drops cached rows far from the view once the cache is over its limit.
     void trimHistory();
 
+    // Empties the cache and starts a new epoch.
+    void invalidateHistory();
+
     // Renumbers after `dropped` rows left the top of the scrollback: cached
     // rows, the scroll position and the selection move up with their text;
     // what was in the dropped rows is forgotten.
@@ -139,6 +151,7 @@ private:
     // The daemon's dropped-rows counter the row numbers are based on.
     std::uint64_t m_historyDropped = 0;
 
+    std::uint64_t m_historyEpoch = 0;
     protocol::Cursor m_cursor;
     protocol::Modes m_modes;
     protocol::ScreenColors m_colors{

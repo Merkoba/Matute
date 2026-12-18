@@ -502,8 +502,14 @@ void Pane::resize(PtySize size)
         return;
     }
 
+    // The PTY follows the terminal, never the other way: a program told a
+    // size the terminal doesn't have would draw for the wrong grid.
+    if (!m_terminal->resize(size.cols, size.rows, size.cellWidth, size.cellHeight)) {
+        qCWarning(lcPty) << "pane" << m_id << "could not be resized to" << size.cols << "x" << size.rows;
+        return;
+    }
+
     m_size = size;
-    m_terminal->resize(size.cols, size.rows, size.cellWidth, size.cellHeight);
 
     if (m_exited) {
         // A held pane: only the terminal state is left to resize.

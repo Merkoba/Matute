@@ -425,6 +425,21 @@ protocol::KeyInput translateKey(const QKeyEvent& event, protocol::KeyAction acti
         key.text.truncate(protocol::kMaxKeyText);
     }
 
+    // With Ctrl held there is no text left to say which character the layout
+    // puts on the key, and the encoder would take the physical key's US one:
+    // Ctrl+C on Dvorak (the US "I" key) would send Ctrl+I. The key Qt names is
+    // the layout's, so it stands in for the physical one. Only when it is
+    // ASCII: a Cyrillic "С" keeps its position, which is the US "C".
+    const bool ctrlOnly = event.modifiers().testFlag(Qt::ControlModifier) && key.text.isEmpty() && !event.modifiers().testFlag(Qt::KeypadModifier);
+
+    if (ctrlOnly && event.key() > 0x20 && event.key() < 0x7F) {
+        const QString typed = codeForQtKey(event.key(), false);
+
+        if (!typed.isEmpty()) {
+            key.code = typed;
+        }
+    }
+
     key.mods = static_cast<std::uint16_t>(modifierBits(event.modifiers()) | sideBits(key.code));
     key.unshifted = unshiftedCodepoint(key.code, key.text);
 

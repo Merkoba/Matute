@@ -524,6 +524,8 @@ MainWindow (frameless QWidget)                        main_window.cpp
   letter's lowercase form, else the US layout's character for the key), so
   Kitty keyboard reports are exact on US layouts and for letters on others
   (decided in milestone 2; libxkbcommon would make it exact everywhere).
+  With Ctrl held (no text left) an ASCII `Qt::Key` replaces the physical
+  key, so Ctrl+C is the layout's C on Dvorak or AZERTY.
 - `Theme` (`theme.h`): all UI tokens and the terminal palette, in one place.
 
 ### 4.2 TerminalView

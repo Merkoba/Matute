@@ -178,6 +178,13 @@ void TerminalRenderer::paintRow(QPainter& painter, int y, const Row* row, int co
         return;
     }
 
+    // Rows are repainted one at a time, so nothing may leave this one: a
+    // fallback font's taller glyph or a stack of combining marks would stay
+    // behind in the rows next to it (and in the padding) after this row
+    // changed.
+    painter.save();
+    painter.setClipRect(m_metrics.cellRect(0, y, cols));
+
     // Backgrounds first, so wide or overhanging glyphs aren't cut by the
     // next run's background.
     for (const StyledRun& styled : row->runs) {
@@ -197,6 +204,8 @@ void TerminalRenderer::paintRow(QPainter& painter, int y, const Row* row, int co
 
         paintDecorations(painter, y, styled, runColors.foreground);
     }
+
+    painter.restore();
 }
 
 namespace {

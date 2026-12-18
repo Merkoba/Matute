@@ -276,9 +276,6 @@ private:
     bool m_fetching = false;
     bool m_fetchAgain = false;
 
-    // The fetch in flight was sent before refetchHistory(): its rows are dropped.
-    bool m_fetchStale = false;
-
     // Ctrl-hovered URL (underlined with pointing-hand cursor) and a pending
     // Ctrl+left press on a URL waiting for release.
     std::optional<DetectedUrl> m_hoveredUrl;
