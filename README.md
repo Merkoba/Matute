@@ -5,16 +5,17 @@
 **An agentic terminal for Linux.** Matute is a fast, native terminal emulator
 and multiplexer built around the way you actually work with coding agents
 today: five Claude Code sessions in five tabs, and no idea which one is
-waiting on you. Pair it with Claude Code and every tab comes alive: a spinner
-while the agent works, a pulsing amber dot the moment it needs your input, a
-green check when it's done, and a live title that tells you what it's up to.
+waiting on you. Pair it with Claude Code and every tab comes alive: a ring
+runs around its icon while the agent works, pulses amber the moment it needs
+your input and turns green when it's done, and a live title tells you what
+it's up to.
 Look away and a desktop notification taps you on the shoulder; click it and
 you land right on the pane that needs you. One command (or one menu click)
 wires up the hooks, and even without them Matute picks up Claude Code's status
 on its own. You stop babysitting terminals and start running agents in
 parallel.
 
-![Matute with two dozen tabs in the sidebar, each with its own colored icon, done tabs with a green check, working ones with a spinner and one waiting on input with an amber dot; the open tab is split into Claude Code, btop and a git log](img/screenshot.png)
+![Matute with a sidebar of tabs, each with its own colored icon: done tabs ringed in green, working ones with an arc running around the icon and one waiting on input ringed in amber; the open tab is split into Neovim, htop and a git log over a starry background](img/screenshot.png)
 
 Under the hood it's a power-user terminal in its own right, free and open
 source (GPLv3), made for Linux and Wayland. Every shell lives in a background
@@ -306,7 +307,7 @@ picking a tab resets it. The tab you are on never drops out of the list
 under you: if it stops matching (opening a `>done` tab acknowledges it), it
 stays until you go to another tab. A filter that
 starts with `>` picks tabs by what is going on in them instead: `>working`
-(an agent is working, the spinner), `>done` (an agent finished, the check),
+(an agent is working, the running ring), `>done` (an agent finished, the green ring),
 `>input` (an agent waits for you), `>tasks` (any of those three), `>idle`
 (an agent with nothing to do), `>agents` (any agent at all), `>split` (more
 than one pane), `>remote` (a pane on another machine) and `>bell` (an unread
@@ -501,9 +502,10 @@ notifications.sound = true         # false asks the desktop to show them silentl
 ```
 
 To control how terminal bells (and background OSC 9/777 notifications) show up
-on tabs in the sidebar, set `tabs.bell` (`"sticky"` by default:
-flashes the row and keeps a bell indicator on inactive tabs until you switch to
-them; `"flash"` only flashes briefly; `"off"` ignores terminal bells):
+on tabs in the sidebar, set `tabs.bell`. `"sticky"`, the default, flashes the
+row and marks inactive tabs until you switch to them: a still amber ring
+around the icon, or a bell icon with `tabs.icons = false`. `"flash"` only
+flashes briefly, and `"off"` ignores terminal bells:
 
 ```toml
 tabs.bell = "sticky"   # sticky (default), flash, off
@@ -538,7 +540,7 @@ a layout's `color`. To hide the icons:
 tabs.icons = false
 ```
 
-<p align="center"><img src="img/tab-icons.png" alt="Tabs in the sidebar, each with a colored icon from its name: nixos, music, a server, a rocket, docker, a lightbulb, logs, a piano" width="300"></p>
+<p align="center"><img src="img/tab-icons.png" alt="Tabs in the sidebar, each with a colored icon from its name: nixos, music, a server, a rocket, a lightbulb, a piano, a fire, a python; most are ringed by their agent's state" width="280"></p>
 
 The words with a symbol: systems (nix, arch, debian, fedora, ubuntu, linux,
 systemd), servers and clouds (ssh, server, remote, tailscale, vpn, network,
@@ -811,16 +813,22 @@ Details and design: [`docs/web.md`](docs/web.md).
 
 ## Claude Code hooks
 
-Matute shows what each agent is doing in the sidebar: a spinner while it
-works, a pulsing amber dot when it needs your input (and an amber line on
-top of that pane when the tab is split), a green check when it is done. A
-tab shows the most urgent state of its panes; hover the indicator for the
-agent's message. The check stays until you look at the pane (switch to it
-from elsewhere) or type into it. When a pane needs input or finishes while
+Matute shows what each agent is doing in the sidebar, as a ring around the
+tab's icon: an arc running around it while the agent works, a pulsing amber
+ring when it needs your input (and an amber line on top of that pane when the
+tab is split), a green ring when it is done. With `tabs.icons = false` the
+same states get a slot of their own: a spinner, a pulsing amber dot and a
+green check. A tab shows the most urgent state of its panes; hover the icon
+for the agent's message. The green ring stays until you look at the pane
+(switch to it from elsewhere) or type into it. When a pane needs input or finishes while
 you can't see it (another tab, or the window isn't focused), a desktop
 notification appears; clicking it raises Matute and selects that pane (if
 the compositor allows raising; otherwise the pane is selected for when you
 get there).
+
+<!-- Video of the agent rings in action: drag build/readme/matute-agents.mp4
+into GitHub's editor and put the https://github.com/user-attachments/assets/…
+link it gives on its own line here, in place of this comment. -->
 
 <p align="center"><img src="img/notification.png" alt="Desktop notification: Claude is done" width="331"></p>
 
