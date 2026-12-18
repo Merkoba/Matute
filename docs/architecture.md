@@ -117,7 +117,10 @@ written.
   the text is replayed into the new terminal before its shell prints
   anything (`VtTerminal::restoreHistory`), followed by a reverse-video
   line: "Restored history, saved <date>. Nothing above this line is
-  running." The file is not trusted: `sanitizeHistory` lets only printable
+  running." The lines of earlier restores, saved with the text, are left
+  out (`dropRestoreNotes` finds them by their style: one faint,
+  reverse-video run), so a pane restored many times shows only the last
+  one. The file is not trusted: `sanitizeHistory` lets only printable
   text, tabs, line ends and SGR sequences through, so a tampered file
   can't set modes, write the clipboard, change the title or make the
   terminal answer a query into the shell (PTY writes are dropped during
@@ -385,6 +388,13 @@ and we don't notify twice for one event).
   Note: plain SIGTERM to the daemon also ends the sessions (their PTY master
   goes away). That is inherent; there is nothing else to keep them alive.
   The tabs themselves come back with the next daemon (§2.2.1).
+- A daemon nothing can reach shuts down by itself: every 5 s
+  (`Server::checkSocket`) it looks at its socket's path, and once the file is
+  gone (the runtime directory was removed, say at logout) or is another
+  daemon's, and no client is connected, it does the clean shutdown above.
+  A client that is still connected keeps it alive. When the path holds
+  another daemon's socket, the session file and scrollback are left to that
+  daemon (`SessionStore::abandon`) and the path isn't unlinked.
 
 ## 3. Protocol layer (`src/protocol/`)
 

@@ -48,6 +48,9 @@ public:
     // the attached clients, and emits finished() when done.
     void shutdown();
 
+    // How often the socket file is looked at (see checkSocket()).
+    static constexpr int kSocketCheckMs = 5000;
+
 Q_SIGNALS:
     // Shutdown finished; the daemon should exit.
     void finished();
@@ -59,6 +62,22 @@ private:
     using Result = std::expected<QJsonValue, protocol::RpcError>;
     using Handler = std::function<Result(ClientConnection&, const QJsonObject&)>;
     using NotificationHandler = std::function<void(ClientConnection&, const QJsonObject&)>;
+
+    // What is at the socket's path: the file this server listens on, nothing,
+    // or another file (a newer daemon's socket).
+    enum class SocketFile { Ours, Missing, Replaced };
+
+    [[nodiscard]] SocketFile socketFile() const;
+
+    // Shuts the daemon down once nothing can reach it anymore: its socket
+    // file is gone (the runtime directory was removed, say at logout) or is
+    // another daemon's, and no client is still connected. Otherwise it would
+    // run on, shells and all, where no client finds it.
+    void checkSocket();
+
+    // Stops listening. QLocalServer removes the file at its path when it
+    // closes, so a path that now holds another daemon's socket is left alone.
+    void closeSocket();
 
     void registerHandlers();
     void onNewConnection();
@@ -125,6 +144,16 @@ private:
     SessionStore* m_store = nullptr;
     QLocalServer* m_server = nullptr;
     QString m_socketPath;
+
+    // The socket file as it was when listen() made it, to tell it from a
+    // later one at the same path.
+    quint64 m_socketDevice = 0;
+    quint64 m_socketInode = 0;
+    QTimer* m_socketTimer = nullptr;
+
+    // Connections that are open, attached or not.
+    int m_connections = 0;
+
     QHash<QString, Handler> m_handlers;
     QHash<QString, NotificationHandler> m_notificationHandlers;
     quint64 m_nextConnectionId = 1;

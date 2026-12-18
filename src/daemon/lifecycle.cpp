@@ -126,7 +126,10 @@ std::expected<DetachResult, SysError> detach()
 
     // Don't keep the launching directory busy; panes default to $HOME.
     [[maybe_unused]] const int ignored = ::chdir("/");
-    ::umask(077);
+
+    // The umask is left alone: shells inherit it, and files made in a pane
+    // must follow the user's umask, as under the systemd unit. The daemon's
+    // own files (socket, lock, session, history, token) set their modes.
     return DetachResult{std::nullopt, UniqueFd(3)};
 }
 

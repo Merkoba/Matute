@@ -175,10 +175,13 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
     , m_session(session)
     , m_store(store)
     , m_server(new QLocalServer(this))
+    , m_socketTimer(new QTimer(this))
     , m_flusher(new ScreenFlusher(session, this))
     , m_killTimer(new QTimer(this))
 {
     m_killTimer->setSingleShot(true);
+    m_socketTimer->setInterval(kSocketCheckMs);
+    connect(m_socketTimer, &QTimer::timeout, this, &Server::checkSocket);
     connect(m_server, &QLocalServer::newConnection, this, &Server::onNewConnection);
     registerHandlers();
 
@@ -245,9 +248,7 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
 
 Server::~Server()
 {
-    if (m_server->isListening()) {
-        m_server->close();
-    }
+    closeSocket();
 }
 
 std::expected<void, QString> Server::listen(const QString& path)
@@ -265,9 +266,74 @@ std::expected<void, QString> Server::listen(const QString& path)
         return std::unexpected(SysError::fromErrno(QStringLiteral("chmod %1").arg(path)).message());
     }
 
+    struct stat info {};
+
+    if (::stat(path.toLocal8Bit().constData(), &info) != 0) {
+        return std::unexpected(SysError::fromErrno(QStringLiteral("stat %1").arg(path)).message());
+    }
+
     m_socketPath = path;
+    m_socketDevice = info.st_dev;
+    m_socketInode = info.st_ino;
+    m_socketTimer->start();
     qCInfo(lcDaemon) << "listening on" << path;
     return {};
+}
+
+Server::SocketFile Server::socketFile() const
+{
+    struct stat info {};
+
+    if (::stat(m_socketPath.toLocal8Bit().constData(), &info) != 0) {
+        return SocketFile::Missing;
+    }
+
+    return info.st_dev == m_socketDevice && info.st_ino == m_socketInode ? SocketFile::Ours : SocketFile::Replaced;
+}
+
+void Server::checkSocket()
+{
+    // A client that is still connected keeps working without the file: the
+    // daemon goes once the last one has left.
+    if (m_shuttingDown || m_connections > 0) {
+        return;
+    }
+
+    const SocketFile file = socketFile();
+
+    if (file == SocketFile::Ours) {
+        return;
+    }
+
+    qCWarning(lcDaemon) << "the socket" << m_socketPath << (file == SocketFile::Missing ? "is gone" : "belongs to another daemon now")
+                        << "and no client is connected: nothing can reach this daemon, shutting down";
+
+    // The session file and the saved scrollback are the other daemon's by now.
+    if (file == SocketFile::Replaced && m_store != nullptr) {
+        m_store->abandon();
+    }
+
+    shutdown();
+}
+
+void Server::closeSocket()
+{
+    if (m_server == nullptr || !m_server->isListening()) {
+        return;
+    }
+
+    m_socketTimer->stop();
+
+    if (socketFile() != SocketFile::Replaced) {
+        m_server->close();
+        return;
+    }
+
+    // Never closed, so never unlinked: the descriptor goes with the process,
+    // which is exiting. Without a parent nothing deletes (and closes) it.
+    m_server->disconnect(this);
+    m_server->setParent(nullptr);
+    m_server = nullptr;
 }
 
 void Server::shutdown()
@@ -284,7 +350,7 @@ void Server::shutdown()
         m_store->finish();
     }
 
-    m_server->close();
+    closeSocket();
     notifyAttached(method::kSessionDetached, QJsonObject{{QStringLiteral("reason"), QStringLiteral("shutdown")}});
 
     if (m_session.panes().empty()) {
@@ -592,6 +658,7 @@ void Server::onNewConnection()
         }
 
         auto* connection = new ClientConnection(socket, m_nextConnectionId++, this);
+        m_connections += 1;
         connect(connection, &ClientConnection::requestReceived, this, &Server::onRequest);
         connect(connection, &ClientConnection::notificationReceived, this, &Server::onNotification);
         connect(connection, &ClientConnection::closed, this, &Server::onClosed);
@@ -649,7 +716,7 @@ void Server::onNotification(ClientConnection* connection, const protocol::Notifi
 void Server::onClosed(ClientConnection* connection)
 {
     qCDebug(lcIpc) << "client" << connection->id() << "disconnected";
-
+    m_connections -= 1;
     m_flusher->removeClient(connection);
 
     if (m_attached == connection) {

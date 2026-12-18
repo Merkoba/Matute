@@ -100,6 +100,25 @@
               export ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-local-cache
             '';
 
+            # wrapQtAppsHook prefixes QT_PLUGIN_PATH, XDG_DATA_DIRS etc. with
+            # Matute's own paths, and the shells in its panes would inherit
+            # them (a program with another Qt then loads Matute's plugins).
+            # Tell the daemon what was added, as "NAME=value;NAME=value", so
+            # it takes that out of a pane's environment again
+            # (stripWrapperEnvironment in src/daemon/pane.cpp). Runs after the
+            # hook collected its arguments and before it wraps.
+            preFixup = ''
+              matuteWrapperEnv=""
+
+              for ((i = 0; i < ''${#qtWrapperArgs[@]}; i++)); do
+                if [[ ''${qtWrapperArgs[i]} == --prefix ]]; then
+                  matuteWrapperEnv+="''${qtWrapperArgs[i+1]}=''${qtWrapperArgs[i+3]};"
+                fi
+              done
+
+              qtWrapperArgs+=(--set MATUTE_WRAPPER_ENV "$matuteWrapperEnv")
+            '';
+
             meta = {
               description = "Terminal environment for working with coding agents";
               license = pkgs.lib.licenses.gpl3Only;

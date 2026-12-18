@@ -195,7 +195,8 @@ public:
     // Shows saved history (historyText() of an earlier pane) in this new
     // terminal, before its shell prints anything, followed by `note` on a
     // line of its own in reverse video, so it can't be taken for live
-    // output. The text goes through sanitizeHistory() first.
+    // output. The text goes through sanitizeHistory() first, and the notes
+    // of earlier restores it holds are left out, so only this one shows.
     void restoreHistory(QByteArrayView text, const QString& note);
 
     // Every place `text` occurs on the active screen, scrollback included

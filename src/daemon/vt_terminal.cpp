@@ -1613,6 +1613,99 @@ QByteArray sanitizeHistory(QByteArrayView bytes)
     return out.toUtf8();
 }
 
+namespace {
+
+// Whether a line of saved history (sanitized, without its line end) is the
+// bar restoreHistory() draws: one faint, reverse-video run of text that
+// starts and ends with a space, and nothing else. Told by its style and not
+// its words, so a reworded note is still found.
+bool isRestoreNote(QByteArrayView line)
+{
+    bool faint = false;
+    bool reverse = false;
+    bool other = false;
+    qsizetype i = 0;
+
+    // Reads the SGR sequences at i (the only escapes sanitizeHistory keeps).
+    const auto readStyles = [&] {
+        while (line.sliced(i).startsWith("\x1b[")) {
+            const qsizetype end = line.indexOf('m', i);
+
+            if (end < 0) {
+                return;
+            }
+
+            for (const QByteArray& param : line.sliced(i + 2, end - i - 2).toByteArray().split(';')) {
+                if (param.isEmpty() || param == "0") {
+                    faint = false;
+                    reverse = false;
+                    other = false;
+                } else if (param == "2") {
+                    faint = true;
+                } else if (param == "7") {
+                    reverse = true;
+                } else {
+                    other = true;
+                }
+            }
+
+            i = end + 1;
+        }
+    };
+
+    readStyles();
+
+    if (!faint || !reverse || other) {
+        return false;
+    }
+
+    const qsizetype escape = line.indexOf('\x1b', i);
+    const QByteArrayView body = line.sliced(i, (escape < 0 ? line.size() : escape) - i);
+
+    if (body.size() < 3 || !body.startsWith(' ') || !body.endsWith(' ')) {
+        return false;
+    }
+
+    // Only styles (the reset) may follow the text.
+    i += body.size();
+    readStyles();
+
+    return i == line.size();
+}
+
+// Saved history without the bars of earlier restores: a pane restored many
+// times over would otherwise pile them up, one per restore.
+QByteArray dropRestoreNotes(QByteArrayView text)
+{
+    QByteArray out;
+    out.reserve(text.size());
+    qsizetype start = 0;
+
+    while (start < text.size()) {
+        const qsizetype newline = text.indexOf('\n', start);
+        const qsizetype end = newline < 0 ? text.size() : newline + 1;
+        const QByteArrayView line = text.sliced(start, end - start);
+        QByteArrayView content = line;
+        start = end;
+
+        if (content.endsWith('\n')) {
+            content.chop(1);
+        }
+
+        if (content.endsWith('\r')) {
+            content.chop(1);
+        }
+
+        if (!isRestoreNote(content)) {
+            out.append(line);
+        }
+    }
+
+    return out;
+}
+
+} // namespace
+
 QByteArray VtTerminal::historyText(std::size_t maxRows) const
 {
     const Impl& impl = *m_impl;
@@ -1650,7 +1743,9 @@ QByteArray VtTerminal::historyText(std::size_t maxRows) const
 
 void VtTerminal::restoreHistory(QByteArrayView text, const QString& note)
 {
-    const QByteArray safe = sanitizeHistory(text);
+    // Only the note written below stays: the ones of earlier restores, saved
+    // with the text, would stack up above it.
+    const QByteArray safe = dropRestoreNotes(sanitizeHistory(text));
 
     if (safe.trimmed().isEmpty()) {
         return;

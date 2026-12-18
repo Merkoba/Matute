@@ -129,6 +129,10 @@ public:
     // time and stops, so the panes dying doesn't empty the file.
     void finish();
 
+    // Stops without writing anything: the files belong to another daemon
+    // now (one that took this one's place).
+    void abandon();
+
 private:
     // Something that is saved may have changed: write soon.
     void scheduleWrite();

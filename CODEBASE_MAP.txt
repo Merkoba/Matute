@@ -30,7 +30,8 @@ Root
                         toml++ 3.5.1 when no system toml++ >= 3.5.1 (src/config/CMakeLists.txt).
   cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_BUILD_COMMIT) every build; changes with
                         each commit/dirty flip, so only the files that show the commit include it (daemon/ctl main, About).
-  flake.nix / flake.lock  Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs);
+  flake.nix / flake.lock  Package preFixup: MATUTE_WRAPPER_ENV = what wrapQtAppsHook prefixes (stripped from panes'
+                        environments by stripWrapperEnvironment, src/daemon/pane.cpp). Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs);
                         toml++ 3.5.1 (pkgs.tomlplusplus overridden: nixpkgs has 3.4.0, see comment) headers in the
                         devShell and the package. devShell disables fortify
                         hardening (the cc wrapper would add -O2 to Debug builds). Package uses MATUTE_GHOSTTY_CPU=baseline.
@@ -259,7 +260,9 @@ src/daemon/   (library matute_daemon + executable matuted)
                         snapshot of the panes clients see at once); a congested client is skipped (resumes on drained)
                         without holding the others; a mirror gets at most one update per pane per kMirrorIntervalMs;
                         binary or JSON per client.
-  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), handler table, SessionSettings +
+  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), checkSocket (every kSocketCheckMs: socket file gone or
+                        another daemon's + no connection -> shutdown; Replaced -> SessionStore::abandon, closeSocket doesn't unlink),
+                        handler table, SessionSettings +
                         parseSessionSettings/applySessionSettings (attach + session.configure; restore_session -> SessionStore::setEnabled,
                         restore_scrollback -> setHistoryEnabled, cursor_shape -> Session::setCursorStyle; true = redraw the visible panes),
                         handleSearch (pane.search -> VtTerminal::search), handleHyperlink (pane.hyperlink -> VtTerminal::hyperlinkAt),
@@ -990,10 +993,11 @@ Saved history: Session::paneOutput -> SessionStore m_unsaved; every 30 s, in fin
   writeHistory / writePaneHistory -> VtTerminal::historyText (last 2000 rows, VT text) -> <state>/scrollback/pane-<id>.vt (0600);
   a session write then prunes the files of panes that are gone (pruneHistory);
   restore: SessionStore::restoreOnce -> Session::restore(saved, loadHistory) -> VtTerminal::restoreHistory
-  (sanitizeHistory, then the "Restored history, saved …" line) -> removeHistory (old ids).
+  (sanitizeHistory, dropRestoreNotes for the lines of earlier restores, then the "Restored history, saved …" line) -> removeHistory (old ids).
 Session restore: new daemon, first session.attach with restore_session (config session.restore, theme::sessionSettings)
   -> Server::applySessionSettings -> SessionStore::setEnabled -> Server::handleAttach -> SessionStore::restoreOnce
   -> parseSession -> Session::restore -> addTab per saved tab (buildTemplate: new shells in the saved directories).
+Orphaned daemon: Server::checkSocket (5 s timer): socketFile() Missing/Replaced and m_connections == 0 -> Server::shutdown.
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> SessionStore::finish (last write) -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
 Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.

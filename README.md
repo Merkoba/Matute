@@ -358,7 +358,8 @@ Matute prints one line in reverse video:
 
 Everything above that line is a record of the earlier session, not live
 output: the programs are gone and their prompts don't take input. Your new
-shell starts below it. A pane that was showing a full-screen program (an
+shell starts below it, and only the latest restore's line is shown: the
+ones from earlier restarts are dropped. A pane that was showing a full-screen program (an
 editor, `htop`) keeps the history from before that program started. Since
 terminal text can contain anything you typed or printed, you can turn this
 off, which also deletes what was saved:

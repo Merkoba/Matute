@@ -317,6 +317,10 @@ void TestDaemonClient::initTestCase()
     qputenv("MATUTE_DAEMON", MATUTED_PATH);
     qputenv("MATUTE_SHELL", shell.toLocal8Bit());
 
+    // run.sh exports the dev daemon's state directory: the session file,
+    // saved scrollback and web token there are not this test's to touch.
+    qputenv("MATUTE_STATE_DIR", m_dir.filePath(QStringLiteral("state")).toLocal8Bit());
+
     // Every test starts a daemon anew in the same runtime directory: none
     // may get the previous test's tabs back.
     qputenv("MATUTE_SESSION_RESTORE", "0");

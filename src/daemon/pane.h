@@ -13,6 +13,7 @@
 #include <QObject>
 #include <QString>
 
+class QProcessEnvironment;
 class QTimer;
 
 #include <expected>
@@ -211,6 +212,15 @@ private:
 // The host is local when empty, localhost, or this machine's name with or
 // without a domain ("box" and "box.lan" both match a machine named either).
 QString decodeOsc7Path(const QString& raw);
+
+// Takes out of the environment what a packaging wrapper put in for Matute's
+// own programs, so that panes get the environment Matute was started from.
+// MATUTE_WRAPPER_ENV lists it as "NAME=value;NAME=value" (the Nix package's
+// wrapper sets it, flake.nix): each value's ':'-separated entries are removed
+// from that variable's list, a list left empty goes away, and so does
+// MATUTE_WRAPPER_ENV itself. Without that, programs run in a pane would load
+// Matute's Qt plugins (QT_PLUGIN_PATH), which may not match their own Qt.
+void stripWrapperEnvironment(QProcessEnvironment& environment);
 
 // The host and path of an OSC 7 value that names another machine (the shell
 // is inside ssh), or nullopt for local or malformed values.

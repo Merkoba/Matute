@@ -422,6 +422,7 @@ void SessionStore::restoreOnce()
     for (const Pane* pane : m_session.panes()) {
         m_unsaved.insert(pane->id());
     }
+
     qCInfo(lcDaemon) << "restored" << restored << "of" << saved->tabs.size() + saved->skippedTabs << "saved tabs from" << m_path;
 
     // Something was lost on the way: the next write drops it from the file.
@@ -450,6 +451,13 @@ void SessionStore::finish()
 
     m_finished = true;
     m_timer.stop();
+}
+
+void SessionStore::abandon()
+{
+    m_finished = true;
+    m_timer.stop();
+    m_historyTimer.stop();
 }
 
 void SessionStore::scheduleWrite()

@@ -5,6 +5,7 @@
 #include "daemon/vt_terminal.h"
 
 #include <QHostInfo>
+#include <QProcessEnvironment>
 #include <QTest>
 
 #include <algorithm>
@@ -29,6 +30,7 @@ private Q_SLOTS:
     void programStatus();
     void resize();
     void osc7Decoding();
+    void wrapperEnvironmentIsStripped();
     void snapshotFullThenPartial();
     void damageAccumulates();
     void stylesUseTheme();
@@ -237,6 +239,32 @@ void TestVtTerminal::resize()
     QCOMPARE((*vt)->cols(), 100);
     QCOMPARE((*vt)->rows(), 40);
     QVERIFY(!(*vt)->resize(0, 40, 9, 18));
+}
+
+// What the Nix wrapper prefixed for Matute's programs must not reach a pane.
+void TestVtTerminal::wrapperEnvironmentIsStripped()
+{
+    QProcessEnvironment environment;
+    environment.insert(QStringLiteral("MATUTE_WRAPPER_ENV"), QStringLiteral("QT_PLUGIN_PATH=/w/a;QT_PLUGIN_PATH=/w/b;XDG_DATA_DIRS=/w/share;QML_PATH=/w/qml;GONE=/w/x;"));
+
+    // Prefixed twice: the GUI's wrapper, then the daemon's.
+    environment.insert(QStringLiteral("QT_PLUGIN_PATH"), QStringLiteral("/w/a:/w/b:/w/a:/w/b:/mine/plugins"));
+    environment.insert(QStringLiteral("XDG_DATA_DIRS"), QStringLiteral("/w/share:/usr/share:/w/share-not"));
+    environment.insert(QStringLiteral("QML_PATH"), QStringLiteral("/w/qml"));
+    environment.insert(QStringLiteral("PATH"), QStringLiteral("/w/a:/bin"));
+    matute::daemon::stripWrapperEnvironment(environment);
+    QCOMPARE(environment.value(QStringLiteral("QT_PLUGIN_PATH")), QStringLiteral("/mine/plugins"));
+    QCOMPARE(environment.value(QStringLiteral("XDG_DATA_DIRS")), QStringLiteral("/usr/share:/w/share-not"));
+    QVERIFY(!environment.contains(QStringLiteral("QML_PATH")));
+    QVERIFY(!environment.contains(QStringLiteral("GONE")));
+    QVERIFY(!environment.contains(QStringLiteral("MATUTE_WRAPPER_ENV")));
+    QCOMPARE(environment.value(QStringLiteral("PATH")), QStringLiteral("/w/a:/bin"));
+
+    // Nothing listed: nothing changes.
+    QProcessEnvironment plain;
+    plain.insert(QStringLiteral("QT_PLUGIN_PATH"), QStringLiteral("/mine/plugins"));
+    matute::daemon::stripWrapperEnvironment(plain);
+    QCOMPARE(plain.value(QStringLiteral("QT_PLUGIN_PATH")), QStringLiteral("/mine/plugins"));
 }
 
 void TestVtTerminal::osc7Decoding()
@@ -911,6 +939,18 @@ void TestVtTerminal::historyRoundTrip()
     QVERIFY(note > lines.indexOf(QStringLiteral("red prompt$")));
     QCOMPARE(lines.last(), QStringLiteral("new$"));
     QVERIFY(replies.isEmpty());
+
+    // Restored again: the first restore's note is gone, the new one is the
+    // only one, and a line that merely reads like it stays.
+    (*fresh)->write("\r\n Restored history \r\n");
+    auto again = VtTerminal::create(20, 3, {});
+    QVERIFY(again.has_value());
+    (*again)->restoreHistory((*fresh)->historyText(100), QStringLiteral("Restored later"));
+    const QStringList twice = (*again)->plainText(true).split(QLatin1Char('\n'));
+    QCOMPARE(twice.count(QStringLiteral(" Restored history")), 1);
+    QCOMPARE(twice.count(QStringLiteral(" Restored later")), 1);
+    QVERIFY(twice.contains(QStringLiteral("new$")));
+    QVERIFY(twice.indexOf(QStringLiteral(" Restored later")) > twice.indexOf(QStringLiteral(" Restored history")));
 
     // Nothing saved: nothing shown, not even the note.
     auto empty = VtTerminal::create(20, 3, {});

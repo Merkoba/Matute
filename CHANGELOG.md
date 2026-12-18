@@ -23,6 +23,24 @@ were written up afterwards from the commit history.
   `command-palette = "ctrl+shift+p"`, `font-bigger = "ctrl+="` etc. under
   `[keybindings]` bring them back.
 
+### Fixed
+
+- **File permissions in panes**: shells started by the daemon the GUI
+  launches no longer run under umask 077, so files made in a pane get the
+  user's usual permissions (0644 rather than 0600), as under the systemd
+  unit.
+- **Unreachable daemons**: a daemon whose socket file is gone (its runtime
+  directory was removed, for example at logout) and that no window is
+  connected to now shuts down, instead of running on with its shells where
+  nothing can find it.
+- **Nix package**: the Qt paths the package's wrapper adds for Matute
+  itself (`QT_PLUGIN_PATH`, `XDG_DATA_DIRS`, …) no longer leak into the
+  shells in its panes, where they could make programs built with another Qt
+  load Matute's plugins.
+- **One "Restored history" line**: a pane restored several times showed
+  the line of every earlier restart, one under another when nothing had
+  been printed in between. Only the latest restore's line is shown now.
+
 ## 1.9.0 (2026-12-17)
 
 ### Added

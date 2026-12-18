@@ -44,6 +44,7 @@ QStringList shellEnvironment(protocol::PaneId id, const QString& socketPath)
     environment.remove(QStringLiteral("MATUTE_LOG_FILE"));
     environment.remove(QStringLiteral("MATUTE_SHELL"));
 
+    stripWrapperEnvironment(environment);
     return environment.toStringList();
 }
 
@@ -100,6 +101,35 @@ bool isLocalHost(const QString& host)
 }
 
 } // namespace
+
+void stripWrapperEnvironment(QProcessEnvironment& environment)
+{
+    const QString variable = QStringLiteral("MATUTE_WRAPPER_ENV");
+    const QString wrapped = environment.value(variable);
+    environment.remove(variable);
+
+    for (const QString& entry : wrapped.split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        const qsizetype equals = entry.indexOf(QLatin1Char('='));
+        const QString name = entry.left(equals);
+
+        if (equals <= 0 || !environment.contains(name)) {
+            continue;
+        }
+
+        const QStringList added = entry.sliced(equals + 1).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        QStringList kept = environment.value(name).split(QLatin1Char(':'), Qt::SkipEmptyParts);
+
+        kept.removeIf([&added](const QString& item) {
+            return added.contains(item);
+        });
+
+        if (kept.isEmpty()) {
+            environment.remove(name);
+        } else {
+            environment.insert(name, kept.join(QLatin1Char(':')));
+        }
+    }
+}
 
 QString decodeOsc7Path(const QString& raw)
 {

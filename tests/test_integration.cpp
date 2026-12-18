@@ -57,6 +57,7 @@ private Q_SLOTS:
     void sessionRestore();
     void shellExitClosesTab();
     void paneMetaNamesTheRunningProgram();
+    void daemonWithoutSocketExits();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
 
@@ -1595,6 +1596,43 @@ void TestIntegration::paneMetaNamesTheRunningProgram()
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
     QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
     gui.disconnect();
+}
+
+// A daemon whose socket file is gone (its runtime directory was cleaned,
+// its test was killed) can't be reached by anything: it must not run on.
+void TestIntegration::daemonWithoutSocketExits()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString runtime = dir.filePath(QStringLiteral("runtime"));
+    const QString socket = runtime + QStringLiteral("/matuted.sock");
+    QVERIFY(QDir().mkpath(runtime));
+    QVERIFY(::chmod(runtime.toLocal8Bit().constData(), 0700) == 0);
+    QProcessEnvironment env = m_env;
+    env.insert(QStringLiteral("MATUTE_RUNTIME_DIR"), runtime);
+    env.insert(QStringLiteral("MATUTE_STATE_DIR"), dir.filePath(QStringLiteral("state")));
+    QProcess daemon;
+    daemon.setProcessEnvironment(env);
+    daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    daemon.start(QStringLiteral(MATUTED_PATH), {});
+    QDeadlineTimer deadline(10000);
+
+    while (!QFile::exists(socket) && !deadline.hasExpired()) {
+        QThread::msleep(20);
+    }
+
+    QVERIFY(QFile::exists(socket));
+
+    // A pane, so that there are shells to take down too.
+    QProcessEnvironment override;
+    override.insert(QStringLiteral("MATUTE_RUNTIME_DIR"), runtime);
+    QCOMPARE(ctl({QStringLiteral("new-tab")}, override).exitCode, 0);
+
+    // The daemon looks every few seconds (Server::kSocketCheckMs).
+    QVERIFY(QFile::remove(socket));
+    QVERIFY(daemon.waitForFinished(20000));
+    QCOMPARE(daemon.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(daemon.exitCode(), 0);
 }
 
 void TestIntegration::secondDaemonExitsQuietly()
