@@ -421,17 +421,24 @@ belong to the same job (the agent in the tab, its tests and a log in two
 subtabs) without a row each in the sidebar. **New Subtab** in a tab's menu
 (or `new-subtab` under `[keybindings]`, or the command palette) opens one
 under the active tab; a pane's menu has **Move to New Subtab** for a pane of
-a split. The sidebar shows a tab's subtabs, indented under it, only while
-you are in that group. Every other group is folded into its tab's row,
-which then shows how many subtabs it holds (`+2`) and the most urgent agent
+a split. The sidebar shows a tab's subtabs indented under it. The chevron
+that shows on the tab's row under the pointer (or **Collapse Group** / **Expand Group** in the menu, or
+`toggle-group` under `[keybindings]`) folds the group into that one row and
+back; it stays the way you leave it, also after a restart, and opens by
+itself only when a tab joins it. A collapsed group's row
+shows how many subtabs it holds (`+2`) and the most urgent agent
 state of all of them. A click on it goes to the tab of the group that is
 asking for you (an agent waiting or done, else an unread bell), or else
-back to the one you used last. Subtabs wear their tab's color unless given their own.
+back to the one you used last, and leaves the group collapsed. With
+`tabs.auto-collapse = true` the sidebar folds the groups itself instead:
+only the group you are in shows its subtabs. Subtabs wear their tab's color unless given their own.
 Previous Tab and Next Tab (and Go to Tab 1–8) step from group to group;
 `previous-subtab` and `next-subtab` step through the tab and its subtabs.
 Dragging moves a subtab within its group and a tab together with its
-subtabs; **Move Out of Group** makes a subtab a tab again and **Make Subtab
-Of** puts a tab (with its subtabs) under another. Closing a tab that has
+subtabs; **Move Out of Group** makes a subtab a tab again, **Make Subtab
+Of** puts a tab (with its subtabs) under another, and **Promote to Parent**
+makes a subtab the tab of its group: the two trade places, and it takes the
+old tab's color and icon if it has none of its own. Closing a tab that has
 subtabs always asks first, whatever `tabs.confirm-close` says and even
 when nothing is running: **Close Group** closes it with its subtabs,
 **Close Only This Tab** leaves them, and the first subtab takes its place. A filter lists
@@ -677,6 +684,15 @@ hide it:
 
 ```toml
 tabs.pane-count = false
+```
+
+A tab's subtabs stay shown or collapsed the way you left them with the
+chevron on its row. To have the sidebar do it by itself, showing only the
+subtabs of the group you are in (the list then changes as you move between
+tabs):
+
+```toml
+tabs.auto-collapse = true
 ```
 
 Each tab has a small colored icon in front of its name, to find it at a

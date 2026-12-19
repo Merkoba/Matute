@@ -95,6 +95,10 @@ QByteArray serializeSession(const SavedSession& session)
             object.insert(QStringLiteral("subtab"), true);
         }
 
+        if (tab.collapsed) {
+            object.insert(QStringLiteral("collapsed"), true);
+        }
+
         tabs.append(object);
     }
 
@@ -187,6 +191,7 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
             .layout = std::move(*layout),
             .history = history,
             .subtab = subtab,
+            .collapsed = !subtab && object.value(QLatin1String("collapsed")).toBool(),
         });
     }
 

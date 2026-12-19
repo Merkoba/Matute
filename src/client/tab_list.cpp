@@ -73,6 +73,11 @@ constexpr qreal kRingPulseMin = 0.25;
 constexpr int kSubtabIndent = 14;
 
 constexpr int kCloseSize = 22;
+
+// The fold button of a row heading a group: the chevron's square and its
+// distance from the close button.
+constexpr int kFoldSize = 20;
+constexpr int kFoldGap = 2;
 constexpr int kAccentBarWidth = 2;
 
 // Scroll indicator: width, shown time after scrolling, fade.
@@ -424,11 +429,11 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
     m_scroll = std::clamp(m_scroll, 0, maxScroll());
 
     if (layout.activeTab != previousActive) {
-        ensureVisible(indexOf(layout.activeTab));
+        ensureVisible(rowOf(layout.activeTab));
     }
 
     if (m_renaming != 0) {
-        m_editor->setGeometry(titleRect(rowRect(m_renaming)));
+        m_editor->setGeometry(titleRect(m_renaming));
     }
 
     updateAnimation();
@@ -445,6 +450,23 @@ void TabList::setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes)
     }
 
     updateAnimation();
+    update();
+}
+
+void TabList::settingsChanged()
+{
+    applyFilter();
+
+    // Subtabs whose group folded leave the selection, like in a new layout.
+    std::erase_if(m_selected, [this](protocol::TabId tab) {
+        return indexOf(tab) < 0;
+    });
+
+    if (m_renaming != 0 && indexOf(m_renaming) < 0) {
+        finishRename(false);
+    }
+
+    ensureVisible(rowOf(m_filter.isEmpty() ? m_layout.activeTab : m_highlighted));
     update();
 }
 
@@ -476,7 +498,7 @@ void TabList::setFilter(const QString& text)
     m_highlighted = m_filter.isEmpty() || m_visible.empty() ? 0 : tabAt(0).id;
 
     m_scroll = 0;
-    ensureVisible(indexOf(m_filter.isEmpty() ? m_layout.activeTab : m_highlighted));
+    ensureVisible(rowOf(m_filter.isEmpty() ? m_layout.activeTab : m_highlighted));
     update();
 }
 
@@ -539,7 +561,10 @@ void TabList::buildRows()
 {
     m_visible.clear();
     const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
-    m_openGroup = active == m_layout.tabs.end() || m_foldAll || !m_filter.isEmpty() ? 0 : protocol::groupOf(*active);
+    m_activeGroup = active == m_layout.tabs.end() ? 0 : protocol::groupOf(*active);
+
+    // Whether the group being walked is collapsed (its tab comes first).
+    bool folded = false;
 
     for (std::size_t i = 0; i < m_layout.tabs.size(); ++i) {
         const protocol::TabLayout& tab = m_layout.tabs.at(i);
@@ -553,16 +578,41 @@ void TabList::buildRows()
             continue;
         }
 
-        if (tab.parent == 0 || tab.parent == m_openGroup) {
+        if (tab.parent == 0) {
+            folded = groupFolded(tab);
+        }
+
+        if (tab.parent == 0 || !folded) {
             m_visible.push_back(i);
         }
     }
 }
 
+bool TabList::groupFolded(const protocol::TabLayout& head) const
+{
+    // A filter's rows are single tabs.
+    if (!m_filter.isEmpty()) {
+        return false;
+    }
+
+    if (m_foldAll) {
+        return true;
+    }
+
+    return theme::settings().tabAutoCollapse ? head.id != m_activeGroup : head.collapsed;
+}
+
+int TabList::rowOf(protocol::TabId tab) const
+{
+    const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
+    const int own = indexOf(tab);
+    return own >= 0 || found == m_layout.tabs.end() ? own : indexOf(protocol::groupOf(*found));
+}
+
 int TabList::foldedSubtabs(const protocol::TabLayout& tab) const
 {
-    // A filter's rows are single tabs; so are subtabs and the open group's.
-    if (!m_filter.isEmpty() || tab.parent != 0 || tab.id == m_openGroup) {
+    // Subtabs are single tabs; so are the tabs of a group that isn't collapsed.
+    if (tab.parent != 0 || !groupFolded(tab)) {
         return 0;
     }
 
@@ -624,11 +674,14 @@ protocol::TabId TabList::foldedRowTarget(const protocol::TabLayout& tab) const
 std::vector<protocol::TabId> TabList::withFolded(const std::vector<protocol::TabId>& tabs) const
 {
     std::vector<protocol::TabId> out;
+    bool folded = false;
 
     for (const protocol::TabLayout& tab : m_layout.tabs) {
-        const bool folded = tab.parent != 0 && m_filter.isEmpty() && tab.parent != m_openGroup;
+        if (tab.parent == 0) {
+            folded = groupFolded(tab);
+        }
 
-        if (std::ranges::contains(tabs, tab.id) || (folded && std::ranges::contains(tabs, tab.parent))) {
+        if (std::ranges::contains(tabs, tab.id) || (tab.parent != 0 && folded && std::ranges::contains(tabs, tab.parent))) {
             out.push_back(tab.id);
         }
     }
@@ -759,7 +812,7 @@ void TabList::selectRange(protocol::TabId tab)
     int from = indexOf(m_anchor);
 
     if (from < 0) {
-        from = indexOf(m_layout.activeTab);
+        from = rowOf(m_layout.activeTab);
     }
 
     const int to = indexOf(tab);
@@ -1094,11 +1147,37 @@ int TabList::textOffset()
     return theme::settings().tabIcons ? kBadgeLeft + kBadgeSize + 10 : kStateSlot + 6;
 }
 
-QRect TabList::titleRect(const QRect& row) const
+QRect TabList::foldButtonRect(protocol::TabId tab) const
 {
-    // The editor covers the title line, leaving the close button free.
-    const int left = textOffset() - 2;
-    return {row.left() + left, row.top() + 3, row.width() - left - kCloseSize - 12, 20};
+    const int index = indexOf(tab);
+    return index < 0 ? QRect() : foldRect(tabAt(index), rowRectAt(index));
+}
+
+QRect TabList::foldRect(const protocol::TabLayout& tab, const QRect& row) const
+{
+    const bool byHand = !theme::settings().tabAutoCollapse && m_filter.isEmpty() && !m_foldAll;
+
+    if (row.isNull() || !byHand || tab.parent != 0 || std::ranges::count(m_layout.tabs, tab.id, &protocol::TabLayout::parent) == 0) {
+        return {};
+    }
+
+    return {row.right() - kCloseSize - 6 - kFoldGap - kFoldSize, row.center().y() - (kFoldSize / 2) + 1, kFoldSize, kFoldSize};
+}
+
+bool TabList::onRowButton(protocol::TabId tab, QPoint position) const
+{
+    return closeButtonRect(tab).contains(position) || foldButtonRect(tab).contains(position);
+}
+
+QRect TabList::titleRect(protocol::TabId tab) const
+{
+    const QRect row = rowRect(tab);
+    const QRect fold = foldButtonRect(tab);
+
+    // The editor covers the title line, leaving the row's buttons free.
+    const int left = row.left() + textOffset() - 2;
+    const int right = fold.isNull() ? row.right() - kCloseSize - 12 : fold.left() - 5;
+    return {left, row.top() + 3, right - left + 1, 20};
 }
 
 void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, const QRectF& row) const
@@ -1187,7 +1266,7 @@ void TabList::scrollBy(int delta)
         m_scroll = scroll;
 
         if (m_renaming != 0) {
-            m_editor->setGeometry(titleRect(rowRect(m_renaming)));
+            m_editor->setGeometry(titleRect(m_renaming));
         }
 
         pokeScrollIndicator();
@@ -1291,7 +1370,11 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         return;
     }
 
-    const bool active = tab.id == m_layout.activeTab;
+    const int folded = foldedSubtabs(tab);
+
+    // A collapsed group's row stands for all its tabs, the active one too.
+    const bool active = tab.id == m_layout.activeTab || (folded > 0 && tab.id == m_activeGroup);
+
     const bool hovered = !m_dragging && m_hovered == tab.id;
     const bool selected = m_selected.contains(tab.id);
     const bool highlighted = m_highlighted == tab.id;
@@ -1378,16 +1461,18 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
 
     // Title line: name, then muted pills: the pane count when the tab is
     // split (unless tabs.pane-count is off), and "+N" for the subtabs a
-    // collapsed group's row stands for.
+    // collapsed group's row stands for. The row's buttons (close, and the
+    // fold button of a group) show together, and take their room only then.
     const bool showClose = active || hovered || dragged || selected;
+    const QRectF fold = showClose ? QRectF(foldRect(tab, row)) : QRectF();
     const qreal textLeft = area.left() + textOffset();
-    const qreal textRight = area.right() - (showClose ? kCloseSize + 10 : 10);
+    const qreal buttonsLeft = fold.isNull() ? area.right() - kCloseSize : fold.left() + 6;
+    const qreal textRight = showClose ? buttonsLeft - 10 : area.right() - 10;
     const QFont titleFont = theme::uiFont(theme::kUiTextPx, active || bell ? QFont::Medium : QFont::Normal);
     const QFont smallFont = theme::uiFont(theme::kUiSmallPx);
     const QFontMetricsF titleMetrics(titleFont);
     const QFontMetricsF smallMetrics(smallFont);
     const auto paneCount = protocol::panesInOrder(tab.root).size();
-    const int folded = foldedSubtabs(tab);
     QStringList pills;
 
     if (theme::settings().tabPaneCount && paneCount > 1) {
@@ -1439,6 +1524,20 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         painter.drawText(cwdArea, Qt::AlignLeft | Qt::AlignVCenter, smallMetrics.elidedText(cwd, Qt::ElideLeft, cwdArea.width()));
     }
 
+    // The fold button: a chevron pointing down at the subtabs, or right
+    // while they are folded away.
+    if (!fold.isNull()) {
+        const bool foldHovered = hovered && m_hoveringFold;
+
+        if (foldHovered) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(theme::color(theme::kBorder));
+            painter.drawRoundedRect(fold, 4, 4);
+        }
+
+        paintIcon(painter, fold, folded > 0 ? Icon::ChevronRight : Icon::ChevronDown, 14, theme::color(foldHovered ? theme::kText : theme::kTextMuted));
+    }
+
     if (showClose) {
         QRectF close(area.right() - kCloseSize - 6, area.center().y() - (kCloseSize / 2.0) + 1, kCloseSize, kCloseSize);
         const bool closeHovered = hovered && m_hoveringClose;
@@ -1477,7 +1576,7 @@ void TabList::resizeEvent(QResizeEvent* event)
     m_scroll = std::clamp(m_scroll, 0, maxScroll());
 
     if (m_renaming != 0) {
-        m_editor->setGeometry(titleRect(rowRect(m_renaming)));
+        m_editor->setGeometry(titleRect(m_renaming));
     }
 }
 
@@ -1511,15 +1610,20 @@ bool TabList::event(QEvent* event)
         const auto* help = dynamic_cast<QHelpEvent*>(event);
         const int index = help != nullptr ? indexAt(help->pos()) : -1;
         QString text;
+        QRect zone;
 
         if (index >= 0 && stateRect(rowRectAt(index)).contains(help->pos())) {
             const protocol::TabLayout& tab = tabAt(index);
             const protocol::PaneId pane = rowUrgentPane(tab);
             text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
+            zone = stateRect(rowRectAt(index));
 
             if (text.isEmpty() && rowHasBell(tab)) {
                 text = QStringLiteral("Bell");
             }
+        } else if (index >= 0 && foldRect(tabAt(index), rowRectAt(index)).contains(help->pos())) {
+            text = foldedSubtabs(tabAt(index)) > 0 ? QStringLiteral("Expand Group") : QStringLiteral("Collapse Group");
+            zone = foldRect(tabAt(index), rowRectAt(index));
         }
 
         if (text.isEmpty()) {
@@ -1527,7 +1631,7 @@ bool TabList::event(QEvent* event)
             event->ignore();
         } else {
             // The agent's message is untrusted: keep it from rendering as rich text.
-            QToolTip::showText(help->globalPos(), Qt::convertFromPlainText(text, Qt::WhiteSpaceNormal), this, stateRect(rowRectAt(index)));
+            QToolTip::showText(help->globalPos(), Qt::convertFromPlainText(text, Qt::WhiteSpaceNormal), this, zone);
         }
 
         return true;
@@ -1566,6 +1670,7 @@ void TabList::leaveEvent(QEvent* event)
 {
     m_hoveringList = false;
     m_hoveringClose = false;
+    m_hoveringFold = false;
     setHovered(0);
     m_indicatorHold->start();
     QWidget::leaveEvent(event);
@@ -1583,10 +1688,10 @@ void TabList::mousePressEvent(QMouseEvent* event)
     const protocol::TabId tab = tabAt(index).id;
     const Qt::KeyboardModifiers modifiers = event->modifiers();
 
-    if (event->button() == Qt::LeftButton && !closeButtonRect(tab).contains(position) && modifiers.testFlag(Qt::ShiftModifier)) {
+    if (event->button() == Qt::LeftButton && !onRowButton(tab, position) && modifiers.testFlag(Qt::ShiftModifier)) {
         selectRange(tab);
         focusForSelection();
-    } else if (event->button() == Qt::LeftButton && !closeButtonRect(tab).contains(position) && modifiers.testFlag(Qt::ControlModifier)) {
+    } else if (event->button() == Qt::LeftButton && !onRowButton(tab, position) && modifiers.testFlag(Qt::ControlModifier)) {
         toggleSelected(tab);
         focusForSelection();
     } else if (event->button() == Qt::LeftButton) {
@@ -1627,9 +1732,11 @@ void TabList::mouseMoveEvent(QMouseEvent* event)
     const protocol::TabId tab = index >= 0 ? tabAt(index).id : 0;
     setHovered(tab);
     const bool overClose = tab != 0 && closeButtonRect(tab).contains(position);
+    const bool overFold = tab != 0 && foldButtonRect(tab).contains(position);
 
-    if (overClose != m_hoveringClose) {
+    if (overClose != m_hoveringClose || overFold != m_hoveringFold) {
         m_hoveringClose = overClose;
+        m_hoveringFold = overFold;
         update();
     }
 }
@@ -1710,9 +1817,16 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    // A collapsed group opens on the tab that asks for attention, else
-    // where it was left.
     const int row = indexOf(tab);
+
+    // The chevron folds or unfolds the group; the daemon's layout shows it.
+    if (row >= 0 && foldButtonRect(tab).contains(event->position().toPoint())) {
+        Q_EMIT collapseRequested(tab, foldedSubtabs(tabAt(row)) == 0);
+        return;
+    }
+
+    // A click on a collapsed group's row goes to the tab that asks for
+    // attention, else where the group was left.
     const protocol::TabId opened = row >= 0 && foldedSubtabs(tabAt(row)) > 0 ? foldedRowTarget(tabAt(row)) : tab;
 
     // A plain click ends selecting, any sticky bell on the tab and (unless
@@ -1754,7 +1868,7 @@ void TabList::mouseDoubleClickEvent(QMouseEvent* event)
         return;
     }
 
-    if (!closeButtonRect(tab).contains(position)) {
+    if (!onRowButton(tab, position)) {
         startRename(tab);
     }
 }
@@ -1780,7 +1894,7 @@ void TabList::startRename(protocol::TabId tab)
     m_renaming = tab;
     m_editor->setText(layout.name);
     m_editor->selectAll();
-    m_editor->setGeometry(titleRect(rowRect(tab)));
+    m_editor->setGeometry(titleRect(tab));
     m_editor->show();
     m_editor->setFocus();
     update();
@@ -1938,15 +2052,37 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
 
     const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
     const bool subtab = found != m_layout.tabs.end() && found->parent != 0;
+    const auto head = found != m_layout.tabs.end() ? std::ranges::find(m_layout.tabs, protocol::groupOf(*found), &protocol::TabLayout::id) : found;
+    const bool grouped = head != m_layout.tabs.end() && std::ranges::count(m_layout.tabs, head->id, &protocol::TabLayout::parent) > 0;
 
-    // A subtab can leave its group; any other tab can go under another one
-    // (with its own subtabs, if it has any).
+    // Folding a group by hand (with tabs.auto-collapse the active tab decides).
+    if (grouped && !theme::settings().tabAutoCollapse) {
+        items.push_back(MenuItem{
+            .label = head->collapsed ? QStringLiteral("Expand Group") : QStringLiteral("Collapse Group"),
+            .shortcut = shortcutText(Action::ToggleGroup),
+            .run =
+                [this, tab, collapsed = !head->collapsed] {
+                    Q_EMIT collapseRequested(tab, collapsed);
+                },
+        });
+    }
+
+    // A subtab can leave its group or head it; any other tab can go under
+    // another one (with its own subtabs, if it has any).
     if (subtab) {
         items.push_back(MenuItem{
             .label = QStringLiteral("Move Out of Group"),
             .run =
                 [this, tab] {
                     Q_EMIT parentRequested(tab, 0);
+                },
+        });
+
+        items.push_back(MenuItem{
+            .label = QStringLiteral("Promote to Parent"),
+            .run =
+                [this, tab] {
+                    Q_EMIT promoteRequested(tab);
                 },
         });
     } else {

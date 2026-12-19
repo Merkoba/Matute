@@ -1106,6 +1106,57 @@ void TestIntegration::subtabs()
     QCOMPARE(tabs().mid(0, 3), (Tabs{{head, 0}, {second, head}, {first, head}}));
     QVERIFY(!setParent(first, 999999));
 
+    // tab.set_collapsed folds the group a tab is in (kept by the tab heading
+    // it); a tab joining the group unfolds it.
+    const auto collapsed = [this](qint64 tab) {
+        for (const auto& value : listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray()) {
+            if (value.toObject().value(QLatin1String("id")).toInteger() == tab) {
+                return value.toObject().value(QLatin1String("collapsed")).toBool();
+            }
+        }
+
+        return false;
+    };
+
+    const auto setCollapsed = [&gui](qint64 tab, bool on) {
+        return gui.call(QStringLiteral("tab.set_collapsed"), {{QStringLiteral("tab"), tab}, {QStringLiteral("collapsed"), on}}).has_value();
+    };
+
+    QVERIFY(!collapsed(head));
+    QVERIFY(setCollapsed(first, true));
+    QVERIFY(collapsed(head));
+    QVERIFY(!collapsed(first));
+    QVERIFY(setCollapsed(head, false));
+    QVERIFY(!collapsed(head));
+    QVERIFY(setCollapsed(head, true));
+    QVERIFY(setParent(lone, head));
+    QVERIFY(!collapsed(head));
+    QVERIFY(setParent(lone, 0));
+    QCOMPARE(tabs().mid(0, 4), (Tabs{{head, 0}, {second, head}, {first, head}, {lone, 0}}));
+    QVERIFY(!setCollapsed(999999, true));
+
+    // tab.promote: a subtab trades places with the tab heading its group,
+    // which keeps its folding; the active tab stays, and a tab that isn't a
+    // subtab is left alone.
+    const auto promote = [&gui](qint64 tab) {
+        return gui.call(QStringLiteral("tab.promote"), {{QStringLiteral("tab"), tab}}).has_value();
+    };
+
+    const qint64 activeThen = listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("active_tab")).toInteger();
+    QVERIFY(setCollapsed(head, true));
+    QVERIFY(promote(first));
+    QCOMPARE(tabs().mid(0, 4), (Tabs{{first, 0}, {second, first}, {head, first}, {lone, 0}}));
+    QVERIFY(collapsed(first));
+    QVERIFY(!collapsed(head));
+    QCOMPARE(listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("active_tab")).toInteger(), activeThen);
+    QVERIFY(promote(first));
+    QVERIFY(promote(lone));
+    QCOMPARE(tabs().mid(0, 4), (Tabs{{first, 0}, {second, first}, {head, first}, {lone, 0}}));
+    QVERIFY(promote(head));
+    QVERIFY(setCollapsed(head, false));
+    QCOMPARE(tabs().mid(0, 4), (Tabs{{head, 0}, {second, head}, {first, head}, {lone, 0}}));
+    QVERIFY(!promote(999999));
+
     // A pane moved out of a split into a subtab lands right after its tab.
     const QJsonObject listed = listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().at(1).toObject();
     const qint64 pane = listed.value(QLatin1String("focused_pane")).toInteger();
@@ -1518,8 +1569,10 @@ void TestIntegration::sessionRestore()
 
         QVERIFY(gui.call(QStringLiteral("tab.create"), {}).has_value());
 
-        // And a subtab of the named tab, which sits between the two.
+        // And a subtab of the named tab, which sits between the two; the
+        // group is then folded.
         QVERIFY(gui.call(QStringLiteral("tab.create"), {{QStringLiteral("parent"), tabId}}).has_value());
+        QVERIFY(gui.call(QStringLiteral("tab.set_collapsed"), {{QStringLiteral("tab"), tabId}, {QStringLiteral("collapsed"), true}}).has_value());
         QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), tabId}}).has_value());
         QVERIFY(gui.call(QStringLiteral("pane.focus"), {{QStringLiteral("pane"), pane}}).has_value());
 
@@ -1537,6 +1590,7 @@ void TestIntegration::sessionRestore()
     QCOMPARE(saved.value(QLatin1String("tabs")).toArray().size(), 3);
     QCOMPARE(saved.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("name")).toString(), rocket);
     QVERIFY(saved.value(QLatin1String("tabs")).toArray().at(1).toObject().value(QLatin1String("subtab")).toBool());
+    QVERIFY(saved.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("collapsed")).toBool());
     QVERIFY(!saved.value(QLatin1String("tabs")).toArray().at(2).toObject().contains(QLatin1String("subtab")));
     QCOMPARE(QFile::permissions(sessionFile) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
 
@@ -1559,8 +1613,10 @@ void TestIntegration::sessionRestore()
         QVERIFY(!tabs.at(2).toObject().contains(QLatin1String("color")));
         QVERIFY(!tabs.at(2).toObject().contains(QLatin1String("icon")));
 
-        // The subtab is the named tab's again; the last tab is its own.
+        // The subtab is the named tab's again, in a group that is still
+        // folded; the last tab is its own.
         QCOMPARE(tabs.at(1).toObject().value(QLatin1String("parent")).toInteger(), named.value(QLatin1String("id")).toInteger());
+        QVERIFY(named.value(QLatin1String("collapsed")).toBool());
         QVERIFY(!tabs.at(2).toObject().contains(QLatin1String("parent")));
         QCOMPARE(layout.value(QLatin1String("active_tab")).toInteger(), named.value(QLatin1String("id")).toInteger());
 

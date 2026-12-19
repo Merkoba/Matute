@@ -496,6 +496,31 @@ void Server::registerHandlers()
         });
     });
 
+    m_handlers.insert(method::kTabSetCollapsed, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+        auto collapsed = protocol::optionalBool(p, QLatin1StringView("collapsed"), true);
+
+        if (!tab || !collapsed) {
+            return std::unexpected(invalidParams(!tab ? tab.error() : collapsed.error()));
+        }
+
+        return m_session.setTabCollapsed(*tab, *collapsed).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
+    m_handlers.insert(method::kTabPromote, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+
+        if (!tab) {
+            return std::unexpected(invalidParams(tab.error()));
+        }
+
+        return m_session.promoteTab(*tab).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
     m_handlers.insert(method::kTabActivate, [this](ClientConnection&, const QJsonObject& p) -> Result {
         auto tab = protocol::requireId(p, QLatin1StringView("tab"));
 

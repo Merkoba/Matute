@@ -294,6 +294,15 @@ constexpr std::array kSpecs = {
     },
     SettingSpec{
         .table = "tabs"_L1,
+        .key = "auto-collapse"_L1,
+        .field = &Settings::tabAutoCollapse,
+        .doc = "Fold and unfold tab groups in the sidebar by themselves: only the group of the active tab shows "
+               "its subtabs, every other one is a single row. false, the default, leaves each group the way "
+               "you set it with the chevron on its row (or Collapse Group / Expand Group in a tab's menu), "
+               "so the list doesn't jump as you go from tab to tab."_L1,
+    },
+    SettingSpec{
+        .table = "tabs"_L1,
         .key = "icons"_L1,
         .field = &Settings::tabIcons,
         .doc = "Show a colored icon in front of each tab's name in the sidebar: a symbol for a name it knows "

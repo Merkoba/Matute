@@ -898,9 +898,9 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-filter-empty-1x.png"));
     window.sidebar().filterField()->clear();
 
-    // Subtabs: the active tab's show under it, one of them active; the
-    // second tab's are folded into its row, which carries their count and
-    // the working agent of one of them.
+    // Subtabs: the first tab's show under it, one of them active; the
+    // second tab's group is collapsed to its row, which carries their
+    // count and the working agent of one of them.
     {
         protocol::Layout grouped = layout;
         const auto subtab = [](protocol::TabId id, const QString& name, protocol::PaneId pane, protocol::TabId parent) {
@@ -911,6 +911,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
         grouped.tabs.insert(grouped.tabs.begin() + 2, subtab(12, QStringLiteral("claude"), 10, 2));
         grouped.tabs.insert(grouped.tabs.begin() + 1, {subtab(10, QStringLiteral("make test"), 8, 1), subtab(11, QStringLiteral("journalctl -f"), 9, 1)});
+        std::ranges::find(grouped.tabs, protocol::TabId{2}, &protocol::TabLayout::id)->collapsed = true;
         grouped.activeTab = 10;
         QList<QJsonObject> groupedPanes = panes;
         groupedPanes.append(sampleMeta(8, QStringLiteral("make test"), home + QStringLiteral("/code/matute/build")));

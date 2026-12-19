@@ -190,7 +190,7 @@ src/protocol/ (library matute_protocol)
   rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
   params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
   messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure, kSessionWatch, kPaneMove, kPanePromptRow, kPaneCommandText), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta (+RemoteLocation remote, program: foreground process unless the shell).
-  layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout (+ color, icon, parent: the tab it is a subtab of; groups = a tab + the subtabs right after it, one level; layoutFromJson drops a parent that isn't the group before the tab),
+  layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout (+ color, icon, collapsed: its group is folded in the sidebar, parent: the tab it is a subtab of; groups = a tab + the subtabs right after it, one level; layoutFromJson drops a parent that isn't the group before the tab),
                         groupOf/groupRange/moveTabAmongSiblings (templates over any tab type with id + parent: the daemon's Tab, TabLayout; tab.move's sibling index),
                         kTabColors/isTabColor (tab color names; unknown in JSON -> automatic), isTabIcon (one visible character, private use ok; else automatic), Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
                         setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
@@ -240,7 +240,7 @@ src/daemon/   (library matute_daemon + executable matuted)
   agent_state.h/.cpp    AgentStatus + pure transitions: applyNotify (matutectl notify)/UserInput/FocusArrived/ProgramStatus (OSC 7501, what agents send by themselves;
                         a blocked report without a message gets its kind's word, blockedKindText)/PromptStart (working/needs_input -> idle),
                         sanitizeAgentText.
-  session.h/.cpp        Session: tabs -> LayoutNode -> panes; Tab::parent (subtabs; groups kept contiguous); TabSpec + createTab's `subtabs` (a group opened at once: same directory, all or nothing, the tab stays active; tab.create "subtabs" via server.cpp tabSpecFromJson, protocol::kMaxTabSubtabs); createTab (optional LayoutTemplate via buildTemplate: spawns
+  session.h/.cpp        Session: tabs -> LayoutNode -> panes; Tab::parent (subtabs; groups kept contiguous); Tab::collapsed + setTabCollapsed (a folded group, on the tab heading it), promoteTab (a subtab heads its group); TabSpec + createTab's `subtabs` (a group opened at once: same directory, all or nothing, the tab stays active; tab.create "subtabs" via server.cpp tabSpecFromJson, protocol::kMaxTabSubtabs); createTab (optional LayoutTemplate via buildTemplate: spawns
                         depth-first, rolls back on failure, normalize; name -> customName, color, icon; parent -> a subtab after the group's last tab)/setTabParent (into a group with its own subtabs, or 0 = out, after the group)/moveTab (protocol::moveTabAmongSiblings)/movePaneToNewTab(pane, subtab)/detachPane (a tab that goes: first subtab heads the group, inheriting name/color/icon; active tab stays in the group)/splitPane/closePane/movePane (PanePlace Left/Right/Up/Down/Swap beside a target pane of any tab; trial copy against withinLimits)/movePaneToTab/movePaneToNewTab (detachPane: out of its tab's tree, pane alive; acknowledgeMovedFocus)/closeTab/renameTab/setTabColor/setTabIcon/moveTab/activateTab/
                         focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
                         setScrollbackLines (new panes), setCursorStyle (every pane, now and later); owns panes (retired
@@ -248,7 +248,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         (tabs -> SavedSession: names, colors, icons, trees + ratios, pane cwd, exec command/hold, focus), restore(SavedSession)
                         (tabs appended, saved active tab if the session was empty; with a HistoryLoader each new pane first
                         replays its saved text), paneExited (a process ended by itself).
-  session_store.h/.cpp  The session file (saved tabs): SavedTab {name, color (unknown -> automatic), icon (not isTabIcon -> automatic), LayoutTemplate, history (file name per pane), subtab (of the nearest tab before it that isn't one; parseSession: a subtab whose tab was skipped stands in for it)}, SavedSession {tabs, activeTab, skippedTabs},
+  session_store.h/.cpp  The session file (saved tabs): SavedTab {name, color (unknown -> automatic), icon (not isTabIcon -> automatic), LayoutTemplate, history (file name per pane), collapsed (the group it heads is folded), subtab (of the nearest tab before it that isn't one; parseSession: a subtab whose tab was skipped stands in for it)}, SavedSession {tabs, activeTab, skippedTabs},
                         SavedHistory {text, note} + HistoryLoader, historyFileName / isHistoryFileName ("pane-<id>.vt"), kSavedHistoryRows;
                         setHistoryEnabled (session.restore-scrollback; off = files removed), historyDirectory (<state>/scrollback, 0700),
                         writeHistory(HistoryScope) (panes with output since their last file: m_unsaved; every kHistoryIntervalMs and at
@@ -392,9 +392,9 @@ src/client/   (library matute_client + executable matute)
                         Choose, disabled without a highlight); TabIconField (square button: icon on a tint of the tab color, or the
                         slashed ring of automatic, red-edged when the font can't show it; tooltip names the value; click -> the owner
                         opens the picker; the Layouts window).
-  tab_list.h/.cpp       TabList: subtabs (m_matching = tabs the filter keeps = visibleTabs(); m_visible = rows via buildRows: non-subtabs + the subtabs of m_openGroup, the active tab's group, or the matches while filtering; folded group row: foldedSubtabs "+N" pill, rowUrgentPane/rowHasBell roll-up,
+  tab_list.h/.cpp       TabList: subtabs (m_matching = tabs the filter keeps = visibleTabs(); m_visible = rows via buildRows: non-subtabs + the subtabs of the groups groupFolded leaves open (TabLayout::collapsed; with tabs.auto-collapse every group but m_activeGroup, the active tab's), or the matches while filtering; folding by hand: foldRect/foldButtonRect (chevron left of the x, shown with it; tooltip) -> collapseRequested, settingsChanged rebuilds the rows; folded group row: painted active while one of its tabs is (rowOf), foldedSubtabs "+N" pill, rowUrgentPane/rowHasBell roll-up,
                         foldedRowTarget = where a click on it goes (the tab whose agent waits or is done, else one with a bell, else groupTarget/m_lastInGroup: the one used last), withFolded = what its x closes (closeSelectedRequested); rowRectAt indents subtab rows (kSubtabIndent); paintBadge: a subtab without a color wears its parent's; drag among siblings: dragRange, m_foldAll folds every group while a non-subtab is dragged, endDrag;
-                        menu: New Subtab -> subtabRequested, Move Out of Group / Make Subtab Of submenu -> parentRequested). Painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
+                        menu: New Subtab -> subtabRequested, Collapse Group / Expand Group -> collapseRequested, Move Out of Group / Make Subtab Of submenu -> parentRequested, Promote to Parent -> promoteRequested). Painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
                         else sticky bell icon when marked; with tabs.icons on no slot: paintStateRing around badgeRect ->
                         dash running along the rounded border / breathing amber ring / green ring / still amber ring for a bell; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
                         and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill (hidden with tabs.pane-count off; on by default), cwd via displayDirectory (shortenHome per interface.shorten-home, home itself always in full; also title bar location + pane headers) elided left, x on
@@ -560,7 +560,7 @@ src/client/   (library matute_client + executable matute)
                         menu-main-2x, menu-color-theme-2x (a submenu open), 
                         dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), dialog-tab-icon-{1,2}x + dialog-tab-icon-empty-{1,2}x (createIconPickerDialog), menu-pane-2x, menu-divider-2x, dialog-close-group-2x (createGroupCloseDialog), sidebar-subtabs-2x (an open group, a folded one with "+1" and a working agent) + menu-subtab-2x (a subtab's menu), window-pane-drag-1x (a pane drag's drop zone + the sidebar's "New tab" slot), sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
+                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), dialog-tab-icon-{1,2}x + dialog-tab-icon-empty-{1,2}x (createIconPickerDialog), menu-pane-2x, menu-divider-2x, dialog-close-group-2x (createGroupCloseDialog), sidebar-subtabs-2x (an open group, its active subtab, a collapsed one with "+1" and a working agent) + menu-subtab-2x (a subtab's menu), window-pane-drag-1x (a pane drag's drop zone + the sidebar's "New tab" slot), sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference,completion}-1x
                         (sample file under a temp HOME, so the path label reads ~/.config/matute/config.toml),
                         window-settings-banner-1x; grabWidget(widget, scale).
@@ -679,10 +679,10 @@ tests/
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
   (test_config layoutSubtabs: parsing, warnings, tabCreateParams "subtabs", TOML round trip; layoutSubtabsStartInTheGroupDirectory: subtab cwd; test_settings_window layoutsWindowSubtabs; test_integration subtabs: tab.create "subtabs"; test_daemon_client subtabsInTheSidebar: the group close card)
-  test_layout.cpp       Subtabs (jsonTabParent: round trip, bad parents dropped; moveTabAmongSiblingsKeepsGroups); split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), swapTradesPlaces (swapPanes in one tree and across two), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color + icon JSON (unknown / not isTabIcon -> automatic), LayoutTemplate round trip + rejects.
+  test_layout.cpp       Subtabs (jsonTabParent: round trip, bad parents dropped, "collapsed" only on a tab that isn't a subtab; moveTabAmongSiblingsKeepsGroups); split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), swapTradesPlaces (swapPanes in one tree and across two), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color + icon JSON (unknown / not isTabIcon -> automatic), LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds; searchResultRoundTrip, hyperlinkRoundTrip (+ rejects).
-  test_session_store.cpp  Session file format: subtabs (the flag, a subtab standing in for a skipped tab), round trip (emoji names, exec panes), tabs beyond the tab.create template limits,
+  test_session_store.cpp  Session file format: subtabs (the flag, a subtab standing in for a skipped tab, "collapsed" only on a tab that isn't one), round trip (emoji names, exec panes), tabs beyond the tab.create template limits,
                         broken tabs skipped (active index follows), unusable files and newer versions rejected, historyNames
                         (pane-<id>.vt only, never a path; names round-trip, foreign ones dropped).
   test_agent_state.cpp  Agent state transitions, matutectl notify, OSC 7501 (mapping, blocked kind as the message, after a notify), prompt start, sanitizing.
@@ -723,7 +723,7 @@ tests/
                         updates, no detach, mirror can't resize, watch nothing, second GUI takes over the first only), screen.update (attach snapshot + theme, resize, incremental, session.configure theme -> full update, burst rate limit,
                         render hold, tab visibility), dump, notify, leftoverClaudeHookDoesNothing (notify --claude-hook: no-op; install-hooks gone), programStatusDrivesTheAgentState (OSC 7501 blocked + kind, idle),
                         sessionRestore (own daemon restarted twice: named tab, split,
-                        cwd, focus and active tab come back, no duplicate on reattach, MATUTE_SESSION_RESTORE=0 leaves the file alone), subtabs (new-tab --subtab-of, tab.move among siblings, tab.set_parent, pane.move subtab, the tab heading a group closing), newTabFromLayout (new-tab --layout: tree,
+                        cwd, focus and active tab come back, no duplicate on reattach, MATUTE_SESSION_RESTORE=0 leaves the file alone), subtabs (new-tab --subtab-of, tab.move among siblings, tab.set_parent, tab.set_collapsed, tab.promote, pane.move subtab, the tab heading a group closing), newTabFromLayout (new-tab --layout: tree,
                         ratios, name, focus, cwd, commands), selectionTextFollowsDroppedRows (2000-line scrollback flooded
                         with seq: stale numbering still copies the same row, clipped/empty when dropped), shell exit, second daemon,
                         shutdown.
@@ -740,7 +740,7 @@ tests/
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit, dropped files as quoted paths, copy-only drops) until the shell echoes it; paste binding, wheel into fetched
-                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom, scrollbar track press + thumb drag, terminal.scrollbar always / off -> fitGrid + sentGrid; subtabsInTheSidebar (folded and open groups, groupTarget, tab vs subtab keys, moves, closing a group and the tab heading one); tabsFromTheSidebar
+                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom, scrollbar track press + thumb drag, terminal.scrollbar always / off -> fitGrid + sentGrid; foldingGroupsByHand (chevron, folded row click, ToggleGroup, a new subtab unfolds, promoteRequested, tabs.auto-collapse on); subtabsInTheSidebar (with tabs.auto-collapse: folded and open groups, groupTarget, tab vs subtab keys, moves, closing a group and the tab heading one); tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay); goBackFollowsFilter (GoBack + Next/Previous Tab skip tabs the filter hides, filter kept, no match = stays, Go Back button dimmed and its clicks kept from the title bar); goBackPrefersAttention (needs_input before done, longest-waiting first, each once, filter cleared, amber button);
                         paneDragMoves (header drag: dock on an edge, swap in the middle, Escape, new tab below the rows, onto another tab's row); commandMarksAndCopies (Previous/Next Command mark, Copy Command / Output follow it, notes, typing drops the mark);
@@ -807,6 +807,8 @@ Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser),
   tab.move            C->D    lambda -> Session::moveTab                (C: TabList::moveRequested -> MainWindow; index among siblings)
   tab.create "subtabs"        a layout's subtabs: ctl::tabCreateParams(layout, layouts) (MainWindow::newTabWithLayout, matutectl new-tab --layout) -> Server::handleTabCreate -> Session::createTab(..., subtabs)
   tab.set_parent      C->D    lambda -> Session::setTabParent           (C: TabList::parentRequested -> MainWindow)
+  tab.set_collapsed   C->D    lambda -> Session::setTabCollapsed        (C: TabList::collapseRequested -> MainWindow; MainWindow::toggleGroup)
+  tab.promote         C->D    lambda -> Session::promoteTab             (C: TabList::promoteRequested -> MainWindow)
   tab.activate        C->D    lambda -> Session::activateTab            (C: MainWindow::activateTab, cycleTab)
   pane.split          C->D    Server::handlePaneSplit -> Session::splitPane   (C: MainWindow::splitPane)
   pane.close          C->D    lambda -> Session::closePane              (C: MainWindow::closePane)
@@ -898,6 +900,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
   (unbound)        MoveTabUp/Down   MainWindow::moveActiveTab -> tab.move (no wrap; among siblings)
   (unbound)        NewSubtab        MainWindow::newSubtab -> tab.create {parent}
   (unbound)        Previous/NextSubtab  MainWindow::cycleSubtab (the active tab's group, wraps)
+  (unbound)        ToggleGroup      MainWindow::toggleGroup -> tab.set_collapsed (the active tab's group; nothing with tabs.auto-collapse)
   (unbound)        GoToTab1..8, GoToLastTab   tabNumber() -> MainWindow::goToTab -> activateTab (counts the tabs that aren't subtabs; groupTarget)
   (unbound)        FontBigger/Smaller/Reset   MainWindow::zoomFont -> theme::setFontZoom (session-only points on
                                  font.size, theme::terminalFontSize) -> TerminalArea::applySettings
@@ -1043,7 +1046,9 @@ Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> s
 Closing a tab with subtabs: MainWindow::closeTab (x, menu, middle click, CloseTab, last pane) -> subtabsOf -> closeTabWithSubtabs (tab.close_info per tab) -> createGroupCloseDialog: Close Group (subtabs, then the tab) / Close Only This Tab; always asked. closeTabs (a selection) always confirms when one of its tabs has subtabs.
 Layout subtabs: [layouts.x] subtabs = ["a", "b"]; Layouts window: m_subtabs field (subtabsFromText) + Add Subtab (m_subtabMenu, subtabChoices/addSubtab), problem() checks them, id rename / removeLayout follow through.
 Subtabs: New Subtab (tab menu / Action::NewSubtab) -> MainWindow::newSubtab -> tab.create {parent} -> Session::createTab; layout.changed carries each tab's "parent";
-  TabList::buildRows shows the active group's subtabs, folds the rest; folded row click -> groupTarget -> activateRequested; menu -> parentRequested -> tab.set_parent.
+  TabList::buildRows shows the subtabs of the groups that aren't folded (groupFolded); folded row click -> groupTarget -> activateRequested; menu -> parentRequested -> tab.set_parent.
+Folding a group: chevron (TabList::foldRect) / menu / Action::ToggleGroup -> collapseRequested -> tab.set_collapsed -> Session::setTabCollapsed (Tab::collapsed on the tab heading the group; cleared when a tab joins: addTab, setTabParent, movePaneToNewTab; passed on by detachPane's heir and promoteTab; saved as SavedTab::collapsed, set again at the end of Session::restore) -> layout.changed "collapsed" -> TabList::groupFolded. tabs.auto-collapse (Settings::tabAutoCollapse, off by default): the active tab's group is the open one instead, no chevron.
+Promoting a subtab: menu Promote to Parent -> promoteRequested -> tab.promote -> Session::promoteTab (swaps it with the head, re-points the group, color/icon inherited when empty).
 Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
   row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
   rename -> renameRequested -> tab.rename; menu Color -> colorRequested -> tab.set_color; menu Icon… -> iconRequested -> MainWindow

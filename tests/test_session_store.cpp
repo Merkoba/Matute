@@ -228,6 +228,18 @@ void TestSessionStore::subtabs()
     QVERIFY(!saved.at(0).toObject().contains(QLatin1String("subtab")));
     QVERIFY(saved.at(1).toObject().value(QLatin1String("subtab")).toBool());
 
+    // A folded group is marked on its tab, and only there: a subtab that
+    // says so is read as any other.
+    QVERIFY(!saved.at(0).toObject().contains(QLatin1String("collapsed")));
+    SavedSession folded = session;
+    folded.tabs.at(0).collapsed = true;
+    QCOMPARE(parseSession(serializeSession(folded)), folded);
+    folded.tabs.at(1).collapsed = true;
+    const auto unfolded = parseSession(serializeSession(folded));
+    QVERIFY(unfolded.has_value());
+    QVERIFY(unfolded->tabs.at(0).collapsed);
+    QVERIFY(!unfolded->tabs.at(1).collapsed);
+
     const QJsonObject good{{QStringLiteral("layout"), matute::protocol::toJson(pane(QStringLiteral("/a")))}};
     QJsonObject sub = good;
     sub.insert(QStringLiteral("subtab"), true);

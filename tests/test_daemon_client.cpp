@@ -216,6 +216,15 @@ void setStickyFilter(bool on)
     matute::client::theme::setSettings(settings);
 }
 
+// Sets tabs.auto-collapse: whether the sidebar folds groups by itself.
+void setAutoCollapse(matute::client::TabList& tabs, bool on)
+{
+    matute::config::Settings settings = matute::client::theme::settings();
+    settings.tabAutoCollapse = on;
+    matute::client::theme::setSettings(settings);
+    tabs.settingsChanged();
+}
+
 // The background the pane's screen has, as the daemon last sent it.
 matute::protocol::Rgb paneBackground(const matute::client::TerminalView& view)
 {
@@ -258,6 +267,7 @@ private Q_SLOTS:
     void dividerMenu();
     void sidebarDoubleClicks();
     void subtabsInTheSidebar();
+    void foldingGroupsByHand();
     void tabFilter();
     void tabFilterModes();
     void tabFilterBellAndMenu();
@@ -1927,6 +1937,15 @@ void TestDaemonClient::subtabsInTheSidebar()
     window.show();
     window.start();
     QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && window.currentLayout().tabs.size() == 1, 15000);
+
+    // The sidebar folds the groups itself here (tabs.auto-collapse);
+    // foldingGroupsByHand covers the default.
+    setAutoCollapse(window.tabList(), true);
+
+    const auto restore = qScopeGuard([&window] {
+        setAutoCollapse(window.tabList(), false);
+    });
+
     SubtabGroup group;
     openSubtabGroup(window, group);
 
@@ -1952,6 +1971,99 @@ void TestDaemonClient::subtabsInTheSidebar()
         return;
     }
 
+    shutdownDaemon(window.daemon());
+}
+
+// With tabs.auto-collapse off (the default) groups fold only by their
+// chevron, the menu or Action::ToggleGroup, and the daemon keeps it; a
+// subtab can be promoted to head its group.
+void TestDaemonClient::foldingGroupsByHand()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 600);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    setAutoCollapse(tabs, false);
+    SubtabGroup group;
+    openSubtabGroup(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // B is active and A's subtabs still show; only A's row has a chevron.
+    QVERIFY(!tabs.rowRect(group.a1).isNull());
+    QVERIFY(!tabs.rowRect(group.a2).isNull());
+    QVERIFY(!tabs.foldButtonRect(group.a).isNull());
+    QVERIFY(tabs.foldButtonRect(group.a1).isNull());
+    QVERIFY(tabs.foldButtonRect(group.b).isNull());
+    QVERIFY(tabs.foldButtonRect(group.a).right() < tabs.closeButtonRect(group.a).left());
+
+    // The chevron folds the group without going to it.
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.foldButtonRect(group.a).center());
+    QTRY_VERIFY_WITH_TIMEOUT(layout.tabs.front().collapsed, 5000);
+    QVERIFY(tabs.rowRect(group.a1).isNull());
+    QVERIFY(tabs.rowRect(group.a2).isNull());
+    QCOMPARE(layout.activeTab, group.b);
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{group.a, group.a1, group.a2, group.b}));
+
+    // A click on the folded row goes to the tab used last and leaves the
+    // group folded; so do the subtab keys.
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
+    window.runAction(Action::NextSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
+    QVERIFY(layout.tabs.front().collapsed);
+    QVERIFY(tabs.rowRect(group.a1).isNull());
+
+    // The chevron again, then the action, both ways.
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.foldButtonRect(group.a).center());
+    QTRY_VERIFY_WITH_TIMEOUT(!layout.tabs.front().collapsed, 5000);
+    QVERIFY(!tabs.rowRect(group.a1).isNull());
+    window.runAction(Action::ToggleGroup);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.tabs.front().collapsed, 5000);
+    QVERIFY(tabs.rowRect(group.a1).isNull());
+
+    // A new subtab unfolds its group.
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{5}, 10000);
+    const TabId a3 = layout.tabs.at(3).id;
+    QVERIFY(!layout.tabs.front().collapsed);
+    QVERIFY(!tabs.rowRect(a3).isNull());
+    QVERIFY(!tabs.rowRect(group.a1).isNull());
+
+    // Promoting a subtab: it trades places with the tab heading the group,
+    // and the active tab stays.
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a3, 5000);
+    Q_EMIT tabs.promoteRequested(group.a2);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().id, group.a2, 5000);
+    QCOMPARE(layout.tabs.front().parent, TabId{0});
+    QCOMPARE(layout.tabs.at(1).id, group.a1);
+    QCOMPARE(layout.tabs.at(2).id, group.a);
+    QCOMPARE(layout.tabs.at(2).parent, group.a2);
+    QCOMPARE(layout.tabs.at(3).parent, group.a2);
+    QCOMPARE(layout.activeTab, a3);
+    QVERIFY(!tabs.foldButtonRect(group.a2).isNull());
+    QVERIFY(tabs.foldButtonRect(group.a).isNull());
+
+    // tabs.auto-collapse on: no chevron, and the active tab decides again.
+    setAutoCollapse(tabs, true);
+
+    const auto restore = qScopeGuard([&tabs] {
+        setAutoCollapse(tabs, false);
+    });
+
+    QVERIFY(tabs.foldButtonRect(group.a2).isNull());
+    QVERIFY(!tabs.rowRect(group.a1).isNull());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.b).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
+    QVERIFY(tabs.rowRect(group.a1).isNull());
     shutdownDaemon(window.daemon());
 }
 

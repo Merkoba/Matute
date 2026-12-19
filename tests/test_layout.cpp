@@ -616,6 +616,17 @@ void TestLayout::jsonTabParent()
     // A tab of its own carries no parent.
     QVERIFY(!toJson(layout).value(QLatin1String("tabs")).toArray().at(0).toObject().contains(QLatin1String("parent")));
 
+    // A collapsed group is its first tab's; a subtab saying so is ignored.
+    QVERIFY(!toJson(layout).value(QLatin1String("tabs")).toArray().at(0).toObject().contains(QLatin1String("collapsed")));
+    Layout folded = layout;
+    folded.tabs.at(0).collapsed = true;
+    QCOMPARE(layoutFromJson(toJson(folded)), folded);
+    folded.tabs.at(1).collapsed = true;
+    const auto unfolded = layoutFromJson(toJson(folded));
+    QVERIFY(unfolded.has_value());
+    QVERIFY(unfolded->tabs.at(0).collapsed);
+    QVERIFY(!unfolded->tabs.at(1).collapsed);
+
     // A parent that isn't the group right before the tab (a tab that doesn't
     // exist, one further up, a subtab, the tab itself) is no parent.
     const auto parentsOf = [](std::vector<TabLayout> tabs) {

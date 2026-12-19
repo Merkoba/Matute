@@ -111,6 +111,18 @@ public:
     // tab of its own, placed after the group it leaves.
     std::expected<void, protocol::RpcError> setTabParent(protocol::TabId tab, protocol::TabId parent);
 
+    // Folds or unfolds the group `tab` is in (protocol::TabLayout::collapsed,
+    // kept by the tab heading it). A group that gains a tab unfolds, so the
+    // new one is in sight.
+    std::expected<void, protocol::RpcError> setTabCollapsed(protocol::TabId tab, bool collapsed);
+
+    // Makes a subtab the tab heading its group: the two trade places, and
+    // the old head and the other subtabs become its subtabs. It keeps its
+    // name, and takes the old head's color and icon where it has none of its
+    // own, so the group looks the same. Nothing happens for a tab that isn't
+    // a subtab.
+    std::expected<void, protocol::RpcError> promoteTab(protocol::TabId tab);
+
     std::expected<void, protocol::RpcError> renameTab(protocol::TabId tab, const QString& name);
 
     // Sets a tab's color: one of protocol::kTabColors, or empty for automatic.
@@ -203,6 +215,9 @@ private:
 
         // The tab this one is a subtab of (0: none); see protocol::TabLayout.
         protocol::TabId parent = 0;
+
+        // The group this tab heads is folded in the sidebar (setTabCollapsed).
+        bool collapsed = false;
     };
 
     // A new pane: a shell, or `command` run in its place (a layout's exec

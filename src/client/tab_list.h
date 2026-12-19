@@ -73,12 +73,15 @@ QString agentSummary(const PaneInfo& pane);
 // first; double-click renames inline (Enter commits, Escape cancels,
 // empty restores the automatic name), drag reorders, right-click opens a
 // context menu, double-click on the empty space below the rows asks for a
-// new tab. A tab's subtabs (TabLayout::parent) are indented rows under it,
-// shown only for the group of the active tab: every other group is
-// collapsed to its first tab's row, which then carries a "+N" pill, the
-// most urgent agent state of the whole group, and leads to the tab of the
-// group that asks for attention (an agent waiting or done, else an unread
-// bell), else to the one used last; its "x", like every way of closing a tab that has subtabs, lets the window ask
+// new tab. A tab's subtabs (TabLayout::parent) are indented rows under it.
+// A group folds to its first tab's row by hand (TabLayout::collapsed, kept
+// by the daemon): that row has a chevron left of the "x", shown with it,
+// that folds and unfolds it, and so does the menu. With tabs.auto-collapse
+// on the chevron goes and only the active tab's group shows its subtabs. A
+// collapsed group's row carries a "+N" pill, the most urgent agent state of the whole
+// group, is the active row while one of its tabs is, and leads to the tab
+// of the group that asks for attention (an agent waiting or done, else an
+// unread bell), else to the one used last; its "x", like every way of closing a tab that has subtabs, lets the window ask
 // whether the group or only the tab goes. Dragging moves a subtab among
 // its siblings and any other tab, with its subtabs, among the tabs that
 // aren't subtabs. A filter (setFilter, typed in the sidebar's field) hides the
@@ -96,6 +99,9 @@ public:
 
     void setSessionLayout(const protocol::Layout& layout);
     void setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes);
+
+    // The settings changed: tabs.auto-collapse decides which rows there are.
+    void settingsChanged();
 
     // Shows only the tabs whose name, pane titles or directories contain
     // every word of `text` (case-insensitive); empty shows them all. A first
@@ -178,6 +184,10 @@ public:
     [[nodiscard]] QRect rowRect(protocol::TabId tab) const;
     [[nodiscard]] QRect closeButtonRect(protocol::TabId tab) const;
 
+    // The chevron that folds and unfolds the group a row heads; null for a
+    // row without one (see foldRect).
+    [[nodiscard]] QRect foldButtonRect(protocol::TabId tab) const;
+
     // The context menu (screenshots open it without a click).
     void openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate = true);
 
@@ -229,6 +239,13 @@ Q_SIGNALS:
     // Out of Group" (0).
     void parentRequested(protocol::TabId tab, protocol::TabId parent);
 
+    // The chevron of a group's row, or the menu's Collapse Group / Expand
+    // Group: the group `tab` is in should fold or unfold.
+    void collapseRequested(protocol::TabId tab, bool collapsed);
+
+    // The menu's "Promote to Parent": the subtab should head its group.
+    void promoteRequested(protocol::TabId tab);
+
     // Double-click on the empty space below the last row (an overflowing
     // list keeps a row's worth of it at the end).
     void newTabRequested();
@@ -258,7 +275,10 @@ private:
     [[nodiscard]] int visibleCount() const;
     void resetFilterAfterPick();
     [[nodiscard]] QRect rowRectAt(int index) const;
-    [[nodiscard]] QRect titleRect(const QRect& row) const;
+
+    // Where the inline editor goes: over a tab's name, short of the row's
+    // buttons.
+    [[nodiscard]] QRect titleRect(protocol::TabId tab) const;
 
     // Where a row's text starts, from its left edge.
     [[nodiscard]] static int textOffset();
@@ -311,9 +331,28 @@ private:
     void applyFilter();
 
     // Recomputes m_visible, the rows: with a filter the tabs it keeps; else
-    // every tab that isn't a subtab, and under the active tab's group its
-    // subtabs (the other groups are collapsed to the row of their first tab).
+    // every tab that isn't a subtab, and the subtabs of the groups that
+    // aren't collapsed (groupFolded).
     void buildRows();
+
+    // Whether the group `head` heads is collapsed to its row: as the user
+    // left it (TabLayout::collapsed), or with tabs.auto-collapse every group
+    // but the active tab's; all of them while a tab that isn't a subtab is
+    // dragged, none while a filter lists the tabs.
+    [[nodiscard]] bool groupFolded(const protocol::TabLayout& head) const;
+
+    // The row a tab is in: its own, or its group's while that is collapsed
+    // (-1: none).
+    [[nodiscard]] int rowOf(protocol::TabId tab) const;
+
+    // The fold button of `tab` in `row`: a chevron left of the close button,
+    // painted when that one is. Null unless the tab
+    // heads a group the user folds by hand (tabs.auto-collapse off, no
+    // filter, no drag folding the groups).
+    [[nodiscard]] QRect foldRect(const protocol::TabLayout& tab, const QRect& row) const;
+
+    // Whether a position is on one of the row's buttons (close, fold).
+    [[nodiscard]] bool onRowButton(protocol::TabId tab, QPoint position) const;
 
     // How many subtabs the tab's row stands for besides the tab itself: those
     // of a collapsed group, 0 for every other row.
@@ -376,9 +415,8 @@ private:
     // meanwhile, so the rows are exactly the tabs it moves among.
     bool m_foldAll = false;
 
-    // The group whose subtabs have rows: the active tab's (0: none, or a
-    // filter lists the tabs).
-    protocol::TabId m_openGroup = 0;
+    // The tab heading the active tab's group (0: no active tab).
+    protocol::TabId m_activeGroup = 0;
 
     // The active tab, once the filter has shown it: it keeps its row when it
     // stops matching, until another tab is active or the filter changes
@@ -400,6 +438,7 @@ private:
     // The row under the pointer (0: none).
     protocol::TabId m_hovered = 0;
     bool m_hoveringClose = false;
+    bool m_hoveringFold = false;
     QVariantAnimation* m_hoverAnimation;
     qreal m_hoverValue = 0;
 

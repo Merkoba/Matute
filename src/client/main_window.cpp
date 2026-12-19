@@ -312,6 +312,14 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_tabs, &TabList::subtabRequested, this, &MainWindow::newSubtab);
 
+    connect(m_tabs, &TabList::collapseRequested, this, [this](protocol::TabId tab, bool collapsed) {
+        m_daemon->request(method::kTabSetCollapsed, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("collapsed"), collapsed}});
+    });
+
+    connect(m_tabs, &TabList::promoteRequested, this, [this](protocol::TabId tab) {
+        m_daemon->request(method::kTabPromote, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+    });
+
     connect(m_tabs, &TabList::parentRequested, this, [this](protocol::TabId tab, protocol::TabId under) {
         m_daemon->request(method::kTabSetParent, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("parent"), static_cast<qint64>(under)}});
     });
@@ -438,6 +446,7 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     m_titleBar->refreshShortcuts();
     updateCustomButtons();
     m_area->applySettings();
+    m_tabs->settingsChanged();
     m_sidebar->backgroundSwitcher()->refresh();
 
     if (settings.tabBell != QLatin1String("sticky")) {
@@ -1496,6 +1505,9 @@ void MainWindow::runAction(Action action)
     case Action::NextSubtab:
         cycleSubtab(1);
         break;
+    case Action::ToggleGroup:
+        toggleGroup();
+        break;
     case Action::GoToTab1:
     case Action::GoToTab2:
     case Action::GoToTab3:
@@ -1631,6 +1643,22 @@ void MainWindow::cycleSubtab(int step)
     const auto count = static_cast<std::ptrdiff_t>(group.size());
     const std::ptrdiff_t index = std::distance(group.begin(), std::ranges::find(group, active->id));
     activateTab(group.at(static_cast<std::size_t>((((index + step) % count) + count) % count)));
+}
+
+void MainWindow::toggleGroup()
+{
+    const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+
+    // With tabs.auto-collapse the active tab decides what is folded.
+    if (active == m_layout.tabs.end() || theme::settings().tabAutoCollapse) {
+        return;
+    }
+
+    const auto head = std::ranges::find(m_layout.tabs, protocol::groupOf(*active), &protocol::TabLayout::id);
+
+    if (head != m_layout.tabs.end()) {
+        m_daemon->request(method::kTabSetCollapsed, {{QStringLiteral("tab"), static_cast<qint64>(head->id)}, {QStringLiteral("collapsed"), !head->collapsed}});
+    }
 }
 
 void MainWindow::newSubtab(protocol::TabId tab)

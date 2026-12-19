@@ -78,7 +78,7 @@ constexpr std::array kActions = {
         .name = "new-subtab"_L1,
         .label = "New Subtab"_L1,
         .defaultKey = {},
-        .doc = "A tab under the active one (under its parent, from a subtab), in the focused pane's directory. The sidebar shows a tab's subtabs only while one of the group is active."_L1,
+        .doc = "A tab under the active one (under its parent, from a subtab), in the focused pane's directory."_L1,
     },
     ActionSpec{
         .action = Action::PreviousSubtab,
@@ -88,6 +88,13 @@ constexpr std::array kActions = {
         .doc = "Steps through the active tab's group: the tab and its subtabs. Previous Tab and Next Tab step from group to group."_L1,
     },
     ActionSpec{.action = Action::NextSubtab, .name = "next-subtab"_L1, .label = "Next Subtab"_L1, .defaultKey = {}, .doc = {}},
+    ActionSpec{
+        .action = Action::ToggleGroup,
+        .name = "toggle-group"_L1,
+        .label = "Collapse or Expand Group"_L1,
+        .defaultKey = {},
+        .doc = "Folds the subtabs of the active tab's group into one row in the sidebar, or shows them again. Does nothing with tabs.auto-collapse on."_L1,
+    },
     ActionSpec{.action = Action::GoToTab1, .name = "go-to-tab-1"_L1, .label = "Go to Tab 1"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{.action = Action::GoToTab2, .name = "go-to-tab-2"_L1, .label = "Go to Tab 2"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{.action = Action::GoToTab3, .name = "go-to-tab-3"_L1, .label = "Go to Tab 3"_L1, .defaultKey = {}, .doc = {}},

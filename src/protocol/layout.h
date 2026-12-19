@@ -98,6 +98,11 @@ struct TabLayout {
     // never a subtab itself, and its subtabs directly follow it in the list.
     TabId parent = 0;
 
+    // The tab's subtabs are folded away in the sidebar (with
+    // tabs.auto-collapse off, where the user folds groups by hand). Only
+    // set on a tab that isn't a subtab.
+    bool collapsed = false;
+
     friend bool operator==(const TabLayout&, const TabLayout&) = default;
 };
 

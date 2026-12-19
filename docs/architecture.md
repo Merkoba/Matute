@@ -89,9 +89,14 @@ Pane           { id, Pty, VtTerminal, title, cwd, agent state, size, ... }
   open a whole group (`subtabs`: `Session::createTab` adds them after the
   tab, in its directory, rolls all of it back if one fails, and leaves the
   tab active); that is how a layout's `subtabs` (other layouts by name,
-  resolved by `ctl::tabCreateParams`, one level) open. How a group looks
-  is the client's business: the GUI folds every group but the active
-  tab's (§4.3), the web page lists the tabs flat.
+  resolved by `ctl::tabCreateParams`, one level) open. `promoteTab`
+  (`tab.promote`) swaps a subtab with the tab heading its group and
+  re-points the others; ids and panes stay. How a group looks is the
+  client's business (the web page lists the tabs flat), but whether the
+  user folded it is kept here, as `collapsed` on the tab heading it
+  (`setTabCollapsed`), so it survives a reattach, is the same in every
+  window and goes into the session file. A group unfolds when a tab joins
+  it, and the flag passes on with the head (promoted, or closed).
 - IDs are 64-bit integers, monotonically increasing per daemon run, never
   reused.
 - When a shell exits: its pane is removed, the tree collapses, and if the tab
@@ -112,7 +117,8 @@ written.
 
 - **What is saved**: tabs in order (a subtab marked `"subtab": true`, which
   ties it to the nearest tab before it that isn't one; if that tab can't be
-  read or reopened, the first of its subtabs stands in), custom names, each split tree with its
+  read or reopened, the first of its subtabs stands in; a folded group
+  marked `"collapsed": true` on its tab, set again once its subtabs are back), custom names, each split tree with its
   current ratios, every pane's directory, the focused pane of each tab and
   the active tab. Exec panes of a layout also keep their command and
   `hold`. Not saved: running programs, agent state, commands a
@@ -714,13 +720,18 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   filter keeps (`m_matching`, what `visibleTabs()` returns, so Go Back and
   the attention queue reach folded subtabs) and the tabs with a row
   (`m_visible`, `buildRows`): without a filter every tab that isn't a
-  subtab plus the subtabs of the active tab's group (`m_openGroup`); with
-  one, the matches. A folded group's row rolls up its subtabs
-  (`rowUrgentPane`, `rowHasBell`, the `+N` pill from `foldedSubtabs`),
-  opens on the tab that asks for attention, else where the group was used
+  subtab plus the subtabs of the groups that aren't folded; with
+  one, the matches. `groupFolded` decides: the layout's `collapsed` (the
+  default: the user folds by hand, through `foldRect`'s chevron left of
+  the close button and shown with it, the menu or `Action::ToggleGroup`, all of which only
+  send `tab.set_collapsed`), or with `tabs.auto-collapse` every group but
+  the active tab's (`m_activeGroup`). A folded group's row rolls up its subtabs
+  (`rowUrgentPane`, `rowHasBell`, the `+N` pill from `foldedSubtabs`), is painted active while one
+  of its tabs is (`rowOf` is the row a tab is in),
+  goes to the tab that asks for attention, else where the group was used
   last (`foldedRowTarget`, `groupTarget`, `m_lastInGroup`), and
   closes as a group (`withFolded`). Subtab rows are indented by
-  `rowRectAt`, so hit tests, the rename editor and the close button follow.
+  `rowRectAt`, so hit tests, the rename editor and the row's buttons follow.
   A drag stays among siblings: a subtab between its group's rows
   (`dragRange`), any other tab with every group folded meanwhile
   (`m_foldAll`), so rows and `tab.move` indexes line up. `MainWindow`

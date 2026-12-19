@@ -1387,6 +1387,7 @@ void TestConfig::validValuesApply()
         "bell = \"flash\"\n"
         "sticky-filter = true\n"
         "pane-count = false\n"
+        "auto-collapse = true\n"
         "icons = false\n"
         "\n"
         "[notifications]\n"
@@ -1422,6 +1423,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(Settings{}.stickyFilter, false);
     QCOMPARE(result.settings.tabPaneCount, false);
     QCOMPARE(Settings{}.tabPaneCount, true);
+    QCOMPARE(result.settings.tabAutoCollapse, true);
+    QCOMPARE(Settings{}.tabAutoCollapse, false);
     QCOMPARE(result.settings.tabIcons, false);
     QCOMPARE(Settings{}.tabIcons, true);
     QCOMPARE(result.settings.unfocusedDim, 0.3);

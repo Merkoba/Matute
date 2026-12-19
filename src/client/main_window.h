@@ -296,6 +296,10 @@ private:
     // filter are skipped.
     void cycleSubtab(int step);
 
+    // Action::ToggleGroup: folds or unfolds the active tab's group in the
+    // sidebar (tab.set_collapsed).
+    void toggleGroup();
+
     // Action::NewSubtab, the tab menu's New Subtab: a subtab in `tab`'s
     // group, in the focused pane's directory.
     void newSubtab(protocol::TabId tab);

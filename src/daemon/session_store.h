@@ -48,6 +48,9 @@ struct SavedTab {
     // A subtab of the nearest tab before it that isn't one.
     bool subtab = false;
 
+    // The group this tab heads is folded in the sidebar (never a subtab's).
+    bool collapsed = false;
+
     friend bool operator==(const SavedTab&, const SavedTab&) = default;
 };
 

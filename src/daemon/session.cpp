@@ -209,9 +209,10 @@ std::expected<Session::NewTab, RpcError> Session::addTab(
     tab.focusedPane = focus != 0 ? focus : spawned.front();
     const auto head = std::ranges::find(m_tabs, parent, &Tab::id);
 
-    // A subtab goes after its group's last one.
+    // A subtab goes after its group's last one, and unfolds the group.
     if (parent != 0 && head != m_tabs.end()) {
         tab.parent = parent;
+        head->collapsed = false;
         const auto last = protocol::groupRange(m_tabs, static_cast<std::size_t>(head - m_tabs.begin())).second;
         m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(last), tab);
     } else {
@@ -453,6 +454,12 @@ std::expected<protocol::TabId, RpcError> Session::movePaneToNewTab(protocol::Pan
     tab.focusedPane = paneId;
     tab.parent = subtab ? group : 0;
     m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(place), tab);
+
+    // The group unfolds for its new subtab.
+    if (Tab* headTab = subtab ? findTab(group) : nullptr) {
+        headTab->collapsed = false;
+    }
+
     m_activeTab = tab.id;
     Q_EMIT layoutChanged();
     acknowledgeMovedFocus(watched);
@@ -574,8 +581,15 @@ std::expected<void, RpcError> Session::setTabParent(protocol::TabId tabId, proto
     std::vector<Tab> moved(std::make_move_iterator(first), std::make_move_iterator(last));
     m_tabs.erase(first, last);
 
+    // Folding belongs to the tab heading a group, which unfolds for the
+    // tabs joining it.
     for (Tab& entry : moved) {
         entry.parent = group;
+        entry.collapsed = entry.collapsed && group == 0;
+    }
+
+    if (Tab* joined = findTab(group)) {
+        joined->collapsed = false;
     }
 
     // After the last tab of the group it joins, or of the one it leaves.
@@ -583,6 +597,56 @@ std::expected<void, RpcError> Session::setTabParent(protocol::TabId tabId, proto
     const std::size_t place = protocol::groupRange(m_tabs, head).second;
 
     m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(place), std::make_move_iterator(moved.begin()), std::make_move_iterator(moved.end()));
+    Q_EMIT layoutChanged();
+    return {};
+}
+
+std::expected<void, RpcError> Session::setTabCollapsed(protocol::TabId tabId, bool collapsed)
+{
+    const Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    Tab* head = findTab(protocol::groupOf(*tab));
+
+    if (head != nullptr && head->collapsed != collapsed) {
+        head->collapsed = collapsed;
+        Q_EMIT layoutChanged();
+    }
+
+    return {};
+}
+
+std::expected<void, RpcError> Session::promoteTab(protocol::TabId tabId)
+{
+    const auto promoted = std::ranges::find(m_tabs, tabId, &Tab::id);
+
+    if (promoted == m_tabs.end()) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    const auto head = std::ranges::find(m_tabs, promoted->parent, &Tab::id);
+
+    if (promoted->parent == 0 || head == m_tabs.end()) {
+        return {};
+    }
+
+    // What makes the group look the way it does goes to its new head.
+    promoted->color = promoted->color.isEmpty() ? head->color : promoted->color;
+    promoted->icon = promoted->icon.isEmpty() ? head->icon : promoted->icon;
+    promoted->collapsed = head->collapsed;
+    head->collapsed = false;
+    const auto [first, last] = protocol::groupRange(m_tabs, static_cast<std::size_t>(head - m_tabs.begin()));
+
+    // The two trade places; the ids stay, so the panes and the active tab do.
+    std::iter_swap(head, promoted);
+
+    for (std::size_t i = first; i < last; ++i) {
+        m_tabs[i].parent = i == first ? 0 : tabId;
+    }
+
     Q_EMIT layoutChanged();
     return {};
 }
@@ -667,6 +731,7 @@ protocol::Layout Session::layout() const
         tabLayout.color = tab.color;
         tabLayout.icon = tab.icon;
         tabLayout.parent = tab.parent;
+        tabLayout.collapsed = tab.collapsed;
 
         if (tabLayout.customName) {
             tabLayout.name = tab.customName;
@@ -702,6 +767,7 @@ SavedSession Session::snapshot() const
             .layout = snapshotNode(tab.root, tab.focusedPane),
             .history = history,
             .subtab = tab.parent != 0,
+            .collapsed = tab.collapsed,
         });
     }
 
@@ -745,6 +811,10 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
     // so they become tabs of their own).
     protocol::TabId group = 0;
 
+    // The groups saved folded: folded again once their subtabs are back
+    // (each one unfolds its group as it opens).
+    std::vector<protocol::TabId> folded;
+
     for (std::size_t i = 0; i < saved.tabs.size(); ++i) {
         const SavedTab& tab = saved.tabs[i];
 
@@ -766,6 +836,10 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
             group = created->tab;
         }
 
+        if (tab.collapsed && !tab.subtab) {
+            folded.push_back(created->tab);
+        }
+
         // The new panes are in the saved order (the tree was built from the
         // saved one). Nothing has been read from their shells yet, so the
         // history lands above whatever they print.
@@ -785,9 +859,20 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
         }
     }
 
+    for (const protocol::TabId id : folded) {
+        if (Tab* head = findTab(id)) {
+            head->collapsed = true;
+        }
+    }
+
     // addTab() left the last tab active.
-    if (wasEmpty && active != 0 && active != m_activeTab) {
+    const bool activate = wasEmpty && active != 0 && active != m_activeTab;
+
+    if (activate) {
         m_activeTab = active;
+    }
+
+    if (activate || !folded.empty()) {
         Q_EMIT layoutChanged();
     }
 
@@ -930,6 +1015,7 @@ void Session::detachPane(protocol::PaneId paneId)
             heir.customName = heir.customName.isEmpty() ? gone.customName : heir.customName;
             heir.color = heir.color.isEmpty() ? gone.color : heir.color;
             heir.icon = heir.icon.isEmpty() ? gone.icon : heir.icon;
+            heir.collapsed = gone.collapsed;
 
             for (std::size_t i = tabIndex + 1; i < m_tabs.size() && m_tabs[i].parent == gone.id; ++i) {
                 m_tabs[i].parent = group;

@@ -240,6 +240,7 @@ std::vector<HelpSection> helpSections()
         row(Action::NewSubtab),
         row(Action::PreviousSubtab),
         row(Action::NextSubtab),
+        row(Action::ToggleGroup),
     };
 
     addGroup(

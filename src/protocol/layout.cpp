@@ -346,6 +346,10 @@ QJsonObject toJson(const Layout& layout)
             object.insert(QStringLiteral("parent"), static_cast<qint64>(tab.parent));
         }
 
+        if (tab.collapsed) {
+            object.insert(QStringLiteral("collapsed"), true);
+        }
+
         tabs.append(object);
     }
 
@@ -383,8 +387,9 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         auto color = optionalString(tabObject, QLatin1StringView("color"), 64);
         auto icon = optionalString(tabObject, QLatin1StringView("icon"), 64);
         auto parent = optionalInt(tabObject, QLatin1StringView("parent"), 0, kMaxSafeInteger);
+        auto collapsed = optionalBool(tabObject, QLatin1StringView("collapsed"), false);
 
-        if (!id || !name || !custom || !focused || !color || !icon || !parent) {
+        if (!id || !name || !custom || !focused || !color || !icon || !parent || !collapsed) {
             return std::unexpected(QStringLiteral("invalid tab"));
         }
 
@@ -417,6 +422,9 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         if (wanted != 0 && !layout.tabs.empty() && groupOf(layout.tabs.back()) == wanted) {
             tab.parent = wanted;
         }
+
+        // Folding is a group's, kept by the tab heading it.
+        tab.collapsed = *collapsed && tab.parent == 0;
 
         layout.tabs.push_back(std::move(tab));
     }
