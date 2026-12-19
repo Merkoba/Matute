@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+class QTimer;
+
 namespace matute::client {
 
 class CompletionList;
@@ -124,8 +126,8 @@ public:
 
     // The open completion list's choices and the highlighted one (tests);
     // empty when it is closed.
-    [[nodiscard]] std::vector<CompletionItem> completionItems() const;
-    [[nodiscard]] int completionIndex() const;
+    [[nodiscard]] std::vector<CompletionItem> completionItems();
+    [[nodiscard]] int completionIndex();
 
     // Inserts a choice of the open list, closing it (Enter, Tab, a click).
     void acceptCompletion(int index);
@@ -159,6 +161,13 @@ private:
     void refreshCompletion(bool explicitly);
     void closeCompletion();
 
+    // Asks for the choices once typing (or erasing, or moving) pauses, so a
+    // run of keys costs one search, not one each; flushCompletion does a
+    // pending one now, for a key or a caller that needs the list as it
+    // should be.
+    void scheduleCompletion(bool explicitly);
+    void flushCompletion();
+
     QWidget* m_gutter;
     TomlHighlighter* m_highlighter;
     std::vector<config::Diagnostic> m_diagnostics;
@@ -169,6 +178,10 @@ private:
 
     // Opened with Ctrl+Space: stays open with nothing typed yet.
     bool m_completionExplicit = false;
+
+    // The pending refresh (scheduleCompletion) and how it was asked for.
+    QTimer* m_completionTimer;
+    bool m_pendingExplicit = false;
 
     // Where the pointer last really was during a drag (viewport and global
     // coordinates), for the auto-scroll ticks (see mouseMoveEvent).

@@ -134,9 +134,9 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         tools/gen_nerd_font_names.py, sorted by name) + nerdFontGlyph (name, "nf-" prefix, bare name via kBareNameSets)
                         / nerdFontHas / nerdFontGlyphName (code point -> first name; the icon picker); kWords built-in word -> glyph name (builtinTabSymbolWords, builtinTabSymbol: resolved once, a
                         missing glyph drops the word); tabSymbolText (the value's icon text or nullopt, no suggestion search: the icon picker, per search), parseTabSymbol ([tabs.symbols] value: one char / name / code point;
-                        TabSymbolError with suggestion); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
+                        TabSymbolError with suggestion: closestGlyphName, closestMatch's rules over every glyph name without allocating (length + character-set prefilter, boundedDistance)); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
                         an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted; or of layouts.<id>.icon) + tabSymbolCandidates
-                        (prefix match, shorter first; the settings editor's completion).
+                        (prefix match, shorter first, only the first `limit` sorted; the settings editor's completion).
   layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
@@ -616,7 +616,8 @@ src/client/   (library matute_client + executable matute)
                         kWholeLinesFormat so insertFromMimeData pastes them above the cursor's line); mouseMoveEvent (auto-scroll ticks replayed at the last real pointer position: QCursor::pos() is another window's on Wayland); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
                         keys, strings, numbers; multi-line strings + array depth in the block state). Completion:
                         setCompletionProvider (CompletionProvider -> Completion {start, CompletionItem {label, insert}}),
-                        CompletionList (child card, no focus; moveHighlight, click accepts, wheel), refreshCompletion
+                        CompletionList (child card, no focus; moveHighlight, click accepts, wheel), scheduleCompletion (typing, erasing and
+                        cursor moves: one refresh kCompletionDelayMs after the last key) / flushCompletion (list keys, completionItems/Index), refreshCompletion
                         (after typing / Backspace / Delete, Ctrl+Space = explicitly; cursor moves refilter or close),
                         acceptCompletion (replaces [start, cursor), closes the string), ShortcutOverride keeps Escape/Enter/
                         Tab/Up/Down while open; completionItems/completionIndex (tests).

@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QStringList>
 #include <QTextBlock>
+#include <QTimer>
 #include <QWheelEvent>
 #include <QToolTip>
 
@@ -29,6 +30,9 @@ namespace {
 
 // Pixel size of the editor text and the gutter's side padding.
 constexpr int kEditorTextPx = 13;
+
+// The completion list is searched for this long after the last key.
+constexpr int kCompletionDelayMs = 80;
 constexpr int kGutterPadding = 10;
 
 // Block states: which multi-line string continues, plus the open array depth
@@ -369,7 +373,15 @@ CodeEditor::CodeEditor(QWidget* parent)
     , m_gutter(new Gutter(this))
     , m_highlighter(new TomlHighlighter(document()))
     , m_completion(new CompletionList(this))
+    , m_completionTimer(new QTimer(this))
 {
+    m_completionTimer->setSingleShot(true);
+    m_completionTimer->setInterval(kCompletionDelayMs);
+
+    connect(m_completionTimer, &QTimer::timeout, this, [this] {
+        refreshCompletion(m_pendingExplicit);
+    });
+
     QFont font = theme::terminalFont();
     font.setPixelSize(kEditorTextPx);
     setFont(font);
@@ -388,7 +400,7 @@ CodeEditor::CodeEditor(QWidget* parent)
     // Moving away (arrows, a click) refilters or closes an open list.
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] {
         if (m_completion->isVisible()) {
-            refreshCompletion(m_completionExplicit);
+            scheduleCompletion(m_completionExplicit);
         }
     });
 
@@ -845,13 +857,29 @@ void CodeEditor::setCompletionProvider(CompletionProvider provider)
     closeCompletion();
 }
 
-std::vector<CompletionItem> CodeEditor::completionItems() const
+void CodeEditor::scheduleCompletion(bool explicitly)
 {
+    m_pendingExplicit = explicitly;
+    m_completionTimer->start();
+}
+
+void CodeEditor::flushCompletion()
+{
+    if (m_completionTimer->isActive()) {
+        m_completionTimer->stop();
+        refreshCompletion(m_pendingExplicit);
+    }
+}
+
+std::vector<CompletionItem> CodeEditor::completionItems()
+{
+    flushCompletion();
     return m_completion->isVisible() ? m_completion->items() : std::vector<CompletionItem>{};
 }
 
-int CodeEditor::completionIndex() const
+int CodeEditor::completionIndex()
 {
+    flushCompletion();
     return m_completion->isVisible() ? m_completion->index() : -1;
 }
 
@@ -894,6 +922,7 @@ void CodeEditor::refreshCompletion(bool explicitly)
 
 void CodeEditor::closeCompletion()
 {
+    m_completionTimer->stop();
     m_completion->hide();
     m_completionExplicit = false;
 }
@@ -946,6 +975,25 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // A key the list may take acts on the list of the text as it is now.
+    switch (event->key()) {
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+    case Qt::Key_Tab:
+        flushCompletion();
+        break;
+    case Qt::Key_Escape:
+        // Nothing opens after Escape (an open list is closed below).
+        m_completionTimer->stop();
+        break;
+    default:
+        break;
+    }
+
     // Line commands (Alt+Up/Down included) win over the open list.
     if (lineCommandKey(event)) {
         closeCompletion();
@@ -996,7 +1044,7 @@ void CodeEditor::keyPressEvent(QKeyEvent* event)
     const bool typed = !event->text().isEmpty() && event->text().front().isPrint() && !control;
 
     if (typed || event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete) {
-        refreshCompletion(m_completion->isVisible() && m_completionExplicit);
+        scheduleCompletion(m_completion->isVisible() && m_completionExplicit);
     }
 }
 
@@ -1038,6 +1086,12 @@ bool CodeEditor::event(QEvent* event)
     // before any window shortcut (Escape, Enter in the search fields' bars).
     if (event->type() == QEvent::ShortcutOverride) {
         const auto* key = dynamic_cast<QKeyEvent*>(event);
+
+        // Enter or Tab right after typing: the list those keys act on.
+        if (key != nullptr && (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_Tab || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
+            flushCompletion();
+        }
+
         const bool listKey = key != nullptr && m_completion->isVisible()
             && (key->key() == Qt::Key_Escape || key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter || key->key() == Qt::Key_Tab
                 || key->key() == Qt::Key_Up || key->key() == Qt::Key_Down);

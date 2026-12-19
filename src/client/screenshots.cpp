@@ -604,6 +604,9 @@ int renderWindowScreenshots(const QString& dir, bool light)
         editor.insertPlainText(QStringLiteral("\n[tabs.symbols]\njabo = \"md-rock"));
         QKeyEvent press(QEvent::KeyPress, Qt::Key_E, Qt::NoModifier, QStringLiteral("e"));
         QCoreApplication::sendEvent(&editor, &press);
+
+        // The list opens a moment after the key; asking for it opens it now.
+        static_cast<void>(editor.completionItems());
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-completion-1x.png"));
         settings.close();

@@ -3,7 +3,6 @@
 
 #include "config/tab_symbols.h"
 
-#include "config/schema.h"
 
 #include <QHash>
 #include <QRegularExpression>
@@ -12,7 +11,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace matute::config {
 
@@ -338,6 +342,137 @@ std::optional<char32_t> builtinTabSymbol(QStringView word)
     return found == symbols.constEnd() ? std::nullopt : std::optional(*found);
 }
 
+namespace {
+
+// Edit distance with adjacent transpositions (schema.h editDistance) between
+// two short ASCII names, "_" counting as "-", or `limit` + 1 as soon as it
+// is known to be more than limit. Works in three rows that the caller keeps
+// between calls, so comparing against every glyph name allocates nothing.
+int boundedDistance(std::string_view a, std::string_view b, int limit, std::array<std::vector<int>, 3>& rows)
+{
+    const auto same = [](char x, char y) {
+        return (x == '_' ? '-' : x) == (y == '_' ? '-' : y);
+    };
+
+    for (std::vector<int>& row : rows) {
+        row.assign(b.size() + 1, 0);
+    }
+
+    std::vector<int>* before = &rows.at(0);
+    std::vector<int>* previous = &rows.at(1);
+    std::vector<int>* current = &rows.at(2);
+
+    for (std::size_t j = 0; j <= b.size(); ++j) {
+        previous->at(j) = static_cast<int>(j);
+    }
+
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        current->at(0) = static_cast<int>(i);
+        int best = current->at(0);
+
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            const int cost = same(a.at(i - 1), b.at(j - 1)) ? 0 : 1;
+            int value = std::min({previous->at(j) + 1, current->at(j - 1) + 1, previous->at(j - 1) + cost});
+
+            // Swapped neighbors ("rokcet") count as one edit.
+            if (i > 1 && j > 1 && same(a.at(i - 1), b.at(j - 2)) && same(a.at(i - 2), b.at(j - 1))) {
+                value = std::min(value, before->at(j - 2) + 1);
+            }
+
+            current->at(j) = value;
+            best = std::min(best, value);
+        }
+
+        // Every later row is at least this row's smallest value.
+        if (best > limit) {
+            return limit + 1;
+        }
+
+        std::vector<int>* const spare = before;
+        before = previous;
+        previous = current;
+        current = spare;
+    }
+
+    return previous->at(b.size());
+}
+
+// The glyph name a misspelled one (lowercase, without "nf-") most likely
+// meant, or empty: with a set ("md-rokcet") a name of that set, without one
+// ("rokcet") a bare name. The same rules as schema.h closestMatch, which on
+// every glyph name would build and compare ten thousand strings: this runs
+// each time a settings file with an unfinished icon name is checked.
+QString closestGlyphName(const QString& lower)
+{
+    const std::string target = lower.toLatin1().toStdString();
+    const std::size_t dash = target.find('-');
+    const std::string_view set = dash != std::string::npos && dash > 0 ? std::string_view(target).substr(0, dash + 1) : std::string_view();
+
+    if (target.empty()) {
+        return {};
+    }
+
+    // Short words tolerate fewer edits, or everything would match "a".
+    int allowed = 3;
+
+    if (target.size() <= 4) {
+        allowed = 1;
+    } else if (target.size() <= 8) {
+        allowed = 2;
+    }
+
+    // starts_with, "_" counting as "-" like in the distance.
+    const auto startsWith = [](std::string_view name, std::string_view prefix) {
+        return name.size() >= prefix.size() && std::ranges::equal(prefix, name.substr(0, prefix.size()), [](char x, char y) {
+            return (x == '_' ? '-' : x) == (y == '_' ? '-' : y);
+        });
+    };
+
+    // The characters of a name as a set of bits ("_" as "-"). Each character
+    // of the typed name that a candidate lacks costs at least one edit, which
+    // rules most names out without measuring the distance.
+    const auto characters = [](std::string_view name) {
+        std::uint64_t bits = 0;
+
+        for (const char c : name) {
+            bits |= std::uint64_t{1} << (static_cast<unsigned char>(c == '_' ? '-' : c) % 64U);
+        }
+
+        return bits;
+    };
+
+    const std::uint64_t wanted = characters(target);
+    std::array<std::vector<int>, 3> rows;
+    std::string_view best;
+    int bestScore = allowed + 1;
+
+    for (const NerdFontGlyph& glyph : kGlyphs) {
+        if (!set.empty() && !glyph.name.starts_with(set)) {
+            continue;
+        }
+
+        const std::string_view candidate = set.empty() ? glyph.name.substr(glyph.name.find('-') + 1) : glyph.name;
+        int score = allowed + 1;
+
+        // A cut-off name ("rock" for "rocket") is a good guess too. Names
+        // whose lengths differ by more than the edits allowed can't match.
+        if (target.size() >= 4 && startsWith(candidate, target)) {
+            score = candidate.size() == target.size() ? 0 : 1;
+        } else if (std::cmp_less_equal(std::max(candidate.size(), target.size()) - std::min(candidate.size(), target.size()), allowed) && std::popcount(wanted & ~characters(candidate)) <= allowed) {
+            score = boundedDistance(target, candidate, allowed, rows);
+        }
+
+        if (score < bestScore && std::cmp_less(score, target.size())) {
+            best = candidate;
+            bestScore = score;
+        }
+    }
+
+    return QString::fromLatin1(best.data(), static_cast<qsizetype>(best.size()));
+}
+
+} // namespace
+
 std::optional<QString> tabSymbolText(QStringView value)
 {
     const QStringView text = value.trimmed();
@@ -402,21 +537,9 @@ std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value)
         lower.remove(0, 3);
     }
 
-    QStringList candidates;
-    const qsizetype dash = lower.indexOf(QLatin1Char('-'));
-    const QString set = dash > 0 ? lower.left(dash + 1) : QString();
-
-    for (const NerdFontGlyph& glyph : kGlyphs) {
-        const QString name = QString::fromLatin1(glyph.name);
-
-        if (set.isEmpty() || name.startsWith(set)) {
-            candidates.append(set.isEmpty() ? name.mid(name.indexOf(QLatin1Char('-')) + 1) : name);
-        }
-    }
-
     return std::unexpected(TabSymbolError{
         .message = QStringLiteral("isn't a Nerd Font name (see nerdfonts.com/cheat-sheet), a code point or one character"),
-        .suggestion = closestMatch(lower, candidates),
+        .suggestion = closestGlyphName(lower),
     });
 }
 
@@ -501,8 +624,17 @@ std::vector<NerdFontGlyph> tabSymbolCandidates(QStringView typed, std::size_t li
         return std::pair(a.name.size(), a.name) < std::pair(b.name.size(), b.name);
     };
 
-    std::ranges::stable_sort(named, shorter);
-    std::ranges::stable_sort(sets, shorter);
+    // Only the first `limit` are wanted: a short prefix ("md-") matches
+    // thousands of names, and sorting them all on every key is wasted. Names
+    // are unique, so the order is the same as a full sort's.
+    const auto shortest = [&shorter, limit](std::vector<NerdFontGlyph>& glyphs) {
+        const auto count = static_cast<std::ptrdiff_t>(std::min(glyphs.size(), limit));
+        std::ranges::partial_sort(glyphs, glyphs.begin() + count, shorter);
+        glyphs.resize(static_cast<std::size_t>(count));
+    };
+
+    shortest(named);
+    shortest(sets);
     named.insert(named.end(), sets.begin(), sets.end());
 
     if (named.size() > limit) {
