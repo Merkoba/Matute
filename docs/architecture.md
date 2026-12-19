@@ -700,7 +700,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   subtab plus the subtabs of the active tab's group (`m_openGroup`); with
   one, the matches. A folded group's row rolls up its subtabs
   (`rowUrgentPane`, `rowHasBell`, the `+N` pill from `foldedSubtabs`),
-  opens where the group was used last (`groupTarget`, `m_lastInGroup`) and
+  opens on the tab that asks for attention, else where the group was used
+  last (`foldedRowTarget`, `groupTarget`, `m_lastInGroup`), and
   closes as a group (`withFolded`). Subtab rows are indented by
   `rowRectAt`, so hit tests, the rename editor and the close button follow.
   A drag stays among siblings: a subtab between its group's rows

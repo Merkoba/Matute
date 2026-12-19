@@ -1763,6 +1763,17 @@ void TestDaemonClient::subtabsInTheSidebar()
     tabs.setFilter({});
     QVERIFY(tabs.rowRect(a2).isNull());
 
+    // A bell in a folded subtab shows on the group's row, and a click on
+    // the row goes to that subtab rather than the tab used last.
+    QCOMPARE(tabs.groupTarget(a), a);
+    tabs.markBell(a1);
+    QVERIFY(tabs.hasBell(a1));
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.hasBell(a1), 5000);
+    window.runAction(Action::GoToTab1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+
     // A subtab leaves the group (placed after it) and joins it again.
     Q_EMIT tabs.parentRequested(a1, 0);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, TabId{0}, 5000);

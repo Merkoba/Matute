@@ -422,8 +422,9 @@ under the active tab; a pane's menu has **Move to New Subtab** for a pane of
 a split. The sidebar shows a tab's subtabs, indented under it, only while
 you are in that group. Every other group is folded into its tab's row,
 which then shows how many subtabs it holds (`+2`) and the most urgent agent
-state of all of them, and a click on it goes back to the tab of the group
-you used last. Subtabs wear their tab's color unless given their own.
+state of all of them. A click on it goes to the tab of the group that is
+asking for you (an agent waiting or done, else an unread bell), or else
+back to the one you used last. Subtabs wear their tab's color unless given their own.
 Previous Tab and Next Tab (and Go to Tab 1–8) step from group to group;
 `previous-subtab` and `next-subtab` step through the tab and its subtabs.
 Dragging moves a subtab within its group and a tab together with its

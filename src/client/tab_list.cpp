@@ -599,6 +599,28 @@ bool TabList::rowHasBell(const protocol::TabLayout& tab) const
     });
 }
 
+protocol::TabId TabList::foldedRowTarget(const protocol::TabLayout& tab) const
+{
+    const protocol::PaneId urgent = rowUrgentPane(tab);
+    const protocol::AgentState state = urgent != 0 ? m_panes.at(urgent).agentState : protocol::AgentState::None;
+    const bool asking = state == protocol::AgentState::NeedsInput || state == protocol::AgentState::Done;
+
+    // What the row is showing is what the click is for.
+    for (const protocol::TabLayout& other : m_layout.tabs) {
+        if (asking && protocol::groupOf(other) == tab.id && protocol::containsPane(other.root, urgent)) {
+            return other.id;
+        }
+    }
+
+    for (const protocol::TabLayout& other : m_layout.tabs) {
+        if (!asking && protocol::groupOf(other) == tab.id && m_bells.contains(other.id)) {
+            return other.id;
+        }
+    }
+
+    return groupTarget(tab.id);
+}
+
 std::vector<protocol::TabId> TabList::withFolded(const std::vector<protocol::TabId>& tabs) const
 {
     std::vector<protocol::TabId> out;
@@ -1692,6 +1714,11 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    // A collapsed group opens on the tab that asks for attention, else
+    // where it was left.
+    const int row = indexOf(tab);
+    const protocol::TabId opened = row >= 0 && foldedSubtabs(tabAt(row)) > 0 ? foldedRowTarget(tabAt(row)) : tab;
+
     // A plain click ends selecting, any sticky bell on the tab and (unless
     // tabs.sticky-filter keeps it) filtering.
     clearSelection();
@@ -1700,10 +1727,6 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
     if (m_bells.erase(tab) > 0) {
         update();
     }
-
-    // A collapsed group opens where it was left.
-    const int row = indexOf(tab);
-    const protocol::TabId opened = row >= 0 && foldedSubtabs(tabAt(row)) > 0 ? groupTarget(tab) : tab;
 
     resetFilterAfterPick();
     Q_EMIT activateRequested(opened);

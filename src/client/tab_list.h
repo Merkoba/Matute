@@ -77,7 +77,8 @@ QString agentSummary(const PaneInfo& pane);
 // shown only for the group of the active tab: every other group is
 // collapsed to its first tab's row, which then carries a "+N" pill, the
 // most urgent agent state of the whole group, and leads to the tab of the
-// group used last; its "x" closes the group. Dragging moves a subtab among
+// group that asks for attention (an agent waiting or done, else an unread
+// bell), else to the one used last; its "x" closes the group. Dragging moves a subtab among
 // its siblings and any other tab, with its subtabs, among the tabs that
 // aren't subtabs. A filter (setFilter, typed in the sidebar's field) hides the
 // tabs that don't match and lists subtabs like any tab; reordering is off while it is set, and the field's
@@ -321,6 +322,11 @@ private:
     // collapsed group those of its folded subtabs too.
     [[nodiscard]] protocol::PaneId rowUrgentPane(const protocol::TabLayout& tab) const;
     [[nodiscard]] bool rowHasBell(const protocol::TabLayout& tab) const;
+
+    // Where a click on a collapsed group's row (`tab` heads the group) goes:
+    // the tab of the group whose agent is waiting or done (the state the
+    // row shows), else one with an unread bell, else groupTarget.
+    [[nodiscard]] protocol::TabId foldedRowTarget(const protocol::TabLayout& tab) const;
 
     // `tabs` plus the folded subtabs of the collapsed groups among them:
     // what closing those rows closes.
