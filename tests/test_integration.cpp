@@ -26,8 +26,10 @@
 #include <QThread>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
+#include <utility>
 
 #include <sys/stat.h>
 
@@ -357,7 +359,30 @@ void TestIntegration::mirrorsAttachBesideTheGui()
 
     auto resized = mirror.call(QStringLiteral("pane.resize"), size);
     QVERIFY(!resized.has_value());
-    QCOMPARE(resized.error().value(QLatin1String("code")).toInt(), -32602);
+    QCOMPARE(resized.error().value(QLatin1String("code")).toInt(), -32601);
+
+    // So is the rest of the protocol: a mirror watches, reads and types.
+    const QJsonObject firstTab{{QStringLiteral("tab"), 1}};
+
+    const std::array<std::pair<QString, QJsonObject>, 5> refused = {{
+        {QStringLiteral("tab.close"), firstTab},
+        {QStringLiteral("tab.create"), {}},
+        {QStringLiteral("session.configure"), {{QStringLiteral("web_read_only"), false}}},
+        {QStringLiteral("session.list"), {}},
+        {QStringLiteral("daemon.shutdown"), {}},
+    }};
+
+    for (const auto& [name, params] : refused) {
+        auto answer = mirror.call(name, params);
+        QVERIFY2(!answer.has_value(), qPrintable(name));
+        QCOMPARE(answer.error().value(QLatin1String("code")).toInt(), -32601);
+    }
+
+    // It can't take the GUI's place to get around that either.
+    auto promoted = mirror.call(QStringLiteral("session.attach"), {});
+    QVERIFY(!promoted.has_value());
+    QCOMPARE(promoted.error().value(QLatin1String("code")).toInt(), -32602);
+    QVERIFY(gui.call(QStringLiteral("session.list"), {}).has_value());
 
     // A pane that doesn't exist is an error and changes nothing; watching
     // the same pane again starts over with a full snapshot.

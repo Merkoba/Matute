@@ -210,7 +210,9 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   `pane.input.text` and `pane.input.paste` pass; any other request is
   answered with method-not-found by the bridge itself. So the page speaks
   the daemon's protocol (docs/protocol.md), JSON screen updates included, and
-  the bridge holds no terminal state.
+  the bridge holds no terminal state. The daemon holds a mirror connection
+  to the same few requests (docs/protocol.md §4), so the bridge is not the
+  only thing between a browser and the rest of the protocol.
 - **Dead connections**: a phone that sleeps or changes networks closes
   nothing. The bridge pings each browser every 30 s (WebSocket ping) and
   drops one that hasn't answered for 100 s, so it doesn't keep one of the 16
@@ -235,4 +237,4 @@ settings, or shut the daemon down. Of the mouse only the wheel is forwarded
   hidden.
 
 Limits: 16 browsers at a time, 64 requests in progress, 2 MiB per message
-from a browser.
+from a browser, 3 s for a browser to send its token once its socket is open.

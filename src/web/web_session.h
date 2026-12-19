@@ -43,9 +43,13 @@ class WebSession : public QObject {
     Q_DISABLE_COPY_MOVE(WebSession)
 
 public:
-    // A browser has this long to send its token, and the daemon as long
-    // again to let the session in.
-    static constexpr int kAuthTimeoutMs = 10'000;
+    // A browser has this long to send its token. Short, because the page
+    // sends it as soon as the socket opens, and a connection that says
+    // nothing holds one of the server's few places until then.
+    static constexpr int kAuthTimeoutMs = 3000;
+
+    // The daemon has this long to let the session in after that.
+    static constexpr int kDaemonTimeoutMs = 10'000;
 
     // A wrong token is answered after this delay, which bounds how fast
     // tokens can be tried.

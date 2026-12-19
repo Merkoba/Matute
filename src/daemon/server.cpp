@@ -68,6 +68,15 @@ constexpr qsizetype kMaxShortText = 4096;
 // Most panes one mirror watches at a time (session.watch).
 constexpr qsizetype kMaxWatchedPanes = 64;
 
+// Every request a mirror may make (session.attach only to attach as a
+// mirror again); the rest of the protocol is the GUI's and matutectl's.
+constexpr std::array kMirrorRequests = {
+    method::kHello,
+    method::kSessionAttach,
+    method::kSessionWatch,
+    method::kPaneReadRows,
+};
+
 // Lowest web_port accepted (the settings schema's limit): ports below it
 // need privileges.
 constexpr std::int64_t kMinWebPort = 1024;
@@ -581,13 +590,7 @@ void Server::registerHandlers()
         return handlePaneInfo(p);
     });
 
-    m_handlers.insert(method::kPaneResize, [this](ClientConnection& c, const QJsonObject& p) -> Result {
-        // A pane has one size, and it is the GUI window's: a mirror shows
-        // the pane at that size, whatever its own screen is.
-        if (isMirror(c)) {
-            return std::unexpected(invalidParams(QStringLiteral("a mirror can't resize panes")));
-        }
-
+    m_handlers.insert(method::kPaneResize, [this](ClientConnection&, const QJsonObject& p) {
         return handlePaneResize(p);
     });
 
@@ -742,6 +745,19 @@ void Server::onRequest(ClientConnection* connection, const protocol::Request& re
     if (!connection->greeted() && request.method != method::kHello) {
         connection->sendError(request.id, RpcError::make(ErrorCode::NotHello, QStringLiteral("send hello first")));
         connection->closeAfterFlush();
+        return;
+    }
+
+    // A mirror is the web client's connection: it looks and types, and
+    // matute-web lets a browser ask for nothing else. Refused here as well,
+    // so that a bridge that was made to send more still gets nowhere.
+    // (Notifications need no such list: the only ones taken are input.)
+    const bool forMirrors = std::ranges::any_of(kMirrorRequests, [&request](QLatin1StringView allowed) {
+        return request.method == allowed;
+    });
+
+    if (!forMirrors && isMirror(*connection)) {
+        connection->sendError(request.id, RpcError::make(ErrorCode::MethodNotFound, QStringLiteral("%1 is not available to a mirror").arg(request.method)));
         return;
     }
 
@@ -918,6 +934,12 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         return attachMirror(connection, binary);
     }
 
+    // The GUI may ask for everything: a mirror that could take its place
+    // would not be held to the mirrors' few requests for long.
+    if (isMirror(connection)) {
+        return std::unexpected(invalidParams(QStringLiteral("a mirror can't attach as the GUI")));
+    }
+
     // Theme and settings are optional (matutectl-style clients attach without them).
     auto settings = parseSessionSettings(params);
 
@@ -953,11 +975,6 @@ Server::Result Server::handleAttach(ClientConnection& connection, const QJsonObj
         m_attached->sendNotification(method::kSessionDetached, QJsonObject{{QStringLiteral("reason"), QStringLiteral("takeover")}});
         m_flusher->removeClient(m_attached);
     }
-
-    // A mirror that attaches as the GUI changes role.
-    std::erase_if(m_mirrors, [&connection](const QPointer<ClientConnection>& entry) {
-        return entry == &connection;
-    });
 
     m_attached = &connection;
 

@@ -116,10 +116,12 @@ Makes this connection a screen client, in one of two roles:
   (§5.4, except `pane.clipboard`) plus `"read_only"` (below), and can send
   input (§5.2) unless that is true, but is sent no
   screen until it names panes with `session.watch` (then at most one update
-  per pane per 50 ms), and can't resize panes. The daemon doesn't otherwise
-  limit what a mirror connection may request, any more than it does for
-  other connections of the same user: what a browser may send is decided by
-  `matute-web` (§5.6). Of the fields below it uses only
+  per pane per 50 ms). The only requests a mirror may make are
+  `hello`, `session.attach` with `"mirror": true` again (without it:
+  `-32602`, a mirror can't become the GUI), `session.watch` and
+  `pane.read_rows`; any other is answered `-32601`. `matute-web` lets a
+  browser send no more than that (§5.6), and the daemon holds the bridge
+  itself to it as well. Of the fields below it uses only
   `screen_encoding`: it brings no settings, restores no session and opens no
   tab.
 
@@ -335,7 +337,8 @@ the tab's custom name.
 All input methods are **notifications** (no response, no round trip per
 keystroke). Errors (e.g. unknown pane) are logged and dropped. Input is
 taken from the GUI and from mirrors, and from nobody else. `pane.resize` is
-the GUI's: a mirror gets `-32602`.
+the GUI's: a mirror gets `-32601`, as for every request that isn't a
+mirror's (§4).
 
 | Method              | Params |
 |---------------------|--------|

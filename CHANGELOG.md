@@ -10,6 +10,13 @@ were written up afterwards from the commit history.
 - **The selected tab's title is no longer bold**: it has the same weight as
   the other tabs, and the accent bar and highlighted row mark it. A tab with
   an unseen bell still gets the heavier title.
+- **The web client is held to its few requests by the daemon too**: a
+  mirror connection (what `matute-web` opens for each browser) may only
+  watch panes, read their history and send input. Everything else, and
+  attaching as the window, is refused by the daemon itself, not only by
+  `matute-web`.
+- **A browser that connects and sends no token is dropped after 3 seconds**
+  (it was 10), so idle connections don't keep the web client's 16 places.
 
 ## 2.1.0 (unreleased)
 

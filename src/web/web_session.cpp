@@ -277,7 +277,7 @@ void WebSession::connectToDaemon()
     // The timer (still set to close the session) now bounds the handshake
     // with the daemon: one that doesn't answer doesn't keep the slot either.
     m_state = State::Greeting;
-    m_timer->start(kAuthTimeoutMs);
+    m_timer->start(kDaemonTimeoutMs);
     m_daemon->connectToServer(m_daemonSocketPath);
 }
 
