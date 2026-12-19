@@ -305,6 +305,13 @@ private:
     QString m_message;
     QRgb m_messageColor = 0;
 
+    // While a layout's name is being typed: the layout (its index) and the
+    // name the other layouts still open it by as a subtab. They differ from
+    // the name in the field while that one is empty or another layout's
+    // (index -1: no such edit going on).
+    int m_renamedLayout = -1;
+    QString m_renamedFrom;
+
     // refresh() is writing the command editor (its textChanged isn't an edit).
     bool m_syncing = false;
 

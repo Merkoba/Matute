@@ -1377,8 +1377,13 @@ void TestSettingsWindow::layoutsWindowSubtabs()
     QCOMPARE(window.layouts().at(0).subtabs, (QStringList{QStringLiteral("pair"), QStringLiteral("pair")}));
     QVERIFY(window.saveButton().isEnabled());
 
-    // Renaming the layout it names follows through.
+    // Renaming the layout it names follows through, also when the typing
+    // passes through another layout's name ("dev") and no name at all.
     window.selectLayout(1);
+    typeInto(window.idField(), QStringLiteral("dev"));
+    QCOMPARE(window.layouts().at(0).subtabs, (QStringList{QStringLiteral("de"), QStringLiteral("de")}));
+    typeInto(window.idField(), QString());
+    QCOMPARE(window.layouts().at(0).subtabs, (QStringList{QStringLiteral("de"), QStringLiteral("de")}));
     typeInto(window.idField(), QStringLiteral("duo"));
     QCOMPARE(window.layouts().at(0).subtabs, (QStringList{QStringLiteral("duo"), QStringLiteral("duo")}));
     QVERIFY(window.save());

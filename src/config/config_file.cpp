@@ -197,7 +197,7 @@ public:
             } else if (std::ranges::find(result.settings.layouts, named.subtab, &LayoutDefinition::id) == result.settings.layouts.end()) {
                 add(Severity::Warning, named.where, QStringLiteral("layouts.%1.subtabs: there is no layout “%2”, so this subtab is ignored").arg(named.layout, named.subtab));
             } else if (owner->subtabs.size() >= kMaxLayoutSubtabs) {
-                add(Severity::Warning, named.where, QStringLiteral("layouts.%1.subtabs: a layout opens %2 subtabs at most, so this one is ignored").arg(named.layout).arg(kMaxLayoutSubtabs));
+                add(Severity::Warning, named.where, QStringLiteral("layouts.%1.subtabs: a layout opens %2 subtabs at most, so this one is ignored").arg(named.layout, QString::number(kMaxLayoutSubtabs)));
             } else {
                 owner->subtabs.append(named.subtab);
             }

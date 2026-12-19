@@ -577,17 +577,29 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
         if (config::LayoutDefinition* layout = current()) {
             const QString previous = layout->id;
             const QString renamed = text.trimmed();
+            const auto named = [this](const QString& id) {
+                return std::ranges::count(m_layouts, id, &config::LayoutDefinition::id);
+            };
 
-            // The layouts that open this one as a subtab keep doing so
-            // (while the name is this layout's alone, and still a name).
-            const bool follow = !previous.isEmpty() && !renamed.isEmpty() && std::ranges::count(m_layouts, previous, &config::LayoutDefinition::id) == 1;
+            // The name the other layouts open this one by as a subtab: its
+            // own, or the last one that was its own alone (typing passes
+            // through empty names and names of other layouts).
+            const bool resumed = m_renamedLayout == m_current && !m_renamedFrom.isEmpty() && named(m_renamedFrom) == 0;
+            const QString reference = resumed ? m_renamedFrom : previous;
+            const bool known = !reference.isEmpty() && (resumed || named(reference) == 1);
 
-            for (config::LayoutDefinition& other : m_layouts) {
-                if (follow) {
-                    std::ranges::replace(other.subtabs, previous, renamed);
+            // They follow to a name that is a name, and no other layout's.
+            if (known && !renamed.isEmpty() && named(renamed) == (renamed == previous ? 1 : 0)) {
+                for (config::LayoutDefinition& other : m_layouts) {
+                    std::ranges::replace(other.subtabs, reference, renamed);
                 }
+
+                m_renamedFrom = renamed;
+            } else if (known) {
+                m_renamedFrom = reference;
             }
 
+            m_renamedLayout = known ? m_current : -1;
             layout->id = renamed;
             m_message.clear();
             refresh();
@@ -1026,6 +1038,7 @@ void LayoutsWindow::selectLayout(int index)
     }
 
     m_current = index;
+    m_renamedLayout = -1;
     m_pane.clear();
     m_shapeNotice.clear();
     m_paneNameDraft = false;
@@ -1125,6 +1138,7 @@ void LayoutsWindow::removeLayout()
 
     // No layout keeps opening it as a subtab (unless another has its name).
     const QString removed = current()->id;
+    m_renamedLayout = -1;
     m_layouts.erase(m_layouts.begin() + m_current);
 
     for (config::LayoutDefinition& other : m_layouts) {
@@ -1401,7 +1415,7 @@ QString LayoutsWindow::problem(int* index) const
         } else if (layout.subtabs.contains(layout.id)) {
             found = QStringLiteral("%1: a layout can't be its own subtab.").arg(layout.id);
         } else if (layout.subtabs.size() > config::kMaxLayoutSubtabs) {
-            found = QStringLiteral("%1: a layout opens %2 subtabs at most.").arg(layout.id).arg(config::kMaxLayoutSubtabs);
+            found = QStringLiteral("%1: a layout opens %2 subtabs at most.").arg(layout.id, QString::number(config::kMaxLayoutSubtabs));
         }
 
         // Every subtab is one of the layouts.
