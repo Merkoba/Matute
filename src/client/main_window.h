@@ -273,10 +273,20 @@ private:
     // Focuses the nearest pane in a direction (Action::FocusLeft/Right/Up/Down).
     void moveFocus(TerminalArea::Direction direction);
 
-    // Moves to the previous (-1) or next (+1) tab, wrapping around. Tabs
-    // hidden by the sidebar filter are skipped (nothing when no other tab is
-    // shown).
+    // Moves to the previous (-1) or next (+1) tab, wrapping around: from
+    // group to group (a tab and its subtabs), landing where the group was
+    // used last. While the sidebar filters, through the tabs it shows
+    // instead, subtabs included (nothing when no other tab is shown).
     void cycleTab(int step);
+
+    // Moves to the previous (-1) or next (+1) tab of the active tab's group
+    // (the tab and its subtabs), wrapping around. Tabs hidden by the sidebar
+    // filter are skipped.
+    void cycleSubtab(int step);
+
+    // Action::NewSubtab, the tab menu's New Subtab: a subtab in `tab`'s
+    // group, in the focused pane's directory.
+    void newSubtab(protocol::TabId tab);
 
     // Action::GoBack: first to a pane asking for attention (attentionTarget),
     // each one once; then activates the tab after the active one in m_recentTabs
@@ -313,12 +323,14 @@ private:
     // ones join at the end, and a changed active tab (re)starts m_visitTimer.
     void trackRecentTabs(protocol::TabId previousActive);
 
-    // GoToTab1..8: activates the tab at that 1-based position; 0 (GoToLastTab)
-    // the last tab. Nothing when there is no such tab.
+    // GoToTab1..8: activates the tab at that 1-based position among the tabs
+    // that aren't subtabs (where its group was used last); 0 (GoToLastTab)
+    // the last one. Nothing when there is no such tab.
     void goToTab(int number);
 
-    // Moves the active tab one place up (-1) or down (+1) in the list (no
-    // wrapping).
+    // Moves the active tab one place up (-1) or down (+1) among its siblings
+    // (no wrapping): a subtab within its group, any other tab, with its
+    // subtabs, among the tabs that aren't subtabs.
     void moveActiveTab(int step);
 
     // Action::RenameTab: the active tab's inline name editor in the sidebar. A

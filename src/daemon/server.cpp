@@ -483,6 +483,19 @@ void Server::registerHandlers()
         });
     });
 
+    m_handlers.insert(method::kTabSetParent, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+        auto parent = protocol::requireInt(p, QLatin1StringView("parent"), 0, protocol::kMaxSafeInteger);
+
+        if (!tab || !parent) {
+            return std::unexpected(invalidParams(!tab ? tab.error() : parent.error()));
+        }
+
+        return m_session.setTabParent(*tab, static_cast<protocol::TabId>(*parent)).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
     m_handlers.insert(method::kTabActivate, [this](ClientConnection&, const QJsonObject& p) -> Result {
         auto tab = protocol::requireId(p, QLatin1StringView("tab"));
 
@@ -1042,9 +1055,14 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
     auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
     auto color = protocol::optionalString(params, QLatin1StringView("color"), kMaxShortText);
     auto icon = protocol::optionalString(params, QLatin1StringView("icon"), kMaxShortText);
+    auto parent = protocol::optionalId(params, QLatin1StringView("parent"));
 
     if (!cwdFrom) {
         return std::unexpected(invalidParams(cwdFrom.error()));
+    }
+
+    if (!parent) {
+        return std::unexpected(invalidParams(parent.error()));
     }
 
     if (!name) {
@@ -1084,7 +1102,16 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
         layout = std::move(*parsed);
     }
 
-    return m_session.createTab(*cwdFrom, layout ? &*layout : nullptr, name->value_or(QString()), color->value_or(QString()), icon->value_or(QString())).transform([](const Session::NewTab& created) {
+    const auto added = m_session.createTab(
+        *cwdFrom,
+        layout ? &*layout : nullptr,
+        name->value_or(QString()),
+        color->value_or(QString()),
+        icon->value_or(QString()),
+        parent->value_or(0)
+    );
+
+    return added.transform([](const Session::NewTab& created) {
         return QJsonValue(QJsonObject{
             {QStringLiteral("tab"), static_cast<qint64>(created.tab)},
             {QStringLiteral("pane"), static_cast<qint64>(created.pane)},
@@ -1137,6 +1164,7 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
     auto target = protocol::optionalId(params, QLatin1StringView("target"));
     auto tab = protocol::optionalId(params, QLatin1StringView("tab"));
     auto newTab = protocol::optionalBool(params, QLatin1StringView("new_tab"), false);
+    auto subtab = protocol::optionalBool(params, QLatin1StringView("subtab"), false);
 
     if (!pane) {
         return std::unexpected(invalidParams(pane.error()));
@@ -1154,6 +1182,10 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
         return std::unexpected(invalidParams(newTab.error()));
     }
 
+    if (!subtab) {
+        return std::unexpected(invalidParams(subtab.error()));
+    }
+
     // Exactly one destination: beside a pane, into a tab, or a tab of its own.
     if ((target->has_value() ? 1 : 0) + (tab->has_value() ? 1 : 0) + (*newTab ? 1 : 0) != 1) {
         return std::unexpected(invalidParams(QStringLiteral("one of 'target', 'tab' or 'new_tab' is needed")));
@@ -1164,7 +1196,7 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
     };
 
     if (*newTab) {
-        return m_session.movePaneToNewTab(*pane).transform([](protocol::TabId created) {
+        return m_session.movePaneToNewTab(*pane, *subtab).transform([](protocol::TabId created) {
             return QJsonValue(QJsonObject{{QStringLiteral("tab"), static_cast<qint64>(created)}});
         });
     }

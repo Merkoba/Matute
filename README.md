@@ -412,6 +412,27 @@ field above the list filters the tabs by name, title or directory: Up and Down
 highlight a tab, Enter jumps to the highlighted one (the first match until
 you move it) and Escape clears it. Clicking a tab or pressing Enter clears
 the filter; with `tabs.sticky-filter = true` it stays until you clear it.
+
+
+A tab can have **subtabs**: more tabs under it, for the other things that
+belong to the same job (the agent in the tab, its tests and a log in two
+subtabs) without a row each in the sidebar. **New Subtab** in a tab's menu
+(or `new-subtab` under `[keybindings]`, or the command palette) opens one
+under the active tab; a pane's menu has **Move to New Subtab** for a pane of
+a split. The sidebar shows a tab's subtabs, indented under it, only while
+you are in that group. Every other group is folded into its tab's row,
+which then shows how many subtabs it holds (`+2`) and the most urgent agent
+state of all of them, and a click on it goes back to the tab of the group
+you used last. Subtabs wear their tab's color unless given their own.
+Previous Tab and Next Tab (and Go to Tab 1–8) step from group to group;
+`previous-subtab` and `next-subtab` step through the tab and its subtabs.
+Dragging moves a subtab within its group and a tab together with its
+subtabs; **Move Out of Group** makes a subtab a tab again and **Make Subtab
+Of** puts a tab (with its subtabs) under another. Closing a tab that has
+subtabs leaves them: the first takes its place. The ✕ on a folded group's
+row closes the whole group, after the usual confirmation. A filter lists
+subtabs like any other tab.
+
 The tab you are on never drops out of the list under you: if it stops matching (opening a `>done` tab acknowledges it), it
 stays until you go to another tab. A filter that
 starts with `>` picks tabs by what is going on in them instead: `>working`
@@ -837,6 +858,7 @@ Try the daemon without the GUI:
 ```
 ./run.sh --ctl new-tab                         # tab 2 pane 1
 ./run.sh --ctl new-tab --layout dev            # a tab from [layouts.dev]
+./run.sh --ctl new-tab --subtab-of 2           # a subtab of tab 2
 ./run.sh --ctl send-text 1 'ls -la\n'
 ./run.sh --ctl dump 1
 ./run.sh --ctl list

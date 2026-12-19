@@ -342,6 +342,10 @@ QJsonObject toJson(const Layout& layout)
             object.insert(QStringLiteral("icon"), tab.icon);
         }
 
+        if (tab.parent != 0) {
+            object.insert(QStringLiteral("parent"), static_cast<qint64>(tab.parent));
+        }
+
         tabs.append(object);
     }
 
@@ -378,8 +382,9 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         auto focused = requireId(tabObject, QLatin1StringView("focused_pane"));
         auto color = optionalString(tabObject, QLatin1StringView("color"), 64);
         auto icon = optionalString(tabObject, QLatin1StringView("icon"), 64);
+        auto parent = optionalInt(tabObject, QLatin1StringView("parent"), 0, kMaxSafeInteger);
 
-        if (!id || !name || !custom || !focused || !color || !icon) {
+        if (!id || !name || !custom || !focused || !color || !icon || !parent) {
             return std::unexpected(QStringLiteral("invalid tab"));
         }
 
@@ -403,6 +408,14 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         // Likewise an icon that isn't one: the automatic icon shows.
         if (icon->has_value() && isTabIcon(**icon)) {
             tab.icon = **icon;
+        }
+
+        // A subtab comes right after its parent or another subtab of it, and
+        // the parent is no subtab itself; anything else is a tab of its own.
+        const auto wanted = static_cast<TabId>(parent->value_or(0));
+
+        if (wanted != 0 && !layout.tabs.empty() && groupOf(layout.tabs.back()) == wanted) {
+            tab.parent = wanted;
         }
 
         layout.tabs.push_back(std::move(tab));

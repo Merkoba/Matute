@@ -69,6 +69,9 @@ constexpr qreal kRingLapMs = theme::kSpinnerTurnMs * 1.6;
 constexpr float kRingTrackAlpha = 0.2F;
 constexpr qreal kRingPulseMin = 0.25;
 
+// How far a subtab's row starts to the right of its parent's.
+constexpr int kSubtabIndent = 14;
+
 constexpr int kCloseSize = 22;
 constexpr int kAccentBarWidth = 2;
 
@@ -312,7 +315,7 @@ TabList::TabList(QWidget* parent)
 
     connect(m_stateTimer, &QTimer::timeout, this, [this] {
         for (int i = 0; i < visibleCount(); ++i) {
-            const protocol::PaneId pane = mostUrgentPane(tabAt(i), m_panes);
+            const protocol::PaneId pane = rowUrgentPane(tabAt(i));
             const protocol::AgentState state = pane != 0 ? m_panes.at(pane).agentState : protocol::AgentState::None;
 
             if (state == protocol::AgentState::Working || state == protocol::AgentState::NeedsInput) {
@@ -365,6 +368,16 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
     }
 
     m_layout = layout;
+
+    // Where each group was last used; groups that are gone are forgotten.
+    std::erase_if(m_lastInGroup, [this](const auto& entry) {
+        return std::ranges::find(m_layout.tabs, entry.first, &protocol::TabLayout::id) == m_layout.tabs.end();
+    });
+
+    if (const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id); active != m_layout.tabs.end()) {
+        m_lastInGroup[protocol::groupOf(*active)] = active->id;
+    }
+
     applyFilter();
 
     // Closed tabs leave the selection and sticky bells; activating a tab
@@ -400,7 +413,7 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
 
     if (m_pressedTab && indexOf(*m_pressedTab) < 0) {
         m_pressedTab.reset();
-        m_dragging = false;
+        endDrag();
     }
 
     m_scroll = std::clamp(m_scroll, 0, maxScroll());
@@ -444,8 +457,8 @@ void TabList::setFilter(const QString& text)
     // A drag can't drop into a filtered list; a rename of a tab that gets
     // hidden is committed.
     if (m_dragging) {
-        m_dragging = false;
         m_pressedTab.reset();
+        endDrag();
     }
 
     applyFilter();
@@ -464,7 +477,7 @@ void TabList::setFilter(const QString& text)
 
 void TabList::applyFilter()
 {
-    m_visible.clear();
+    m_matching.clear();
     QStringList words = m_filter.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     std::optional<FilterMode> mode;
     bool unknownMode = false;
@@ -482,7 +495,7 @@ void TabList::applyFilter()
 
         // The active tab that was showing stays, whatever it matches now.
         if (tab.id == m_kept && tab.id == m_layout.activeTab) {
-            m_visible.push_back(i);
+            m_matching.push_back(tab.id);
             continue;
         }
 
@@ -491,9 +504,11 @@ void TabList::applyFilter()
         }
 
         if (words.isEmpty() || matchesFilter(tab, words)) {
-            m_visible.push_back(i);
+            m_matching.push_back(tab.id);
         }
     }
+
+    buildRows();
 
     // An active tab that shows is kept from here on: it doesn't drop out of
     // the list under the user, only once another tab is active or the
@@ -513,6 +528,111 @@ void TabList::applyFilter()
     }
 
     Q_EMIT visibleTabsChanged();
+}
+
+void TabList::buildRows()
+{
+    m_visible.clear();
+    const auto active = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+    m_openGroup = active == m_layout.tabs.end() || m_foldAll || !m_filter.isEmpty() ? 0 : protocol::groupOf(*active);
+
+    for (std::size_t i = 0; i < m_layout.tabs.size(); ++i) {
+        const protocol::TabLayout& tab = m_layout.tabs.at(i);
+
+        // A filter lists what it keeps, subtabs of any group included.
+        if (!m_filter.isEmpty()) {
+            if (std::ranges::contains(m_matching, tab.id)) {
+                m_visible.push_back(i);
+            }
+
+            continue;
+        }
+
+        if (tab.parent == 0 || tab.parent == m_openGroup) {
+            m_visible.push_back(i);
+        }
+    }
+}
+
+std::vector<protocol::TabId> TabList::groupTabs(protocol::TabId head) const
+{
+    std::vector<protocol::TabId> tabs;
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (protocol::groupOf(tab) == head) {
+            tabs.push_back(tab.id);
+        }
+    }
+
+    return tabs;
+}
+
+int TabList::foldedSubtabs(const protocol::TabLayout& tab) const
+{
+    // A filter's rows are single tabs; so are subtabs and the open group's.
+    if (!m_filter.isEmpty() || tab.parent != 0 || tab.id == m_openGroup) {
+        return 0;
+    }
+
+    return static_cast<int>(std::ranges::count(m_layout.tabs, tab.id, &protocol::TabLayout::parent));
+}
+
+protocol::PaneId TabList::rowUrgentPane(const protocol::TabLayout& tab) const
+{
+    protocol::PaneId best = mostUrgentPane(tab, m_panes);
+
+    if (foldedSubtabs(tab) == 0) {
+        return best;
+    }
+
+    for (const protocol::TabLayout& other : m_layout.tabs) {
+        const protocol::PaneId pane = other.parent == tab.id ? mostUrgentPane(other, m_panes) : 0;
+
+        if (pane != 0 && (best == 0 || protocol::urgency(m_panes.at(pane).agentState) > protocol::urgency(m_panes.at(best).agentState))) {
+            best = pane;
+        }
+    }
+
+    return best;
+}
+
+bool TabList::rowHasBell(const protocol::TabLayout& tab) const
+{
+    if (m_bells.contains(tab.id)) {
+        return true;
+    }
+
+    return foldedSubtabs(tab) > 0 && std::ranges::any_of(m_layout.tabs, [this, &tab](const protocol::TabLayout& other) {
+        return other.parent == tab.id && m_bells.contains(other.id);
+    });
+}
+
+std::vector<protocol::TabId> TabList::withFolded(const std::vector<protocol::TabId>& tabs) const
+{
+    std::vector<protocol::TabId> out;
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        const bool folded = tab.parent != 0 && m_filter.isEmpty() && tab.parent != m_openGroup;
+
+        if (std::ranges::contains(tabs, tab.id) || (folded && std::ranges::contains(tabs, tab.parent))) {
+            out.push_back(tab.id);
+        }
+    }
+
+    return out;
+}
+
+protocol::TabId TabList::groupTarget(protocol::TabId head) const
+{
+    const auto last = m_lastInGroup.find(head);
+
+    if (last == m_lastInGroup.end()) {
+        return head;
+    }
+
+    // The tab may have closed or left the group since.
+    const auto tab = std::ranges::find(m_layout.tabs, last->second, &protocol::TabLayout::id);
+    return tab != m_layout.tabs.end() && protocol::groupOf(*tab) == head ? tab->id : head;
 }
 
 bool TabList::matchesFilter(const protocol::TabLayout& tab, const QStringList& words) const
@@ -595,14 +715,7 @@ void TabList::clearHighlight()
 
 std::vector<protocol::TabId> TabList::visibleTabs() const
 {
-    std::vector<protocol::TabId> tabs;
-    tabs.reserve(static_cast<std::size_t>(std::max(visibleCount(), 0)));
-
-    for (int i = 0; i < visibleCount(); ++i) {
-        tabs.push_back(tabAt(i).id);
-    }
-
-    return tabs;
+    return m_matching;
 }
 
 std::vector<protocol::TabId> TabList::selectedTabs() const
@@ -684,7 +797,7 @@ void TabList::keyPressEvent(QKeyEvent* event)
     // Only reached while a selection holds the focus (focusForSelection);
     // other keys (bindings) go on to the window.
     if (event->modifiers() == Qt::NoModifier && event->key() == Qt::Key_Delete && m_selected.size() > 1) {
-        Q_EMIT closeSelectedRequested(selectedTabs());
+        Q_EMIT closeSelectedRequested(withFolded(selectedTabs()));
         return;
     }
 
@@ -704,8 +817,11 @@ bool TabList::inMultiSelection(protocol::TabId tab) const
 
 void TabList::requestClose(protocol::TabId tab)
 {
-    if (inMultiSelection(tab)) {
-        Q_EMIT closeSelectedRequested(selectedTabs());
+    // A collapsed group's row closes the whole group.
+    const std::vector<protocol::TabId> closing = withFolded(inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab});
+
+    if (closing.size() > 1) {
+        Q_EMIT closeSelectedRequested(closing);
     } else {
         Q_EMIT closeRequested(tab);
     }
@@ -929,7 +1045,11 @@ int TabList::visibleCount() const
 QRect TabList::rowRectAt(int index) const
 {
     const int y = kRowGap + (index * (theme::kTabRowHeight + kRowGap)) - m_scroll;
-    return {kListInset, y, width() - (2 * kListInset), theme::kTabRowHeight};
+
+    // Subtabs are indented (a slot past the rows is the "New tab" one).
+    const int indent = index >= 0 && index < visibleCount() && tabAt(index).parent != 0 ? kSubtabIndent : 0;
+
+    return {kListInset + indent, y, width() - (2 * kListInset) - indent, theme::kTabRowHeight};
 }
 
 QRect TabList::rowRect(protocol::TabId tab) const
@@ -967,7 +1087,15 @@ void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, cons
 {
     const auto pane = m_panes.find(tab.focusedPane);
     const bool known = pane != m_panes.end();
-    const TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols, theme::settings().tabColors);
+    TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols, theme::settings().tabColors);
+
+    // A subtab without a color of its own wears its parent's, so a group
+    // reads as one.
+    if (const auto head = std::ranges::find(m_layout.tabs, tab.parent, &protocol::TabLayout::id); tab.parent != 0 && tab.color.isEmpty() && head != m_layout.tabs.end()) {
+        const auto headPane = m_panes.find(head->focusedPane);
+        badge.color = tabBadge(*head, headPane != m_panes.end() ? headPane->second.cwd : QString(), {}, {}, theme::settings().tabColors).color;
+    }
+
     const QColor color = theme::tabColor(badge.color);
     const QRectF box = badgeRect(row);
     QColor tint = color;
@@ -1107,7 +1235,7 @@ void TabList::paintEvent(QPaintEvent* /*event*/)
     }
 
     if (draggedIndex >= 0) {
-        QRect row = rowRectAt(0);
+        QRect row = rowRectAt(draggedIndex);
         row.moveTop(m_dragY - (theme::kTabRowHeight / 2));
         paintRow(painter, tabAt(draggedIndex), row, true);
     }
@@ -1149,7 +1277,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     const bool hovered = !m_dragging && m_hovered == tab.id;
     const bool selected = m_selected.contains(tab.id);
     const bool highlighted = m_highlighted == tab.id;
-    const bool bell = m_bells.contains(tab.id);
+    const bool bell = rowHasBell(tab);
     const QRectF area = row;
 
     // Background: active fill, else the hover fill fading in.
@@ -1219,10 +1347,10 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     // Agent state: the most urgent of the tab's panes; else a sticky bell
     // icon. With icons on, both become a ring around the icon.
     if (theme::settings().tabIcons) {
-        const protocol::PaneId pane = mostUrgentPane(tab, m_panes);
+        const protocol::PaneId pane = rowUrgentPane(tab);
         paintBadge(painter, tab, area);
         paintStateRing(painter, badgeRect(area), pane != 0 ? m_panes.at(pane).agentState : protocol::AgentState::None, bell);
-    } else if (const protocol::PaneId pane = mostUrgentPane(tab, m_panes)) {
+    } else if (const protocol::PaneId pane = rowUrgentPane(tab)) {
         paintAgentState(painter, QRectF(stateRect(row)).center(), m_panes.at(pane).agentState);
     } else if (bell) {
         const QPointF center = QRectF(stateRect(row)).center();
@@ -1230,8 +1358,9 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
         paintIcon(painter, box, Icon::Bell, kBellIconSize, theme::color(theme::kStateAttention));
     }
 
-    // Title line: name, then (unless tabs.pane-count is off) a muted pane
-    // count when the tab is split.
+    // Title line: name, then muted pills: the pane count when the tab is
+    // split (unless tabs.pane-count is off), and "+N" for the subtabs a
+    // collapsed group's row stands for.
     const bool showClose = active || hovered || dragged || selected;
     const qreal textLeft = area.left() + textOffset();
     const qreal textRight = area.right() - (showClose ? kCloseSize + 10 : 10);
@@ -1240,26 +1369,43 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     const QFontMetricsF titleMetrics(titleFont);
     const QFontMetricsF smallMetrics(smallFont);
     const auto paneCount = protocol::panesInOrder(tab.root).size();
-    const QString count = theme::settings().tabPaneCount && paneCount > 1 ? QString::number(paneCount) : QString();
-    const qreal countWidth = count.isEmpty() ? 0 : smallMetrics.horizontalAdvance(count) + 10;
+    const int folded = foldedSubtabs(tab);
+    QStringList pills;
+
+    if (theme::settings().tabPaneCount && paneCount > 1) {
+        pills.append(QString::number(paneCount));
+    }
+
+    if (folded > 0) {
+        pills.append(QStringLiteral("+%1").arg(folded));
+    }
+
+    qreal pillsWidth = 0;
+
+    for (const QString& pill : std::as_const(pills)) {
+        pillsWidth += smallMetrics.horizontalAdvance(pill) + 10;
+    }
+
     const QString name = tab.name.isEmpty() ? QStringLiteral("Terminal") : tab.name;
 
     if (tab.id != m_renaming) {
-        const QString title = titleMetrics.elidedText(name, Qt::ElideRight, textRight - textLeft - countWidth);
+        const QString title = titleMetrics.elidedText(name, Qt::ElideRight, textRight - textLeft - pillsWidth);
         const QRectF titleArea(textLeft, area.top() + 4, textRight - textLeft, 18);
         painter.setFont(titleFont);
         painter.setPen(theme::color(theme::kText));
         painter.drawText(titleArea, Qt::AlignLeft | Qt::AlignVCenter, title);
 
-        if (!count.isEmpty()) {
-            const qreal countLeft = textLeft + titleMetrics.horizontalAdvance(title) + 6;
-            const QRectF pill(countLeft, titleArea.center().y() - 7, countWidth - 4, 14);
+        qreal pillLeft = textLeft + titleMetrics.horizontalAdvance(title) + 6;
+
+        for (const QString& text : std::as_const(pills)) {
+            const QRectF pill(pillLeft, titleArea.center().y() - 7, smallMetrics.horizontalAdvance(text) + 6, 14);
             painter.setPen(Qt::NoPen);
             painter.setBrush(theme::color(active ? theme::kBorder : theme::kBgActive));
             painter.drawRoundedRect(pill, 4, 4);
             painter.setFont(smallFont);
             painter.setPen(theme::color(theme::kTextMuted));
-            painter.drawText(pill, Qt::AlignCenter, count);
+            painter.drawText(pill, Qt::AlignCenter, text);
+            pillLeft += pill.width() + 4;
         }
     }
 
@@ -1350,10 +1496,10 @@ bool TabList::event(QEvent* event)
 
         if (index >= 0 && stateRect(rowRectAt(index)).contains(help->pos())) {
             const protocol::TabLayout& tab = tabAt(index);
-            const protocol::PaneId pane = mostUrgentPane(tab, m_panes);
+            const protocol::PaneId pane = rowUrgentPane(tab);
             text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
 
-            if (text.isEmpty() && m_bells.contains(tab.id)) {
+            if (text.isEmpty() && rowHasBell(tab)) {
                 text = QStringLiteral("Bell");
             }
         }
@@ -1428,6 +1574,9 @@ void TabList::mousePressEvent(QMouseEvent* event)
     } else if (event->button() == Qt::LeftButton) {
         m_pressedTab = tab;
         m_pressPosition = position;
+    } else if (event->button() == Qt::MiddleButton && foldedSubtabs(tabAt(index)) > 0) {
+        // A whole group is not closed without asking.
+        requestClose(tab);
     } else if (event->button() == Qt::MiddleButton) {
         Q_EMIT quickCloseRequested(tab);
     } else if (event->button() == Qt::RightButton) {
@@ -1442,6 +1591,15 @@ void TabList::mouseMoveEvent(QMouseEvent* event)
     if (m_pressedTab && !m_dragging && m_filter.isEmpty() && std::abs(position.y() - m_pressPosition.y()) >= QApplication::startDragDistance()) {
         m_dragging = true;
         setHovered(0);
+        const int pressed = indexOf(*m_pressedTab);
+
+        // A tab that isn't a subtab moves with its group, among the others:
+        // every group folds, so each row is one of them.
+        if (pressed >= 0 && tabAt(pressed).parent == 0) {
+            m_foldAll = true;
+            buildRows();
+            m_scroll = std::clamp(m_scroll, 0, maxScroll());
+        }
     }
 
     if (m_dragging) {
@@ -1461,11 +1619,47 @@ void TabList::mouseMoveEvent(QMouseEvent* event)
     }
 }
 
+std::pair<int, int> TabList::dragRange() const
+{
+    const int dragged = m_pressedTab ? indexOf(*m_pressedTab) : -1;
+
+    // Every row (the groups are folded), unless a subtab is dragged.
+    if (dragged < 0 || tabAt(dragged).parent == 0) {
+        return {0, std::max(0, visibleCount() - 1)};
+    }
+
+    int first = dragged;
+    int last = dragged;
+
+    while (first > 0 && tabAt(first - 1).parent == tabAt(dragged).parent) {
+        --first;
+    }
+
+    while (last + 1 < visibleCount() && tabAt(last + 1).parent == tabAt(dragged).parent) {
+        ++last;
+    }
+
+    return {first, last};
+}
+
 int TabList::dropIndex() const
 {
-    const int count = visibleCount();
+    const auto [first, last] = dragRange();
     const int index = (m_dragY + m_scroll - kRowGap) / (theme::kTabRowHeight + kRowGap);
-    return std::clamp(index, 0, std::max(0, count - 1));
+    return std::clamp(index, first, last);
+}
+
+void TabList::endDrag()
+{
+    m_dragging = false;
+
+    if (m_foldAll) {
+        m_foldAll = false;
+        buildRows();
+        m_scroll = std::clamp(m_scroll, 0, maxScroll());
+    }
+
+    update();
 }
 
 void TabList::mouseReleaseEvent(QMouseEvent* event)
@@ -1475,25 +1669,24 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
     }
 
     const protocol::TabId tab = *m_pressedTab;
+
+    // Dragging only starts without a filter, so the rows it can drop among
+    // are its siblings, in order.
+    const int target = m_dragging ? dropIndex() : 0;
+    const int index = target - dragRange().first;
+    const bool moved = target != indexOf(tab);
     m_pressedTab.reset();
 
     if (m_dragging) {
-        m_dragging = false;
-        const int target = dropIndex();
+        endDrag();
 
-        // Dragging only starts without a filter, so rows and tabs line up.
-        if (target != indexOf(tab)) {
+        if (moved) {
             // Reorder locally right away; the daemon's layout confirms it.
-            auto& tabs = m_layout.tabs;
-            const auto from = std::ranges::find(tabs, tab, &protocol::TabLayout::id);
-            protocol::TabLayout moved = std::move(*from);
-            tabs.erase(from);
-            tabs.insert(tabs.begin() + target, std::move(moved));
+            protocol::moveTabAmongSiblings(m_layout.tabs, tab, static_cast<std::size_t>(index));
             applyFilter();
-            Q_EMIT moveRequested(tab, target);
+            Q_EMIT moveRequested(tab, index);
         }
 
-        update();
         return;
     }
 
@@ -1511,8 +1704,12 @@ void TabList::mouseReleaseEvent(QMouseEvent* event)
         update();
     }
 
+    // A collapsed group opens where it was left.
+    const int row = indexOf(tab);
+    const protocol::TabId opened = row >= 0 && foldedSubtabs(tabAt(row)) > 0 ? groupTarget(tab) : tab;
+
     resetFilterAfterPick();
-    Q_EMIT activateRequested(tab);
+    Q_EMIT activateRequested(opened);
 }
 
 void TabList::mouseDoubleClickEvent(QMouseEvent* event)
@@ -1714,14 +1911,62 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
         },
         MenuItem::line(),
         MenuItem{
-            .label = inMultiSelection(tab) ? QStringLiteral("Close %1 Tabs").arg(m_selected.size()) : QStringLiteral("Close Tab"),
+            .label = QStringLiteral("New Subtab"),
+            .shortcut = shortcutText(Action::NewSubtab),
             .run =
                 [this, tab] {
-                    requestClose(tab);
+                    Q_EMIT subtabRequested(tab);
                 },
-            .destructive = true,
         },
     };
+
+    const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
+    const bool subtab = found != m_layout.tabs.end() && found->parent != 0;
+
+    // A subtab can leave its group; any other tab can go under another one
+    // (with its own subtabs, if it has any).
+    if (subtab) {
+        items.push_back(MenuItem{
+            .label = QStringLiteral("Move Out of Group"),
+            .run =
+                [this, tab] {
+                    Q_EMIT parentRequested(tab, 0);
+                },
+        });
+    } else {
+        std::vector<MenuItem> parents;
+
+        for (const protocol::TabLayout& other : m_layout.tabs) {
+            if (other.parent != 0 || other.id == tab) {
+                continue;
+            }
+
+            parents.push_back(MenuItem{
+                .label = other.name.isEmpty() ? QStringLiteral("Terminal") : other.name,
+                .run =
+                    [this, tab, parent = other.id] {
+                        Q_EMIT parentRequested(tab, parent);
+                    },
+            });
+        }
+
+        if (!parents.empty()) {
+            items.push_back(MenuItem{.label = QStringLiteral("Make Subtab Of"), .submenu = std::move(parents)});
+        }
+    }
+
+    // What the row's "x" closes: the selection, a collapsed group, or the tab.
+    const std::size_t closing = withFolded(inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab}).size();
+    items.push_back(MenuItem::line());
+
+    items.push_back(MenuItem{
+        .label = closing > 1 ? QStringLiteral("Close %1 Tabs").arg(closing) : QStringLiteral("Close Tab"),
+        .run =
+            [this, tab] {
+                requestClose(tab);
+            },
+        .destructive = true,
+    });
 
     m_menu->setItems(std::move(items));
     m_menu->popup(globalPosition, animate);

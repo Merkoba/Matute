@@ -310,6 +310,12 @@ MainWindow::MainWindow(QWidget* parent)
         m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("index"), index}});
     });
 
+    connect(m_tabs, &TabList::subtabRequested, this, &MainWindow::newSubtab);
+
+    connect(m_tabs, &TabList::parentRequested, this, [this](protocol::TabId tab, protocol::TabId under) {
+        m_daemon->request(method::kTabSetParent, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("parent"), static_cast<qint64>(under)}});
+    });
+
     connect(m_tabs, &TabList::splitRequested, this, [this](protocol::TabId tab, bool right) {
         if (const protocol::TabLayout* found = findTab(tab)) {
             splitPane(found->focusedPane, right);
@@ -1334,6 +1340,15 @@ void MainWindow::runAction(Action action)
     case Action::MoveTabDown:
         moveActiveTab(1);
         break;
+    case Action::NewSubtab:
+        newSubtab(m_layout.activeTab);
+        break;
+    case Action::PreviousSubtab:
+        cycleSubtab(-1);
+        break;
+    case Action::NextSubtab:
+        cycleSubtab(1);
+        break;
     case Action::GoToTab1:
     case Action::GoToTab2:
     case Action::GoToTab3:
@@ -1418,20 +1433,73 @@ void MainWindow::cycleTab(int step)
     // Walks the list in the step's direction to the nearest other tab the
     // sidebar shows, so a filter narrows cycling to its matches (also when
     // the active tab is not one of them). Nothing with no other tab shown.
+    // Without a filter the steps are whole groups: the subtabs of the group
+    // left behind are passed over, and the one arrived at opens where it
+    // was used last.
+    const bool filtered = !m_tabs->filter().isEmpty();
     const std::vector<protocol::TabId> shown = m_tabs->visibleTabs();
     const auto current = std::ranges::find(tabs, m_layout.activeTab, &protocol::TabLayout::id);
     const auto count = static_cast<std::ptrdiff_t>(tabs.size());
     const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
+    const protocol::TabId group = current == tabs.end() ? 0 : protocol::groupOf(*current);
 
     for (std::ptrdiff_t moved = 1; moved < count; ++moved) {
         const std::ptrdiff_t next = (((index + step * moved) % count) + count) % count;
-        const protocol::TabId tab = tabs.at(static_cast<std::size_t>(next)).id;
+        const protocol::TabLayout& tab = tabs.at(static_cast<std::size_t>(next));
 
-        if (std::ranges::contains(shown, tab)) {
-            m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+        if (filtered && std::ranges::contains(shown, tab.id)) {
+            activateTab(tab.id);
+            return;
+        }
+
+        if (!filtered && tab.parent == 0 && tab.id != group) {
+            activateTab(m_tabs->groupTarget(tab.id));
             return;
         }
     }
+}
+
+void MainWindow::cycleSubtab(int step)
+{
+    const protocol::TabLayout* active = findTab(m_layout.activeTab);
+
+    if (active == nullptr) {
+        return;
+    }
+
+    // The group's tabs the sidebar's filter keeps (all of them without one).
+    const std::vector<protocol::TabId> shown = m_tabs->visibleTabs();
+    std::vector<protocol::TabId> group;
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (protocol::groupOf(tab) == protocol::groupOf(*active) && (tab.id == active->id || std::ranges::contains(shown, tab.id))) {
+            group.push_back(tab.id);
+        }
+    }
+
+    if (group.size() < 2) {
+        return;
+    }
+
+    const auto count = static_cast<std::ptrdiff_t>(group.size());
+    const std::ptrdiff_t index = std::distance(group.begin(), std::ranges::find(group, active->id));
+    activateTab(group.at(static_cast<std::size_t>((((index + step) % count) + count) % count)));
+}
+
+void MainWindow::newSubtab(protocol::TabId tab)
+{
+    if (tab == 0) {
+        return;
+    }
+
+    const protocol::PaneId pane = m_area->focusedPane();
+    QJsonObject params{{QStringLiteral("parent"), static_cast<qint64>(tab)}};
+
+    if (pane != 0) {
+        params.insert(QStringLiteral("cwd_from_pane"), static_cast<qint64>(pane));
+    }
+
+    m_daemon->request(method::kTabCreate, params);
 }
 
 void MainWindow::goBack()
@@ -1595,14 +1663,24 @@ void MainWindow::trackRecentTabs(protocol::TabId previousActive)
 
 void MainWindow::goToTab(int number)
 {
-    const auto& tabs = m_layout.tabs;
+    // The sidebar's numbering: subtabs don't count.
+    std::vector<protocol::TabId> tabs;
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (tab.parent == 0) {
+            tabs.push_back(tab.id);
+        }
+    }
 
     if (tabs.empty() || std::cmp_greater(number, tabs.size())) {
         return;
     }
 
-    const protocol::TabLayout& tab = number == 0 ? tabs.back() : tabs.at(static_cast<std::size_t>(number - 1));
-    activateTab(tab.id);
+    const protocol::TabId tab = number == 0 ? tabs.back() : tabs.at(static_cast<std::size_t>(number - 1));
+    const protocol::TabLayout* active = findTab(m_layout.activeTab);
+
+    // Its own group: the tab itself, as a click on its row there.
+    activateTab(active != nullptr && protocol::groupOf(*active) == tab ? tab : m_tabs->groupTarget(tab));
 }
 
 void MainWindow::moveActiveTab(int step)
@@ -1614,9 +1692,20 @@ void MainWindow::moveActiveTab(int step)
         return;
     }
 
-    const std::ptrdiff_t index = std::distance(tabs.begin(), current) + step;
+    // Its place among its siblings (tab.move's index), and how many there are.
+    std::ptrdiff_t index = step;
+    std::ptrdiff_t siblings = 0;
 
-    if (index < 0 || std::cmp_greater_equal(index, tabs.size())) {
+    for (auto tab = tabs.begin(); tab != tabs.end(); ++tab) {
+        if (tab->parent != current->parent) {
+            continue;
+        }
+
+        index += tab < current ? 1 : 0;
+        ++siblings;
+    }
+
+    if (index < 0 || index >= siblings) {
         return;
     }
 
@@ -2017,6 +2106,18 @@ void MainWindow::openPaneContextMenu(protocol::PaneId pane, QPoint globalPositio
             .run =
                 [this] {
                     runAction(Action::ToggleZoom);
+                },
+        });
+
+        // Out of the split, into a subtab of its own next to this tab.
+        items.push_back(MenuItem{
+            .label = QStringLiteral("Move to New Subtab"),
+            .run =
+                [this, pane] {
+                    QJsonObject move = paneParams(pane);
+                    move.insert(QStringLiteral("new_tab"), true);
+                    move.insert(QStringLiteral("subtab"), true);
+                    m_daemon->request(method::kPaneMove, move);
                 },
         });
     }

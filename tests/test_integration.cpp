@@ -48,6 +48,7 @@ private Q_SLOTS:
     void webClientOnAndOff();
     void configCommands();
     void newTabFromLayout();
+    void subtabs();
     void selectionTextFollowsDroppedRows();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
@@ -1031,6 +1032,112 @@ void TestIntegration::newTabFromLayout()
 // A copy whose row numbers lag behind rows the daemon dropped off a full
 // scrollback meanwhile (heavy output between the GUI's last screen update and
 // the request) still gets the text the user selected.
+// Subtabs: created under a tab, kept right after it, moved among their
+// siblings, taken out of and put into a group, and promoted when the tab
+// heading the group closes.
+void TestIntegration::subtabs()
+{
+    // Each tab as {id, parent}, in order.
+    const auto tabs = [this] {
+        QList<std::pair<qint64, qint64>> out;
+
+        for (const auto& value : listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray()) {
+            const QJsonObject tab = value.toObject();
+            out.append({tab.value(QLatin1String("id")).toInteger(), tab.value(QLatin1String("parent")).toInteger()});
+        }
+
+        return out;
+    };
+
+    // "tab <id> pane <id>".
+    const auto newTab = [this](const QStringList& extra) {
+        const Result created = ctl(QStringList{QStringLiteral("new-tab")} + extra);
+        return created.exitCode == 0 ? created.out.trimmed().section(QLatin1Char(' '), 1, 1).toLongLong() : 0;
+    };
+
+    using Tabs = QList<std::pair<qint64, qint64>>;
+    const Tabs before = tabs();
+    QVERIFY(!before.isEmpty());
+    const qint64 activeBefore = listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("active_tab")).toInteger();
+    const qint64 head = newTab({});
+    const qint64 first = newTab({QStringLiteral("--subtab-of"), QString::number(head)});
+    const qint64 lone = newTab({});
+
+    // Under a subtab is under its parent; the group stays together, before
+    // the tab made after it.
+    const qint64 second = newTab({QStringLiteral("--subtab-of"), QString::number(first)});
+    QVERIFY(head != 0 && first != 0 && lone != 0 && second != 0);
+    QCOMPARE(tabs().mid(before.size()), (Tabs{{head, 0}, {first, head}, {second, head}, {lone, 0}}));
+    QCOMPARE(ctl({QStringLiteral("new-tab"), QStringLiteral("--subtab-of"), QStringLiteral("999999")}).exitCode, 1);
+    QCOMPARE(ctl({QStringLiteral("new-tab"), QStringLiteral("--subtab-of"), QStringLiteral("x")}).exitCode, 2);
+    QVERIFY(ctl({QStringLiteral("list")}).out.contains(QStringLiteral("[subtab of %1]").arg(head)));
+
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+
+    const auto move = [&gui](qint64 tab, int index) {
+        return gui.call(QStringLiteral("tab.move"), {{QStringLiteral("tab"), tab}, {QStringLiteral("index"), index}}).has_value();
+    };
+
+    const auto setParent = [&gui](qint64 tab, qint64 parent) {
+        return gui.call(QStringLiteral("tab.set_parent"), {{QStringLiteral("tab"), tab}, {QStringLiteral("parent"), parent}}).has_value();
+    };
+
+    // tab.move counts siblings: a subtab among its group's, the tab heading
+    // a group (with its subtabs) among the tabs that aren't subtabs.
+    QVERIFY(move(second, 0));
+    QCOMPARE(tabs().mid(before.size()), (Tabs{{head, 0}, {second, head}, {first, head}, {lone, 0}}));
+    QVERIFY(move(head, 1000));
+    QCOMPARE(tabs().mid(before.size()), (Tabs{{lone, 0}, {head, 0}, {second, head}, {first, head}}));
+    QVERIFY(move(head, 0));
+    QCOMPARE(tabs().mid(0, 3), (Tabs{{head, 0}, {second, head}, {first, head}}));
+
+    // Out of the group (placed after it) and back in; a tab with subtabs
+    // brings them along, and nothing goes under itself.
+    QVERIFY(setParent(second, 0));
+    QCOMPARE(tabs().mid(0, 3), (Tabs{{head, 0}, {first, head}, {second, 0}}));
+    QVERIFY(setParent(first, second));
+    QCOMPARE(tabs().mid(0, 3), (Tabs{{head, 0}, {second, 0}, {first, second}}));
+    QVERIFY(setParent(second, head));
+    QCOMPARE(tabs().mid(0, 3), (Tabs{{head, 0}, {second, head}, {first, head}}));
+    QVERIFY(setParent(head, second));
+    QCOMPARE(tabs().mid(0, 3), (Tabs{{head, 0}, {second, head}, {first, head}}));
+    QVERIFY(!setParent(first, 999999));
+
+    // A pane moved out of a split into a subtab lands right after its tab.
+    const QJsonObject listed = listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().at(1).toObject();
+    const qint64 pane = listed.value(QLatin1String("focused_pane")).toInteger();
+    const auto split = gui.call(QStringLiteral("pane.split"), {{QStringLiteral("pane"), pane}, {QStringLiteral("direction"), QStringLiteral("right")}});
+    QVERIFY(split.has_value());
+    const qint64 extra = split->toObject().value(QLatin1String("pane")).toInteger();
+    const auto moved = gui.call(QStringLiteral("pane.move"), {{QStringLiteral("pane"), extra}, {QStringLiteral("new_tab"), true}, {QStringLiteral("subtab"), true}});
+    QVERIFY(moved.has_value());
+    const qint64 third = moved->toObject().value(QLatin1String("tab")).toInteger();
+    QCOMPARE(tabs().mid(0, 4), (Tabs{{head, 0}, {second, head}, {third, head}, {first, head}}));
+
+    // The tab heading the group closes: its first subtab takes over, and
+    // being the active tab's group it keeps the active tab.
+    QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), head}}).has_value());
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), head}}).has_value());
+    QCOMPARE(tabs().mid(0, 3), (Tabs{{second, 0}, {third, second}, {first, second}}));
+    QCOMPARE(listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("active_tab")).toInteger(), second);
+
+    // The last subtab of the group closes while active: the one before it is next.
+    QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), first}}).has_value());
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), first}}).has_value());
+    QCOMPARE(listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("active_tab")).toInteger(), third);
+
+    // Back to the tabs there were, in their order.
+    for (const qint64 tab : {second, third, lone}) {
+        QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    }
+
+    QCOMPARE(tabs(), before);
+    QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), activeBefore}}).has_value());
+    gui.disconnect();
+}
+
 void TestIntegration::selectionTextFollowsDroppedRows()
 {
     using namespace matute::protocol;

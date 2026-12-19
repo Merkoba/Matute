@@ -14,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 class QLineEdit;
@@ -72,8 +73,14 @@ QString agentSummary(const PaneInfo& pane);
 // first; double-click renames inline (Enter commits, Escape cancels,
 // empty restores the automatic name), drag reorders, right-click opens a
 // context menu, double-click on the empty space below the rows asks for a
-// new tab. A filter (setFilter, typed in the sidebar's field) hides the
-// tabs that don't match; reordering is off while it is set, and the field's
+// new tab. A tab's subtabs (TabLayout::parent) are indented rows under it,
+// shown only for the group of the active tab: every other group is
+// collapsed to its first tab's row, which then carries a "+N" pill, the
+// most urgent agent state of the whole group, and leads to the tab of the
+// group used last; its "x" closes the group. Dragging moves a subtab among
+// its siblings and any other tab, with its subtabs, among the tabs that
+// aren't subtabs. A filter (setFilter, typed in the sidebar's field) hides the
+// tabs that don't match and lists subtabs like any tab; reordering is off while it is set, and the field's
 // Up/Down arrows move a highlight through the rows that Enter goes to. Wheel scrolls, with a thin overlay scroll indicator shown
 // while hovering or scrolling. The list only emits requests; the daemon's
 // next layout is what changes it.
@@ -117,8 +124,13 @@ public:
     [[nodiscard]] protocol::TabId highlightedTab() const { return m_highlighted; }
     void clearHighlight();
 
-    // The tabs shown, in order (all of them without a filter).
+    // The tabs the filter keeps, in order (all of them without one). The
+    // subtabs of a collapsed group count: they are a click on its row away.
     [[nodiscard]] std::vector<protocol::TabId> visibleTabs() const;
+
+    // The tab a group's row leads to while its subtabs are folded away: the
+    // one of the group (`head`: the tab heading it) used last, else `head`.
+    [[nodiscard]] protocol::TabId groupTarget(protocol::TabId head) const;
 
     // The multi-selection, in list order (empty: none).
     [[nodiscard]] std::vector<protocol::TabId> selectedTabs() const;
@@ -208,6 +220,13 @@ Q_SIGNALS:
     void iconRequested(const std::vector<protocol::TabId>& tabs, const QString& current);
     void splitRequested(protocol::TabId tab, bool right);
 
+    // The menu's New Subtab: a subtab in the group `tab` is in.
+    void subtabRequested(protocol::TabId tab);
+
+    // The menu's "Make Subtab Of" (`parent`: the tab to go under) and "Move
+    // Out of Group" (0).
+    void parentRequested(protocol::TabId tab, protocol::TabId parent);
+
     // Double-click on the empty space below the last row (an overflowing
     // list keeps a row's worth of it at the end).
     void newTabRequested();
@@ -229,7 +248,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    // Rows are addressed by their position among the visible tabs (a
+    // Rows are addressed by their position among the tabs with a row (a
     // "slot"); tabAt maps one back to the tab.
     [[nodiscard]] int indexOf(protocol::TabId tab) const;
     [[nodiscard]] int indexAt(QPoint position) const;
@@ -286,8 +305,36 @@ private:
     // The context menu's Color submenu for a tab, its current color checked.
     [[nodiscard]] std::vector<MenuItem> colorItems(protocol::TabId tab);
 
-    // Recomputes m_visible from the filter.
+    // Recomputes m_matching from the filter, then the rows.
     void applyFilter();
+
+    // Recomputes m_visible, the rows: with a filter the tabs it keeps; else
+    // every tab that isn't a subtab, and under the active tab's group its
+    // subtabs (the other groups are collapsed to the row of their first tab).
+    void buildRows();
+
+    // The tabs of the group headed by `head`, in order.
+    [[nodiscard]] std::vector<protocol::TabId> groupTabs(protocol::TabId head) const;
+
+    // How many subtabs the tab's row stands for besides the tab itself: those
+    // of a collapsed group, 0 for every other row.
+    [[nodiscard]] int foldedSubtabs(const protocol::TabLayout& tab) const;
+
+    // What a row shows of agents and bells: the tab's own, and for a
+    // collapsed group those of its folded subtabs too.
+    [[nodiscard]] protocol::PaneId rowUrgentPane(const protocol::TabLayout& tab) const;
+    [[nodiscard]] bool rowHasBell(const protocol::TabLayout& tab) const;
+
+    // `tabs` plus the folded subtabs of the collapsed groups among them:
+    // what closing those rows closes.
+    [[nodiscard]] std::vector<protocol::TabId> withFolded(const std::vector<protocol::TabId>& tabs) const;
+
+    // The rows the dragged tab can drop among: [first, last] slots, those of
+    // its siblings.
+    [[nodiscard]] std::pair<int, int> dragRange() const;
+
+    // Ends a drag (finished or abandoned): the subtabs it folded show again.
+    void endDrag();
 
     // The sticky bells changed: a ">bell" filter follows them.
     void bellsChanged();
@@ -311,9 +358,23 @@ private:
     protocol::Layout m_layout;
     std::map<protocol::PaneId, PaneInfo> m_panes;
 
-    // The filter and the indexes (into m_layout.tabs) of the tabs it shows.
+    // The filter, the tabs it keeps, and the indexes (into m_layout.tabs) of
+    // the tabs with a row (buildRows).
     QString m_filter;
+    std::vector<protocol::TabId> m_matching;
     std::vector<std::size_t> m_visible;
+
+    // The tab used last in each group (by the tab heading it): where a click
+    // on the collapsed group's row goes.
+    std::map<protocol::TabId, protocol::TabId> m_lastInGroup;
+
+    // A tab that isn't a subtab is being dragged: every group is collapsed
+    // meanwhile, so the rows are exactly the tabs it moves among.
+    bool m_foldAll = false;
+
+    // The group whose subtabs have rows: the active tab's (0: none, or a
+    // filter lists the tabs).
+    protocol::TabId m_openGroup = 0;
 
     // The active tab, once the filter has shown it: it keeps its row when it
     // stops matching, until another tab is active or the filter changes

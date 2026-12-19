@@ -869,6 +869,38 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-filter-empty-1x.png"));
     window.sidebar().filterField()->clear();
 
+    // Subtabs: the active tab's show under it, one of them active; the
+    // second tab's are folded into its row, which carries their count and
+    // the working agent of one of them.
+    {
+        protocol::Layout grouped = layout;
+        const auto subtab = [](protocol::TabId id, const QString& name, protocol::PaneId pane, protocol::TabId parent) {
+            protocol::TabLayout tab = sampleTab(id, name, protocol::LayoutNode::leaf(pane), pane);
+            tab.parent = parent;
+            return tab;
+        };
+
+        grouped.tabs.insert(grouped.tabs.begin() + 2, subtab(12, QStringLiteral("claude"), 10, 2));
+        grouped.tabs.insert(grouped.tabs.begin() + 1, {subtab(10, QStringLiteral("make test"), 8, 1), subtab(11, QStringLiteral("journalctl -f"), 9, 1)});
+        grouped.activeTab = 10;
+        QList<QJsonObject> groupedPanes = panes;
+        groupedPanes.append(sampleMeta(8, QStringLiteral("make test"), home + QStringLiteral("/code/matute/build")));
+        groupedPanes.append(sampleMeta(9, QStringLiteral("journalctl"), home + QStringLiteral("/code/matute")));
+        groupedPanes.append(sampleMeta(10, QStringLiteral("claude"), home + QStringLiteral("/code/matute/docs"), protocol::AgentState::Working));
+        window.preview(grouped, groupedPanes);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-subtabs-2x.png"));
+        tabs.openContextMenu(10, tabs.mapToGlobal(tabs.rowRect(10).center()), false);
+
+        if (auto* tabMenu = tabs.findChild<PopupMenu*>(); tabMenu != nullptr) {
+            failures += saveImage(grabWidget(*tabMenu, 2.0), dir + QStringLiteral("/menu-subtab-2x.png"));
+            tabMenu->close();
+        }
+
+        window.preview(layout, panes);
+        QCoreApplication::processEvents();
+    }
+
     // Sidebar hidden: the terminal takes the whole window.
     window.setSidebarVisible(false);
     fillViews(window, layout);

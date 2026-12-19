@@ -95,9 +95,21 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     const protocol::LayoutTemplate* layout,
     const QString& name,
     const QString& color,
-    const QString& icon
+    const QString& icon,
+    protocol::TabId parent
 )
 {
+    // A subtab's subtab is its parent's: groups are one level deep.
+    if (parent != 0) {
+        const Tab* wanted = findTab(parent);
+
+        if (wanted == nullptr) {
+            return std::unexpected(noSuchTab(parent));
+        }
+
+        parent = protocol::groupOf(*wanted);
+    }
+
     QString cwd;
     Pane* source = nullptr;
 
@@ -112,7 +124,7 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     }
 
     const protocol::LayoutTemplate single;
-    return addTab(cwd.isEmpty() ? QDir::homePath() : cwd, layout != nullptr ? *layout : single, name, color, icon);
+    return addTab(cwd.isEmpty() ? QDir::homePath() : cwd, layout != nullptr ? *layout : single, name, color, icon, parent);
 }
 
 std::expected<Session::NewTab, RpcError> Session::addTab(
@@ -120,7 +132,8 @@ std::expected<Session::NewTab, RpcError> Session::addTab(
     const protocol::LayoutTemplate& layout,
     const QString& name,
     const QString& color,
-    const QString& icon
+    const QString& icon,
+    protocol::TabId parent
 )
 {
     // The GUI's layout parser rejects more tabs than this.
@@ -154,7 +167,17 @@ std::expected<Session::NewTab, RpcError> Session::addTab(
     tab.icon = protocol::isTabIcon(icon) ? icon : QString();
     tab.root = std::move(*root);
     tab.focusedPane = focus != 0 ? focus : spawned.front();
-    m_tabs.push_back(tab);
+    const auto head = std::ranges::find(m_tabs, parent, &Tab::id);
+
+    // A subtab goes after its group's last one.
+    if (parent != 0 && head != m_tabs.end()) {
+        tab.parent = parent;
+        const auto last = protocol::groupRange(m_tabs, static_cast<std::size_t>(head - m_tabs.begin())).second;
+        m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(last), tab);
+    } else {
+        m_tabs.push_back(tab);
+    }
+
     m_activeTab = tab.id;
     Q_EMIT layoutChanged();
     return NewTab{tab.id, tab.focusedPane};
@@ -356,7 +379,7 @@ std::expected<void, RpcError> Session::movePaneToTab(protocol::PaneId paneId, pr
     return movePane(paneId, destination->focusedPane, PanePlace::Right);
 }
 
-std::expected<protocol::TabId, RpcError> Session::movePaneToNewTab(protocol::PaneId paneId)
+std::expected<protocol::TabId, RpcError> Session::movePaneToNewTab(protocol::PaneId paneId, bool subtab)
 {
     const Tab* source = findTabOfPane(paneId);
 
@@ -375,13 +398,21 @@ std::expected<protocol::TabId, RpcError> Session::movePaneToNewTab(protocol::Pan
 
     const Tab* active = findTab(m_activeTab);
     const protocol::PaneId watched = active != nullptr ? active->focusedPane : 0;
-    const auto position = std::ranges::find(m_tabs, source->id, &Tab::id) - m_tabs.begin();
+    const auto position = static_cast<std::size_t>(std::ranges::find(m_tabs, source->id, &Tab::id) - m_tabs.begin());
+    const protocol::TabId group = protocol::groupOf(*source);
+    const auto head = static_cast<std::size_t>(std::ranges::find(m_tabs, group, &Tab::id) - m_tabs.begin());
+
+    // A subtab right after the pane's tab, else a tab after the whole group
+    // (the tab has other panes, so detaching leaves these positions alone).
+    const std::size_t place = subtab ? position + 1 : protocol::groupRange(m_tabs, head).second;
+
     detachPane(paneId);
     Tab tab;
     tab.id = m_nextId++;
     tab.root = protocol::LayoutNode::leaf(paneId);
     tab.focusedPane = paneId;
-    m_tabs.insert(m_tabs.begin() + position + 1, tab);
+    tab.parent = subtab ? group : 0;
+    m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(place), tab);
     m_activeTab = tab.id;
     Q_EMIT layoutChanged();
     acknowledgeMovedFocus(watched);
@@ -464,10 +495,54 @@ std::expected<void, RpcError> Session::moveTab(protocol::TabId tabId, std::size_
         return std::unexpected(noSuchTab(tabId));
     }
 
-    Tab moved = std::move(*it);
-    m_tabs.erase(it);
-    index = std::min(index, m_tabs.size());
-    m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(index), std::move(moved));
+    protocol::moveTabAmongSiblings(m_tabs, tabId, index);
+    Q_EMIT layoutChanged();
+    return {};
+}
+
+std::expected<void, RpcError> Session::setTabParent(protocol::TabId tabId, protocol::TabId parentId)
+{
+    const Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    protocol::TabId group = 0;
+
+    if (parentId != 0) {
+        const Tab* parent = findTab(parentId);
+
+        if (parent == nullptr) {
+            return std::unexpected(noSuchTab(parentId));
+        }
+
+        group = protocol::groupOf(*parent);
+    }
+
+    // Already there, or a tab asked to go under itself or its own subtab.
+    if (tab->parent == group || tabId == group) {
+        return {};
+    }
+
+    // The tab, with its subtabs when it heads a group.
+    const auto position = static_cast<std::size_t>(std::ranges::find(m_tabs, tabId, &Tab::id) - m_tabs.begin());
+    const std::size_t end = tab->parent == 0 ? protocol::groupRange(m_tabs, position).second : position + 1;
+    const protocol::TabId left = tab->parent;
+    const auto first = m_tabs.begin() + static_cast<std::ptrdiff_t>(position);
+    const auto last = m_tabs.begin() + static_cast<std::ptrdiff_t>(end);
+    std::vector<Tab> moved(std::make_move_iterator(first), std::make_move_iterator(last));
+    m_tabs.erase(first, last);
+
+    for (Tab& entry : moved) {
+        entry.parent = group;
+    }
+
+    // After the last tab of the group it joins, or of the one it leaves.
+    const auto head = static_cast<std::size_t>(std::ranges::find(m_tabs, group != 0 ? group : left, &Tab::id) - m_tabs.begin());
+    const std::size_t place = protocol::groupRange(m_tabs, head).second;
+
+    m_tabs.insert(m_tabs.begin() + static_cast<std::ptrdiff_t>(place), std::make_move_iterator(moved.begin()), std::make_move_iterator(moved.end()));
     Q_EMIT layoutChanged();
     return {};
 }
@@ -551,6 +626,7 @@ protocol::Layout Session::layout() const
         tabLayout.root = tab.root;
         tabLayout.color = tab.color;
         tabLayout.icon = tab.icon;
+        tabLayout.parent = tab.parent;
 
         if (tabLayout.customName) {
             tabLayout.name = tab.customName;
@@ -579,7 +655,14 @@ SavedSession Session::snapshot() const
             history.append(historyFileName(id));
         }
 
-        out.tabs.push_back(SavedTab{.name = tab.customName, .color = tab.color, .icon = tab.icon, .layout = snapshotNode(tab.root, tab.focusedPane), .history = history});
+        out.tabs.push_back(SavedTab{
+            .name = tab.customName,
+            .color = tab.color,
+            .icon = tab.icon,
+            .layout = snapshotNode(tab.root, tab.focusedPane),
+            .history = history,
+            .subtab = tab.parent != 0,
+        });
     }
 
     return out;
@@ -618,11 +701,19 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
     std::size_t restored = 0;
     protocol::TabId active = 0;
 
+    // The tab the saved subtabs that follow belong to (0: it didn't open,
+    // so they become tabs of their own).
+    protocol::TabId group = 0;
+
     for (std::size_t i = 0; i < saved.tabs.size(); ++i) {
         const SavedTab& tab = saved.tabs[i];
 
+        if (!tab.subtab) {
+            group = 0;
+        }
+
         // Saved directories are absolute; $HOME stands in for one that is gone.
-        const auto created = addTab(QDir::homePath(), tab.layout, tab.name, tab.color, tab.icon);
+        const auto created = addTab(QDir::homePath(), tab.layout, tab.name, tab.color, tab.icon, group);
 
         if (!created) {
             qCWarning(lcDaemon) << "restoring tab" << i << "failed:" << created.error().message;
@@ -630,6 +721,10 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
         }
 
         restored += 1;
+
+        if (group == 0) {
+            group = created->tab;
+        }
 
         // The new panes are in the saved order (the tree was built from the
         // saved one). Nothing has been read from their shells yet, so the
@@ -781,17 +876,39 @@ void Session::detachPane(protocol::PaneId paneId)
 
     if (protocol::removePane(tab->root, paneId) == protocol::RemoveResult::Empty) {
         const auto tabIt = std::ranges::find(m_tabs, tab->id, &Tab::id);
-        const auto tabIndex = tabIt - m_tabs.begin();
+        const auto tabIndex = static_cast<std::size_t>(tabIt - m_tabs.begin());
         const bool wasActive = m_activeTab == tab->id;
+        const Tab gone = std::move(*tabIt);
+        protocol::TabId group = gone.parent;
         m_tabs.erase(tabIt);
 
+        // The first subtab of a tab that goes heads the group from here on.
+        if (tabIndex < m_tabs.size() && m_tabs[tabIndex].parent == gone.id) {
+            Tab& heir = m_tabs[tabIndex];
+            group = heir.id;
+            heir.parent = 0;
+            heir.customName = heir.customName.isEmpty() ? gone.customName : heir.customName;
+            heir.color = heir.color.isEmpty() ? gone.color : heir.color;
+            heir.icon = heir.icon.isEmpty() ? gone.icon : heir.icon;
+
+            for (std::size_t i = tabIndex + 1; i < m_tabs.size() && m_tabs[i].parent == gone.id; ++i) {
+                m_tabs[i].parent = group;
+            }
+        }
+
         if (wasActive) {
-            // Activate the tab that slid into this position, or the new last one.
+            const auto inGroup = [this, group](std::size_t index) {
+                return group != 0 && index < m_tabs.size() && protocol::groupOf(m_tabs[index]) == group;
+            };
+
+            // Activate the tab that slid into this position, or the new last
+            // one; within the group the tab was in, while it has other tabs.
             if (m_tabs.empty()) {
                 m_activeTab = 0;
+            } else if (!inGroup(tabIndex) && tabIndex > 0 && inGroup(tabIndex - 1)) {
+                m_activeTab = m_tabs[tabIndex - 1].id;
             } else {
-                const auto next = std::min(static_cast<std::size_t>(tabIndex), m_tabs.size() - 1);
-                m_activeTab = m_tabs[next].id;
+                m_activeTab = m_tabs[std::min(tabIndex, m_tabs.size() - 1)].id;
             }
         }
     } else if (tab->focusedPane == paneId) {

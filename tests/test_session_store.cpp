@@ -23,6 +23,7 @@ private Q_SLOTS:
     void skipsBrokenTabs();
     void rejectsUnusableFiles();
     void historyNames();
+    void subtabs();
 };
 
 static LayoutTemplate pane(const QString& cwd, bool focus = false)
@@ -207,6 +208,50 @@ void TestSessionStore::historyNames()
     const auto plain = parseSession(withTabs(QJsonArray{tab}));
     QVERIFY(plain.has_value());
     QVERIFY(plain->tabs.front().history.isEmpty());
+}
+
+// Subtabs are saved as such, after the tab they belong to; one whose tab
+// can't be read stands in for it.
+void TestSessionStore::subtabs()
+{
+    SavedSession session;
+    session.tabs.push_back(SavedTab{.name = QStringLiteral("project"), .layout = pane(QStringLiteral("/a"))});
+    session.tabs.push_back(SavedTab{.name = {}, .layout = pane(QStringLiteral("/b")), .subtab = true});
+    session.tabs.push_back(SavedTab{.name = {}, .layout = pane(QStringLiteral("/c"))});
+    const QByteArray text = serializeSession(session);
+    const auto parsed = parseSession(text);
+    QVERIFY(parsed.has_value());
+    QCOMPARE(*parsed, session);
+
+    // Only subtabs carry the key.
+    const QJsonArray saved = QJsonDocument::fromJson(text).object().value(QLatin1String("tabs")).toArray();
+    QVERIFY(!saved.at(0).toObject().contains(QLatin1String("subtab")));
+    QVERIFY(saved.at(1).toObject().value(QLatin1String("subtab")).toBool());
+
+    const QJsonObject good{{QStringLiteral("layout"), matute::protocol::toJson(pane(QStringLiteral("/a")))}};
+    QJsonObject sub = good;
+    sub.insert(QStringLiteral("subtab"), true);
+    const QJsonObject broken{{QStringLiteral("layout"), QStringLiteral("nope")}};
+
+    const auto flags = [](const QByteArray& file) {
+        const auto read = parseSession(file);
+        std::vector<bool> out;
+
+        for (const SavedTab& tab : read ? read->tabs : std::vector<SavedTab>{}) {
+            out.push_back(tab.subtab);
+        }
+
+        return out;
+    };
+
+    // The file starts with a subtab; the tab of two subtabs is broken (the
+    // first heads the group, the second stays under it); a broken subtab
+    // leaves its group alone.
+    QCOMPARE(flags(withTabs({sub, sub})), (std::vector<bool>{false, true}));
+    QCOMPARE(flags(withTabs({good, broken, sub, sub})), (std::vector<bool>{false, false, true}));
+    QJsonObject brokenSub = broken;
+    brokenSub.insert(QStringLiteral("subtab"), true);
+    QCOMPARE(flags(withTabs({good, brokenSub, sub})), (std::vector<bool>{false, true}));
 }
 
 QTEST_GUILESS_MAIN(TestSessionStore)

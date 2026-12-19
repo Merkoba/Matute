@@ -257,6 +257,7 @@ private Q_SLOTS:
     void paneDragMoves();
     void dividerMenu();
     void sidebarDoubleClicks();
+    void subtabsInTheSidebar();
     void tabFilter();
     void tabFilterModes();
     void tabFilterBellAndMenu();
@@ -1659,6 +1660,145 @@ void TestDaemonClient::dividerMenu()
 
 // Double-clicking the empty space below the tab rows opens a tab;
 // double-clicking the sidebar divider restores the default width.
+// Subtabs: the sidebar shows them only under the active tab's group; a
+// collapsed group's row leads back to where the group was left, and the tab
+// keys step from group to group while the subtab keys stay inside one.
+void TestDaemonClient::subtabsInTheSidebar()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 600);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+
+    // Tab A with two subtabs, then tab B alone.
+    const TabId a = layout.activeTab;
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    const TabId a1 = layout.tabs.at(1).id;
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+    QCOMPARE(layout.tabs.at(1).parent, a);
+
+    // From a subtab, a new subtab is its parent's.
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    const TabId a2 = layout.tabs.at(2).id;
+    QCOMPARE(layout.tabs.at(2).parent, a);
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{4}, 10000);
+    const TabId b = layout.tabs.at(3).id;
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    QCOMPARE(layout.tabs.at(3).parent, TabId{0});
+
+    // B is active: A's group is collapsed to one row, its subtabs still
+    // count as shown (Go Back and the filter reach them).
+    QVERIFY(tabs.rowRect(a1).isNull());
+    QVERIFY(tabs.rowRect(a2).isNull());
+    QCOMPARE(tabs.rowRect(b).top() - tabs.rowRect(a).top(), tabs.rowRect(a).height() + 2);
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{a, a1, a2, b}));
+
+    // Its row goes back to the subtab used last, and the group opens: the
+    // subtabs are indented rows under it.
+    QCOMPARE(tabs.groupTarget(a), a2);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a2, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.rowRect(a1).isNull(), 5000);
+    QVERIFY(tabs.rowRect(a1).left() > tabs.rowRect(a).left());
+    QCOMPARE(tabs.rowRect(a1).right(), tabs.rowRect(a).right());
+    QVERIFY(tabs.rowRect(b).top() > tabs.rowRect(a2).top());
+
+    // In the open group the first row is the tab itself.
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a, 5000);
+
+    // The subtab keys wrap around inside the group.
+    window.runAction(Action::PreviousSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a2, 5000);
+    window.runAction(Action::NextSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a, 5000);
+    window.runAction(Action::NextSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+
+    // The tab keys step over the rest of the group, and come back to where
+    // it was left; so does Go to Tab 1.
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    window.runAction(Action::NextSubtab);
+    QTest::qWait(200);
+    QCOMPARE(layout.activeTab, b);
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+    window.runAction(Action::GoToLastTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    window.runAction(Action::GoToTab1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+
+    // Moving a subtab stays inside the group; moving the tab heading it
+    // takes the group along.
+    window.runAction(Action::MoveTabDown);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.at(2).id, a1, 5000);
+    window.runAction(Action::MoveTabDown);
+    QTest::qWait(200);
+    QCOMPARE(layout.tabs.at(2).id, a1);
+    QCOMPARE(layout.tabs.at(3).id, b);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a, 5000);
+    window.runAction(Action::MoveTabDown);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().id, b, 5000);
+    QCOMPARE(layout.tabs.at(1).id, a);
+    QCOMPARE(layout.tabs.at(2).id, a2);
+    QCOMPARE(layout.tabs.at(3).id, a1);
+
+    // A filter lists subtabs like any tab.
+    window.runAction(Action::GoToTab1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    QVERIFY(tabs.rowRect(a2).isNull());
+    tabs.setFilter(QStringLiteral(">"));
+    QVERIFY(!tabs.rowRect(a2).isNull());
+    tabs.setFilter({});
+    QVERIFY(tabs.rowRect(a2).isNull());
+
+    // A subtab leaves the group (placed after it) and joins it again.
+    Q_EMIT tabs.parentRequested(a1, 0);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, TabId{0}, 5000);
+    QCOMPARE(layout.tabs.back().id, a1);
+    QVERIFY(!tabs.rowRect(a1).isNull());
+    Q_EMIT tabs.parentRequested(a1, a);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, a, 5000);
+    QVERIFY(tabs.rowRect(a1).isNull());
+
+    // The "x" of a collapsed group's row closes all of it (nothing runs in
+    // these tabs, so without asking).
+    QTest::mouseMove(&tabs, tabs.rowRect(a).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
+    QCOMPARE(layout.tabs.front().id, b);
+
+    // In an open group it closes that tab alone; the first subtab of the
+    // tab heading the group then heads it.
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    const TabId b1 = layout.tabs.at(1).id;
+    const TabId b2 = layout.tabs.at(2).id;
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b2, 5000);
+    QTest::mouseMove(&tabs, tabs.rowRect(b).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(b).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QCOMPARE(layout.tabs.at(0).id, b1);
+    QCOMPARE(layout.tabs.at(0).parent, TabId{0});
+    QCOMPARE(layout.tabs.at(1).id, b2);
+    QCOMPARE(layout.tabs.at(1).parent, b1);
+    QCOMPARE(layout.activeTab, b2);
+    shutdownDaemon(window.daemon());
+}
+
 void TestDaemonClient::sidebarDoubleClicks()
 {
     matute::client::MainWindow window;

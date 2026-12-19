@@ -91,6 +91,10 @@ QByteArray serializeSession(const SavedSession& session)
             object.insert(QStringLiteral("history"), QJsonArray::fromStringList(tab.history));
         }
 
+        if (tab.subtab) {
+            object.insert(QStringLiteral("subtab"), true);
+        }
+
         tabs.append(object);
     }
 
@@ -139,16 +143,24 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
     const qint64 active = root.value(QLatin1String("active_tab")).toInteger(0);
     SavedSession out;
 
+    // The tab the next subtabs belong to was skipped (or the file starts
+    // with a subtab): the first of them stands in for it.
+    bool headless = true;
+
     for (qsizetype i = 0; i < tabs.size(); ++i) {
         const QJsonObject object = tabs.at(i).toObject();
         const QJsonValue name = object.value(QLatin1String("name"));
         auto layout = protocol::layoutTemplateFromJson(object.value(QLatin1String("layout")).toObject(), protocol::kSavedTabLimits);
+        const bool subtab = object.value(QLatin1String("subtab")).toBool() && !headless;
 
         if (!layout || !(name.isUndefined() || name.isString()) || name.toString().size() > kMaxTabName) {
             qCWarning(lcDaemon) << "session file: skipping tab" << i << (layout ? QStringLiteral("invalid name") : layout.error());
             out.skippedTabs += 1;
+            headless = headless || !subtab;
             continue;
         }
+
+        headless = false;
 
         // Indexes shift when a tab before the active one was skipped.
         if (i == active) {
@@ -174,6 +186,7 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
             .icon = protocol::isTabIcon(icon) ? icon : QString(),
             .layout = std::move(*layout),
             .history = history,
+            .subtab = subtab,
         });
     }
 

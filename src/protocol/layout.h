@@ -8,9 +8,12 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <algorithm>
 #include <array>
 #include <expected>
+#include <iterator>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace matute::protocol {
@@ -91,6 +94,10 @@ struct TabLayout {
     // An icon chosen for the tab (isTabIcon), or empty for the automatic one.
     QString icon = {}; // NOLINT(readability-redundant-member-init)
 
+    // The tab this one is a subtab of (0: a tab of its own). A parent is
+    // never a subtab itself, and its subtabs directly follow it in the list.
+    TabId parent = 0;
+
     friend bool operator==(const TabLayout&, const TabLayout&) = default;
 };
 
@@ -100,6 +107,85 @@ struct Layout {
 
     friend bool operator==(const Layout&, const Layout&) = default;
 };
+
+// Tab groups: a tab and the subtabs that follow it. These work on any tab
+// type with `id` and `parent` members (TabLayout, the daemon's own tabs).
+
+// The tab heading `tab`'s group: its parent, or the tab itself.
+template <typename Tab>
+[[nodiscard]] TabId groupOf(const Tab& tab)
+{
+    return tab.parent != 0 ? tab.parent : tab.id;
+}
+
+// The positions [first, last) of the group headed by the tab at `head`: that
+// tab and the subtabs after it.
+template <typename Tab>
+[[nodiscard]] std::pair<std::size_t, std::size_t> groupRange(const std::vector<Tab>& tabs, std::size_t head)
+{
+    std::size_t last = head + 1;
+
+    while (last < tabs.size() && tabs[last].parent == tabs[head].id) {
+        ++last;
+    }
+
+    return {head, last};
+}
+
+// Moves a tab to `index` among its siblings (tab.move): a subtab among its
+// parent's subtabs, any other tab, taking its subtabs along, among the
+// tabs that aren't subtabs. An index past the end is the end. False if
+// there is no such tab.
+template <typename Tab>
+bool moveTabAmongSiblings(std::vector<Tab>& tabs, TabId id, std::size_t index)
+{
+    const auto found = std::ranges::find(tabs, id, &Tab::id);
+
+    if (found == tabs.end()) {
+        return false;
+    }
+
+    const auto position = static_cast<std::size_t>(found - tabs.begin());
+    using Difference = typename std::vector<Tab>::difference_type;
+
+    if (found->parent != 0) {
+        const auto head = static_cast<std::size_t>(std::ranges::find(tabs, found->parent, &Tab::id) - tabs.begin());
+
+        // A subtab without its parent (never built by the daemon) stays put.
+        if (head >= position) {
+            return true;
+        }
+
+        const auto [first, last] = groupRange(tabs, head);
+        const std::size_t target = std::min(first + 1 + index, last - 1);
+        Tab moved = std::move(*found);
+        tabs.erase(found);
+        tabs.insert(tabs.begin() + static_cast<Difference>(target), std::move(moved));
+        return true;
+    }
+
+    const auto [first, last] = groupRange(tabs, position);
+    std::vector<Tab> block(std::make_move_iterator(tabs.begin() + static_cast<Difference>(first)), std::make_move_iterator(tabs.begin() + static_cast<Difference>(last)));
+    tabs.erase(tabs.begin() + static_cast<Difference>(first), tabs.begin() + static_cast<Difference>(last));
+
+    // In front of the tab that is now the index-th one of its kind.
+    auto target = tabs.begin();
+
+    for (std::size_t seen = 0; target != tabs.end(); ++target) {
+        if (target->parent != 0) {
+            continue;
+        }
+
+        if (seen == index) {
+            break;
+        }
+
+        ++seen;
+    }
+
+    tabs.insert(target, std::make_move_iterator(block.begin()), std::make_move_iterator(block.end()));
+    return true;
+}
 
 // What tab.create builds from its "layout" param (docs/protocol.md §5.1):
 // a split tree without ids, each pane with an optional start directory,

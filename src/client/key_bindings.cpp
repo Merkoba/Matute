@@ -237,6 +237,9 @@ std::vector<HelpSection> helpSections()
         row(Action::GoBack),
         row(Action::MoveTabUp),
         row(Action::MoveTabDown),
+        row(Action::NewSubtab),
+        row(Action::PreviousSubtab),
+        row(Action::NextSubtab),
     };
 
     addGroup(

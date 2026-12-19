@@ -43,12 +43,15 @@ public:
     // protocol::kTabColors, else ignored) its color and an `icon`
     // (protocol::isTabIcon, else ignored) its icon. If a pane fails to
     // start, the ones already started are closed and nothing is added.
+    // With `parent` the tab is a subtab of that tab (of its parent, if that
+    // one is a subtab itself), placed after the group's last one.
     std::expected<NewTab, protocol::RpcError> createTab(
         std::optional<protocol::PaneId> cwdFromPane,
         const protocol::LayoutTemplate* layout = nullptr,
         const QString& name = {},
         const QString& color = {},
-        const QString& icon = {}
+        const QString& icon = {},
+        protocol::TabId parent = 0
     );
 
     // Splits a pane; the new pane starts in the same directory and gets focus.
@@ -78,12 +81,20 @@ public:
     // Moves a pane into another tab, right of that tab's focused pane.
     std::expected<void, protocol::RpcError> movePaneToTab(protocol::PaneId pane, protocol::TabId tab);
 
-    // Moves a pane into a new tab of its own, placed after its tab and made
-    // active. Returns the tab; for a pane already alone, the tab it is in.
-    std::expected<protocol::TabId, protocol::RpcError> movePaneToNewTab(protocol::PaneId pane);
+    // Moves a pane into a new tab of its own, made active: placed after its
+    // tab's group, or with `subtab` a subtab right after its tab. Returns the
+    // tab; for a pane already alone, the tab it is in.
+    std::expected<protocol::TabId, protocol::RpcError> movePaneToNewTab(protocol::PaneId pane, bool subtab = false);
 
-    // Kills every pane in a tab and removes it.
+    // Kills every pane in a tab and removes it. Its subtabs stay: the first
+    // takes its place (see detachPane).
     std::expected<void, protocol::RpcError> closeTab(protocol::TabId tab);
+
+    // Makes a tab a subtab of `parent` (of its parent, if that one is a
+    // subtab itself), after the group's last one; a tab with subtabs brings
+    // them along as subtabs of the same parent. With 0 a subtab becomes a
+    // tab of its own, placed after the group it leaves.
+    std::expected<void, protocol::RpcError> setTabParent(protocol::TabId tab, protocol::TabId parent);
 
     std::expected<void, protocol::RpcError> renameTab(protocol::TabId tab, const QString& name);
 
@@ -92,6 +103,8 @@ public:
 
     // Sets a tab's icon: one character (protocol::isTabIcon), or empty for automatic.
     std::expected<void, protocol::RpcError> setTabIcon(protocol::TabId tab, const QString& icon);
+
+    // Moves a tab to `index` among its siblings (protocol::moveTabAmongSiblings).
     std::expected<void, protocol::RpcError> moveTab(protocol::TabId tab, std::size_t index);
     std::expected<void, protocol::RpcError> activateTab(protocol::TabId tab);
 
@@ -172,6 +185,9 @@ private:
         QString icon;
         protocol::LayoutNode root;
         protocol::PaneId focusedPane = 0;
+
+        // The tab this one is a subtab of (0: none); see protocol::TabLayout.
+        protocol::TabId parent = 0;
     };
 
     // A new pane: a shell, or `command` run in its place (a layout's exec
@@ -188,14 +204,16 @@ private:
         protocol::PaneId& focus
     );
 
-    // Appends a tab built from `layout` (see createTab) whose panes start in
-    // `directory` unless they name their own, and makes it active.
+    // Adds a tab built from `layout` (see createTab) whose panes start in
+    // `directory` unless they name their own, and makes it active: the last
+    // tab, or with `parent` (a tab that isn't a subtab) its last subtab.
     std::expected<NewTab, protocol::RpcError> addTab(
         const QString& directory,
         const protocol::LayoutTemplate& layout,
         const QString& name,
         const QString& color,
-        const QString& icon
+        const QString& icon,
+        protocol::TabId parent = 0
     );
 
     // A saved pane or split for this part of a tab's tree.
@@ -207,8 +225,11 @@ private:
 
     // Takes a pane out of its tab's tree, the pane itself staying alive: the
     // tab goes if it was the last pane (another becomes active if it was the
-    // active one), else the tab's focus moves to a neighbour if the pane had
-    // it. Invalidates Tab pointers.
+    // active one, one of its group if there is one), else the tab's focus
+    // moves to a neighbour if the pane had it. The first subtab of a tab
+    // that goes takes its place: it heads the group, with the name, color
+    // and icon of the old one where it has none of its own. Invalidates Tab
+    // pointers.
     void detachPane(protocol::PaneId pane);
 
     // After a move changed what the active tab focuses: tells the pane now

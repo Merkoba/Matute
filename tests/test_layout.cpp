@@ -34,6 +34,8 @@ private Q_SLOTS:
     void jsonRoundTrip();
     void jsonTabColor();
     void jsonTabIcon();
+    void jsonTabParent();
+    void moveTabAmongSiblingsKeepsGroups();
     void jsonRejectsBadInput_data();
     void jsonRejectsBadInput();
     void jsonRejectsDeepNesting();
@@ -584,6 +586,105 @@ void TestLayout::jsonTabIcon()
     QVERIFY(!isTabIcon(u"ab"));
     QVERIFY(!isTabIcon(QStringView(u"\xD800")));
     QVERIFY(!isTabColor(u""));
+}
+
+// A tab for the group tests: one pane, numbered like the tab.
+static TabLayout groupTab(TabId id, TabId parent = 0)
+{
+    TabLayout tab;
+    tab.id = id;
+    tab.name = QStringLiteral("tab");
+    tab.focusedPane = id;
+    tab.root = LayoutNode::leaf(id);
+    tab.parent = parent;
+    return tab;
+}
+
+void TestLayout::jsonTabParent()
+{
+    Layout layout;
+    layout.tabs = {groupTab(1), groupTab(2, 1), groupTab(3, 1), groupTab(4)};
+    layout.activeTab = 2;
+    const auto parsed = layoutFromJson(toJson(layout));
+    QVERIFY(parsed.has_value());
+    QCOMPARE(*parsed, layout);
+    QCOMPARE(groupOf(parsed->tabs.at(2)), TabId{1});
+    QCOMPARE(groupOf(parsed->tabs.at(3)), TabId{4});
+    QCOMPARE(groupRange(parsed->tabs, 0), (std::pair<std::size_t, std::size_t>{0, 3}));
+    QCOMPARE(groupRange(parsed->tabs, 3), (std::pair<std::size_t, std::size_t>{3, 4}));
+
+    // A tab of its own carries no parent.
+    QVERIFY(!toJson(layout).value(QLatin1String("tabs")).toArray().at(0).toObject().contains(QLatin1String("parent")));
+
+    // A parent that isn't the group right before the tab (a tab that doesn't
+    // exist, one further up, a subtab, the tab itself) is no parent.
+    const auto parentsOf = [](std::vector<TabLayout> tabs) {
+        Layout wrong;
+        wrong.tabs = std::move(tabs);
+        const auto read = layoutFromJson(toJson(wrong));
+        std::vector<TabId> parents;
+
+        for (const TabLayout& tab : read ? read->tabs : std::vector<TabLayout>{}) {
+            parents.push_back(tab.parent);
+        }
+
+        return parents;
+    };
+
+    QCOMPARE(parentsOf({groupTab(1), groupTab(2, 9)}), (std::vector<TabId>{0, 0}));
+    QCOMPARE(parentsOf({groupTab(1), groupTab(2), groupTab(3, 1)}), (std::vector<TabId>{0, 0, 0}));
+    QCOMPARE(parentsOf({groupTab(1), groupTab(2, 1), groupTab(3, 2)}), (std::vector<TabId>{0, 1, 0}));
+    QCOMPARE(parentsOf({groupTab(1, 1), groupTab(2, 1)}), (std::vector<TabId>{0, 1}));
+
+    // Not a number at all is a broken layout.
+    QJsonObject json = toJson(layout);
+    QJsonArray tabs = json.value(QLatin1String("tabs")).toArray();
+    QJsonObject second = tabs.at(1).toObject();
+    second.insert(QStringLiteral("parent"), QStringLiteral("1"));
+    tabs.replace(1, second);
+    json.insert(QStringLiteral("tabs"), tabs);
+    QVERIFY(!layoutFromJson(json).has_value());
+}
+
+void TestLayout::moveTabAmongSiblingsKeepsGroups()
+{
+    const auto order = [](const std::vector<TabLayout>& tabs) {
+        std::vector<TabId> ids;
+
+        for (const TabLayout& tab : tabs) {
+            ids.push_back(tab.id);
+        }
+
+        return ids;
+    };
+
+    // 1 with subtabs 2 and 3, 4 alone, 5 with subtab 6.
+    const std::vector<TabLayout> start = {groupTab(1), groupTab(2, 1), groupTab(3, 1), groupTab(4), groupTab(5), groupTab(6, 5)};
+
+    // A subtab moves among its group's subtabs only.
+    std::vector<TabLayout> tabs = start;
+    QVERIFY(moveTabAmongSiblings(tabs, 3, 0));
+    QCOMPARE(order(tabs), (std::vector<TabId>{1, 3, 2, 4, 5, 6}));
+    QVERIFY(moveTabAmongSiblings(tabs, 3, 99));
+    QCOMPARE(order(tabs), (std::vector<TabId>{1, 2, 3, 4, 5, 6}));
+    QVERIFY(moveTabAmongSiblings(tabs, 6, 0));
+    QCOMPARE(order(tabs), (std::vector<TabId>{1, 2, 3, 4, 5, 6}));
+
+    // Any other tab takes its subtabs along, counted among its own kind.
+    QVERIFY(moveTabAmongSiblings(tabs, 1, 1));
+    QCOMPARE(order(tabs), (std::vector<TabId>{4, 1, 2, 3, 5, 6}));
+    QVERIFY(moveTabAmongSiblings(tabs, 5, 0));
+    QCOMPARE(order(tabs), (std::vector<TabId>{5, 6, 4, 1, 2, 3}));
+    QVERIFY(moveTabAmongSiblings(tabs, 4, 99));
+    QCOMPARE(order(tabs), (std::vector<TabId>{5, 6, 1, 2, 3, 4}));
+    QCOMPARE(tabs.at(1).parent, TabId{5});
+    QCOMPARE(tabs.at(3).parent, TabId{1});
+
+    // Without subtabs the index is the plain position, as it always was.
+    std::vector<TabLayout> flat = {groupTab(1), groupTab(2), groupTab(3)};
+    QVERIFY(moveTabAmongSiblings(flat, 1, 2));
+    QCOMPARE(order(flat), (std::vector<TabId>{2, 3, 1}));
+    QVERIFY(!moveTabAmongSiblings(flat, 9, 0));
 }
 
 void TestLayout::jsonRejectsBadInput_data()

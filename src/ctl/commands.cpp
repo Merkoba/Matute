@@ -116,8 +116,10 @@ void printUsage()
     std::println("  notify --state <state> [--agent NAME] [--message TEXT]");
     std::println("                                    set the agent state of the current pane");
     std::println("                                    (states: none idle working needs_input done)");
-    std::println("  new-tab [--layout NAME]           open a tab with a new shell, or with a layout");
-    std::println("                                    from [layouts.NAME] in the settings file");
+    std::println("  new-tab [--layout NAME] [--subtab-of TAB]");
+    std::println("                                    open a tab with a new shell, or with a layout");
+    std::println("                                    from [layouts.NAME] in the settings file;");
+    std::println("                                    --subtab-of: as a subtab of that tab");
     std::println(R"(  send-text <pane> <text>           type text into a pane (escapes: \n \r \t \e \\))");
     std::println("  shutdown                          kill all sessions and stop the daemon");
     std::println("  config check [PATH]               check the settings file (default: config path)");
@@ -180,9 +182,10 @@ int runList(const QStringList& args)
 
     for (const protocol::TabLayout& tab : layout->tabs) {
         std::println(
-            "tab {}  \"{}\"{}",
+            "tab {}  \"{}\"{}{}",
             tab.id,
             tab.name.toStdString(),
+            tab.parent != 0 ? std::format("  [subtab of {}]", tab.parent) : std::string(),
             tab.id == layout->activeTab ? "  [active]" : ""
         );
 
@@ -362,6 +365,19 @@ int runNewTab(const QStringList& args)
         }
 
         params = ctl::tabCreateParams(*layout);
+    }
+
+    // A subtab: under that tab, or under its parent when it is one itself.
+    if (const qsizetype flag = args.indexOf(QLatin1String("--subtab-of")); flag >= 0) {
+        bool isNumber = false;
+        const qulonglong parent = args.value(flag + 1).toULongLong(&isNumber);
+
+        if (!isNumber || parent == 0) {
+            printError(QStringLiteral("--subtab-of needs a tab id (see `matutectl list`)"));
+            return 2;
+        }
+
+        params.insert(QStringLiteral("parent"), static_cast<qint64>(parent));
     }
 
     auto client = connectOrReport(kCommandTimeoutMs);

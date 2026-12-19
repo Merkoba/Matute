@@ -62,7 +62,7 @@ No worker threads, no second loop. Signal handlers only `write()` to the pipe.
 
 ```
 Session (one implicit session in v1; the model is a list)
- └─ Tab        { id, name, nameIsCustom, root: Node, focusedPane }
+ └─ Tab        { id, name, nameIsCustom, root: Node, focusedPane, parent }
      └─ Node   = Split { id, orientation: horizontal|vertical, children[], ratios[] }
                | PaneRef { paneId }
 Pane           { id, Pty, VtTerminal, title, cwd, agent state, size, ... }
@@ -75,6 +75,19 @@ Pane           { id, Pty, VtTerminal, title, cwd, agent state, size, ... }
   These operations are pure functions in `layout.cpp` and unit-tested.
 - Tab order, active tab, per-tab focused pane, custom tab names and split
   ratios all live in the daemon, so a reattaching GUI rebuilds the same view.
+- **Subtabs** are tabs with a `parent`: the model stays one flat list, and
+  a group is a tab followed by its subtabs (one level; a subtab's subtab is
+  its parent's). Everything that addresses a tab works on a subtab
+  unchanged. `Session` keeps the groups together (`createTab` with a
+  parent, `moveTab` among siblings, `setTabParent`,
+  `movePaneToNewTab(pane, subtab)`), and when the tab heading a group goes
+  (closed, or its last shell exited) its first subtab heads the group,
+  inheriting the name, color and icon it doesn't have itself; the active
+  tab stays in the group while it has tabs. The group helpers
+  (`groupOf`, `groupRange`, `moveTabAmongSiblings`) are templates in
+  `layout.h`, shared with the GUI's optimistic reorder. How a group looks
+  is the client's business: the GUI folds every group but the active
+  tab's (§4.3), the web page lists the tabs flat.
 - IDs are 64-bit integers, monotonically increasing per daemon run, never
   reused.
 - When a shell exits: its pane is removed, the tree collapses, and if the tab
@@ -93,7 +106,9 @@ and `session.configure`). Until a client sends `true`, and for a daemon
 started with `MATUTE_SESSION_RESTORE=0`, the file is neither read nor
 written.
 
-- **What is saved**: tabs in order, custom names, each split tree with its
+- **What is saved**: tabs in order (a subtab marked `"subtab": true`, which
+  ties it to the nearest tab before it that isn't one; if that tab can't be
+  read or reopened, the first of its subtabs stands in), custom names, each split tree with its
   current ratios, every pane's directory, the focused pane of each tab and
   the active tab. Exec panes of a layout also keep their command and
   `hold`. Not saved: running programs, agent state, commands a
@@ -678,6 +693,20 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   stays at least as wide as the row's icons. Because the first click of a double-click already opened the
   menu, the menu passes a second press on the header (within the
   double-click interval) back as "maximize" (`PopupMenu::setDoubleClickZone`).
+- **Subtabs in the tab list**: `TabList` keeps two lists, the tabs the
+  filter keeps (`m_matching`, what `visibleTabs()` returns, so Go Back and
+  the attention queue reach folded subtabs) and the tabs with a row
+  (`m_visible`, `buildRows`): without a filter every tab that isn't a
+  subtab plus the subtabs of the active tab's group (`m_openGroup`); with
+  one, the matches. A folded group's row rolls up its subtabs
+  (`rowUrgentPane`, `rowHasBell`, the `+N` pill from `foldedSubtabs`),
+  opens where the group was used last (`groupTarget`, `m_lastInGroup`) and
+  closes as a group (`withFolded`). Subtab rows are indented by
+  `rowRectAt`, so hit tests, the rename editor and the close button follow.
+  A drag stays among siblings: a subtab between its group's rows
+  (`dragRange`), any other tab with every group folded meanwhile
+  (`m_foldAll`), so rows and `tab.move` indexes line up. `MainWindow`
+  steps `cycleTab` and `goToTab` by group and `cycleSubtab` inside one.
 - Tooltips of the sidebar's bottom row (the background switcher) go
   through `TipAbove`, which shows them centered above the button: a
   `QToolTip` placed under the cursor at the window's bottom edge runs past

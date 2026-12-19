@@ -239,11 +239,13 @@ Tab = {
                                    // "green" | "teal" | "blue" | "purple" |
                                    // "pink"; absent = automatic (the GUI
                                    // picks one from the name or directory)
-  "icon": "\uf135"                 // optional: one character the GUI shows as
+  "icon": "\uf135",                // optional: one character the GUI shows as
                                    // the tab's icon (a symbol-font glyph, or a
                                    // letter or digit shown uppercase); absent =
                                    // automatic (from the name, directory or
                                    // running program)
+  "parent": 2                      // optional: the tab this one is a subtab
+                                   // of; absent = a tab of its own
 }
 Node = {"type": "pane", "pane": 12}
      | {"type": "split", "id": 40, "orientation": "horizontal" | "vertical",
@@ -253,6 +255,13 @@ Node = {"type": "pane", "pane": 12}
                                    // template gave it; 0 marks a child
                                    // added later
 ```
+
+Subtabs form groups one level deep: a `parent` is never a subtab itself, and
+a tab's subtabs directly follow it in `tabs`. A client reading a layout
+takes a `parent` that breaks this (not the group right before the tab) as
+absent. The daemon keeps every tab's own name, color, icon and split tree;
+how a group is shown (the GUI folds the groups the active tab isn't in) is
+up to the client, and one that ignores `parent` simply sees a flat list.
 
 `default_ratios` has one entry per child. A pane split into the split later
 gets a 0 entry, and a closed child takes its entry with it, so closing the
@@ -278,17 +287,18 @@ noted). "notif" = notification (no response).
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "..."}` (cwd default: focused pane of active tab; see below) | `{"tab": id, "pane": id}` (the focused pane) |
-| `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first)        | `{}`                   |
+| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "parent"?: id}` (cwd default: focused pane of active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32001`) | `{"tab": id, "pane": id}` (the focused pane) |
+| `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first). Its subtabs stay: the first takes its place at the head of the group, with its name, color and icon where it has none of its own | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
 | `tab.set_color`   | `{"tab": id, "color": "..."}` (a §4.1 tab color, else `-32602`); `""` restores automatic | `{}` |
 | `tab.set_icon`    | `{"tab": id, "icon": "..."}` (one printable, non-space character, §4.1, else `-32602`); `""` restores automatic | `{}` |
-| `tab.move`        | `{"tab": id, "index": n}`                                     | `{}`                   |
+| `tab.move`        | `{"tab": id, "index": n}`: the tab's place among its siblings. A subtab moves among its parent's subtabs; any other tab moves, with its subtabs, among the tabs that aren't subtabs (so without subtabs `n` is the position in `tabs`). Past the end is the end | `{}`                   |
+| `tab.set_parent`  | `{"tab": id, "parent": id \| 0}`: makes the tab a subtab of `parent` (of its parent, if that is a subtab), after the group's last tab; a tab with subtabs brings them along. `0` makes a subtab a tab of its own, placed after the group it leaves. Nothing happens when it is already there, or when a tab is put under itself or one of its own subtabs | `{}` |
 | `tab.activate`    | `{"tab": id}`                                                 | `{}`                   |
 | `pane.split`      | `{"pane": id, "direction": "right" | "down" | "left" | "up"}` (left/up: new pane before this one) | `{"pane": new id}` |
 | `pane.close`      | `{"pane": id}` (SIGHUP its process group)                      | `{}`                   |
-| `pane.move`       | `{"pane": id}` plus exactly one destination: `"target": id, "place": "left" \| "right" \| "up" \| "down" \| "swap"` (beside another pane, in any tab: on half of its space on that side, or the two trade places and sizes), `"tab": id` (into that tab, right of its focused pane) or `"new_tab": true` (a tab of its own, right after its tab, made active). The pane keeps running and gets its tab's focus; a tab left empty goes away; the active tab stays unless it was that one | `{}`, or `{"tab": id}` for `new_tab` (the tab it is in, if it was already alone) |
+| `pane.move`       | `{"pane": id}` plus exactly one destination: `"target": id, "place": "left" \| "right" \| "up" \| "down" \| "swap"` (beside another pane, in any tab: on half of its space on that side, or the two trade places and sizes), `"tab": id` (into that tab, right of its focused pane) or `"new_tab": true` (a tab of its own, after its tab's group, made active; with `"subtab": true` a subtab of its tab's group, right after its tab). The pane keeps running and gets its tab's focus; a tab left empty goes away; the active tab stays unless it was that one | `{}`, or `{"tab": id}` for `new_tab` (the tab it is in, if it was already alone) |
 | `pane.focus`      | `{"pane": id}` (sets the tab's focused pane; acknowledges `done`, §6) | `{}`           |
 | `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
 | `split.set_ratios`| `{"node": id, "ratios": [..]}` (after the user drags a divider) | `{}`                 |
@@ -593,6 +603,13 @@ made them unnecessary, and entries left in a `settings.json` stay harmless.
   and ignores `color` in `tab.create`, so the tabs stay automatic, and an
   older GUI ignores the field. A color a client doesn't know is shown as
   automatic.
+- Subtabs (the tab's `parent`, `tab.create`'s `parent`, `tab.set_parent`,
+  `pane.move`'s `subtab`, and `tab.move` counting siblings) came without a
+  bump too: an older daemon ignores the new params and refuses
+  `tab.set_parent`, so every tab is a tab of its own, and an older GUI or
+  the web page shows the subtabs as ordinary tabs in the same order. The
+  session file marks a subtab with `"subtab": true` (it belongs to the
+  nearest tab before it that isn't one).
 - Tab icons (`tab.set_icon`, the tab's `icon`, `tab.create`'s `icon`) came
   the same way: an older daemon refuses `tab.set_icon` and ignores `icon`
   in `tab.create` (the tab keeps its automatic icon), and an older GUI

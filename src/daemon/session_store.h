@@ -45,6 +45,9 @@ struct SavedTab {
     // where designated initializers leave it out.
     QStringList history = {}; // NOLINT(readability-redundant-member-init)
 
+    // A subtab of the nearest tab before it that isn't one.
+    bool subtab = false;
+
     friend bool operator==(const SavedTab&, const SavedTab&) = default;
 };
 
