@@ -72,6 +72,10 @@ constexpr qreal kRingPulseMin = 0.25;
 // How far a subtab's row starts to the right of its parent's.
 constexpr int kSubtabIndent = 14;
 
+// The line down that indent, beside a group's subtab rows.
+constexpr qreal kRailWidth = 1.5;
+constexpr float kRailAlpha = 0.5F;
+
 constexpr int kCloseSize = 22;
 
 // The fold button of a row heading a group: the chevron's square and its
@@ -1184,16 +1188,13 @@ void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, cons
 {
     const auto pane = m_panes.find(tab.focusedPane);
     const bool known = pane != m_panes.end();
-    TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols, theme::settings().tabColors);
+    const TabBadge badge = tabBadge(tab, known ? pane->second.cwd : QString(), known ? pane->second.program : QString(), theme::settings().tabSymbols, theme::settings().tabColors);
 
     // A subtab without a color of its own wears its parent's, so a group
     // reads as one.
-    if (const auto head = std::ranges::find(m_layout.tabs, tab.parent, &protocol::TabLayout::id); tab.parent != 0 && tab.color.isEmpty() && head != m_layout.tabs.end()) {
-        const auto headPane = m_panes.find(head->focusedPane);
-        badge.color = tabBadge(*head, headPane != m_panes.end() ? headPane->second.cwd : QString(), {}, {}, theme::settings().tabColors).color;
-    }
-
-    const QColor color = theme::tabColor(badge.color);
+    const auto head = std::ranges::find(m_layout.tabs, tab.parent, &protocol::TabLayout::id);
+    const bool inherits = tab.parent != 0 && tab.color.isEmpty() && head != m_layout.tabs.end();
+    const QColor color = inherits ? groupColor(*head) : theme::tabColor(badge.color);
     const QRectF box = badgeRect(row);
     QColor tint = color;
     tint.setAlphaF(theme::interfaceTheme() == theme::InterfaceTheme::Light ? kBadgeTintLight : kBadgeTintDark);
@@ -1203,6 +1204,43 @@ void TabList::paintBadge(QPainter& painter, const protocol::TabLayout& tab, cons
     painter.setPen(color);
     painter.setFont(badge.symbol ? theme::symbolFont(kBadgeSymbolPx) : theme::uiFont(kBadgeLetterPx, QFont::DemiBold));
     painter.drawText(box, Qt::AlignCenter, badge.text);
+}
+
+QColor TabList::groupColor(const protocol::TabLayout& head) const
+{
+    const auto pane = m_panes.find(head.focusedPane);
+    return theme::tabColor(tabBadge(head, pane != m_panes.end() ? pane->second.cwd : QString(), {}, {}, theme::settings().tabColors).color);
+}
+
+void TabList::paintGroupRails(QPainter& painter) const
+{
+    if (!m_filter.isEmpty()) {
+        return;
+    }
+
+    int row = 0;
+
+    while (row < visibleCount()) {
+        const protocol::TabLayout& head = tabAt(row);
+        int last = row;
+
+        while (last + 1 < visibleCount() && tabAt(last + 1).parent == head.id) {
+            ++last;
+        }
+
+        // From under the tab to the last of its subtab rows; a dragged
+        // subtab moves among those same rows. Without icons no row shows the
+        // group's color, so the line is a plain one.
+        if (head.parent == 0 && last > row) {
+            QColor color = theme::settings().tabIcons ? groupColor(head) : theme::color(theme::kTextMuted);
+            color.setAlphaF(kRailAlpha);
+            const qreal x = kListInset + (kSubtabIndent / 2.0);
+            painter.setPen(QPen(color, kRailWidth, Qt::SolidLine, Qt::RoundCap));
+            painter.drawLine(QPointF(x, rowRectAt(row).bottom() + 3), QPointF(x, rowRectAt(last).bottom() - 5));
+        }
+
+        row = last + 1;
+    }
 }
 
 int TabList::indexAt(QPoint position) const
@@ -1312,6 +1350,8 @@ void TabList::paintEvent(QPaintEvent* /*event*/)
     painter.setRenderHint(QPainter::Antialiasing);
     const int drop = m_dragging ? dropIndex() : -1;
     const int draggedIndex = m_dragging && m_pressedTab ? indexOf(*m_pressedTab) : -1;
+
+    paintGroupRails(painter);
 
     // While dragging, the other rows close the dragged row's gap and open
     // one at the drop position.

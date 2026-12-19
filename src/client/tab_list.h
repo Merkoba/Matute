@@ -73,7 +73,8 @@ QString agentSummary(const PaneInfo& pane);
 // first; double-click renames inline (Enter commits, Escape cancels,
 // empty restores the automatic name), drag reorders, right-click opens a
 // context menu, double-click on the empty space below the rows asks for a
-// new tab. A tab's subtabs (TabLayout::parent) are indented rows under it.
+// new tab. A tab's subtabs (TabLayout::parent) are indented rows under it,
+// beside a thin line in the tab's color.
 // A group folds to its first tab's row by hand (TabLayout::collapsed, kept
 // by the daemon): that row has a chevron left of the "x", shown with it,
 // that folds and unfolds it, and so does the menu. With tabs.auto-collapse
@@ -291,6 +292,15 @@ private:
 
     void paintRow(QPainter& painter, const protocol::TabLayout& tab, const QRect& row, bool dragged);
     void paintAgentState(QPainter& painter, QPointF center, protocol::AgentState state) const;
+
+    // A thin line down the indent of each group's subtab rows, in the
+    // group's color, tying them to the tab above (none while filtering,
+    // where rows are single tabs).
+    void paintGroupRails(QPainter& painter) const;
+
+    // The color of a tab's icon (its own, else the automatic one), which its
+    // subtabs without a color wear too.
+    [[nodiscard]] QColor groupColor(const protocol::TabLayout& head) const;
 
     // The tab's icon (tabs.icons) at the row's start.
     void paintBadge(QPainter& painter, const protocol::TabLayout& tab, const QRectF& row) const;

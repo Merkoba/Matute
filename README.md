@@ -421,7 +421,8 @@ belong to the same job (the agent in the tab, its tests and a log in two
 subtabs) without a row each in the sidebar. **New Subtab** in a tab's menu
 (or `new-subtab` under `[keybindings]`, or the command palette) opens one
 under the active tab; a pane's menu has **Move to New Subtab** for a pane of
-a split. The sidebar shows a tab's subtabs indented under it. The chevron
+a split. The sidebar shows a tab's subtabs indented under it, beside a thin line in
+the tab's color. The chevron
 that shows on the tab's row under the pointer (or **Collapse Group** / **Expand Group** in the menu, or
 `toggle-group` under `[keybindings]`) folds the group into that one row and
 back; it stays the way you leave it, also after a restart, and opens by

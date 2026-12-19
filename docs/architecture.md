@@ -731,7 +731,9 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   goes to the tab that asks for attention, else where the group was used
   last (`foldedRowTarget`, `groupTarget`, `m_lastInGroup`), and
   closes as a group (`withFolded`). Subtab rows are indented by
-  `rowRectAt`, so hit tests, the rename editor and the row's buttons follow.
+  `rowRectAt`, so hit tests, the rename editor and the row's buttons follow;
+  `paintGroupRails` draws a thin line down that indent, in the group's
+  color, from under the tab to its last subtab row.
   A drag stays among siblings: a subtab between its group's rows
   (`dragRange`), any other tab with every group folded meanwhile
   (`m_foldAll`), so rows and `tab.move` indexes line up. `MainWindow`
