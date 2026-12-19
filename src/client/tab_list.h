@@ -101,7 +101,8 @@ public:
     void setSessionLayout(const protocol::Layout& layout);
     void setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes);
 
-    // The settings changed: tabs.auto-collapse decides which rows there are.
+    // The settings changed: tabs.auto-collapse decides which rows there are
+    // (rebuilt, and the active tab scrolled to, only when it changed).
     void settingsChanged();
 
     // Shows only the tabs whose name, pane titles or directories contain
@@ -427,6 +428,9 @@ private:
 
     // The tab heading the active tab's group (0: no active tab).
     protocol::TabId m_activeGroup = 0;
+
+    // tabs.auto-collapse as the rows were last built for it (settingsChanged).
+    bool m_autoCollapse = false;
 
     // The active tab, once the filter has shown it: it keeps its row when it
     // stops matching, until another tab is active or the filter changes

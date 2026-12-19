@@ -459,6 +459,15 @@ void TabList::setPaneInfo(const std::map<protocol::PaneId, PaneInfo>& panes)
 
 void TabList::settingsChanged()
 {
+    const bool automatic = theme::settings().tabAutoCollapse;
+
+    // Everything else the rows show is read as they are painted.
+    if (automatic == m_autoCollapse) {
+        update();
+        return;
+    }
+
+    m_autoCollapse = automatic;
     applyFilter();
 
     // Subtabs whose group folded leave the selection, like in a new layout.
@@ -610,7 +619,13 @@ int TabList::rowOf(protocol::TabId tab) const
 {
     const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id);
     const int own = indexOf(tab);
-    return own >= 0 || found == m_layout.tabs.end() ? own : indexOf(protocol::groupOf(*found));
+
+    // A filter hides single tabs: the group's row doesn't stand for them.
+    if (own >= 0 || found == m_layout.tabs.end() || !m_filter.isEmpty()) {
+        return own;
+    }
+
+    return indexOf(protocol::groupOf(*found));
 }
 
 int TabList::foldedSubtabs(const protocol::TabLayout& tab) const
@@ -746,6 +761,11 @@ void TabList::finishFilter(bool pickFirst)
         target = tabAt(0).id;
     }
 
+    // A collapsed group's row leads where a click on it does.
+    if (const int row = indexOf(target); pickFirst && row >= 0 && foldedSubtabs(tabAt(row)) > 0) {
+        target = foldedRowTarget(tabAt(row));
+    }
+
     clearHighlight();
     resetFilterAfterPick();
 
@@ -764,7 +784,7 @@ void TabList::moveHighlight(int delta)
 
     // From the highlight, else from the active tab; with neither in the
     // list, Down lands on the first row and Up on the last.
-    int from = indexOf(m_highlighted != 0 ? m_highlighted : m_layout.activeTab);
+    int from = m_highlighted != 0 ? indexOf(m_highlighted) : rowOf(m_layout.activeTab);
 
     if (from < 0) {
         from = delta > 0 ? -1 : count;
@@ -1905,6 +1925,13 @@ void TabList::mouseDoubleClickEvent(QMouseEvent* event)
 
     // Shift/Ctrl double-clicks are two selection clicks, not a rename.
     if (event->modifiers().testAnyFlags(Qt::ShiftModifier | Qt::ControlModifier)) {
+        return;
+    }
+
+    // A quick second click on the chevron arrives as a double-click: it
+    // toggles again (the layout of the first one is back by now).
+    if (foldButtonRect(tab).contains(position)) {
+        Q_EMIT collapseRequested(tab, foldedSubtabs(tabAt(index)) == 0);
         return;
     }
 
