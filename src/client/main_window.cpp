@@ -1592,27 +1592,30 @@ void MainWindow::cycleTab(int step)
     // Walks the list in the step's direction to the nearest other tab the
     // sidebar shows, so a filter narrows cycling to its matches (also when
     // the active tab is not one of them). Nothing with no other tab shown.
-    // Without a filter the steps are whole groups: the subtabs of the group
-    // left behind are passed over, and the one arrived at opens where it
-    // was used last.
+    // Without a filter the steps are the sidebar's rows: the subtabs that
+    // show are stops like any tab, and a collapsed group is one stop, which
+    // opens where it was used last.
     const bool filtered = !m_tabs->filter().isEmpty();
+
+    if (!filtered) {
+        if (const protocol::TabId target = m_tabs->rowStepTarget(step); target != 0) {
+            activateTab(target);
+        }
+
+        return;
+    }
+
     const std::vector<protocol::TabId> shown = m_tabs->visibleTabs();
     const auto current = std::ranges::find(tabs, m_layout.activeTab, &protocol::TabLayout::id);
     const auto count = static_cast<std::ptrdiff_t>(tabs.size());
     const std::ptrdiff_t index = current == tabs.end() ? 0 : std::distance(tabs.begin(), current);
-    const protocol::TabId group = current == tabs.end() ? 0 : protocol::groupOf(*current);
 
     for (std::ptrdiff_t moved = 1; moved < count; ++moved) {
         const std::ptrdiff_t next = (((index + step * moved) % count) + count) % count;
         const protocol::TabLayout& tab = tabs.at(static_cast<std::size_t>(next));
 
-        if (filtered && std::ranges::contains(shown, tab.id)) {
+        if (std::ranges::contains(shown, tab.id)) {
             activateTab(tab.id);
-            return;
-        }
-
-        if (!filtered && tab.parent == 0 && tab.id != group) {
-            activateTab(m_tabs->groupTarget(tab.id));
             return;
         }
     }

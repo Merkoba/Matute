@@ -1800,18 +1800,23 @@ void verifySubtabRowsAndKeys(matute::client::MainWindow& window, const SubtabGro
     window.runAction(Action::NextSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
 
-    // The tab keys step over the rest of the group, and come back to where
-    // it was left; so does Go to Tab 1.
+    // The tab keys step through the rows: the subtabs in sight, then the
+    // next tab; a folded group is one step, back to where it was left. So
+    // does Go to Tab 1.
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
     window.runAction(Action::NextTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
     window.runAction(Action::NextSubtab);
     QTest::qWait(200);
     QCOMPARE(layout.activeTab, group.b);
     window.runAction(Action::NextTab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
     window.runAction(Action::GoToLastTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
     window.runAction(Action::GoToTab1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
+    window.runAction(Action::PreviousSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
 }
 
@@ -1997,6 +2002,15 @@ void TestDaemonClient::foldingGroupsByHand()
         return;
     }
 
+    // The tab keys step through every row while the group is open.
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+    window.runAction(Action::PreviousTab);
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
+
     // B is active and A's subtabs still show; only A's row has a chevron.
     QVERIFY(!tabs.rowRect(group.a1).isNull());
     QVERIFY(!tabs.rowRect(group.a2).isNull());
@@ -2014,8 +2028,15 @@ void TestDaemonClient::foldingGroupsByHand()
     QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{group.a, group.a1, group.a2, group.b}));
 
     // A click on the folded row goes to the tab used last and leaves the
-    // group folded; so do the subtab keys.
+    // group folded; so do the tab keys, for which it is one step, and the
+    // subtab keys.
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
+    window.runAction(Action::NextTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+    window.runAction(Action::NextSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
     window.runAction(Action::NextSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);

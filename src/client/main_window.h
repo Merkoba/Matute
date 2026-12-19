@@ -285,10 +285,11 @@ private:
     // Focuses the nearest pane in a direction (Action::FocusLeft/Right/Up/Down).
     void moveFocus(TerminalArea::Direction direction);
 
-    // Moves to the previous (-1) or next (+1) tab, wrapping around: from
-    // group to group (a tab and its subtabs), landing where the group was
-    // used last. While the sidebar filters, through the tabs it shows
-    // instead, subtabs included (nothing when no other tab is shown).
+    // Moves to the previous (-1) or next (+1) tab, wrapping around: through
+    // the sidebar's rows (TabList::rowStepTarget), so the subtabs that show
+    // are stops and a collapsed group is one, landing where it was used
+    // last. While the sidebar filters, through the tabs it shows instead
+    // (nothing when no other tab is shown).
     void cycleTab(int step);
 
     // Moves to the previous (-1) or next (+1) tab of the active tab's group

@@ -721,6 +721,30 @@ protocol::TabId TabList::groupTarget(protocol::TabId head) const
     return tab != m_layout.tabs.end() && protocol::groupOf(*tab) == head ? tab->id : head;
 }
 
+protocol::TabId TabList::rowStepTarget(int step) const
+{
+    const int count = visibleCount();
+    int from = rowOf(m_layout.activeTab);
+
+    if (count == 0 || step == 0) {
+        return 0;
+    }
+
+    // An active tab without a row: Next lands on the first, Previous on the last.
+    if (from < 0) {
+        from = step > 0 ? -1 : count;
+    }
+
+    const int index = (((from + step) % count) + count) % count;
+
+    if (index == from) {
+        return 0;
+    }
+
+    const protocol::TabLayout& tab = tabAt(index);
+    return foldedSubtabs(tab) > 0 ? groupTarget(tab.id) : tab.id;
+}
+
 bool TabList::matchesFilter(const protocol::TabLayout& tab, const QStringList& words) const
 {
     // Everything the row shows or hints at: the name, and every pane's

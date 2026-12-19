@@ -142,6 +142,12 @@ public:
     // one of the group (`head`: the tab heading it) used last, else `head`.
     [[nodiscard]] protocol::TabId groupTarget(protocol::TabId head) const;
 
+    // Where Previous Tab (-1) and Next Tab (+1) go without a filter: the tab
+    // of the row `step` rows from the one the active tab is in, wrapping
+    // around. A collapsed group is one row, leading to groupTarget; the
+    // subtabs of the other groups are rows of their own. 0: no other row.
+    [[nodiscard]] protocol::TabId rowStepTarget(int step) const;
+
     // The multi-selection, in list order (empty: none).
     [[nodiscard]] std::vector<protocol::TabId> selectedTabs() const;
     void clearSelection();

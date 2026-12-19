@@ -43,7 +43,7 @@ constexpr std::array kActions = {
         .name = "previous-tab"_L1,
         .label = "Previous Tab"_L1,
         .defaultKey = {},
-        .doc = {},
+        .doc = "Previous Tab and Next Tab step through the sidebar's rows: subtabs that show are stops like any tab, a collapsed group is one stop and opens on the tab used last."_L1,
     },
     ActionSpec{
         .action = Action::NextTab,
@@ -85,7 +85,7 @@ constexpr std::array kActions = {
         .name = "previous-subtab"_L1,
         .label = "Previous Subtab"_L1,
         .defaultKey = {},
-        .doc = "Steps through the active tab's group: the tab and its subtabs. Previous Tab and Next Tab step from group to group."_L1,
+        .doc = "Steps through the active tab's group: the tab and its subtabs, also while the group is collapsed."_L1,
     },
     ActionSpec{.action = Action::NextSubtab, .name = "next-subtab"_L1, .label = "Next Subtab"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{

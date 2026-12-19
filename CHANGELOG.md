@@ -3,7 +3,41 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
-## 2.0.0 (unreleased)
+## 2.1.0 (unreleased)
+
+### Added
+
+- **Promote to Parent** in a subtab's menu makes it the tab of its group:
+  the two trade places, and it takes the old tab's color and icon if it has
+  none of its own.
+- **A line for each group**: a tab's subtabs sit beside a thin line in the
+  tab's color, so it shows at a glance where a group ends.
+
+### Changed
+
+- **Subtab groups fold by hand**: the chevron that shows on a tab's row
+  under the pointer (or **Collapse Group** / **Expand Group** in its menu,
+  or `toggle-group` under `[keybindings]`) folds the group into that one
+  row and back. It stays the way you leave it, also after a restart, and
+  opens by itself only when a tab joins it; a click on a collapsed group's
+  row leaves it collapsed. Before, the sidebar showed the subtabs of the
+  group you were in and folded every other one by itself:
+  `tabs.auto-collapse = true` brings that back.
+### Fixed
+
+- **A layout's subtabs open where their tab does**: a subtab layout
+  without a `cwd` of its own opened in the directory of the tab that was
+  active before, not in its group's. A relative `cwd` now goes under the
+  group's directory.
+- **A pane's directory keeps up**: Matute now notices a `cd` in a shell
+  that doesn't report its directory (no OSC 7), after the shell's next
+  output, and knows a new pane's directory at once, even when the shell
+  sets no title.
+- **Submenus close**: a submenu (Color, Make Subtab Of, …) now closes
+  shortly after the pointer leaves it or rests off its rows, instead of
+  staying open.
+
+## 2.0.0 (2026-12-19)
 
 ### Added
 

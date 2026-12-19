@@ -75,8 +75,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 5, "client": "gui" | "ctl" | "web", "client_version": "2.0.0"}
-result: {"protocol_version": 5, "daemon_version": "2.0.0", "pid": 12345, "mirrors": true}
+params: {"protocol_version": 5, "client": "gui" | "ctl" | "web", "client_version": "2.1.0"}
+result: {"protocol_version": 5, "daemon_version": "2.1.0", "pid": 12345, "mirrors": true}
 ```
 
 `mirrors` says that `session.attach` knows `"mirror"` (below). A client that

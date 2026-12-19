@@ -62,7 +62,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 2.0.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+Version 2.1.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
 brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
@@ -433,8 +433,11 @@ asking for you (an agent waiting or done, else an unread bell), or else
 back to the one you used last, and leaves the group collapsed. With
 `tabs.auto-collapse = true` the sidebar folds the groups itself instead:
 only the group you are in shows its subtabs. Subtabs wear their tab's color unless given their own.
-Previous Tab and Next Tab (and Go to Tab 1–8) step from group to group;
-`previous-subtab` and `next-subtab` step through the tab and its subtabs.
+Previous Tab and Next Tab step through the rows the sidebar shows: a
+subtab in sight is a stop like any tab, and a collapsed group is a single
+stop that opens on the tab you used last. Go to Tab 1–8 count the tabs that
+aren't subtabs; `previous-subtab` and `next-subtab` step through the tab
+and its subtabs, also while the group is collapsed.
 Dragging moves a subtab within its group and a tab together with its
 subtabs; **Move Out of Group** makes a subtab a tab again, **Make Subtab
 Of** puts a tab (with its subtabs) under another, and **Promote to Parent**
