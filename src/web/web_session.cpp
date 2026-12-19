@@ -407,7 +407,14 @@ bool WebSession::handleDaemonFrame(const protocol::Frame& frame)
         // current [tabs.symbols] and [tabs.colors]; a file that can't be
         // read gives defaults.
         const auto text = config::readConfigText(config::configFilePath());
-        const config::Settings settings = text ? config::parseSettings(*text).settings : config::Settings{};
+        config::Settings settings;
+
+        // Assigned rather than picked with a ternary: GCC 16 at -O3 reports
+        // -Wdangling-pointer on the ternary's Settings temporaries.
+        if (text) {
+            settings = config::parseSettings(*text).settings;
+        }
+
         ready.insert(QStringLiteral("icons"), tabIconsJson(settings, QDir::homePath()));
         m_state = State::Ready;
         m_timer->stop();
