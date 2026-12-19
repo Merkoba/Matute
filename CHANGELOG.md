@@ -8,9 +8,43 @@ were written up afterwards from the commit history.
 ### Added
 
 - **Command Palette button** in the title bar, right of Split Right.
+- **Go Back goes to the agents that want you first**: while an agent waits
+  for input or has finished in a tab you aren't looking at, the Go Back
+  arrow turns amber and takes you there (to the pane, in a split tab):
+  those needing input before the finished ones, the longest-waiting first,
+  each once. Then it walks the tabs used before, as it always did.
+- **Move panes with the mouse**: drag a pane by its header onto another
+  pane's edge (it takes that half) or middle (the two swap), onto a tab in
+  the sidebar (it joins that tab) or below the tabs (a tab of its own).
+  The drop is highlighted while dragging; Escape cancels. `pane.move` in
+  the protocol.
+- **Previous / Next Command, Copy Command, Copy Command Output**: step
+  through the commands run in a pane (the marked one's prompt lights up,
+  scrolled into view when needed) and copy what was typed for a command or
+  everything it printed: the marked one, else the last. A note in the
+  pane's corner says what happened. In the command palette, the pane menu
+  and `[keybindings]`. They need a shell that marks its prompts (OSC 133):
+  fish does, the README has the lines for bash and zsh.
+- **Save Tab as Layout…** in the command palette: the Layouts window with a
+  new layout made from the tab you are on (splits, sizes, name, color, icon,
+  directories), ready for its commands.
 
 ### Changed
 
+- **The Claude Code hooks are gone**: Claude Code, Codex and other agents
+  report their state to the terminal by themselves (OSC 7501), now with
+  what they wait for ("Permission", "Question") when they send no message,
+  so Matute no longer installs anything into Claude Code's settings. The
+  menu items, `matutectl install-hooks` and `uninstall-hooks` were removed.
+  If you had the hooks installed, run `matutectl uninstall-hooks claude`
+  with your old version first, or delete the `notify --agent claude
+  --claude-hook` entries from `~/.claude/settings.json` by hand; left in,
+  they do nothing (the command is now a silent no-op). A program's OSC
+  9/777 notifications are no longer shown for a pane whose agent reports
+  its state, as they weren't for hooked panes.
+- **Pane headers move panes**: the divider between stacked panes is now
+  dragged by the top edge of the header below it instead of by the whole
+  header.
 - **Title bar off**: the sidebar's top is now one row, the Matute menu
   button with the same icon buttons as the title bar right of it (New Tab
   lost its label). The "Matute" label hides when the sidebar is too narrow

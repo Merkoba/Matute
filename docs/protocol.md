@@ -288,12 +288,13 @@ noted). "notif" = notification (no response).
 | `tab.activate`    | `{"tab": id}`                                                 | `{}`                   |
 | `pane.split`      | `{"pane": id, "direction": "right" | "down" | "left" | "up"}` (left/up: new pane before this one) | `{"pane": new id}` |
 | `pane.close`      | `{"pane": id}` (SIGHUP its process group)                      | `{}`                   |
+| `pane.move`       | `{"pane": id}` plus exactly one destination: `"target": id, "place": "left" \| "right" \| "up" \| "down" \| "swap"` (beside another pane, in any tab: on half of its space on that side, or the two trade places and sizes), `"tab": id` (into that tab, right of its focused pane) or `"new_tab": true` (a tab of its own, right after its tab, made active). The pane keeps running and gets its tab's focus; a tab left empty goes away; the active tab stays unless it was that one | `{}`, or `{"tab": id}` for `new_tab` (the tab it is in, if it was already alone) |
 | `pane.focus`      | `{"pane": id}` (sets the tab's focused pane; acknowledges `done`, §6) | `{}`           |
 | `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
 | `split.set_ratios`| `{"node": id, "ratios": [..]}` (after the user drags a divider) | `{}`                 |
 
 Layouts stay within the bounds the parsers accept (nesting depth 32, 64
-children per split, 1024 tabs): `pane.split` and `tab.create` fail with
+children per split, 1024 tabs): `pane.split`, `pane.move` and `tab.create` fail with
 `-32600` instead of building a layout past them.
 
 `tab.create`'s `layout` builds the new tab from a template instead of one
@@ -351,6 +352,8 @@ the GUI's: a mirror gets `-32602`.
 
 | `pane.search` (request) | C→D | `{"pane", "text": "..." (≤ 1024 UTF-16 units)}` → `{"total": u32, "history_dropped": u53, "matches": [[x1, y1, x2, y2], ...]}` — every place the text occurs on the pane's active screen, scrollback included (`ghostty_search_*`; ASCII letters match in either case, anything else byte for byte). A match is its first and last cell in absolute screen coordinates (inclusive; on a soft-wrapped line it can end on a later row than it starts), numbered with `history_dropped`. Oldest first. `matches` carries at most the 5000 newest; `total` counts all. The whole scrollback is read in one go on the daemon's loop, so the GUI only asks after a typing pause and at most every 400 ms while the pane prints. The daemon's viewport doesn't move |
 | `pane.hyperlink` (request) | C→D | `{"pane", "cell": {"x", "y"}, "history_dropped"?: u53}` → `{"uri": "...", "history_dropped": u53, "spans": [[row, first_column, last_column], ...]}` — the link a program attached to that cell with OSC 8, and the run of cells around it carrying the same link (one span per row, following a link that wraps, at most 64 rows). `uri` is `""` (and `spans` empty) when the cell has no link, lies outside the screen, or was numbered with a counter the daemon hasn't reached. The GUI asks while Ctrl is held over a cell, underlines the spans and opens the link on a click; it only follows `http`, `https`, `mailto` and local `file` links |
+| `pane.prompt_row` (request) | C→D | `{"pane", "direction": "previous" \| "next", "row"?: y, "history_dropped"?: u53}` → `{"row"?: y, "history_dropped": u53}` — the prompt row of the nearest command above (`previous`) or below `row`, by the shell's OSC 133 marks (`row` itself never counts; without `row` the search starts past the last row, so `previous` gives the last command run). The prompt the cursor waits at for input is not a command and is never returned. No `"row"` when there is none that way, the shell marks no prompts, or the alternate screen is up. Rows are absolute screen rows, as in `pane.search`. The GUI's Previous / Next Command mark the answer and scroll it into view |
+| `pane.command_text` (request) | C→D | `{"pane", "part": "command" \| "output", "row"?: y, "history_dropped"?: u53}` → `{"text": "..."}` — what was typed for a command the shell marked (OSC 133), or what it printed (the library's command-output selection). With `row`: the command whose prompt is at or above that row; without: the last command run (the one before a prompt waiting for input). The typed text comes from the screen's input cells (a right prompt is cut off), for the last command from the command line the shell reported with OSC 133 C when it sent one. `""` when there is no such command or text. At most 4 Mi UTF-16 units (the end is kept) |
 
 Daemons older than 1.8 answer `pane.search` and `pane.hyperlink` with
 method-not-found (the protocol version didn't change, §7): the find bar
@@ -463,9 +466,9 @@ uses the same `Line` shape with `y` as the absolute screen row and its own
 | Notification        | Params |
 |---------------------|--------|
 | `layout.changed`    | `<Layout>` (full layout; it is small) |
-| `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "program": "nvim" | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null, "hooked": bool}}` — sent when any field changes. `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh); `program` is the foreground process's name when it isn't the shell (null at the prompt), looked up shortly after the pane prints something (at most every 400 ms) |
+| `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "program": "nvim" | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null}}` — sent when any field changes. `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh); `program` is the foreground process's name when it isn't the shell (null at the prompt), looked up shortly after the pane prints something (at most every 400 ms) |
 | `pane.bell`         | `{"pane"}` |
-| `pane.notification` | `{"pane", "title", "body", "hooked": bool}` (OSC 9 / OSC 777) |
+| `pane.notification` | `{"pane", "title", "body", "from_agent": bool}` (OSC 9 / OSC 777). `from_agent`: the pane's program reports an agent state (anything but `none`), which notifies by itself, so the GUI drops this one |
 | `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write; reads are always denied). To the GUI only, not to mirrors |
 | `session.detached`  | `{"reason": "takeover" | "shutdown"}` |
 
@@ -520,126 +523,36 @@ state of its panes: `needs_input > done > working > idle > none`.
   it finished, it stays `done` until they type.
 - `needs_input` is left when the agent reports `working` or `done`.
 
-### OSC 7501 fallback
+### OSC 7501: what agents report by themselves
 
-Panes whose agent has not registered hooks (`hooked == false`) take their
-state from OSC 7501 program status reports instead: `idle → idle`,
-`working → working`, `blocked → needs_input`, `done → done`,
-`error → done`, root `clear → none`. Child records (non-empty id) are ignored.
+A pane's state comes from the OSC 7501 program status reports of what runs
+in it (Claude Code, Codex and others send them unasked; libghostty-vt
+answers their `OSC 7501 ; ?` probe): `idle → idle`, `working → working`,
+`blocked → needs_input`, `done → done`, `error → done`, root
+`clear → none`. Child records (non-empty id) are ignored. `app` becomes the
+agent's name (`claude-code` is shown as `claude`), `msg` its message. A
+`blocked` report without a message gets one from its `kind`: "Permission",
+"Question" or "Sign-in".
 
-Once a hook has reported for the pane, OSC 7501 can only **end** a turn:
-while the pane is `working` or `needs_input`, a root `idle`, `done` or `error`
-report applies (Claude Code's `Stop` hook does not fire when the user
-interrupts a turn or denies a permission prompt, so without this the pane
-would stay `working`). Everything else from OSC 7501 is ignored until
-`SessionEnd` (`none`) clears `hooked`.
-
-A shell prompt (OSC 133 `PROMPT_START`) ends `working`/`needs_input` too: to
-`idle` for OSC 7501 panes (per the program status spec), and to `none`
-(unregistered) for a hooked pane, whose agent evidently exited without
-`SessionEnd`. `done` stays until acknowledged.
+A shell prompt (OSC 133 `PROMPT_START`) ends `working`/`needs_input` (to
+`idle`, per the program status spec: the program is gone). `done` stays
+until acknowledged.
 
 ### `matutectl notify`
 
 ```
 matutectl notify --state <none|idle|working|needs_input|done> [--agent NAME] [--message TEXT]
-matutectl notify --agent claude --claude-hook      # state derived from the hook JSON on stdin
 ```
 
-Reads `MATUTE_PANE_ID` and `MATUTE_SOCKET`. Exits 0 and prints nothing in
-every case (not inside matute, daemon unreachable, bad input, timeout). Hard
-budget ~200 ms; stdin is read with the same deadline.
+For scripts and tools that send no OSC 7501. Reads `MATUTE_PANE_ID` and
+`MATUTE_SOCKET`. Exits 0 and prints nothing in every case (not inside
+matute, daemon unreachable, bad input, timeout). Hard budget ~200 ms. Its
+state and a program's own reports are equals: the last one wins.
 
-### Claude Code hook mapping (`src/ctl/hooks.cpp`, one table)
-
-Verified against code.claude.com/docs/en/hooks (December 2026, re-checked for
-milestone 4).
-
-| Hook event           | Condition on stdin payload                                                        | State        |
-|----------------------|------------------------------------------------------------------------------------|--------------|
-| `SessionStart`       | `source == "compact"` (fires after auto-compaction, possibly mid-turn)             | no change    |
-| `SessionStart`       | otherwise (`startup`, `resume`, `clear`, `fork`)                                   | `idle` (registers the pane) |
-| `UserPromptSubmit`   | —                                                                                  | `working`    |
-| `PreToolUse`         | `tool_name == "AskUserQuestion"`                                                   | `needs_input` ("Question") |
-| `PreToolUse`         | otherwise                                                                          | `working`    |
-| `PermissionRequest`  | —                                                                                  | `needs_input` ("Permission: <tool_name>") |
-| `PostToolUse`        | —                                                                                  | `working`    |
-| `PostToolUseFailure` | —                                                                                  | `working`    |
-| `Elicitation`        | — (an MCP server asks the user for input)                                          | `needs_input` (its `message`) |
-| `ElicitationResult`  | —                                                                                  | `working`    |
-| `Notification`       | `notification_type ∈ {permission_prompt, elicitation_dialog, elicitation_url_dialog, agent_needs_input}` | `needs_input` (its `message`) |
-| `Notification`       | anything else (`idle_prompt`, `auth_success`, `agent_completed`, …)                 | no change    |
-| `Stop`               | —                                                                                  | `done`       |
-| `StopFailure`        | —                                                                                  | `done` (message: `last_assistant_message`, else `error`) |
-| `SessionEnd`         | —                                                                                  | `none`       |
-
-Every other event (`SubagentStop`, `PreCompact`, `CwdChanged`, …) changes
-nothing and is not installed. `idle_prompt` is ignored entirely: it arrives
-~60 s after `Stop`, when the pane is already `done`, and a "still waiting"
-nag must not raise a new alert.
-
-Payloads can be megabytes (tool input and output). `--claude-hook` reads
-stdin for at most 150 ms and 256 KiB; if the JSON is cut short it still
-takes `hook_event_name` and `tool_name`, which Claude writes before the large
-fields. Outside a pane (`MATUTE_PANE_ID` unset) it exits at once without
-reading stdin, so hooks cost nothing in other terminals.
-
-`Stop` does not fire when the user interrupts a turn (Esc) or denies a
-permission prompt; see "OSC 7501 fallback" for how such a pane leaves
-`working`/`needs_input`.
-
-### `install-hooks claude`
-
-Entries written to `~/.claude/settings.json` (or `--settings PATH`), one
-matcher group per event above, appended to any existing groups:
-
-```json
-{
-  "hooks": {
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "'/nix/store/...-matute-2.0.0/bin/matutectl' notify --agent claude --claude-hook",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-- The file is `--settings PATH`, else `$CLAUDE_CONFIG_DIR/settings.json`,
-  else `~/.claude/settings.json` (Claude Code's own rule). A missing or blank
-  file counts as `{}`; a symlinked file is written through the link.
-- The matutectl path is the one it was started as, made absolute but with
-  symlinks not resolved (`argv[0]`, or its `$PATH` match), so a profile path
-  like `/etc/profiles/per-user/me/bin/matutectl` survives package upgrades.
-  The GUI uses the `matutectl` next to its own binary.
-- Ours are recognized by a command that ends with
-  `matutectl' notify --agent claude --claude-hook` (any path, quoted or not),
-  so a moved binary is updated in place (other fields of the handler kept),
-  re-running changes nothing, duplicates of ours and ours on events this
-  version no longer uses are removed, and uninstall removes exactly our
-  handlers (and the groups/events/`hooks` object left empty by that, never
-  ones that were already empty).
-- Everything else in the file is preserved, including key order, number
-  formatting and unknown fields (`src/ctl/json_document`; output is
-  2-space indented like Claude Code's own writes). Invalid JSON or an
-  unexpected structure (`hooks` not an object, an event not a list) is
-  reported and never overwritten.
-- Before writing: a summary of the change and a confirmation prompt (`--yes`
-  to skip). The file is re-read right before writing and the write is
-  refused if it changed meanwhile (Claude Code writes it too, e.g. `/model`).
-  Then a backup `settings.json.matute-backup-<yyyyMMdd-HHmmss>` (never
-  overwriting an older one) and an atomic replace (temp file + rename,
-  `QSaveFile`) keeping the file's permissions.
-- `matcher` is omitted (matches everything; events without matcher support
-  ignore it anyway).
-- Claude Code runs settings-file hooks only in folders whose workspace trust
-  dialog was accepted; running sessions pick up the edit by themselves.
+`matutectl notify --claude-hook` does nothing and exits 0. It is what the
+Claude Code hooks of Matute before 2.0 run; those hooks, their mapping table
+and `install-hooks` / `uninstall-hooks` were removed in 2.0, when OSC 7501
+made them unnecessary, and entries left in a `settings.json` stay harmless.
 
 ## 7. Versioning rules
 
@@ -663,6 +576,11 @@ matcher group per event above, appended to any existing groups:
   `restore_scrollback` and `cursor_shape` without a bump: the GUI works
   with a 1.7 daemon, minus those features, so a daemon that survives the
   update keeps its sessions.
+- 2.0 dropped `hooked` from `pane.meta`'s agent and turned
+  `pane.notification`'s `hooked` into `from_agent`, without a bump (a
+  missing field reads as false on either side), and added `pane.move`,
+  `pane.prompt_row` and `pane.command_text`: against an older daemon they are method-not-found, so a
+  dropped pane stays where it was and the command actions do nothing.
 - The web client added mirrors (`session.attach {"mirror"}`,
   `session.watch`, `hello`'s `mirrors`) and the attach fields `web_enabled`,
   `web_port` and `web_read_only` without a bump: the GUI works with an older daemon, minus

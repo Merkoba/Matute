@@ -26,6 +26,7 @@ private Q_SLOTS:
     void removeKeepsMergedSplitsWithinLimits();
     void removeRedistributesRatios();
     void removeGivesShareBackToOrigin();
+    void swapTradesPlaces();
     void setRatiosValidates();
     void resetRatiosUseDefaultsWhileTheyFit();
     void defaultRatiosSurviveAddedPanes();
@@ -326,6 +327,38 @@ void TestLayout::removeGivesShareBackToOrigin()
     QCOMPARE(root.children.size(), std::size_t{2});
     QVERIFY(!root.children[0].isLeaf());
     QVERIFY(near(root.ratios[0], 0.8) && near(root.ratios[1], 0.2));
+}
+
+void TestLayout::swapTradesPlaces()
+{
+    // 1 | (2 / 3) at 70/30: swapping 1 and 3 keeps every size.
+    LayoutNode root = LayoutNode::leaf(1);
+    QVERIFY(splitPane(root, 1, 2, Orientation::Horizontal, 100));
+    QVERIFY(splitPane(root, 2, 3, Orientation::Vertical, 101));
+    QVERIFY(setRatios(root, 100, {0.7, 0.3}));
+    QVERIFY(swapPanes(root, 1, root, 3));
+    QCOMPARE(panesInOrder(root), (std::vector<PaneId>{3, 2, 1}));
+    QVERIFY(near(root.ratios.at(0), 0.7));
+    QCOMPARE(root.children.at(1).id, NodeId{101});
+
+    // Pane 3 was split from 2; having moved, closing it no longer hands its
+    // space to 2 alone, and nothing still points at the swapped panes.
+    QCOMPARE(root.children.at(0).splitFrom, PaneId{0});
+    QCOMPARE(root.children.at(1).children.at(0).splitFrom, PaneId{0});
+    QCOMPARE(root.children.at(1).children.at(1).splitFrom, PaneId{0});
+
+    // Between two tabs' trees.
+    LayoutNode other = LayoutNode::leaf(9);
+    QVERIFY(swapPanes(root, 2, other, 9));
+    QCOMPARE(panesInOrder(root), (std::vector<PaneId>{3, 9, 1}));
+    QCOMPARE(other.pane, PaneId{2});
+
+    // A pane that isn't where it is said to be, or itself: nothing changes.
+    const LayoutNode before = root;
+    QVERIFY(!swapPanes(root, 2, other, 9));
+    QVERIFY(!swapPanes(root, 3, root, 3));
+    QVERIFY(!swapPanes(root, 3, root, 77));
+    QCOMPARE(root, before);
 }
 
 void TestLayout::setRatiosValidates()

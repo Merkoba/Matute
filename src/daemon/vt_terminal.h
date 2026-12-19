@@ -47,7 +47,16 @@ struct ProgramStatusReport {
         Clear,
     };
 
+    // What a blocked program waits for, when it says.
+    enum class Kind {
+        None,
+        Permission,
+        Question,
+        Auth,
+    };
+
     State state = State::Idle;
+    Kind kind = Kind::None;
 
     // Empty for the root record (the program itself).
     QString id;
@@ -90,6 +99,10 @@ enum class PasteSource {
     Clipboard,
     Primary,
 };
+
+// Longest text commandText() returns (UTF-16 code units): a command's output
+// can be the whole scrollback, and the reply has to fit a frame.
+inline constexpr qsizetype kMaxCommandText = qsizetype{4} * 1024 * 1024;
 
 // The single wrapper around libghostty-vt. Nothing else in Matute includes
 // <ghostty/vt.h>. Not copyable or movable: the library holds a pointer to it.
@@ -209,6 +222,39 @@ public:
     // same one. An empty uri when the cell has none. historyDropped as in
     // selectionText().
     [[nodiscard]] protocol::Hyperlink hyperlinkAt(protocol::ScreenPoint cell, std::optional<std::uint64_t> historyDropped = std::nullopt) const;
+
+    // A row where a shell prompt starts, as promptRow() found it.
+    struct PromptRow {
+        // In absolute screen coordinates; nullopt: there is none that way.
+        std::optional<std::uint32_t> row;
+
+        // The row numbering `row` was read with (as in ScreenUpdate).
+        std::uint64_t historyDropped = 0;
+    };
+
+    // The prompt row of the nearest command above (`backward`) or below row
+    // `from`, by the shell's OSC 133 marks; `from` itself doesn't count, and
+    // without `from` the search starts past the last row (backward: the last
+    // command run). The prompt the cursor waits at for input is not a
+    // command yet and is never returned. historyDropped as in
+    // selectionText(). None without such marks, or on the alternate screen.
+    [[nodiscard]] PromptRow promptRow(std::optional<std::uint32_t> from, bool backward, std::optional<std::uint64_t> historyDropped = std::nullopt) const;
+
+    // The two texts of a command the shell marked with OSC 133.
+    enum class CommandPart {
+        // What was typed at the prompt.
+        Command,
+
+        // What the command printed.
+        Output,
+    };
+
+    // A part of a command: with `row`, of the command whose prompt is at or
+    // above that row (historyDropped as in selectionText()); without, of the
+    // last command run (the one before the prompt the cursor waits at).
+    // Empty when the shell marks no prompts, the command has no such text, or
+    // the alternate screen is up. At most kMaxCommandText long, the end kept.
+    [[nodiscard]] QString commandText(CommandPart part, std::optional<std::uint32_t> row = std::nullopt, std::optional<std::uint64_t> historyDropped = std::nullopt) const;
 
 private:
     struct Impl;

@@ -26,7 +26,6 @@
 #include "client/title_bar.h"
 #include "config/color_themes.h"
 #include "config/config_file.h"
-#include "ctl/hook_setup.h"
 #include "protocol/frame.h"
 #include "protocol/rpc.h"
 
@@ -245,6 +244,7 @@ private Q_SLOTS:
     void tabsFromTheSidebar();
     void goBackWalksRecentTabs();
     void goBackFollowsFilter();
+    void goBackPrefersAttention();
     void splitsFocusAndRatios();
     void middleClickSplitsUp();
     void splitRefusedWithoutRoom();
@@ -253,6 +253,7 @@ private Q_SLOTS:
     void renameTabAndRebindKeys();
     void paneHeaders();
     void paneHeaderZoom();
+    void paneDragMoves();
     void dividerMenu();
     void sidebarDoubleClicks();
     void tabFilter();
@@ -267,7 +268,6 @@ private Q_SLOTS:
     void desktopNotifications();
     void notifierBookkeeping();
     void oscNotificationsAndAttach();
-    void hooksFromTheMenu();
     void closingABusyPaneAsks();
     void findInScrollback();
     void commandPaletteRunsActions();
@@ -327,11 +327,6 @@ void TestDaemonClient::initTestCase()
 
     qunsetenv("MATUTE_SOCKET");
     qunsetenv("MATUTE_LOG_FILE");
-
-    // The hook menu items edit $CLAUDE_CONFIG_DIR/settings.json; they find
-    // matutectl in $PATH (this binary has no sibling).
-    qputenv("CLAUDE_CONFIG_DIR", m_dir.filePath(QStringLiteral("claude")).toLocal8Bit());
-    qputenv("PATH", QFileInfo(QStringLiteral(MATUTECTL_PATH)).absolutePath().toLocal8Bit() + ':' + qgetenv("PATH"));
 
     // The user's own config.toml (keybindings, ...) must not leak in; tests
     // that save settings write them here.
@@ -1294,8 +1289,8 @@ void TestDaemonClient::splitRefusedWithoutRoom()
 }
 
 // Pane headers: shown only while the tab is split, labeled from pane.meta;
-// a press focuses the pane, the x closes it (a shell: no question); a
-// vertical drag on a header moves the divider above it.
+// a press focuses the pane, the x closes it (a shell: no question); the
+// strip along a header's top edge moves the divider above it.
 void TestDaemonClient::paneHeaders()
 {
     using matute::client::Action;
@@ -1344,24 +1339,19 @@ void TestDaemonClient::paneHeaders()
     QCOMPARE(matute::client::Splitter::handleAbove(area.frameFor(bottom)), splitter->handle(1));
     QCOMPARE(matute::client::Splitter::handleAbove(area.frameFor(right)), nullptr);
 
-    // Only the header with a divider above it shows the resize cursor.
-    const auto enter = [](QWidget* widget) {
-        QEnterEvent event(QPointF(30, 10), widget->mapToGlobal(QPointF(30, 10)), widget->mapToGlobal(QPointF(30, 10)));
-        QCoreApplication::sendEvent(widget, &event);
-    };
-
-    enter(area.frameFor(bottom)->header());
-    QCOMPARE(area.frameFor(bottom)->header()->cursor().shape(), Qt::SplitVCursor);
-    enter(area.frameFor(right)->header());
-    QVERIFY(!area.frameFor(right)->header()->testAttribute(Qt::WA_SetCursor));
-
-    // Dragging the bottom header up moves that divider; the daemon keeps it.
+    // The header moves its pane; the 0px divider above it is dragged by the
+    // strip along the header's top edge, which shows the resize cursor.
     matute::client::PaneHeader* header = area.frameFor(bottom)->header();
-    const QPointF start = header->mapToGlobal(QPointF(30, 10));
+    const QPointF start = header->mapToGlobal(QPointF(30, 1));
+    QWidget* strip = window.childAt(window.mapFromGlobal(start).toPoint());
+    QVERIFY(strip != nullptr && strip != header);
+    QCOMPARE(strip->cursor().shape(), Qt::SplitVCursor);
+    QCOMPARE(window.childAt(window.mapFromGlobal(header->mapToGlobal(QPointF(30, 14))).toPoint()), header);
 
-    const auto send = [header](QEvent::Type type, QPointF global, Qt::MouseButton button, Qt::MouseButtons buttons) {
-        QMouseEvent event(type, header->mapFromGlobal(global), global, button, buttons, Qt::NoModifier);
-        QCoreApplication::sendEvent(header, &event);
+    // Dragging the strip up moves that divider; the daemon keeps it.
+    const auto send = [strip](QEvent::Type type, QPointF global, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, strip->mapFromGlobal(global), global, button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(strip, &event);
     };
 
     send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
@@ -1447,6 +1437,141 @@ void TestDaemonClient::paneHeaderZoom()
     window.terminalArea().applySettings();
     QVERIFY(area.frameFor(bottom)->header()->isVisible());
     QCOMPARE(splitter->handleWidth(), 0);
+    shutdownDaemon(window.daemon());
+}
+
+// Dragging a pane by its header moves it: onto the near half of another
+// pane, into its place (a swap), out to a tab of its own (below the rows of
+// the sidebar) and into another tab (onto its row); Escape calls it off.
+void TestDaemonClient::paneDragMoves()
+{
+    using matute::client::Action;
+    using matute::client::TabList;
+    using matute::protocol::Orientation;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    auto& area = window.terminalArea();
+    TabList& tabs = window.tabList();
+    const auto& layout = window.currentLayout();
+    const PaneId first = area.focusedPane();
+
+    const auto activeRoot = [&layout]() -> const matute::protocol::LayoutNode& {
+        return std::ranges::find(layout.tabs, layout.activeTab, &matute::protocol::TabLayout::id)->root;
+    };
+
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId second = activeRoot().children.at(1).pane;
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(second) != nullptr && area.frameFor(second)->header()->isVisible(), 5000);
+
+    // A drag of `pane`'s header from its middle to a global point; the
+    // button stays down until release().
+    const auto send = [&area](PaneId pane, QEvent::Type type, QPointF global, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QWidget* header = area.frameFor(pane)->header();
+        QMouseEvent event(type, header->mapFromGlobal(global), global, button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(header, &event);
+    };
+
+    const auto dragTo = [&area, &send](PaneId pane, QPointF global) {
+        const QPointF start = area.frameFor(pane)->header()->mapToGlobal(QPointF(30, 14));
+        send(pane, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        send(pane, QEvent::MouseMove, start + QPointF(0, 30), Qt::NoButton, Qt::LeftButton);
+        send(pane, QEvent::MouseMove, global, Qt::NoButton, Qt::LeftButton);
+    };
+
+    const auto release = [&send](PaneId pane, QPointF global) {
+        send(pane, QEvent::MouseButtonRelease, global, Qt::LeftButton, Qt::NoButton);
+    };
+
+    // A point in a pane's frame, as shares of its size.
+    const auto pointIn = [&area](PaneId pane, qreal x, qreal y) {
+        const QWidget* frame = area.frameFor(pane);
+        return frame->mapToGlobal(QPointF(frame->width() * x, frame->height() * y));
+    };
+
+    // Over its own pane there is nowhere to drop; over the other's left
+    // edge, that half lights up.
+    dragTo(second, pointIn(second, 0.5, 0.5));
+    QVERIFY(area.frameFor(second)->header()->dragging());
+    QVERIFY(area.shownDropZone().isEmpty());
+    QPointF spot = pointIn(first, 0.1, 0.5);
+    send(second, QEvent::MouseMove, spot, Qt::NoButton, Qt::LeftButton);
+    QVERIFY(!area.shownDropZone().isEmpty());
+    QVERIFY(area.shownDropZone().width() < area.frameFor(first)->width());
+
+    // Escape calls the drag off: the release that follows moves nothing.
+    QTest::keyClick(area.viewFor(area.focusedPane()), Qt::Key_Escape);
+    QVERIFY(!area.frameFor(second)->header()->dragging());
+    QVERIFY(area.shownDropZone().isEmpty());
+    release(second, spot);
+    QTest::qWait(200);
+    QCOMPARE(matute::protocol::panesInOrder(activeRoot()), (std::vector<PaneId>{first, second}));
+
+    // Dropped there, it lands left of the first pane and has the focus.
+    dragTo(second, spot);
+    release(second, spot);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()), (std::vector<PaneId>{second, first}), 5000);
+    QVERIFY(area.shownDropZone().isEmpty());
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), second, 5000);
+    QCOMPARE(activeRoot().orientation, Orientation::Horizontal);
+
+    // On the bottom edge it goes below instead (once the frames have their
+    // new places: the points are taken from them).
+    QTest::qWait(200);
+    spot = pointIn(first, 0.5, 0.9);
+    dragTo(second, spot);
+    release(second, spot);
+    QTRY_VERIFY_WITH_TIMEOUT(activeRoot().orientation == Orientation::Vertical, 5000);
+    QCOMPARE(matute::protocol::panesInOrder(activeRoot()), (std::vector<PaneId>{first, second}));
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(second)->header()->isVisible(), 5000);
+
+    // In the middle the two swap, the whole pane lit up.
+    QTest::qWait(200);
+    spot = pointIn(first, 0.5, 0.5);
+    dragTo(second, spot);
+    QCOMPARE(area.shownDropZone().size(), area.frameFor(first)->size());
+    release(second, spot);
+    QTRY_COMPARE_WITH_TIMEOUT(matute::protocol::panesInOrder(activeRoot()), (std::vector<PaneId>{second, first}), 5000);
+    QCOMPARE(activeRoot().orientation, Orientation::Vertical);
+
+    // Below the sidebar's rows: a tab of its own, made active.
+    const matute::protocol::TabId home = layout.activeTab;
+    QTest::qWait(200);
+    spot = tabs.mapToGlobal(QPointF(tabs.width() / 2.0, tabs.rowRect(home).bottom() + 20));
+    dragTo(second, spot);
+    QCOMPARE(tabs.paneDrop().kind, TabList::PaneDrop::Kind::NewTab);
+    release(second, spot);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
+    QCOMPARE(tabs.paneDrop().kind, TabList::PaneDrop::Kind::None);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.activeTab != home, 5000);
+    QCOMPARE(activeRoot().pane, second);
+    QCOMPARE(layout.tabs.at(0).root.pane, first);
+    QCOMPARE(layout.tabs.at(1).id, layout.activeTab);
+
+    // A split of that tab dragged onto the first tab's row joins it; the
+    // tab being looked at stays.
+    const matute::protocol::TabId away = layout.activeTab;
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(!activeRoot().isLeaf(), 10000);
+    const PaneId third = activeRoot().children.at(1).pane;
+    QTRY_VERIFY_WITH_TIMEOUT(area.frameFor(third) != nullptr && area.frameFor(third)->header()->isVisible(), 5000);
+    QTest::qWait(200);
+    spot = tabs.mapToGlobal(QPointF(tabs.rowRect(away).center()));
+    dragTo(third, spot);
+    QCOMPARE(tabs.paneDrop().kind, TabList::PaneDrop::Kind::None);
+    spot = tabs.mapToGlobal(QPointF(tabs.rowRect(home).center()));
+    send(third, QEvent::MouseMove, spot, Qt::NoButton, Qt::LeftButton);
+    QCOMPARE(tabs.paneDrop(), (TabList::PaneDrop{.kind = TabList::PaneDrop::Kind::Tab, .tab = home}));
+    release(third, spot);
+    QTRY_VERIFY_WITH_TIMEOUT(activeRoot().isLeaf(), 5000);
+    QCOMPARE(layout.activeTab, away);
+    QCOMPARE(matute::protocol::panesInOrder(layout.tabs.at(0).root), (std::vector<PaneId>{first, third}));
+    QCOMPARE(layout.tabs.at(0).focusedPane, third);
     shutdownDaemon(window.daemon());
 }
 
@@ -2038,6 +2163,91 @@ void TestDaemonClient::agentBadgesAndAttention()
     shutdownDaemon(window.daemon());
 }
 
+// Go Back goes to the panes asking for attention first (needing input before
+// done, the longest-waiting first, each once), clearing a filter that hides
+// them, and only then walks the tabs used before.
+void TestDaemonClient::goBackPrefersAttention()
+{
+    using matute::client::Action;
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    const std::array names = {QStringLiteral("qxone"), QStringLiteral("zvtwo"), QStringLiteral("zvthree"), QStringLiteral("qxfour")};
+    QVERIFY(openNamedTabs(window, names));
+    const matute::client::ActionButtons& buttons = window.titleBar().actions();
+    QLineEdit* filter = window.sidebar().filterField();
+
+    const auto paneOf = [&layout](std::size_t index) {
+        return layout.tabs.at(index).focusedPane;
+    };
+
+    const auto notify = [&window](PaneId pane, const char* state) {
+        window.daemon().request(
+            QStringLiteral("agent.notify"),
+            {{QStringLiteral("pane"), static_cast<qint64>(pane)}, {QStringLiteral("state"), QLatin1String(state)}, {QStringLiteral("agent"), QStringLiteral("claude")}}
+        );
+    };
+
+    const auto stateOf = [&window](PaneId pane) {
+        const auto found = window.paneInfo().find(pane);
+        return found == window.paneInfo().end() ? AgentState::None : found->second.agentState;
+    };
+
+    // On the last tab: the first is done, then the third and the second need
+    // input, in that order.
+    window.runAction(Action::GoToTab4);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(3).id, 5000);
+    QVERIFY(!buttons.goBackAttention());
+    notify(paneOf(0), "done");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(0)), AgentState::Done, 5000);
+    notify(paneOf(2), "needs_input");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(2)), AgentState::NeedsInput, 5000);
+    notify(paneOf(1), "needs_input");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(1)), AgentState::NeedsInput, 5000);
+    QVERIFY(buttons.goBackAttention());
+
+    // A filter hiding the waiting tab is cleared by the jump.
+    filter->setText(QStringLiteral("qx"));
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(2).id, 5000);
+    QVERIFY(filter->text().isEmpty());
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(1).id, 5000);
+
+    // Then the done one, which arriving acknowledges.
+    QVERIFY(buttons.goBackAttention());
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(0).id, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(0)), AgentState::Idle, 5000);
+
+    // The two still wait, but each was offered once: back to the visit order.
+    QVERIFY(!buttons.goBackAttention());
+    QVERIFY(buttons.goBackEnabled());
+    const TabId before = layout.activeTab;
+    window.runAction(Action::GoBack);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.activeTab != before, 5000);
+
+    // A new state is a new reason: answered and waiting again.
+    const TabId here = layout.activeTab;
+    const std::size_t away = here == layout.tabs.at(2).id ? 1 : 2;
+    notify(paneOf(away), "working");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(away)), AgentState::Working, 5000);
+    QVERIFY(!buttons.goBackAttention());
+    notify(paneOf(away), "needs_input");
+    QTRY_COMPARE_WITH_TIMEOUT(stateOf(paneOf(away)), AgentState::NeedsInput, 5000);
+    QVERIFY(buttons.goBackAttention());
+    window.runAction(Action::GoBack);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(away).id, 5000);
+    shutdownDaemon(window.daemon());
+}
+
 // The Color Theme menu by keyboard: a theme highlighted in a group's submenu
 // shows in the terminal at once without being saved, and the saved colors
 // return when the highlight leaves or the menu closes.
@@ -2355,17 +2565,17 @@ void TestDaemonClient::oscNotificationsAndAttach()
         );
     };
 
-    // OSC 777 from a background pane without hooks: notifies and marks sticky bell.
+    // OSC 777 from a background pane with no agent in it: notifies and marks sticky bell.
     osc(background, QStringLiteral("Build"));
     QTRY_COMPARE_WITH_TIMEOUT(notifier->shown.size(), std::size_t{1}, 5000);
     QCOMPARE(notifier->shown.back().summary, QStringLiteral("Build"));
     QVERIFY(notifier->shown.back().body.startsWith(QStringLiteral("finished")));
     QVERIFY(window.tabList().hasBell(backgroundTab));
 
-    // Once the pane has hooks, its own OSC notifications are dropped (no sticky bell either).
+    // Once an agent reports from the pane, its own OSC notifications are dropped (no sticky bell either).
     window.tabList().clearBells();
     notifyAgent(window, background, "idle");
-    QTRY_VERIFY_WITH_TIMEOUT(window.paneInfo().contains(background) && window.paneInfo().at(background).hooked, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, background, AgentState::Idle), 5000);
     osc(background, QStringLiteral("Again"));
     QTest::qWait(500);
     QCOMPARE(notifier->shown.size(), std::size_t{1});
@@ -2384,75 +2594,6 @@ void TestDaemonClient::oscNotificationsAndAttach()
     QTest::qWait(300);
     QVERIFY(secondNotifier->shown.empty());
     shutdownDaemon(second.daemon());
-}
-
-void TestDaemonClient::hooksFromTheMenu()
-{
-    using matute::client::Overlay;
-
-    // No daemon needed: the menu items only edit Claude Code's settings.
-    matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    const QString settings = m_dir.filePath(QStringLiteral("claude/settings.json"));
-    QCOMPARE(matute::ctl::defaultClaudeSettingsPath(), settings);
-    QCOMPARE(matute::client::matutectlPath(), QStringLiteral(MATUTECTL_PATH));
-    QVERIFY(!matute::ctl::claudeHooksInstalled(settings));
-
-    const auto card = [&window]() -> Overlay* {
-        return window.overlay();
-    };
-
-    const auto press = [&card](const QString& label) {
-        QTest::mouseClick(card()->button(label), Qt::LeftButton);
-    };
-
-    // Cancel changes nothing.
-    window.manageClaudeHooks(true);
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr, 5000);
-    QCOMPARE(card()->title(), QStringLiteral("Install Claude Code hooks?"));
-    press(QStringLiteral("Cancel"));
-    QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
-    QVERIFY(!QFile::exists(settings));
-
-    // Install: the file gets our command, the result card says so.
-    window.manageClaudeHooks(true);
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr, 5000);
-    press(QStringLiteral("Install Hooks"));
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Claude Code hooks installed"), 5000);
-    QFile file(settings);
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QVERIFY(file.readAll().contains(QStringLiteral("'%1' notify --agent claude --claude-hook").arg(QStringLiteral(MATUTECTL_PATH)).toUtf8()));
-    file.close();
-    press(QStringLiteral("OK"));
-    QTRY_VERIFY_WITH_TIMEOUT(card() == nullptr, 5000);
-    QVERIFY(matute::ctl::claudeHooksInstalled(settings));
-
-    // Again: nothing to do.
-    window.manageClaudeHooks(true);
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Hooks already installed"), 5000);
-    press(QStringLiteral("OK"));
-
-    // Remove (with Ctrl+Enter, the accept key).
-    window.manageClaudeHooks(false);
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Remove Claude Code hooks?"), 5000);
-    QTest::keyClick(card(), Qt::Key_Return, Qt::ControlModifier);
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Claude Code hooks removed"), 5000);
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), QByteArray("{}\n"));
-    file.close();
-    QVERIFY(!matute::ctl::claudeHooksInstalled(settings));
-    press(QStringLiteral("OK"));
-
-    // A file that isn't JSON is reported and left alone.
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("{oops");
-    file.close();
-    window.manageClaudeHooks(true);
-    QTRY_VERIFY_WITH_TIMEOUT(card() != nullptr && card()->title() == QStringLiteral("Couldn't install the hooks"), 5000);
-    press(QStringLiteral("OK"));
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), QByteArray("{oops"));
 }
 
 void TestDaemonClient::closingABusyPaneAsks()

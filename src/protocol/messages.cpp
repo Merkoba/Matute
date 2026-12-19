@@ -95,7 +95,6 @@ QJsonObject PaneMeta::toJson() const
                 {QStringLiteral("state"), agentStateName(agentState)},
                 {QStringLiteral("name"), optionalText(agentName)},
                 {QStringLiteral("message"), optionalText(agentMessage)},
-                {QStringLiteral("hooked"), hooked},
             },
         },
     };

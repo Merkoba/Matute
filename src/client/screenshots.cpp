@@ -16,6 +16,7 @@
 #include "client/layouts_window.h"
 #include "client/main_window.h"
 #include "client/overlay.h"
+#include "client/pane_frame.h"
 #include "client/popup_menu.h"
 #include "client/settings_store.h"
 #include "client/settings_window.h"
@@ -252,7 +253,6 @@ QJsonObject sampleMeta(protocol::PaneId pane, const QString& title, const QStrin
              {QStringLiteral("state"), protocol::agentStateName(state)},
              {QStringLiteral("name"), QStringLiteral("claude")},
              {QStringLiteral("message"), message},
-             {QStringLiteral("hooked"), state != protocol::AgentState::None},
          }},
     };
 }
@@ -468,29 +468,6 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-tab-2x.png"));
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
-
-    // The Claude Code hook cards, against a temporary config dir (the
-    // result card really applies the plan).
-    {
-        const QTemporaryDir claudeDir;
-        const QByteArray savedConfig = qgetenv("CLAUDE_CONFIG_DIR");
-        qputenv("CLAUDE_CONFIG_DIR", claudeDir.path().toLocal8Bit());
-        window.manageClaudeHooks(true, false);
-        QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-hooks-install-1x.png"));
-        failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-hooks-install-2x.png"));
-        window.overlay()->button(QStringLiteral("Install Hooks"))->click();
-        QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-hooks-installed-2x.png"));
-        window.overlay()->dismiss();
-        QCoreApplication::processEvents();
-
-        if (savedConfig.isNull()) {
-            qunsetenv("CLAUDE_CONFIG_DIR");
-        } else {
-            qputenv("CLAUDE_CONFIG_DIR", savedConfig);
-        }
-    }
 
     // The main menu, the About card and one license text.
     window.openMainMenu(false);
@@ -750,6 +727,26 @@ int renderWindowScreenshots(const QString& dir, bool light)
     window.openDividerMenu(shownTab == shown.tabs.end() ? 0 : shownTab->root.id, 1, window.mapToGlobal(QPoint(360, 180)), false);
     failures += saveImage(grabWidget(window.paneMenu(), 2.0), dir + QStringLiteral("/menu-divider-2x.png"));
     window.paneMenu().close();
+
+    // A pane dragged by its header: the half of another pane it would take
+    // and the sidebar's slot for a tab of its own (one or the other in real
+    // use; both marks at once here).
+    if (shownTab != shown.tabs.end() && !shownTab->root.isLeaf()) {
+        const std::vector<protocol::PaneId> tabPanes = protocol::panesInOrder(shownTab->root);
+        TerminalArea& area = window.terminalArea();
+        const QWidget* target = area.frameFor(tabPanes.front());
+        const QPoint nearRightEdge = target->mapTo(&area, QPoint(target->width() - 20, target->height() / 2));
+
+        if (const auto zone = area.dropZoneAt(tabPanes.back(), nearRightEdge); zone) {
+            area.showDropZone(zone->area);
+        }
+
+        window.tabList().setPaneDrop({.kind = TabList::PaneDrop::Kind::NewTab});
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-pane-drag-1x.png"));
+        area.showDropZone({});
+        window.tabList().setPaneDrop({});
+    }
 
     // The New Tab layout picker, with two layouts.
     {

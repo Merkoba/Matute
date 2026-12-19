@@ -32,6 +32,11 @@ public:
     void setGoBackEnabled(bool enabled);
     [[nodiscard]] bool goBackEnabled() const;
 
+    // Go Back leads to a pane asking for attention next: the button takes
+    // the attention color and its tooltip says so.
+    void setGoBackAttention(bool attention);
+    [[nodiscard]] bool goBackAttention() const { return m_goBackAttention; }
+
     // The New Tab button (the layout picker opens below it).
     [[nodiscard]] QAbstractButton* newTabButton() const;
 
@@ -52,6 +57,7 @@ private:
     IconButton* m_splitRight;
     IconButton* m_splitDown;
     IconButton* m_palette;
+    bool m_goBackAttention = false;
 };
 
 } // namespace matute::client

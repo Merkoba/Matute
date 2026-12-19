@@ -279,6 +279,12 @@ void IconButton::setAction(const QString& name, const QString& shortcut, const Q
     setToolTip(tip);
 }
 
+void IconButton::setTint(std::optional<theme::Token> tint)
+{
+    m_tint = tint;
+    update();
+}
+
 QSize IconButton::sizeHint() const
 {
     return {theme::kActionRowHeight, theme::kActionRowHeight};
@@ -304,7 +310,7 @@ void IconButton::paintEvent(QPaintEvent* /*event*/)
     painter.setPen(Qt::NoPen);
     painter.setBrush(fill);
     painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
-    const QColor iconColor = mix(theme::color(theme::kTextMuted), theme::color(theme::kText), m_hover->value());
+    const QColor iconColor = m_tint ? theme::color(*m_tint) : mix(theme::color(theme::kTextMuted), theme::color(theme::kText), m_hover->value());
     paintIcon(painter, area, m_icon, theme::kIconSize, isEnabled() ? iconColor : theme::color(theme::kBorder));
 }
 

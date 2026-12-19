@@ -19,6 +19,7 @@
 #include <QDropEvent>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -61,6 +62,12 @@ constexpr int kSearchRefreshMs = 400;
 
 // Find bar distance from the pane's top and right edges.
 constexpr int kFindBarMargin = 8;
+
+// How long a note (showNote) stays, and the marked command's row: the width
+// of its bar and how strong its wash is.
+constexpr int kNoteMs = 1800;
+constexpr int kCommandMarkWidth = 3;
+constexpr float kCommandMarkOpacity = 0.14F;
 
 // Opacity of the highlight on every match and on the current one.
 constexpr float kMatchOpacity = 0.30F;
@@ -141,7 +148,17 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     , m_scrollIndicator(new QVariantAnimation(this))
     , m_scrollHold(new QTimer(this))
     , m_searchTimer(new QTimer(this))
+    , m_noteTimer(new QTimer(this))
 {
+    m_noteTimer->setSingleShot(true);
+    m_noteTimer->setInterval(kNoteMs);
+
+    connect(m_noteTimer, &QTimer::timeout, this, [this] {
+        if (m_note != nullptr) {
+            m_note->hide();
+        }
+    });
+
     setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
@@ -552,6 +569,18 @@ void TerminalView::runAction(Action action)
     case Action::ScrollToBottom:
         returnToBottom();
         break;
+    case Action::PreviousCommand:
+        jumpToPrompt(true);
+        break;
+    case Action::NextCommand:
+        jumpToPrompt(false);
+        break;
+    case Action::CopyCommand:
+        copyCommandText(false);
+        break;
+    case Action::CopyCommandOutput:
+        copyCommandText(true);
+        break;
     case Action::Find:
         openFind();
         break;
@@ -631,6 +660,12 @@ void TerminalView::dropEvent(QDropEvent* event)
 
 void TerminalView::returnToBottom()
 {
+    // Back at the live output, the last command is the one that counts.
+    if (m_markedCommand) {
+        m_markedCommand.reset();
+        repaintAll();
+    }
+
     if (!m_model.following()) {
         m_model.scrollToBottom();
         hideScrollIndicator();
@@ -1402,6 +1437,168 @@ void TerminalView::copySelection(bool clipboard, bool primary)
     });
 }
 
+std::optional<std::uint32_t> TerminalView::markedCommandRow() const
+{
+    if (!m_markedCommand) {
+        return std::nullopt;
+    }
+
+    // As matchRow: the model's numbering against the mark's.
+    const std::uint64_t now = m_model.historyDropped();
+
+    if (now >= m_markedDropped) {
+        const std::uint64_t moved = now - m_markedDropped;
+        return *m_markedCommand >= moved ? std::optional(static_cast<std::uint32_t>(*m_markedCommand - moved)) : std::nullopt;
+    }
+
+    const std::uint64_t ahead = std::uint64_t{*m_markedCommand} + (m_markedDropped - now);
+    return ahead <= std::numeric_limits<std::uint32_t>::max() ? std::optional(static_cast<std::uint32_t>(ahead)) : std::nullopt;
+}
+
+void TerminalView::paintCommandMark(QPainter& painter) const
+{
+    const auto row = markedCommandRow();
+    const std::uint32_t top = m_model.viewTop();
+
+    if (!row || *row < top || *row >= top + static_cast<std::uint32_t>(m_model.rows())) {
+        return;
+    }
+
+    // A wash over the prompt's row and a bar at its start, in the accent color.
+    const QRectF area = m_renderer.metrics().cellRect(0, static_cast<int>(*row - top), m_model.cols());
+    QColor wash = theme::color(theme::kAccent);
+    wash.setAlphaF(kCommandMarkOpacity);
+    painter.fillRect(QRectF(0, area.top(), width(), area.height()), wash);
+    painter.fillRect(QRectF(0, area.top(), kCommandMarkWidth, area.height()), theme::color(theme::kAccent));
+}
+
+void TerminalView::showNote(const QString& text)
+{
+    if (m_note == nullptr) {
+        m_note = new QLabel(this);
+        m_note->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_note->setFont(theme::uiFont(theme::kUiSmallPx + 1));
+        m_note->setStyleSheet(QStringLiteral("QLabel { %1 }").arg(theme::toolTipStyle()));
+    }
+
+    // Below the find bar while that is open in the same corner.
+    const int top = m_findBar != nullptr && m_findBar->isVisible() ? m_findBar->geometry().bottom() + kFindBarMargin : kFindBarMargin;
+    m_note->setText(text);
+    m_note->adjustSize();
+    m_note->move(std::max(kFindBarMargin, width() - m_note->width() - kFindBarMargin), top);
+    m_note->show();
+    m_note->raise();
+    m_noteTimer->start();
+}
+
+QString TerminalView::noteText() const
+{
+    return m_note != nullptr && m_note->isVisible() ? m_note->text() : QString();
+}
+
+void TerminalView::jumpToPrompt(bool backward)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    QJsonObject params{
+        {QStringLiteral("pane"), static_cast<qint64>(m_pane)},
+        {QStringLiteral("direction"), backward ? QStringLiteral("previous") : QStringLiteral("next")},
+    };
+
+    // From the marked command; without one, from the end (the last command).
+    if (m_markedCommand) {
+        params.insert(QStringLiteral("row"), static_cast<qint64>(*m_markedCommand));
+        params.insert(QStringLiteral("history_dropped"), static_cast<qint64>(m_markedDropped));
+    } else if (!backward) {
+        return;
+    }
+
+    m_daemon.request(method::kPanePromptRow, params, [this, alive = QPointer<TerminalView>(this), backward](const DaemonClient::Reply& reply) {
+        if (alive.isNull()) {
+            return;
+        }
+
+        if (!reply) {
+            showNote(QStringLiteral("Commands need a newer daemon"));
+            return;
+        }
+
+        const QJsonObject result = reply->toObject();
+        const QJsonValue found = result.value(QLatin1String("row"));
+
+        if (!found.isDouble()) {
+            // Nothing further down: the newest output, no command marked.
+            if (backward) {
+                showNote(m_markedCommand ? QStringLiteral("No earlier command") : QStringLiteral("No commands here (the shell marks none)"));
+            } else {
+                returnToBottom();
+            }
+
+            return;
+        }
+
+        // On the live screen it is in view at the bottom; returnToBottom
+        // drops the old mark, so the new one is set after it.
+        const auto dropped = static_cast<std::uint64_t>(result.value(QLatin1String("history_dropped")).toInteger());
+        const qint64 moved = static_cast<qint64>(m_model.historyDropped()) - static_cast<qint64>(dropped);
+        const qint64 row = found.toInteger() - moved;
+        const qint64 top = m_model.viewTop();
+
+        if (row >= static_cast<qint64>(m_model.historyRows())) {
+            returnToBottom();
+        } else if (row >= 0 && (row < top || row >= top + m_model.rows())) {
+            // Out of view: its prompt becomes the top row.
+            scrollView(static_cast<int>(std::clamp<qint64>(row - top, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())));
+        }
+
+        m_markedCommand = static_cast<std::uint32_t>(found.toInteger());
+        m_markedDropped = dropped;
+        repaintAll();
+    });
+}
+
+void TerminalView::copyCommandText(bool output)
+{
+    if (m_pane == 0) {
+        return;
+    }
+
+    QJsonObject params{
+        {QStringLiteral("pane"), static_cast<qint64>(m_pane)},
+        {QStringLiteral("part"), output ? QStringLiteral("output") : QStringLiteral("command")},
+    };
+
+    // The marked command; without a mark, the last one run.
+    if (m_markedCommand) {
+        params.insert(QStringLiteral("row"), static_cast<qint64>(*m_markedCommand));
+        params.insert(QStringLiteral("history_dropped"), static_cast<qint64>(m_markedDropped));
+    }
+
+    m_daemon.request(method::kPaneCommandText, params, [this, alive = QPointer<TerminalView>(this), output](const DaemonClient::Reply& reply) {
+        if (alive.isNull()) {
+            return;
+        }
+
+        if (!reply) {
+            showNote(QStringLiteral("Commands need a newer daemon"));
+            return;
+        }
+
+        const QString text = reply->toObject().value(QLatin1String("text")).toString();
+
+        if (text.isEmpty()) {
+            showNote(output ? QStringLiteral("No command output to copy") : QStringLiteral("No command to copy"));
+            return;
+        }
+
+        QGuiApplication::clipboard()->setText(text, QClipboard::Clipboard);
+        const qsizetype lines = text.count(QLatin1Char('\n')) + 1;
+        showNote(output ? QStringLiteral("Copied output (%1 %2)").arg(lines).arg(lines == 1 ? QStringLiteral("line") : QStringLiteral("lines")) : QStringLiteral("Copied command"));
+    });
+}
+
 void TerminalView::updateBlink()
 {
     const bool blink = theme::settings().cursorBlink && hasFocus() && m_model.cursor().blink && m_model.cursor().visible;
@@ -1508,6 +1705,7 @@ void TerminalView::paintEvent(QPaintEvent* /*event*/)
     }
 
     paintMatches(painter);
+    paintCommandMark(painter);
     paintHoveredUrl(painter);
 
     // Over everything (one translucent fill, rows stay untouched).

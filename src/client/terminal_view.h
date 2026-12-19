@@ -18,6 +18,7 @@
 #include <optional>
 #include <vector>
 
+class QLabel;
 class QTimer;
 class QVariantAnimation;
 
@@ -90,6 +91,12 @@ public:
 
     // The find bar while it is open, else null.
     [[nodiscard]] FindBar* findBar() const;
+
+    // The prompt row of the command Previous / Next Command marked (tests).
+    [[nodiscard]] std::optional<std::uint32_t> markedCommand() const { return markedCommandRow(); }
+
+    // The text of the note showing now (empty: none; tests).
+    [[nodiscard]] QString noteText() const;
 
     // The matches of the find bar's text (oldest first) and the one the bar
     // is on, if any.
@@ -237,6 +244,31 @@ private:
     // Copies the selection's text (from the daemon) to the requested clipboards.
     void copySelection(bool clipboard, bool primary);
 
+    // Action::PreviousCommand / NextCommand: marks the command before or
+    // after the marked one (the last command run when none is marked yet)
+    // and scrolls its prompt into view if it isn't. The daemon finds it
+    // (pane.prompt_row, the shell's OSC 133 marks). Past the last command
+    // the mark goes away and the view returns to the bottom; with no
+    // earlier command a note says so.
+    void jumpToPrompt(bool backward);
+
+    // Action::CopyCommand / CopyCommandOutput: copies what was typed for the
+    // marked command, or what it printed (`output`), to the clipboard, from
+    // the daemon (pane.command_text); the last command run when none is
+    // marked. A note says what was copied, or that there was nothing.
+    void copyCommandText(bool output);
+
+    // The marked command's prompt row in the model's current numbering
+    // (nullopt: none marked, or its row was dropped from the scrollback).
+    [[nodiscard]] std::optional<std::uint32_t> markedCommandRow() const;
+
+    // The accent bar and wash on the marked command's prompt row.
+    void paintCommandMark(QPainter& painter) const;
+
+    // Shows a short message in the pane's top right corner for a moment
+    // (what a command action did, or why it did nothing).
+    void showNote(const QString& text);
+
     // Rows marked dirty when the selection or the scroll position changes.
     void repaintAll();
 
@@ -304,6 +336,16 @@ private:
 
     // The search the timer is waiting to run follows a change of the text.
     bool m_searchJump = false;
+
+    // The command Previous / Next Command is on: its prompt's row, with the
+    // history_dropped it was numbered with. Typing or returning to the
+    // bottom drops it.
+    std::optional<std::uint32_t> m_markedCommand;
+    std::uint64_t m_markedDropped = 0;
+
+    // showNote's label (created on first use) and the timer that hides it.
+    QLabel* m_note = nullptr;
+    QTimer* m_noteTimer;
 
     // The grid size and cell size last sent with pane.resize.
     QSize m_sentGrid;

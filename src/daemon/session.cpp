@@ -264,6 +264,130 @@ std::expected<void, RpcError> Session::closePane(protocol::PaneId paneId)
     return {};
 }
 
+std::expected<void, RpcError> Session::movePane(protocol::PaneId paneId, protocol::PaneId targetId, PanePlace place)
+{
+    Tab* source = findTabOfPane(paneId);
+    Tab* destination = findTabOfPane(targetId);
+
+    if (pane(paneId) == nullptr || source == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    if (pane(targetId) == nullptr || destination == nullptr) {
+        return std::unexpected(noSuchPane(targetId));
+    }
+
+    if (paneId == targetId) {
+        return {};
+    }
+
+    const Tab* active = findTab(m_activeTab);
+    const protocol::PaneId watched = active != nullptr ? active->focusedPane : 0;
+
+    if (place == PanePlace::Swap) {
+        protocol::swapPanes(source->root, paneId, destination->root, targetId);
+
+        // The target takes over the focus the pane had in the tab it left.
+        if (source != destination && source->focusedPane == paneId) {
+            source->focusedPane = targetId;
+        }
+
+        destination->focusedPane = paneId;
+        Q_EMIT layoutChanged();
+        acknowledgeMovedFocus(watched);
+        return {};
+    }
+
+    const bool vertical = place == PanePlace::Up || place == PanePlace::Down;
+    const bool before = place == PanePlace::Left || place == PanePlace::Up;
+    const protocol::Orientation orientation = vertical ? protocol::Orientation::Vertical : protocol::Orientation::Horizontal;
+
+    // On a copy first, as splitPane does: the move must not grow the tab
+    // past what the GUI's layout parser accepts.
+    protocol::LayoutNode trial = destination->root;
+
+    if (source == destination) {
+        protocol::removePane(trial, paneId);
+    }
+
+    protocol::splitPane(trial, targetId, paneId, orientation, m_nextId, before);
+
+    if (!protocol::withinLimits(trial)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("the tab has too many splits")));
+    }
+
+    // Detaching may drop the source tab, which moves the others in m_tabs.
+    const protocol::TabId sourceId = source->id;
+    const protocol::TabId destinationId = destination->id;
+    const bool sourceWasActive = m_activeTab == sourceId;
+    detachPane(paneId);
+    destination = findTab(destinationId);
+    protocol::splitPane(destination->root, targetId, paneId, orientation, m_nextId++, before);
+    destination->focusedPane = paneId;
+
+    // The pane was the active tab's last: follow it rather than land on
+    // whichever tab was next in the list.
+    if (sourceWasActive && findTab(sourceId) == nullptr) {
+        m_activeTab = destinationId;
+    }
+
+    Q_EMIT layoutChanged();
+    acknowledgeMovedFocus(watched);
+    return {};
+}
+
+std::expected<void, RpcError> Session::movePaneToTab(protocol::PaneId paneId, protocol::TabId tabId)
+{
+    const Tab* source = findTabOfPane(paneId);
+    const Tab* destination = findTab(tabId);
+
+    if (pane(paneId) == nullptr || source == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    if (destination == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    if (source == destination) {
+        return {};
+    }
+
+    return movePane(paneId, destination->focusedPane, PanePlace::Right);
+}
+
+std::expected<protocol::TabId, RpcError> Session::movePaneToNewTab(protocol::PaneId paneId)
+{
+    const Tab* source = findTabOfPane(paneId);
+
+    if (pane(paneId) == nullptr || source == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    if (source->root.isLeaf()) {
+        return source->id;
+    }
+
+    // The GUI's layout parser rejects more tabs than this.
+    if (std::cmp_greater_equal(m_tabs.size(), protocol::kMaxLayoutTabs)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidRequest, QStringLiteral("too many tabs")));
+    }
+
+    const Tab* active = findTab(m_activeTab);
+    const protocol::PaneId watched = active != nullptr ? active->focusedPane : 0;
+    const auto position = std::ranges::find(m_tabs, source->id, &Tab::id) - m_tabs.begin();
+    detachPane(paneId);
+    Tab tab;
+    tab.id = m_nextId++;
+    tab.root = protocol::LayoutNode::leaf(paneId);
+    tab.focusedPane = paneId;
+    m_tabs.insert(m_tabs.begin() + position + 1, tab);
+    m_activeTab = tab.id;
+    Q_EMIT layoutChanged();
+    acknowledgeMovedFocus(watched);
+    return tab.id;
+}
+
 std::expected<void, RpcError> Session::closeTab(protocol::TabId tabId)
 {
     const Tab* tab = findTab(tabId);
@@ -642,6 +766,54 @@ Session::Tab* Session::findTabOfPane(protocol::PaneId paneId)
     return nullptr;
 }
 
+void Session::detachPane(protocol::PaneId paneId)
+{
+    Tab* tab = findTabOfPane(paneId);
+
+    if (tab == nullptr) {
+        return;
+    }
+
+    // Focus goes to the pane that took the space, approximated by the
+    // neighbour in layout order.
+    const std::vector<protocol::PaneId> before = protocol::panesInOrder(tab->root);
+    const auto position = std::ranges::find(before, paneId) - before.begin();
+
+    if (protocol::removePane(tab->root, paneId) == protocol::RemoveResult::Empty) {
+        const auto tabIt = std::ranges::find(m_tabs, tab->id, &Tab::id);
+        const auto tabIndex = tabIt - m_tabs.begin();
+        const bool wasActive = m_activeTab == tab->id;
+        m_tabs.erase(tabIt);
+
+        if (wasActive) {
+            // Activate the tab that slid into this position, or the new last one.
+            if (m_tabs.empty()) {
+                m_activeTab = 0;
+            } else {
+                const auto next = std::min(static_cast<std::size_t>(tabIndex), m_tabs.size() - 1);
+                m_activeTab = m_tabs[next].id;
+            }
+        }
+    } else if (tab->focusedPane == paneId) {
+        const std::vector<protocol::PaneId> after = protocol::panesInOrder(tab->root);
+        const auto next = std::min(static_cast<std::size_t>(std::max<std::ptrdiff_t>(position - 1, 0)), after.size() - 1);
+        tab->focusedPane = after[next];
+    }
+}
+
+void Session::acknowledgeMovedFocus(protocol::PaneId previous)
+{
+    const Tab* active = findTab(m_activeTab);
+
+    if (active == nullptr || active->focusedPane == previous) {
+        return;
+    }
+
+    if (Pane* focused = pane(active->focusedPane)) {
+        focused->acknowledgeFocus();
+    }
+}
+
 void Session::removePane(protocol::PaneId paneId)
 {
     const auto it = m_panes.find(paneId);
@@ -652,35 +824,7 @@ void Session::removePane(protocol::PaneId paneId)
 
     std::unique_ptr<Pane> removed = std::move(it->second);
     m_panes.erase(it);
-
-    if (Tab* tab = findTabOfPane(paneId)) {
-        // Focus goes to the pane that took the space, approximated by the
-        // neighbour in layout order.
-        const std::vector<protocol::PaneId> before = protocol::panesInOrder(tab->root);
-        const auto position = std::ranges::find(before, paneId) - before.begin();
-
-        if (protocol::removePane(tab->root, paneId) == protocol::RemoveResult::Empty) {
-            const auto tabIt = std::ranges::find(m_tabs, tab->id, &Tab::id);
-            const auto tabIndex = tabIt - m_tabs.begin();
-            const bool wasActive = m_activeTab == tab->id;
-            m_tabs.erase(tabIt);
-
-            if (wasActive) {
-                // Activate the tab that slid into this position, or the new last one.
-                if (m_tabs.empty()) {
-                    m_activeTab = 0;
-                } else {
-                    const auto next = std::min(static_cast<std::size_t>(tabIndex), m_tabs.size() - 1);
-                    m_activeTab = m_tabs[next].id;
-                }
-            }
-        } else if (tab->focusedPane == paneId) {
-            const std::vector<protocol::PaneId> after = protocol::panesInOrder(tab->root);
-            const auto next = std::min(static_cast<std::size_t>(std::max<std::ptrdiff_t>(position - 1, 0)), after.size() - 1);
-            tab->focusedPane = after[next];
-        }
-    }
-
+    detachPane(paneId);
     qCInfo(lcDaemon) << "pane" << paneId << "removed";
     retire(std::move(removed));
     Q_EMIT paneRemoved(paneId);

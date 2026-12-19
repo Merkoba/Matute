@@ -12,9 +12,9 @@ runs around its icon while the agent works, pulses amber the moment it needs
 your input and turns green when it's done, and a live title tells you what
 it's up to.
 Look away and a desktop notification taps you on the shoulder; click it and
-you land right on the pane that needs you. One command (or one menu click)
-wires up the hooks, and even without them Matute picks up Claude Code's status
-on its own. You stop babysitting terminals and start running agents in
+you land right on the pane that needs you. There is nothing to set up:
+Claude Code, Codex and other agents tell the terminal what they are doing by
+themselves. You stop babysitting terminals and start running agents in
 parallel.
 
 ![Matute with a sidebar of tabs, each with its own colored icon: done tabs ringed in green, working ones with an arc running around the icon and one waiting on input ringed in amber; the open tab is split into Neovim, htop and a git log over a starry background](img/screenshot.png)
@@ -46,7 +46,7 @@ your phone, so you can see which agent is waiting and answer it from the sofa.
   needed), renders panes and sends input: a frameless window with vertical
   tabs in a sidebar and split panes. Closing it detaches; reopening it
   restores the tabs, splits and focus exactly.
-- **`matutectl`** — CLI for humans, scripts and agent hooks.
+- **`matutectl`** — CLI for humans and scripts.
 - **`matute-web`** — serves the optional [web client](#web-client) on
   `127.0.0.1` and relays each browser to the daemon. The daemon starts it
   when `web.enabled` is on.
@@ -71,9 +71,9 @@ brought):
    rename, reorder, context menu), split panes, close confirmations, main
    menu, About with license texts, connection cards (lost daemon, takeover,
    incompatible daemon with restart)
-4. ✅ Agent status: `matutectl notify` and Claude Code hooks (install and
-   remove from the CLI or the menu), tab badges, the needs-input pane line,
-   desktop notifications with click-to-raise
+4. ✅ Agent status: what agents report by themselves (OSC 7501),
+   `matutectl notify`, tab badges, the needs-input pane line, desktop
+   notifications with click-to-raise
 5. ✅ Animated backgrounds: OpenGL presets behind translucent terminals,
    one animation shared by every tab, quick switcher in the sidebar
 6. ✅ Settings in TOML with a checking editor, key bindings, color themes,
@@ -268,6 +268,46 @@ with the last one on screen: Enter goes up to the previous match,
 Shift+Enter (or the arrows) down to the next, and both wrap around. The bar
 keeps up while the pane prints. Escape closes it.
 
+**Go Back** (the arrow left of New Tab, or `go-back` under
+`[keybindings]`) returns to the tab used before, and further back when
+pressed again. Agents that want you come first: while one waits for input
+or has finished in a tab you aren't looking at, the arrow turns amber and
+Go Back goes there instead (the pane too, in a split tab): the ones that
+need input before the finished ones, the longest-waiting first, each once.
+After them it walks the tabs as usual. A filter hiding such a tab is
+cleared; with `tabs.sticky-filter = true` Go Back stays among the tabs
+shown.
+
+**Commands**: when the shell marks its prompts (see below), **Previous
+Command** marks the last command you ran in the pane (its prompt line
+lights up), and pressing it again goes to the one before, scrolling there
+when it is out of view; **Next Command** goes the other way, and past the
+last command the mark goes away. **Copy Command** and **Copy Command
+Output** (also in the pane's right-click menu) copy what was typed for the
+marked command, or everything it printed; with nothing marked, the last
+command's. A short note in the pane's corner says what was copied, or that
+there was nothing to act on. Typing drops the mark. All four are in the
+command palette and can be bound (`previous-command`, `next-command`,
+`copy-command`, `copy-command-output`). The marks are the OSC 133 sequences: fish sends
+them by itself, bash and zsh need a few lines in their startup file:
+
+```
+# ~/.bashrc
+PS1='\[\e]133;A\a\]'"$PS1"'\[\e]133;B\a\]'
+PS0='\e]133;C\a'
+PROMPT_COMMAND='printf "\e]133;D;%s\a" "$?"'"${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+
+# ~/.zshrc
+PS1=$'%{\e]133;A\a%}'"$PS1"$'%{\e]133;B\a%}'
+preexec() { print -n '\e]133;C\a' }
+precmd() { print -n "\e]133;D;$?\a" }
+```
+
+Inside a full-screen program, or an agent such as Claude Code, there are
+no prompts to go to: these are for the shell's own history. The same goes
+for history restored after a restart, which comes back as plain text:
+only commands run since then can be marked.
+
 The **command palette** (the title bar's list button, **Command Palette…** in
 the main menu, or `command-palette` under `[keybindings]`) lists every action with its shortcut, your other tabs (`Go to Tab:
 api`) and your layouts (`New Tab: dev`). Type a few letters of any of its
@@ -314,15 +354,23 @@ bell). The first letters
 are enough (`>w`), more words narrow it further (`>tasks api`), and the list
 keeps up as agents start and finish. The button to the right of the field opens a
 menu of these filters (Working, Done, Needs Input, …, and Clear Filter). Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
-Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
+Copy Command, Copy Command Output, Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
 URL opens it in your browser. The same goes for links a program attaches to
 its text (OSC 8, as `ls --hyperlink` and many tools do): holding Ctrl over
 one underlines it and shows where it leads, since its text doesn't say.
 Matute follows `http`, `https`, `mailto` and local `file` links only. Scrolling back into history shows a thin overlay
 scroll indicator on the pane's right edge. In a split tab every pane has a
-slim header with its title and a ✕ that closes that pane; dragging a header
-up or down moves the divider above it (`panes.headers = false`
-hides them, and stacked panes then get a divider line to drag instead).
+slim header with its title and a ✕ that closes that pane. Dragging a header
+moves the pane: onto another pane's edge it takes that half, onto its middle
+the two trade places, onto another tab's row in the sidebar it joins that
+tab, and onto the empty space below the rows it becomes a tab of its own.
+What would happen is highlighted while you drag, and Escape (or a right
+click) calls it off. The program in the pane keeps running throughout. The
+divider between stacked panes is dragged by the top edge of the header
+below it, where the pointer turns into the resize arrows
+(`panes.headers = false` hides the headers, and stacked panes then get a
+divider line to drag instead; panes can't be moved by the mouse without
+them).
 Dropping files onto a pane pastes their paths (quoted for the shell, like
 Konsole), so dropping an image into Claude Code attaches it; dropped text
 pastes as is. Set `terminal.copy-on-select = true` to copy mouse
@@ -679,7 +727,12 @@ are underlined in the settings editor like any other setting.
 
 You don't have to write layouts by hand: **Layouts…** in the main menu (or
 **Edit Layouts…** at the bottom of the New Tab picker) opens a window that
-adds, edits, duplicates, reorders and removes them.
+adds, edits, duplicates, reorders and removes them. And a tab you have
+already arranged can become one: **Save Tab as Layout…** in the command
+palette opens that window with a new layout made from the tab you are on,
+with its splits and their sizes, its name, color and icon, and each pane's
+directory. Give the panes their commands, name it, and Save; until then
+nothing is written.
 
 ![The Layouts window: the layouts on the left, the selected one's shape as a diagram, and its selected pane's options](img/layouts.png)
 
@@ -828,7 +881,7 @@ The page then shows your panes and their history without the keys and the
 text field, and the daemon refuses any input from it.
 Details and design: [`docs/web.md`](docs/web.md).
 
-## Claude Code hooks
+## Agent status
 
 Matute shows what each agent is doing in the sidebar, as a ring around the
 tab's icon: an arc running around it while the agent works, a pulsing amber
@@ -849,34 +902,20 @@ link it gives on its own line here, in place of this comment. -->
 
 <p align="center"><img src="img/notification.png" alt="Desktop notification: Claude is done" width="331"></p>
 
-Hooks make this precise. Install them once, from the main menu (**Install
-Claude Code Hooks…**) or the command line:
+Agents report this by themselves, with nothing to install: Claude Code
+(2.1.295 and later), Codex, opencode 2, Amp and a growing list of other
+programs send their state through the terminal (OSC 7501, the program
+status protocol), and Matute shows it for whichever pane they run in,
+along with what they wait for (a permission, an answer) when they say.
+Other programs' OSC 9/777 notifications become desktop notifications too.
 
-```
-matutectl install-hooks claude              # shows the change, asks y/N
-matutectl install-hooks claude --yes        # no question
-matutectl uninstall-hooks claude            # removes exactly Matute's entries
-matutectl install-hooks claude --settings /path/to/settings.json
-```
-
-This edits `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`):
-it adds one `matutectl notify --agent claude --claude-hook` handler to the
-events Matute maps (SessionStart, UserPromptSubmit, PreToolUse,
-PermissionRequest, PostToolUse, PostToolUseFailure, Elicitation,
-ElicitationResult, Notification, Stop, StopFailure, SessionEnd). Your own
-hooks and every other setting stay as they are, in the same order; the
-previous file is saved as `settings.json.matute-backup-<date>-<time>`.
-Running it again changes nothing; after moving Matute it updates the path.
-A symlinked settings file is edited through the link. The hook exits at once
-outside Matute and never takes more than ~200 ms, so it is harmless in other
-terminals. Claude Code runs settings-file hooks only in folders you have
-trusted, and picks the change up without a restart.
-
-Without hooks, Claude Code ≥ 2.1.295 still reports its status through OSC
-7501, which Matute picks up by itself. With hooks, OSC 7501 is only used to
-notice turns that end without a hook (pressing Esc, denying a permission).
-Other programs' OSC 9/777 notifications also become desktop notifications
-(not for panes with hooks, so Claude doesn't notify twice).
+Versions before 2.0 installed **hooks** into Claude Code's settings for
+this. They are gone: Matute no longer touches Claude Code's settings. If
+you had them installed, run `matutectl uninstall-hooks claude` with your old
+version before updating, or afterwards delete the entries whose command
+ends in `notify --agent claude --claude-hook` from the `hooks` section of
+`~/.claude/settings.json`. Leaving them in does no harm: that command now
+does nothing and exits at once.
 
 Scripts can set a pane's state too: `matutectl notify --state working
 --agent mytool --message "building"` (inside a Matute pane; states `none`,
@@ -898,7 +937,6 @@ Scripts can set a pane's state too: `matutectl notify --state working
 | `MATUTE_SHELL` | Shell to start instead of the login shell (used by tests) |
 | `MATUTE_DAEMON` | `matuted` binary the GUI starts when no daemon is running (default: next to `matute`, then `$PATH`) |
 | `MATUTE_CONFIG_DIR` | Directory used instead of `~/.config` for the window state and `matute/config.toml` (`run.sh` uses `build/config`) |
-| `CLAUDE_CONFIG_DIR` | Claude Code's own setting: `install-hooks` and the menu edit `$CLAUDE_CONFIG_DIR/settings.json` instead of `~/.claude/settings.json` |
 
 Panes also get `TERM=xterm-256color`, `COLORTERM=truecolor`,
 `TERM_PROGRAM=matute` and `TERM_PROGRAM_VERSION`.

@@ -58,6 +58,30 @@ public:
     // Kills a pane (SIGHUP to its process group) and removes it from the layout.
     std::expected<void, protocol::RpcError> closePane(protocol::PaneId pane);
 
+    // Where movePane puts a pane relative to its target.
+    enum class PanePlace {
+        Left,
+        Right,
+        Up,
+        Down,
+        Swap,
+    };
+
+    // Moves a running pane next to `target`, which may be in another tab:
+    // onto half of the target's space on that side, or (Swap) the two trade
+    // places and sizes. The moved pane gets its tab's focus. A tab left
+    // without panes goes away; the active tab stays the same unless it was
+    // that one, in which case the pane's new tab becomes active. Nothing
+    // happens when pane and target are the same.
+    std::expected<void, protocol::RpcError> movePane(protocol::PaneId pane, protocol::PaneId target, PanePlace place);
+
+    // Moves a pane into another tab, right of that tab's focused pane.
+    std::expected<void, protocol::RpcError> movePaneToTab(protocol::PaneId pane, protocol::TabId tab);
+
+    // Moves a pane into a new tab of its own, placed after its tab and made
+    // active. Returns the tab; for a pane already alone, the tab it is in.
+    std::expected<protocol::TabId, protocol::RpcError> movePaneToNewTab(protocol::PaneId pane);
+
     // Kills every pane in a tab and removes it.
     std::expected<void, protocol::RpcError> closeTab(protocol::TabId tab);
 
@@ -180,6 +204,16 @@ private:
     Tab* findTab(protocol::TabId id);
     [[nodiscard]] const Tab* findTab(protocol::TabId id) const;
     Tab* findTabOfPane(protocol::PaneId pane);
+
+    // Takes a pane out of its tab's tree, the pane itself staying alive: the
+    // tab goes if it was the last pane (another becomes active if it was the
+    // active one), else the tab's focus moves to a neighbour if the pane had
+    // it. Invalidates Tab pointers.
+    void detachPane(protocol::PaneId pane);
+
+    // After a move changed what the active tab focuses: tells the pane now
+    // focused there, if it is another one than `previous`.
+    void acknowledgeMovedFocus(protocol::PaneId previous);
 
     // Removes a pane from its tab (dropping the tab if it was the last pane)
     // and schedules its destruction.

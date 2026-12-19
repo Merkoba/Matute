@@ -3,9 +3,8 @@
 
 # Tests run under the same sanitizers as the binaries (Debug builds),
 # without a D-Bus session bus so no test can post a real desktop
-# notification, and with Claude Code's and Matute's config dirs in the build
-# tree so no test can reach the real ~/.claude/settings.json or the user's
-# config.toml.
+# notification, and with Matute's config dir in the build tree so no test
+# can reach the user's config.toml.
 set(MATUTE_LSAN_SUPPRESSIONS ${CMAKE_CURRENT_SOURCE_DIR}/lsan.supp)
 
 function(matute_add_test name)
@@ -14,7 +13,7 @@ function(matute_add_test name)
     target_link_libraries(${name} PRIVATE Qt6::Test ${ARG_LIBS})
     matute_target_defaults(${name})
 
-    # Tests dereference lookups directly (json::find(...)->array()->at(0)):
+    # Tests dereference lookups directly (find(...)->children.at(0)):
     # a null there is a test failure either way, and GCC 16 at -O3 flags every
     # such chain as a potential null dereference. App code keeps the warning.
     target_compile_options(${name} PRIVATE -Wno-null-dereference)
@@ -22,7 +21,7 @@ function(matute_add_test name)
     add_test(NAME ${name} COMMAND ${name})
 
     set_tests_properties(${name} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/matute-tests-have-no-bus;CLAUDE_CONFIG_DIR=${CMAKE_CURRENT_BINARY_DIR}/claude-config;MATUTE_CONFIG_DIR=${CMAKE_CURRENT_BINARY_DIR}/matute-config;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/matute-tests-have-no-bus;MATUTE_CONFIG_DIR=${CMAKE_CURRENT_BINARY_DIR}/matute-config;LSAN_OPTIONS=suppressions=${MATUTE_LSAN_SUPPRESSIONS}:print_suppressions=0;UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=detect_leaks=1:abort_on_error=1"
         TIMEOUT 120
     )
 endfunction()
@@ -32,9 +31,7 @@ matute_add_test(test_rpc SOURCES test_rpc.cpp LIBS matute_protocol)
 matute_add_test(test_layout SOURCES test_layout.cpp LIBS matute_protocol)
 matute_add_test(test_screen SOURCES test_screen.cpp LIBS matute_protocol)
 matute_add_test(test_agent_state SOURCES test_agent_state.cpp LIBS matute_daemon)
-matute_add_test(test_hooks SOURCES test_hooks.cpp LIBS matute_ctl)
 matute_add_test(test_config SOURCES test_config.cpp LIBS matute_ctl)
-matute_add_test(test_json_document SOURCES test_json_document.cpp LIBS matute_ctl)
 matute_add_test(test_qr SOURCES test_qr.cpp LIBS matute_ctl)
 matute_add_test(test_vt_terminal SOURCES test_vt_terminal.cpp LIBS matute_daemon)
 matute_add_test(test_session_store SOURCES test_session_store.cpp LIBS matute_daemon)
@@ -71,7 +68,6 @@ if(TARGET matute_client)
 
     target_compile_definitions(test_daemon_client PRIVATE
         MATUTED_PATH="$<TARGET_FILE:matuted>"
-        MATUTECTL_PATH="$<TARGET_FILE:matutectl>"
     )
 endif()
 

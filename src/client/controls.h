@@ -4,6 +4,7 @@
 #pragma once
 
 #include "client/icons.h"
+#include "client/theme.h"
 
 #include <QAbstractButton>
 #include <QColor>
@@ -60,6 +61,10 @@ public:
     // second line (`hint`, e.g. what a middle click does).
     void setAction(const QString& name, const QString& shortcut = {}, const QString& hint = {});
 
+    // Draws the icon in this color instead of the text colors (nullopt: back
+    // to those). A disabled button stays dimmed.
+    void setTint(std::optional<theme::Token> tint);
+
     [[nodiscard]] QSize sizeHint() const override;
 
 Q_SIGNALS:
@@ -76,6 +81,7 @@ protected:
 private:
     Icon m_icon;
     HoverFader* m_hover;
+    std::optional<theme::Token> m_tint;
     bool m_middlePressed = false;
 };
 

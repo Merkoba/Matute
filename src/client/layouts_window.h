@@ -140,6 +140,11 @@ public:
 
     // The list's buttons. A new layout is a single unnamed pane.
     void addLayout();
+
+    // Adds a layout made elsewhere (a tab saved as a layout) and shows it,
+    // unsaved; its id (or "tab" without one) gets a number when taken.
+    // False, with nothing added, while the file's layouts can't be edited.
+    bool addDraftLayout(config::LayoutDefinition layout);
     void duplicateLayout();
     void removeLayout();
     void moveLayout(int delta);

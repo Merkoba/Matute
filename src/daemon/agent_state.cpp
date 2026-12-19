@@ -23,7 +23,7 @@ bool assign(AgentStatus& status, AgentStatus next)
 
 } // namespace
 
-bool applyHookReport(AgentStatus& status, AgentState state, const QString& agent, const QString& message)
+bool applyNotify(AgentStatus& status, AgentState state, const QString& agent, const QString& message)
 {
     AgentStatus next = status;
     next.state = state;
@@ -33,13 +33,10 @@ bool applyHookReport(AgentStatus& status, AgentState state, const QString& agent
         next.agent = sanitizeAgentText(agent);
     }
 
-    // SessionEnd: the agent is gone, OSC 7501 may drive the pane again.
+    // The agent is gone.
     if (state == AgentState::None) {
-        next.hooked = false;
         next.agent.clear();
         next.message.clear();
-    } else {
-        next.hooked = true;
     }
 
     return assign(status, std::move(next));
@@ -61,46 +58,31 @@ bool applyFocusArrived(AgentStatus& status)
     return applyUserInput(status);
 }
 
-// A hooked pane takes from OSC 7501 only the end of a turn that no hook
-// reports: Claude Code's Stop hook does not fire when the user interrupts a
-// turn (Esc) or denies a permission prompt, which would leave the pane
-// working (or needs_input) until the next prompt.
-bool applyHookedProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
+namespace {
+
+// What a blocked program waits for, in a word (empty when it didn't say).
+QString blockedKindText(ProgramStatusReport::Kind kind)
 {
-    if (status.state != AgentState::Working && status.state != AgentState::NeedsInput) {
-        return false;
+    switch (kind) {
+    case ProgramStatusReport::Kind::Permission:
+        return QStringLiteral("Permission");
+    case ProgramStatusReport::Kind::Question:
+        return QStringLiteral("Question");
+    case ProgramStatusReport::Kind::Auth:
+        return QStringLiteral("Sign-in");
+    case ProgramStatusReport::Kind::None:
+        break;
     }
 
-    switch (report.state) {
-    case ProgramStatusReport::State::Idle:
-        status.state = AgentState::Idle;
-        status.message.clear();
-        return true;
-    case ProgramStatusReport::State::Done:
-        status.state = AgentState::Done;
-        status.message = sanitizeAgentText(report.message);
-        return true;
-    case ProgramStatusReport::State::Error:
-        status.state = AgentState::Done;
-        status.message = report.message.isEmpty() ? QStringLiteral("error") : sanitizeAgentText(report.message);
-        return true;
-    case ProgramStatusReport::State::Working:
-    case ProgramStatusReport::State::Blocked:
-    case ProgramStatusReport::State::Clear:
-        return false;
-    }
-
-    return false;
+    return {};
 }
+
+} // namespace
 
 bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
 {
     if (!report.id.isEmpty()) {
         return false;
-    }
-
-    if (status.hooked) {
-        return applyHookedProgramStatus(status, report);
     }
 
     AgentStatus next = status;
@@ -122,6 +104,12 @@ bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
         break;
     case ProgramStatusReport::State::Blocked:
         next.state = AgentState::NeedsInput;
+
+        // No words from the program: at least what kind of answer it wants.
+        if (next.message.isEmpty()) {
+            next.message = blockedKindText(report.kind);
+        }
+
         break;
     case ProgramStatusReport::State::Error:
         next.state = AgentState::Done;
@@ -143,13 +131,6 @@ bool applyPromptStart(AgentStatus& status)
 {
     if (status.state != AgentState::Working && status.state != AgentState::NeedsInput) {
         return false;
-    }
-
-    // The shell prompt is back while a hooked agent was mid-turn: it ended
-    // without SessionEnd (killed or crashed). Unregister it.
-    if (status.hooked) {
-        status = AgentStatus{};
-        return true;
     }
 
     status.state = AgentState::Idle;

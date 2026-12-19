@@ -8,8 +8,6 @@
 #include "common/web_token.h"
 #include "config/config_file.h"
 #include "config/schema.h"
-#include "ctl/hook_setup.h"
-#include "ctl/hooks.h"
 #include "ctl/layout_template.h"
 #include "ctl/qr_code.h"
 #include "ctl/rpc_client.h"
@@ -18,9 +16,7 @@
 #include "protocol/messages.h"
 
 #include <QCoreApplication>
-#include <QDeadlineTimer>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -28,15 +24,10 @@
 #include <QJsonObject>
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
 #include <cstdio>
 #include <map>
 #include <optional>
 #include <print>
-
-#include <poll.h>
-#include <unistd.h>
 
 namespace matute::ctl {
 
@@ -48,13 +39,6 @@ constexpr int kNotifyTimeoutMs = 200;
 
 // False in a build without matute-web: `matutectl web` then says so.
 constexpr bool kHaveWebClient = MATUTE_BUILD_WEB != 0;
-
-// notify --claude-hook: how long stdin may take out of that budget, the least
-// left for connecting, and how much of a payload is kept (tool payloads can
-// be megabytes; the fields we need come first).
-constexpr int kNotifyStdinBudgetMs = 150;
-constexpr int kNotifyMinConnectMs = 30;
-constexpr qsizetype kMaxHookPayload = qsizetype{256} * 1024;
 
 void printError(const QString& message)
 {
@@ -106,42 +90,6 @@ QString shortPath(const QString& path)
     return path;
 }
 
-// Reads stdin until EOF, maxBytes or timeoutMs, whichever comes first.
-QByteArray readStdinUntil(int timeoutMs, qsizetype maxBytes)
-{
-    QByteArray out;
-    QDeadlineTimer deadline(timeoutMs);
-    std::array<char, 16384> buffer{};
-
-    while (out.size() < maxBytes) {
-        pollfd fd{.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
-        const int ready = ::poll(&fd, 1, static_cast<int>(deadline.remainingTime()));
-
-        if (ready < 0 && errno == EINTR) {
-            continue;
-        }
-
-        if (ready <= 0) {
-            break;
-        }
-
-        const auto wanted = std::min(buffer.size(), static_cast<std::size_t>(maxBytes - out.size()));
-        const ssize_t got = ::read(STDIN_FILENO, buffer.data(), wanted);
-
-        if (got < 0 && errno == EINTR) {
-            continue;
-        }
-
-        if (got <= 0) {
-            break;
-        }
-
-        out.append(QByteArrayView(buffer.data(), got));
-    }
-
-    return out;
-}
-
 // Cuts text to at most maxLength UTF-16 units without splitting a surrogate pair.
 QString clipped(QString text, qsizetype maxLength)
 {
@@ -168,18 +116,10 @@ void printUsage()
     std::println("  notify --state <state> [--agent NAME] [--message TEXT]");
     std::println("                                    set the agent state of the current pane");
     std::println("                                    (states: none idle working needs_input done)");
-    std::println("  notify --agent claude --claude-hook");
-    std::println("                                    same, state from a Claude Code hook payload on stdin");
     std::println("  new-tab [--layout NAME]           open a tab with a new shell, or with a layout");
     std::println("                                    from [layouts.NAME] in the settings file");
     std::println(R"(  send-text <pane> <text>           type text into a pane (escapes: \n \r \t \e \\))");
     std::println("  shutdown                          kill all sessions and stop the daemon");
-    std::println("  install-hooks claude [--settings PATH] [--yes]");
-    std::println("                                    add Matute's hooks to Claude Code's settings");
-    std::println("                                    (default $CLAUDE_CONFIG_DIR/settings.json or");
-    std::println("                                    ~/.claude/settings.json; a backup is made first)");
-    std::println("  uninstall-hooks claude [--settings PATH] [--yes]");
-    std::println("                                    remove them again");
     std::println("  config check [PATH]               check the settings file (default: config path)");
     std::println("  config default                    print every setting with its default (the reference)");
     std::println("  config path                       print where the settings file is");
@@ -321,12 +261,9 @@ int runDump(const QStringList& args)
 
 int runNotify(const QStringList& args)
 {
-    QElapsedTimer clock;
-    clock.start();
     QString state;
     QString agent;
     QString message;
-    bool claudeHook = false;
 
     for (qsizetype i = 0; i < args.size(); ++i) {
         const QString& arg = args.at(i);
@@ -339,11 +276,14 @@ int runNotify(const QStringList& args)
         } else if (arg == QLatin1String("--message") && hasValue) {
             message = args.at(++i);
         } else if (arg == QLatin1String("--claude-hook")) {
-            claudeHook = true;
+            // What the Claude Code hooks of Matute before 2.0 run. Agents
+            // report their state by themselves now (OSC 7501), so hooks left
+            // in someone's settings do nothing, quietly.
+            return 0;
         }
     }
 
-    // Outside matute: do nothing, successfully (and don't even read stdin).
+    // Outside matute: do nothing, successfully.
     bool ok = false;
     const qint64 pane = qEnvironmentVariable("MATUTE_PANE_ID").toLongLong(&ok);
 
@@ -351,27 +291,11 @@ int runNotify(const QStringList& args)
         return 0;
     }
 
-    // The state comes from the hook payload; events that change nothing end here.
-    if (claudeHook) {
-        const QByteArray input = readStdinUntil(kNotifyStdinBudgetMs, kMaxHookPayload);
-        const std::optional<HookReport> hook = claudeHookReport(parseClaudeHookPayload(input));
-
-        if (!hook) {
-            return 0;
-        }
-
-        state = protocol::agentStateName(hook->state);
-        message = hook->message;
-    }
-
     if (!protocol::agentStateFromString(state)) {
         return 0;
     }
 
-    // Whatever stdin took comes out of the same budget (at least a little is
-    // left for a local connect, which takes well under a millisecond).
-    const int remaining = std::max(kNotifyTimeoutMs - static_cast<int>(clock.elapsed()), kNotifyMinConnectMs);
-    auto client = RpcClient::connect(clientSocketPath(), remaining);
+    auto client = RpcClient::connect(clientSocketPath(), kNotifyTimeoutMs);
 
     if (!client) {
         return 0;
@@ -383,8 +307,7 @@ int runNotify(const QStringList& args)
     };
 
     // The daemon rejects longer text outright (and shows only the start of a
-    // message anyway), so clip rather than lose the state change: a
-    // StopFailure's last_assistant_message can be a whole answer.
+    // message anyway), so clip rather than lose the state change.
     if (!agent.isEmpty()) {
         params.insert(QStringLiteral("agent"), clipped(agent, protocol::kMaxAgentName));
     }
@@ -535,107 +458,6 @@ int runShutdown(const QStringList& /*args*/)
     if (!result) {
         printError(result.error().message);
         return 1;
-    }
-
-    return 0;
-}
-
-int runInstallHooks(const QStringList& args, bool install)
-{
-    const char* name = install ? "install-hooks" : "uninstall-hooks";
-    QString agent;
-    QString settingsPath = defaultClaudeSettingsPath();
-    bool yes = false;
-
-    for (qsizetype i = 0; i < args.size(); ++i) {
-        const QString& arg = args.at(i);
-
-        if (arg == QLatin1String("--yes") || arg == QLatin1String("-y")) {
-            yes = true;
-        } else if (arg == QLatin1String("--settings") && i + 1 < args.size()) {
-            settingsPath = args.at(++i);
-        } else if (agent.isEmpty() && !arg.startsWith(QLatin1Char('-'))) {
-            agent = arg;
-        } else {
-            std::println(stderr, "matutectl {}: unexpected argument '{}'", name, arg.toStdString());
-            return 2;
-        }
-    }
-
-    if (agent != QLatin1String("claude")) {
-        std::println(stderr, "matutectl {}: only 'claude' is supported (matutectl {} claude)", name, name);
-        return 2;
-    }
-
-    const QStringList arguments = QCoreApplication::arguments();
-    const QString self = invokedExecutablePath(arguments.value(0), QCoreApplication::applicationFilePath());
-    auto plan = planClaudeHooks(install ? HookAction::Install : HookAction::Uninstall, settingsPath, self);
-
-    if (!plan) {
-        printError(plan.error());
-        return 1;
-    }
-
-    if (!plan->hasChanges()) {
-        if (install) {
-            std::println("Matute's Claude Code hooks are already installed in {}.", settingsPath.toStdString());
-        } else {
-            std::println("No Matute hooks in {}.", settingsPath.toStdString());
-        }
-
-        return 0;
-    }
-
-    std::println("Claude Code settings: {}", settingsPath.toStdString());
-
-    if (plan->writePath != QFileInfo(settingsPath).absoluteFilePath()) {
-        std::println("  (a link to {})", plan->writePath.toStdString());
-    }
-
-    if (install) {
-        std::println("Hook command: {}", plan->command.toStdString());
-    }
-
-    for (const QString& line : describeHookChanges(*plan)) {
-        std::println("  {}", line.toStdString());
-    }
-
-    if (!yes) {
-        std::print("Apply? [y/N] ");
-        static_cast<void>(std::fflush(stdout));
-        QFile in;
-        QByteArray answer;
-
-        if (in.open(stdin, QIODevice::ReadOnly)) {
-            answer = in.readLine(64).trimmed().toLower();
-        }
-
-        // A piped answer is not echoed: end the prompt line ourselves.
-        if (::isatty(STDIN_FILENO) == 0) {
-            std::println();
-        }
-
-        if (answer != "y" && answer != "yes") {
-            std::println("Nothing changed.");
-            return 1;
-        }
-    }
-
-    auto result = applyClaudeHooks(*plan);
-
-    if (!result) {
-        printError(result.error());
-        return 1;
-    }
-
-    if (!result->backupPath.isEmpty()) {
-        std::println("Backup: {}", result->backupPath.toStdString());
-    }
-
-    if (install) {
-        std::println("Installed. Claude Code picks up the change by itself (hooks run in folders you have trusted).");
-    } else {
-        std::println("Removed.");
     }
 
     return 0;

@@ -177,6 +177,36 @@ constexpr std::array kActions = {
         .doc = {},
     },
     ActionSpec{
+        .action = Action::PreviousCommand,
+        .name = "previous-command"_L1,
+        .label = "Previous Command"_L1,
+        .defaultKey = {},
+        .doc = "Mark the last command run in the pane (its prompt lights up); again goes to the one before, "
+               "scrolling when it is out of view. Copy Command and Copy Command Output then copy the marked one. "
+               "Needs a shell that marks its prompts (OSC 133): fish does by itself."_L1,
+    },
+    ActionSpec{
+        .action = Action::NextCommand,
+        .name = "next-command"_L1,
+        .label = "Next Command"_L1,
+        .defaultKey = {},
+        .doc = "Mark the command after the marked one; after the last one the mark goes away."_L1,
+    },
+    ActionSpec{
+        .action = Action::CopyCommand,
+        .name = "copy-command"_L1,
+        .label = "Copy Command"_L1,
+        .defaultKey = {},
+        .doc = "Copy what was typed for the last command, or for the one Previous Command marked."_L1,
+    },
+    ActionSpec{
+        .action = Action::CopyCommandOutput,
+        .name = "copy-command-output"_L1,
+        .label = "Copy Command Output"_L1,
+        .defaultKey = {},
+        .doc = "Copy everything the last command printed, or the one Previous Command marked."_L1,
+    },
+    ActionSpec{
         .action = Action::Find,
         .name = "find"_L1,
         .label = "Find"_L1,

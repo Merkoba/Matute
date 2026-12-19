@@ -8,6 +8,7 @@
 #include "protocol/screen.h"
 
 #include <QPointer>
+#include <QRect>
 #include <QUrl>
 #include <QWidget>
 
@@ -48,6 +49,24 @@ public:
         Right,
         Up,
         Down,
+    };
+
+    // Where a pane dragged by its header lands on another pane: on the half
+    // of it nearest the pointer, or in its place (the two trade places).
+    enum class DropPlace {
+        Left,
+        Right,
+        Up,
+        Down,
+        Swap,
+    };
+
+    // A drop on `target`, and the part of this widget that would become the
+    // dragged pane's.
+    struct DropZone {
+        protocol::PaneId target = 0;
+        DropPlace place = DropPlace::Swap;
+        QRect area;
     };
 
     explicit TerminalArea(DaemonClient& daemon, QWidget* parent = nullptr);
@@ -104,6 +123,17 @@ public:
 
     // Gives keyboard focus to the focused pane's view.
     void focusTerminal() const;
+
+    // What dropping the pane `dragged` at `position` (in this widget) would
+    // do: near an edge of another pane of the active tab it takes that half,
+    // around its middle the two swap. Nullopt over the dragged pane itself or
+    // where there is no pane.
+    [[nodiscard]] std::optional<DropZone> dropZoneAt(protocol::PaneId dragged, QPoint position) const;
+
+    // Highlights where a dragged pane would land (an empty rectangle: no
+    // highlight), and what is highlighted now.
+    void showDropZone(const QRect& area);
+    [[nodiscard]] QRect shownDropZone() const;
 
     // Double-click on a split divider: the split's sizes go back to its
     // layout's shares (or equal ones) and ratiosChanged reports them.
@@ -165,6 +195,12 @@ Q_SIGNALS:
     // Ctrl+click on a URL in a pane.
     void urlActivated(const QUrl& url);
 
+    // A pane's header is being dragged with the pointer at this global
+    // position, was dropped there, or its drag ended without a drop.
+    void paneDragged(matute::protocol::PaneId pane, QPoint globalPosition);
+    void paneDropped(matute::protocol::PaneId pane, QPoint globalPosition);
+    void paneDragCancelled();
+
     // Right-click (or Shift+Right-click over a mouse app) on a pane.
     void contextMenuRequested(matute::protocol::PaneId pane, QPoint globalPosition);
 
@@ -205,6 +241,9 @@ private:
 
     // Holds widgets taken out of a splitter until they are placed again or deleted.
     QWidget* m_parking;
+
+    // The highlight of showDropZone, above the terminals.
+    QWidget* m_dropIndicator;
 
     std::map<protocol::PaneId, PaneFrame*> m_frames;
     std::set<protocol::PaneId> m_attention;

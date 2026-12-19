@@ -41,9 +41,6 @@ struct PaneInfo {
     protocol::AgentState agentState = protocol::AgentState::None;
     QString agentName;
     QString agentMessage;
-
-    // A hook registered the pane (its OSC 9/777 notifications are dropped).
-    bool hooked = false;
 };
 
 // The pane of a tab whose agent state is the most urgent (needs_input >
@@ -140,6 +137,28 @@ public:
 
     // Opens the inline editor on a tab's name.
     void startRename(protocol::TabId tab);
+
+    // What a pane dragged over the list (by its header) would be dropped
+    // on: a tab's row, or the empty space below the rows (a tab of its own).
+    struct PaneDrop {
+        enum class Kind {
+            None,
+            Tab,
+            NewTab,
+        };
+
+        Kind kind = Kind::None;
+        protocol::TabId tab = 0;
+        friend bool operator==(const PaneDrop&, const PaneDrop&) = default;
+    };
+
+    // The drop at a position in the list.
+    [[nodiscard]] PaneDrop paneDropAt(QPoint position) const;
+
+    // Marks the drop a dragged pane is over (Kind::None: no mark): an accent
+    // outline on the row, or a "New tab" slot below the last row.
+    void setPaneDrop(const PaneDrop& drop);
+    [[nodiscard]] const PaneDrop& paneDrop() const { return m_paneDrop; }
 
     // Row geometry (widget coordinates, scrolled); null if not in the list.
     [[nodiscard]] QRect rowRect(protocol::TabId tab) const;
@@ -308,6 +327,9 @@ private:
     // active tab).
     std::set<protocol::TabId> m_selected;
     protocol::TabId m_anchor = 0;
+
+    // Where a pane dragged from the terminal area would drop (setPaneDrop).
+    PaneDrop m_paneDrop;
 
     int m_scroll = 0;
     // The row under the pointer (0: none).

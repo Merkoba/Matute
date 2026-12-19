@@ -1,1 +1,0 @@
-{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"x","timeout":5}]}]}}

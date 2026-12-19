@@ -77,6 +77,7 @@ private Q_SLOTS:
     void shapeFormatsBack();
     void shapeEdits();
     void layoutFormatsAsToml();
+    void layoutFromTabKeepsTheTab();
     void setLayoutsKeepsTheRest();
     void setLayoutsHandlesOddFiles();
 
@@ -453,6 +454,80 @@ void TestConfig::shapeEdits()
 
     QCOMPARE(uniquePaneName(shapeOf(QStringLiteral("a | b")), QStringLiteral("pane")), QStringLiteral("pane"));
     QCOMPARE(uniquePaneName(shapeOf(QStringLiteral("pane | pane2 | _")), QStringLiteral("pane")), QStringLiteral("pane3"));
+}
+
+// A tab saved as a layout: its splits and sizes as a shape, panes named
+// after their programs, directories relative to home, the focus, and the
+// tab's own name, color and icon. What comes out opens the same tree again.
+void TestConfig::layoutFromTabKeepsTheTab()
+{
+    using matute::ctl::TabPane;
+    using namespace matute::protocol;
+
+    // nvim:70 | (shell / shell) with the second shell focused.
+    TabLayout tab;
+    tab.name = QStringLiteral("My Project");
+    tab.customName = true;
+    tab.color = QStringLiteral("teal");
+    tab.icon = QStringLiteral("M");
+    tab.root = LayoutNode::leaf(1);
+    QVERIFY(splitPane(tab.root, 1, 2, Orientation::Horizontal, 100));
+    QVERIFY(splitPane(tab.root, 2, 3, Orientation::Vertical, 101));
+    QVERIFY(setRatios(tab.root, 100, {0.7, 0.3}));
+    tab.focusedPane = 3;
+    const QString home = QDir::homePath();
+
+    const std::map<PaneId, TabPane> panes = {
+        {1, TabPane{.name = QStringLiteral("nvim"), .cwd = home + QStringLiteral("/code/app")}},
+        {2, TabPane{.name = QString(), .cwd = QStringLiteral("/var/log")}},
+        {3, TabPane{.name = QStringLiteral("My Tool!"), .cwd = home + QStringLiteral("/code")}},
+    };
+
+    const auto layout = matute::ctl::layoutFromTab(tab, panes);
+    QVERIFY(layout.has_value());
+    QCOMPARE(layout->shapeText, QStringLiteral("nvim:70 | (shell / mytool):30"));
+    QCOMPARE(layout->name, QStringLiteral("My Project"));
+    QCOMPARE(layout->color, QStringLiteral("teal"));
+    QCOMPARE(layout->icon, QStringLiteral("M"));
+    QVERIFY(layout->id.isEmpty());
+
+    // The focused pane's directory is the layout's; the others keep theirs.
+    QCOMPARE(layout->cwd, QStringLiteral("~/code"));
+    QCOMPARE(layout->focus, QStringLiteral("mytool"));
+    QCOMPARE(layout->panes.size(), std::size_t{2});
+    QCOMPARE(layout->panes.at(QStringLiteral("nvim")).cwd, QStringLiteral("~/code/app"));
+    QCOMPARE(layout->panes.at(QStringLiteral("shell")).cwd, QStringLiteral("/var/log"));
+    QVERIFY(layout->panes.at(QStringLiteral("nvim")).command.isEmpty());
+
+    // It is a layout the file takes, and it builds the same split tree.
+    const matute::protocol::LayoutTemplate built = matute::ctl::layoutTemplate(*layout);
+    QCOMPARE(built.orientation, Orientation::Horizontal);
+    QCOMPARE(built.children.size(), std::size_t{2});
+    QVERIFY(std::abs(built.ratios.at(0) - 0.7) < 1e-9);
+    QCOMPARE(built.children.at(1).orientation, Orientation::Vertical);
+    QVERIFY(built.children.at(1).children.at(1).focus);
+
+    // One pane, automatic name, same programs: no sizes, no focus, numbered names.
+    TabLayout plain;
+    plain.name = QStringLiteral("code");
+    plain.root = LayoutNode::leaf(1);
+    QVERIFY(splitPane(plain.root, 1, 2, Orientation::Vertical, 100));
+    plain.focusedPane = 1;
+    const auto second = matute::ctl::layoutFromTab(plain, {});
+    QVERIFY(second.has_value());
+    QCOMPARE(second->shapeText, QStringLiteral("shell / shell2"));
+    QVERIFY(second->name.isEmpty() && second->focus.isEmpty() && second->cwd.isEmpty() && second->panes.empty());
+
+    // More panes than a layout holds: an error instead.
+    TabLayout wide;
+    wide.root = LayoutNode::leaf(1);
+
+    for (PaneId pane = 2; pane <= static_cast<PaneId>(kMaxLayoutPanes) + 1; ++pane) {
+        QVERIFY(splitPane(wide.root, pane - 1, pane, Orientation::Horizontal, 100 + pane));
+    }
+
+    wide.focusedPane = 1;
+    QVERIFY(!matute::ctl::layoutFromTab(wide, {}).has_value());
 }
 
 void TestConfig::layoutFormatsAsToml()

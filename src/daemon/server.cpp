@@ -18,10 +18,14 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <array>
 #include <csignal>
+#include <limits>
+#include <optional>
 #include <set>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace matute::daemon {
 
@@ -210,7 +214,10 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
     });
 
     connect(&m_session, &Session::paneNotification, this, [this](protocol::PaneId pane, const QString& title, const QString& body) {
+        // A pane whose program reports an agent state gets its notifications
+        // from that; the GUI drops this one, or the agent would notify twice.
         const Pane* source = m_session.pane(pane);
+        const bool fromAgent = source != nullptr && source->agentStatus().state != protocol::AgentState::None;
 
         notifyAttached(
             method::kPaneNotification,
@@ -218,7 +225,7 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
                 {QStringLiteral("pane"), static_cast<qint64>(pane)},
                 {QStringLiteral("title"), title},
                 {QStringLiteral("body"), body},
-                {QStringLiteral("hooked"), source != nullptr && source->agentStatus().hooked},
+                {QStringLiteral("from_agent"), fromAgent},
             }
         );
     });
@@ -492,6 +499,10 @@ void Server::registerHandlers()
         return handlePaneSplit(p);
     });
 
+    m_handlers.insert(method::kPaneMove, [this](ClientConnection&, const QJsonObject& p) {
+        return handlePaneMove(p);
+    });
+
     m_handlers.insert(method::kPaneClose, [this](ClientConnection&, const QJsonObject& p) -> Result {
         auto pane = protocol::requireId(p, QLatin1StringView("pane"));
 
@@ -556,6 +567,14 @@ void Server::registerHandlers()
 
     m_handlers.insert(method::kPaneSearch, [this](ClientConnection&, const QJsonObject& p) {
         return handleSearch(p);
+    });
+
+    m_handlers.insert(method::kPanePromptRow, [this](ClientConnection&, const QJsonObject& p) {
+        return handlePromptRow(p);
+    });
+
+    m_handlers.insert(method::kPaneCommandText, [this](ClientConnection&, const QJsonObject& p) {
+        return handleCommandText(p);
     });
 
     m_handlers.insert(method::kPaneHyperlink, [this](ClientConnection&, const QJsonObject& p) {
@@ -1112,6 +1131,66 @@ Server::Result Server::handleTabCloseInfo(const QJsonObject& params)
     };
 }
 
+Server::Result Server::handlePaneMove(const QJsonObject& params)
+{
+    auto pane = protocol::requireId(params, QLatin1StringView("pane"));
+    auto target = protocol::optionalId(params, QLatin1StringView("target"));
+    auto tab = protocol::optionalId(params, QLatin1StringView("tab"));
+    auto newTab = protocol::optionalBool(params, QLatin1StringView("new_tab"), false);
+
+    if (!pane) {
+        return std::unexpected(invalidParams(pane.error()));
+    }
+
+    if (!target) {
+        return std::unexpected(invalidParams(target.error()));
+    }
+
+    if (!tab) {
+        return std::unexpected(invalidParams(tab.error()));
+    }
+
+    if (!newTab) {
+        return std::unexpected(invalidParams(newTab.error()));
+    }
+
+    // Exactly one destination: beside a pane, into a tab, or a tab of its own.
+    if ((target->has_value() ? 1 : 0) + (tab->has_value() ? 1 : 0) + (*newTab ? 1 : 0) != 1) {
+        return std::unexpected(invalidParams(QStringLiteral("one of 'target', 'tab' or 'new_tab' is needed")));
+    }
+
+    const auto done = [] {
+        return QJsonValue(QJsonObject{});
+    };
+
+    if (*newTab) {
+        return m_session.movePaneToNewTab(*pane).transform([](protocol::TabId created) {
+            return QJsonValue(QJsonObject{{QStringLiteral("tab"), static_cast<qint64>(created)}});
+        });
+    }
+
+    if (tab->has_value()) {
+        return m_session.movePaneToTab(*pane, **tab).transform(done);
+    }
+
+    static constexpr std::array<std::pair<QLatin1StringView, Session::PanePlace>, 5> kPlaces = {{
+        {QLatin1StringView("left"), Session::PanePlace::Left},
+        {QLatin1StringView("right"), Session::PanePlace::Right},
+        {QLatin1StringView("up"), Session::PanePlace::Up},
+        {QLatin1StringView("down"), Session::PanePlace::Down},
+        {QLatin1StringView("swap"), Session::PanePlace::Swap},
+    }};
+
+    const QString place = params.value(QLatin1String("place")).toString();
+    const auto found = std::ranges::find(kPlaces, place, &std::pair<QLatin1StringView, Session::PanePlace>::first);
+
+    if (found == kPlaces.end()) {
+        return std::unexpected(invalidParams(QStringLiteral("'place' must be \"left\", \"right\", \"up\", \"down\" or \"swap\"")));
+    }
+
+    return m_session.movePane(*pane, **target, found->second).transform(done);
+}
+
 Server::Result Server::handlePaneSplit(const QJsonObject& params)
 {
     auto pane = protocol::requireId(params, QLatin1StringView("pane"));
@@ -1318,6 +1397,86 @@ Server::Result Server::handleSearch(const QJsonObject& params)
     }
 
     return (*pane)->terminal().search(*text).toJson();
+}
+
+Server::Result Server::handlePromptRow(const QJsonObject& params)
+{
+    auto from = protocol::optionalInt(params, QLatin1StringView("row"), 0, std::numeric_limits<std::uint32_t>::max());
+    auto dropped = protocol::optionalInt(params, QLatin1StringView("history_dropped"), 0, protocol::kMaxSafeInteger);
+    const QString direction = params.value(QLatin1String("direction")).toString();
+    const bool backward = direction == QLatin1String("previous");
+
+    if (!from) {
+        return std::unexpected(invalidParams(from.error()));
+    }
+
+    if (!dropped) {
+        return std::unexpected(invalidParams(dropped.error()));
+    }
+
+    if (!backward && direction != QLatin1String("next")) {
+        return std::unexpected(invalidParams(QStringLiteral("'direction' must be \"previous\" or \"next\"")));
+    }
+
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    const std::optional<std::uint64_t> numbering = dropped->transform([](qint64 value) {
+        return static_cast<std::uint64_t>(value);
+    });
+
+    const std::optional<std::uint32_t> start = from->transform([](qint64 value) {
+        return static_cast<std::uint32_t>(value);
+    });
+
+    const VtTerminal::PromptRow found = (*pane)->terminal().promptRow(start, backward, numbering);
+    QJsonObject result{{QStringLiteral("history_dropped"), static_cast<qint64>(found.historyDropped)}};
+
+    if (found.row) {
+        result.insert(QStringLiteral("row"), static_cast<qint64>(*found.row));
+    }
+
+    return result;
+}
+
+Server::Result Server::handleCommandText(const QJsonObject& params)
+{
+    auto row = protocol::optionalInt(params, QLatin1StringView("row"), 0, std::numeric_limits<std::uint32_t>::max());
+    auto dropped = protocol::optionalInt(params, QLatin1StringView("history_dropped"), 0, protocol::kMaxSafeInteger);
+    const QString part = params.value(QLatin1String("part")).toString();
+    const bool output = part == QLatin1String("output");
+
+    if (!row) {
+        return std::unexpected(invalidParams(row.error()));
+    }
+
+    if (!dropped) {
+        return std::unexpected(invalidParams(dropped.error()));
+    }
+
+    if (!output && part != QLatin1String("command")) {
+        return std::unexpected(invalidParams(QStringLiteral("'part' must be \"command\" or \"output\"")));
+    }
+
+    auto pane = paneFromParams(params);
+
+    if (!pane) {
+        return std::unexpected(pane.error());
+    }
+
+    const std::optional<std::uint32_t> from = row->transform([](qint64 value) {
+        return static_cast<std::uint32_t>(value);
+    });
+
+    const std::optional<std::uint64_t> numbering = dropped->transform([](qint64 value) {
+        return static_cast<std::uint64_t>(value);
+    });
+
+    const auto wanted = output ? VtTerminal::CommandPart::Output : VtTerminal::CommandPart::Command;
+    return QJsonObject{{QStringLiteral("text"), (*pane)->terminal().commandText(wanted, from, numbering)}};
 }
 
 Server::Result Server::handleHyperlink(const QJsonObject& params)

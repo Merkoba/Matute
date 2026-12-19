@@ -9,14 +9,16 @@
 #include "client/terminal_view.h"
 #include "client/theme.h"
 
+#include <QApplication>
 #include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QSplitterHandle>
 #include <QStyleHints>
 #include <QVBoxLayout>
 
-#include <cmath>
 
 namespace matute::client {
 
@@ -100,12 +102,14 @@ void PaneHeader::paintEvent(QPaintEvent* /*event*/)
 void PaneHeader::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
-        m_press.reset(event->clone());
-        m_dragHandle = nullptr;
+        m_press = event->globalPosition();
         Q_EMIT pressed();
     } else if (event->button() == Qt::RightButton) {
-        // The bar stands in for the divider above it: its menu opens here.
-        if (QSplitterHandle* handle = Splitter::handleAbove(parentWidget())) {
+        if (m_dragging) {
+            // A right press during a drag calls it off.
+            cancelDrag();
+        } else if (QSplitterHandle* handle = Splitter::handleAbove(parentWidget())) {
+            // The bar stands in for the divider above it: its menu opens here.
             forwardMouseEvent(*handle, *event);
         }
     }
@@ -115,45 +119,41 @@ void PaneHeader::mousePressEvent(QMouseEvent* event)
 
 void PaneHeader::mouseMoveEvent(QMouseEvent* event)
 {
-    if (m_press == nullptr || !event->buttons().testFlag(Qt::LeftButton)) {
+    if (!m_press || !event->buttons().testFlag(Qt::LeftButton)) {
         QWidget::mouseMoveEvent(event);
         return;
     }
 
-    // A plain click only focuses: the drag starts once the mouse has moved
-    // vertically past the drag distance, by replaying the original press to
-    // the divider so it keeps the grab offset.
-    if (m_dragHandle == nullptr) {
-        const qreal moved = std::abs(event->globalPosition().y() - m_press->globalPosition().y());
+    // A plain click only focuses: the drag starts once the pointer has moved
+    // past the drag distance.
+    if (!m_dragging) {
+        const QPointF moved = event->globalPosition() - *m_press;
 
-        if (moved < QGuiApplication::styleHints()->startDragDistance()) {
+        if (moved.manhattanLength() < QGuiApplication::styleHints()->startDragDistance()) {
             return;
         }
 
-        QSplitterHandle* handle = Splitter::handleAbove(parentWidget());
-
-        if (handle == nullptr) {
-            return;
-        }
-
-        m_dragHandle = handle;
-        forwardMouseEvent(*handle, *m_press);
+        // The terminal has the keyboard: Escape is caught on its way there.
+        m_dragging = true;
+        setCursor(Qt::ClosedHandCursor);
+        qApp->installEventFilter(this);
     }
 
-    forwardMouseEvent(*m_dragHandle, *event);
+    Q_EMIT dragMoved(event->globalPosition().toPoint());
 }
 
 void PaneHeader::mouseReleaseEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
-        // Only a real drag reaches the divider, so a click doesn't send the
-        // daemon unchanged ratios (DividerHandle reports every release).
-        if (m_dragHandle != nullptr) {
-            forwardMouseEvent(*m_dragHandle, *event);
-        }
-
+        const bool dropped = m_dragging;
         m_press.reset();
-        m_dragHandle = nullptr;
+
+        if (dropped) {
+            m_dragging = false;
+            unsetCursor();
+            qApp->removeEventFilter(this);
+            Q_EMIT dragDropped(event->globalPosition().toPoint());
+        }
     }
 
     QWidget::mouseReleaseEvent(event);
@@ -168,25 +168,44 @@ void PaneHeader::mouseDoubleClickEvent(QMouseEvent* event)
 
     // The second press focuses like the first; no drag starts from it.
     m_press.reset();
-    m_dragHandle = nullptr;
     Q_EMIT pressed();
     Q_EMIT doubleClicked();
 }
 
-void PaneHeader::refreshCursor()
+void PaneHeader::cancelDrag()
 {
-    if (Splitter::handleAbove(parentWidget()) != nullptr) {
-        setCursor(Qt::SplitVCursor);
-    } else {
+    m_press.reset();
+
+    if (m_dragging) {
+        m_dragging = false;
         unsetCursor();
+        qApp->removeEventFilter(this);
+        Q_EMIT dragCancelled();
     }
 }
 
-void PaneHeader::enterEvent(QEnterEvent* event)
+bool PaneHeader::eventFilter(QObject* watched, QEvent* event)
 {
-    // The split tree can change any time, so this is checked on every entry.
-    refreshCursor();
-    QWidget::enterEvent(event);
+    // Installed on the application only while dragging: Escape ends the
+    // drag instead of reaching the program in the terminal, and so does the
+    // window losing the pointer's attention (another window activated).
+    if (m_dragging && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast): the event type says it is one.
+        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            if (event->type() == QEvent::KeyPress) {
+                cancelDrag();
+            }
+
+            event->accept();
+            return true;
+        }
+    }
+
+    if (m_dragging && event->type() == QEvent::ApplicationDeactivate) {
+        cancelDrag();
+    }
+
+    return QWidget::eventFilter(watched, event);
 }
 
 void PaneHeader::resizeEvent(QResizeEvent* /*event*/)
@@ -223,6 +242,16 @@ PaneFrame::PaneFrame(DaemonClient& daemon, protocol::PaneId pane, QWidget* paren
     connect(m_header, &PaneHeader::doubleClicked, this, [this] {
         Q_EMIT zoomRequested(m_view->pane());
     });
+
+    connect(m_header, &PaneHeader::dragMoved, this, [this](QPoint globalPosition) {
+        Q_EMIT moveDragged(m_view->pane(), globalPosition);
+    });
+
+    connect(m_header, &PaneHeader::dragDropped, this, [this](QPoint globalPosition) {
+        Q_EMIT moveDropped(m_view->pane(), globalPosition);
+    });
+
+    connect(m_header, &PaneHeader::dragCancelled, this, &PaneFrame::moveCancelled);
 }
 
 PaneFrame::~PaneFrame() = default;

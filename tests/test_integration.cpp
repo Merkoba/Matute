@@ -51,9 +51,8 @@ private Q_SLOTS:
     void selectionTextFollowsDroppedRows();
     void notifyUpdatesState();
     void notifyOutsideMatuteIsSilent();
-    void notifyClaudeHook();
-    void installAndUninstallHooks();
-    void interruptedHookedTurnEndsViaOsc7501();
+    void leftoverClaudeHookDoesNothing();
+    void programStatusDrivesTheAgentState();
     void sessionRestore();
     void shellExitClosesTab();
     void paneMetaNamesTheRunningProgram();
@@ -124,8 +123,6 @@ void TestIntegration::initTestCase()
     m_env.remove(QStringLiteral("MATUTE_SOCKET"));
     m_env.remove(QStringLiteral("MATUTE_PANE_ID"));
 
-    // Hook commands default to $CLAUDE_CONFIG_DIR/settings.json: never the real one.
-    m_env.insert(QStringLiteral("CLAUDE_CONFIG_DIR"), m_dir.filePath(QStringLiteral("claude")));
     m_daemon.setProcessEnvironment(m_env);
     m_daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     m_daemon.start(QStringLiteral(MATUTED_PATH), {});
@@ -1213,7 +1210,6 @@ void TestIntegration::notifyUpdatesState()
     QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("needs_input"));
     QCOMPARE(agent.value(QLatin1String("name")).toString(), QStringLiteral("claude"));
     QCOMPARE(agent.value(QLatin1String("message")).toString(), QStringLiteral("permission"));
-    QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), true);
 }
 
 void TestIntegration::notifyOutsideMatuteIsSilent()
@@ -1250,147 +1246,50 @@ QJsonObject TestIntegration::onlyPaneAgent()
     return panes.at(0).toObject().value(QLatin1String("agent")).toObject();
 }
 
-void TestIntegration::notifyClaudeHook()
+// Hooks an older Matute left in Claude Code's settings still run
+// `notify --claude-hook` on every event: it does nothing now, quietly,
+// whatever it is fed.
+void TestIntegration::leftoverClaudeHookDoesNothing()
 {
     QProcessEnvironment inPane;
     inPane.insert(QStringLiteral("MATUTE_PANE_ID"), QStringLiteral("1"));
+    ctl({QStringLiteral("notify"), QStringLiteral("--state"), QStringLiteral("none")}, inPane);
     const QStringList hook = {QStringLiteral("notify"), QStringLiteral("--agent"), QStringLiteral("claude"), QStringLiteral("--claude-hook")};
-
-    // Payload -> state, silently.
-    Result result = ctl(hook, inPane, R"({"hook_event_name":"PermissionRequest","tool_name":"Bash"})");
+    const Result result = ctl(hook, inPane, R"({"hook_event_name":"PermissionRequest","tool_name":"Bash"})");
     QCOMPARE(result.exitCode, 0);
     QVERIFY(result.out.isEmpty() && result.err.isEmpty());
-    QJsonObject agent = onlyPaneAgent();
-    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("needs_input"));
-    QCOMPARE(agent.value(QLatin1String("message")).toString(), QStringLiteral("Permission: Bash"));
-    QCOMPARE(agent.value(QLatin1String("name")).toString(), QStringLiteral("claude"));
+    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("none"));
 
-    // An idle_prompt notification changes nothing.
-    ctl(hook, inPane, R"({"hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting"})");
-    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("needs_input"));
-
-    // A payload far over the read limit still maps (PostToolUse -> working).
-    QByteArray huge = R"({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":{"content":")";
-    huge.append(QByteArray(qsizetype{4} * 1024 * 1024, 'x'));
-    huge.append(R"("}})");
-    result = ctl(hook, inPane, huge);
-    QCOMPARE(result.exitCode, 0);
-    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("working"));
-
-    // A message over the daemon's limit (a long final answer) is clipped,
-    // not rejected: the turn still ends.
-    QByteArray failure = R"({"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":")";
-    failure.append(QByteArray(10000, 'y'));
-    failure.append(R"("})");
-    result = ctl(hook, inPane, failure);
-    QCOMPARE(result.exitCode, 0);
-    agent = onlyPaneAgent();
-    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("done"));
-    QVERIFY(agent.value(QLatin1String("message")).toString().startsWith(QStringLiteral("yyy")));
-
-    // stdin that never closes: the budget still ends it quickly (startup
-    // under the sanitizers included, hence the generous bound).
-    QElapsedTimer clock;
-    clock.start();
-    result = ctl(hook, inPane, R"({"hook_event_name":"Stop")", true);
-    QCOMPARE(result.exitCode, 0);
-    QVERIFY2(clock.elapsed() < 3000, qPrintable(QString::number(clock.elapsed())));
-
-    // Outside a pane it neither reads stdin nor waits.
-    clock.restart();
-    result = ctl(hook, {}, "{}", true);
-    QCOMPARE(result.exitCode, 0);
-    QVERIFY2(clock.elapsed() < 3000, qPrintable(QString::number(clock.elapsed())));
-    QVERIFY(result.out.isEmpty() && result.err.isEmpty());
-
-    // SessionEnd unregisters the pane.
-    ctl(hook, inPane, R"({"hook_event_name":"SessionEnd","reason":"other"})");
-    agent = onlyPaneAgent();
-    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("none"));
-    QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), false);
+    // The commands that managed them are gone.
+    QCOMPARE(ctl({QStringLiteral("install-hooks"), QStringLiteral("claude")}).exitCode, 2);
 }
 
-void TestIntegration::installAndUninstallHooks()
-{
-    const QString settings = m_dir.filePath(QStringLiteral("claude/settings.json"));
-    QVERIFY(!QFile::exists(settings));
-
-    // Declining changes nothing.
-    Result result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude")}, {}, "n\n");
-    QCOMPARE(result.exitCode, 1);
-    QVERIFY(result.out.contains(QStringLiteral("Add Matute's hook to: SessionStart")));
-    QVERIFY(result.out.contains(QStringLiteral("Nothing changed.")));
-    QVERIFY(!QFile::exists(settings));
-
-    // Accepting writes the default file ($CLAUDE_CONFIG_DIR) with our absolute path.
-    result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude")}, {}, "y\n");
-    QCOMPARE(result.exitCode, 0);
-    QFile file(settings);
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    const QByteArray installed = file.readAll();
-    file.close();
-    const QString expected = QLatin1Char('\'') + QStringLiteral(MATUTECTL_PATH) + QStringLiteral("' notify --agent claude --claude-hook");
-    QVERIFY(QString::fromUtf8(installed).contains(expected));
-    const QJsonObject hooks = QJsonDocument::fromJson(installed).object().value(QLatin1String("hooks")).toObject();
-    QVERIFY(hooks.contains(QLatin1String("PermissionRequest")));
-    QVERIFY(hooks.contains(QLatin1String("SessionEnd")));
-
-    // Again: nothing to do, file untouched, no backup.
-    result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude"), QStringLiteral("--yes")});
-    QCOMPARE(result.exitCode, 0);
-    QVERIFY(result.out.contains(QStringLiteral("already installed")));
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), installed);
-    file.close();
-    QCOMPARE(QDir(m_dir.filePath(QStringLiteral("claude"))).entryList(QDir::Files).size(), 1);
-
-    // --settings targets another file; uninstall restores the user's content.
-    const QString other = m_dir.filePath(QStringLiteral("other.json"));
-    QFile otherFile(other);
-    QVERIFY(otherFile.open(QIODevice::WriteOnly));
-    otherFile.write("{\"model\": \"opus\"}\n");
-    otherFile.close();
-    result = ctl({QStringLiteral("install-hooks"), QStringLiteral("claude"), QStringLiteral("--settings"), other, QStringLiteral("--yes")});
-    QCOMPARE(result.exitCode, 0);
-    QVERIFY(result.out.contains(QStringLiteral("Backup: ") + other + QStringLiteral(".matute-backup-")));
-    result = ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--settings"), other, QStringLiteral("-y")});
-    QCOMPARE(result.exitCode, 0);
-    QVERIFY(otherFile.open(QIODevice::ReadOnly));
-    QCOMPARE(otherFile.readAll(), QByteArray("{\n  \"model\": \"opus\"\n}\n"));
-    otherFile.close();
-
-    // Usage errors.
-    QCOMPARE(ctl({QStringLiteral("install-hooks")}).exitCode, 2);
-    QCOMPARE(ctl({QStringLiteral("install-hooks"), QStringLiteral("codex")}).exitCode, 2);
-    QCOMPARE(ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--bogus")}).exitCode, 2);
-
-    // Clean up the default file through the command itself.
-    result = ctl({QStringLiteral("uninstall-hooks"), QStringLiteral("claude"), QStringLiteral("--yes")});
-    QCOMPARE(result.exitCode, 0);
-    QVERIFY(result.out.contains(QStringLiteral("Removed.")));
-}
-
-void TestIntegration::interruptedHookedTurnEndsViaOsc7501()
+// What agents send by themselves (OSC 7501) sets the pane's state, with a
+// word for what a blocked one waits for when it sends no message.
+void TestIntegration::programStatusDrivesTheAgentState()
 {
     QProcessEnvironment inPane;
     inPane.insert(QStringLiteral("MATUTE_PANE_ID"), QStringLiteral("1"));
-    ctl({QStringLiteral("notify"), QStringLiteral("--agent"), QStringLiteral("claude"), QStringLiteral("--claude-hook")}, inPane, R"({"hook_event_name":"UserPromptSubmit"})");
-    QCOMPARE(onlyPaneAgent().value(QLatin1String("state")).toString(), QStringLiteral("working"));
 
-    // The test shell echoes the line, so the sequence reaches the terminal:
-    // Claude reporting idle after an Esc (no Stop hook fires for that).
+    const auto waitForState = [this](QLatin1StringView state) {
+        QDeadlineTimer deadline(5000);
+
+        while (onlyPaneAgent().value(QLatin1String("state")).toString() != state && !deadline.hasExpired()) {
+            QThread::msleep(20);
+        }
+
+        return onlyPaneAgent();
+    };
+
+    // The test shell echoes the line, so the sequence reaches the terminal.
+    ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral(R"(\e]7501;state=blocked:kind=permission:app=claude-code\e\\\n)")});
+    QJsonObject agent = waitForState(QLatin1StringView("needs_input"));
+    QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("needs_input"));
+    QCOMPARE(agent.value(QLatin1String("name")).toString(), QStringLiteral("claude"));
+    QCOMPARE(agent.value(QLatin1String("message")).toString(), QStringLiteral("Permission"));
     ctl({QStringLiteral("send-text"), QStringLiteral("1"), QStringLiteral(R"(\e]7501;state=idle:app=claude-code\e\\\n)")});
-
-    QDeadlineTimer deadline(5000);
-
-    while (onlyPaneAgent().value(QLatin1String("state")).toString() != QLatin1String("idle") && !deadline.hasExpired()) {
-        QThread::msleep(20);
-    }
-
-    const QJsonObject agent = onlyPaneAgent();
+    agent = waitForState(QLatin1StringView("idle"));
     QCOMPARE(agent.value(QLatin1String("state")).toString(), QStringLiteral("idle"));
-    QCOMPARE(agent.value(QLatin1String("hooked")).toBool(), true);
-
     ctl({QStringLiteral("notify"), QStringLiteral("--state"), QStringLiteral("none")}, inPane);
 }
 

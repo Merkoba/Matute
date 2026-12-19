@@ -5,11 +5,11 @@
 
 #include "protocol/layout.h"
 
-#include <QPointer>
-#include <QSplitterHandle>
+#include <QPoint>
+#include <QPointF>
 #include <QWidget>
 
-#include <memory>
+#include <optional>
 
 namespace matute::client {
 
@@ -19,10 +19,13 @@ class TerminalView;
 
 // The slim bar on top of a pane in a split tab: the pane's title and
 // directory on the left, a close button on the right. Pressing the bar
-// focuses the pane; dragging it up or down moves the split divider right
-// above it (Splitter::handleAbove), and the bar shows the resize cursor
-// whenever there is such a divider, and a right-click opens that divider's
-// menu; double-clicking the bar zooms the pane or ends its zoom. The close button asks for the pane to be closed.
+// focuses the pane; dragging it moves the pane (dragMoved while the pointer
+// travels, then dragDropped, or dragCancelled on Escape or a right press:
+// the owner shows where the pane would land and moves it); a right-click
+// opens the menu of the divider right above it (Splitter::handleAbove);
+// double-clicking the bar zooms the pane or ends its zoom. The close button
+// asks for the pane to be closed. The divider above is dragged by its own
+// strip along the bar's top edge (splitter.cpp), not by the bar.
 class PaneHeader : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(PaneHeader)
@@ -40,11 +43,8 @@ public:
     // The close button's tooltip again with the current Close Pane key.
     void refreshShortcut();
 
-    // The bar drags the divider above it, so it shows the resize cursor,
-    // unless nothing lies above (the pane sits at the top of its tab or is
-    // zoomed). Checked on every entry; TerminalArea calls it too, since a
-    // zoom changes it under a resting mouse.
-    void refreshCursor();
+    // True while the bar is being dragged (past the drag distance).
+    [[nodiscard]] bool dragging() const { return m_dragging; }
 
     [[nodiscard]] const QString& title() const { return m_title; }
     [[nodiscard]] IconButton* closeButton() const { return m_close; }
@@ -56,14 +56,23 @@ Q_SIGNALS:
     void doubleClicked();
     void closeClicked();
 
+    // The bar is being dragged and the pointer is at this global position.
+    void dragMoved(QPoint globalPosition);
+
+    // The drag ended with a release there.
+    void dragDropped(QPoint globalPosition);
+
+    // The drag ended without a drop.
+    void dragCancelled();
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     IconButton* m_close;
@@ -71,10 +80,13 @@ private:
     QString m_cwd;
     bool m_focused = false;
 
-    // The left press that may turn into a divider drag, and the handle being
-    // dragged once the mouse moved far enough (null before that).
-    std::unique_ptr<QMouseEvent> m_press;
-    QPointer<QSplitterHandle> m_dragHandle;
+    // Ends a drag in progress without a drop.
+    void cancelDrag();
+
+    // Where the left press that may turn into a drag happened (global), and
+    // whether the pointer has moved far enough from it to be one.
+    std::optional<QPointF> m_press;
+    bool m_dragging = false;
 };
 
 // What TerminalArea puts in its splitters for each pane: a PaneHeader
@@ -96,6 +108,12 @@ Q_SIGNALS:
 
     // The header was double-clicked.
     void zoomRequested(matute::protocol::PaneId pane);
+
+    // The header is being dragged (PaneHeader::dragMoved), was dropped, or
+    // its drag was cancelled.
+    void moveDragged(matute::protocol::PaneId pane, QPoint globalPosition);
+    void moveDropped(matute::protocol::PaneId pane, QPoint globalPosition);
+    void moveCancelled();
 
 private:
     PaneHeader* m_header;

@@ -12,13 +12,13 @@ class TestAgentState : public QObject {
     Q_OBJECT
 
 private Q_SLOTS:
-    void hookRegistersPane();
-    void sessionEndUnregisters();
+    void notifySetsState();
+    void notifyNoneForgetsTheAgent();
     void doneAcknowledgedByInput();
     void doneAcknowledgedByFocus();
     void inputDoesNotClearOtherStates();
     void needsInputClearedByWorking();
-    void programStatusIgnoredWhenHooked();
+    void programStatusFollowsNotify();
     void programStatusMapping();
     void programStatusChildRecordsIgnored();
     void promptStartEndsWorking();
@@ -35,24 +35,22 @@ static ProgramStatusReport report(ProgramStatusReport::State state, QString app 
     return out;
 }
 
-void TestAgentState::hookRegistersPane()
+void TestAgentState::notifySetsState()
 {
     AgentStatus status;
-    QVERIFY(applyHookReport(status, AgentState::Idle, QStringLiteral("claude"), {}));
-    QVERIFY(status.hooked);
+    QVERIFY(applyNotify(status, AgentState::Idle, QStringLiteral("claude"), {}));
     QCOMPARE(status.state, AgentState::Idle);
     QCOMPARE(status.agent, QStringLiteral("claude"));
 
     // Same report again: no change.
-    QVERIFY(!applyHookReport(status, AgentState::Idle, QStringLiteral("claude"), {}));
+    QVERIFY(!applyNotify(status, AgentState::Idle, QStringLiteral("claude"), {}));
 }
 
-void TestAgentState::sessionEndUnregisters()
+void TestAgentState::notifyNoneForgetsTheAgent()
 {
     AgentStatus status;
-    applyHookReport(status, AgentState::Working, QStringLiteral("claude"), {});
-    QVERIFY(applyHookReport(status, AgentState::None, QStringLiteral("claude"), {}));
-    QVERIFY(!status.hooked);
+    applyNotify(status, AgentState::Working, QStringLiteral("claude"), {});
+    QVERIFY(applyNotify(status, AgentState::None, QStringLiteral("claude"), {}));
     QCOMPARE(status.state, AgentState::None);
     QVERIFY(status.agent.isEmpty());
 }
@@ -60,17 +58,16 @@ void TestAgentState::sessionEndUnregisters()
 void TestAgentState::doneAcknowledgedByInput()
 {
     AgentStatus status;
-    applyHookReport(status, AgentState::Done, QStringLiteral("claude"), QStringLiteral("finished"));
+    applyNotify(status, AgentState::Done, QStringLiteral("claude"), QStringLiteral("finished"));
     QVERIFY(applyUserInput(status));
     QCOMPARE(status.state, AgentState::Idle);
     QVERIFY(status.message.isEmpty());
-    QVERIFY(status.hooked);
 }
 
 void TestAgentState::doneAcknowledgedByFocus()
 {
     AgentStatus status;
-    applyHookReport(status, AgentState::Done, {}, {});
+    applyNotify(status, AgentState::Done, {}, {});
     QVERIFY(applyFocusArrived(status));
     QCOMPARE(status.state, AgentState::Idle);
 }
@@ -79,7 +76,7 @@ void TestAgentState::inputDoesNotClearOtherStates()
 {
     for (const AgentState state : {AgentState::Working, AgentState::NeedsInput, AgentState::Idle}) {
         AgentStatus status;
-        applyHookReport(status, state, {}, {});
+        applyNotify(status, state, {}, {});
         QVERIFY(!applyUserInput(status));
         QVERIFY(!applyFocusArrived(status));
         QCOMPARE(status.state, state);
@@ -89,40 +86,28 @@ void TestAgentState::inputDoesNotClearOtherStates()
 void TestAgentState::needsInputClearedByWorking()
 {
     AgentStatus status;
-    applyHookReport(status, AgentState::NeedsInput, {}, QStringLiteral("permission"));
-    QVERIFY(applyHookReport(status, AgentState::Working, {}, {}));
+    applyNotify(status, AgentState::NeedsInput, {}, QStringLiteral("permission"));
+    QVERIFY(applyNotify(status, AgentState::Working, {}, {}));
     QCOMPARE(status.state, AgentState::Working);
 }
 
-void TestAgentState::programStatusIgnoredWhenHooked()
+// A pane a script reported with matutectl notify takes a program's own
+// reports like any other: the last report wins.
+void TestAgentState::programStatusFollowsNotify()
 {
     using State = ProgramStatusReport::State;
     AgentStatus status;
-    applyHookReport(status, AgentState::Idle, QStringLiteral("claude"), {});
-
-    // Nothing starts or blocks a hooked pane but its hooks.
-    QVERIFY(!applyProgramStatus(status, report(State::Working)));
-    QVERIFY(!applyProgramStatus(status, report(State::Blocked)));
-    QVERIFY(!applyProgramStatus(status, report(State::Done)));
-    QVERIFY(!applyProgramStatus(status, report(State::Clear)));
-    QCOMPARE(status.state, AgentState::Idle);
-
-    // Interrupted turn (no Stop hook): idle from OSC 7501 ends working.
-    applyHookReport(status, AgentState::Working, QStringLiteral("claude"), {});
-    QVERIFY(applyProgramStatus(status, report(State::Idle, QStringLiteral("claude-code"))));
-    QCOMPARE(status.state, AgentState::Idle);
-    QVERIFY(status.hooked);
+    applyNotify(status, AgentState::Idle, QStringLiteral("mytool"), {});
+    QVERIFY(applyProgramStatus(status, report(State::Working, QStringLiteral("claude-code"))));
+    QCOMPARE(status.state, AgentState::Working);
     QCOMPARE(status.agent, QStringLiteral("claude"));
-
-    // Denied permission: needs_input ends the same way; done/error too.
-    applyHookReport(status, AgentState::NeedsInput, QStringLiteral("claude"), QStringLiteral("Permission: Bash"));
-    QVERIFY(!applyProgramStatus(status, report(State::Working)));
-    QVERIFY(applyProgramStatus(status, report(State::Error)));
-    QCOMPARE(status.state, AgentState::Done);
-    QCOMPARE(status.message, QStringLiteral("error"));
+    QVERIFY(applyNotify(status, AgentState::NeedsInput, {}, QStringLiteral("Permission: Bash")));
+    QVERIFY(applyProgramStatus(status, report(State::Idle)));
+    QCOMPARE(status.state, AgentState::Idle);
+    QVERIFY(status.message.isEmpty());
 
     // Child records stay ignored.
-    applyHookReport(status, AgentState::Working, QStringLiteral("claude"), {});
+    applyNotify(status, AgentState::Working, QStringLiteral("claude"), {});
     QVERIFY(!applyProgramStatus(status, report(State::Idle, {}, QStringLiteral("child"))));
     QCOMPARE(status.state, AgentState::Working);
 }
@@ -133,10 +118,19 @@ void TestAgentState::programStatusMapping()
     QVERIFY(applyProgramStatus(status, report(ProgramStatusReport::State::Working, QStringLiteral("claude-code"))));
     QCOMPARE(status.state, AgentState::Working);
     QCOMPARE(status.agent, QStringLiteral("claude"));
-    QVERIFY(!status.hooked);
 
     QVERIFY(applyProgramStatus(status, report(ProgramStatusReport::State::Blocked)));
     QCOMPARE(status.state, AgentState::NeedsInput);
+    QVERIFY(status.message.isEmpty());
+
+    // What it waits for stands in for a message it didn't send.
+    ProgramStatusReport permission = report(ProgramStatusReport::State::Blocked);
+    permission.kind = ProgramStatusReport::Kind::Permission;
+    QVERIFY(applyProgramStatus(status, permission));
+    QCOMPARE(status.message, QStringLiteral("Permission"));
+    permission.message = QStringLiteral("Bash: rm -rf build");
+    QVERIFY(applyProgramStatus(status, permission));
+    QCOMPARE(status.message, QStringLiteral("Bash: rm -rf build"));
 
     QVERIFY(applyProgramStatus(status, report(ProgramStatusReport::State::Error)));
     QCOMPARE(status.state, AgentState::Done);
@@ -165,19 +159,12 @@ void TestAgentState::promptStartEndsWorking()
     QVERIFY(!applyPromptStart(status));
     QCOMPARE(status.state, AgentState::Done);
 
-    // A hooked agent that was mid-turn when the shell prompt came back is gone.
-    AgentStatus hooked;
-    applyHookReport(hooked, AgentState::Working, QStringLiteral("claude"), {});
-    QVERIFY(applyPromptStart(hooked));
-    QCOMPARE(hooked.state, AgentState::None);
-    QVERIFY(!hooked.hooked);
-    QVERIFY(hooked.agent.isEmpty());
-
-    // One that finished keeps its check (and registration) until seen.
-    applyHookReport(hooked, AgentState::Done, QStringLiteral("claude"), {});
-    QVERIFY(!applyPromptStart(hooked));
-    QCOMPARE(hooked.state, AgentState::Done);
-    QVERIFY(hooked.hooked);
+    // The same for a state a script set: the prompt is back, the work is over.
+    AgentStatus notified;
+    applyNotify(notified, AgentState::NeedsInput, QStringLiteral("mytool"), QStringLiteral("waiting"));
+    QVERIFY(applyPromptStart(notified));
+    QCOMPARE(notified.state, AgentState::Idle);
+    QVERIFY(notified.message.isEmpty());
 }
 
 void TestAgentState::sanitizeStripsControlAndBidi()

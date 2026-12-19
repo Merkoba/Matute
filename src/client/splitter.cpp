@@ -59,13 +59,14 @@ public:
     DividerHandle& operator=(DividerHandle&&) = delete;
 
     // Centers the strip on the line and keeps it above the panes. The 0px
-    // divider under pane headers gets no strip: the headers drag it.
+    // divider under pane headers has no line: its strip lies along the top
+    // edge of the headers below it, most of it on them, so the last text row
+    // of the pane above stays clickable.
     void placeStrip()
     {
         // Qt keeps an invisible 4px grab area around a handle of 1px or less,
-        // over the pane above and the header below. At 0px the header is the
-        // only handle, so the area lets clicks through to them; the header's
-        // forwarded drags (forwardMouseEvent) are sent directly and still arrive.
+        // over the pane above and the header below. At 0px the strip is the
+        // handle, so the area lets clicks through to them.
         setAttribute(Qt::WA_TransparentForMouseEvents, !visibleLine());
 
         // The splitter may have deleted the strip already (see the destructor).
@@ -76,7 +77,9 @@ public:
         }
 
         if (!visibleLine()) {
-            strip->hide();
+            strip->setGeometry(geometry().adjusted(0, -theme::kHeaderDividerGrabAbove, 0, theme::kHeaderDividerGrabBelow));
+            strip->setVisible(isVisible());
+            strip->raise();
             return;
         }
 
@@ -230,7 +233,7 @@ void Splitter::refreshDividers()
 {
     setHandleWidth(dividerWidth(orientation()));
 
-    // The strips follow the handles' new geometry (or hide for 0px ones), and
+    // The strips follow the handles' new geometry, and
     // the handles repaint (the gap follows the background settings).
     for (int i = 1; i < count(); ++i) {
         if (auto* divider = dynamic_cast<DividerHandle*>(handle(i))) {

@@ -991,6 +991,32 @@ int TabList::indexAt(QPoint position) const
     return -1;
 }
 
+TabList::PaneDrop TabList::paneDropAt(QPoint position) const
+{
+    if (!rect().contains(position)) {
+        return {};
+    }
+
+    if (const int index = indexAt(position); index >= 0) {
+        return {.kind = PaneDrop::Kind::Tab, .tab = tabAt(index).id};
+    }
+
+    // Below the last row; the gaps between rows take nothing.
+    if (position.y() + m_scroll >= rowsHeight() - kRowGap) {
+        return {.kind = PaneDrop::Kind::NewTab};
+    }
+
+    return {};
+}
+
+void TabList::setPaneDrop(const PaneDrop& drop)
+{
+    if (drop != m_paneDrop) {
+        m_paneDrop = drop;
+        update();
+    }
+}
+
 int TabList::rowsHeight() const
 {
     const int count = visibleCount();
@@ -1090,6 +1116,24 @@ void TabList::paintEvent(QPaintEvent* /*event*/)
         painter.setFont(theme::uiFont(theme::kUiSmallPx + 1));
         painter.setPen(theme::color(theme::kTextMuted));
         painter.drawText(QRect(kListInset, kRowGap, width() - (2 * kListInset), theme::kTabRowHeight), Qt::AlignCenter, QStringLiteral("No matching tabs"));
+    }
+
+    // A pane dragged over the list: the row that would take it, or the
+    // slot of the tab it would become.
+    if (m_paneDrop.kind != PaneDrop::Kind::None) {
+        const bool newTab = m_paneDrop.kind == PaneDrop::Kind::NewTab;
+        const QRectF spot = newTab ? rowRectAt(visibleCount()) : rowRect(m_paneDrop.tab);
+        QColor wash = theme::color(theme::kAccent);
+        wash.setAlphaF(kSelectedAlpha);
+        painter.setBrush(wash);
+        painter.setPen(QPen(theme::color(theme::kAccent), 1.5, newTab ? Qt::DashLine : Qt::SolidLine));
+        painter.drawRoundedRect(spot.adjusted(0.75, 0.75, -0.75, -0.75), theme::kRadiusButton, theme::kRadiusButton);
+
+        if (newTab) {
+            painter.setFont(theme::uiFont(theme::kUiSmallPx + 1, QFont::Medium));
+            painter.setPen(theme::color(theme::kText));
+            painter.drawText(spot, Qt::AlignCenter, QStringLiteral("New tab"));
+        }
     }
 
     paintScrollIndicator(painter);

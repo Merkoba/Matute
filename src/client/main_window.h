@@ -25,10 +25,6 @@ namespace matute::client {
 class AppHeader;
 class Notifier;
 
-// The matutectl written into hook commands: next to this executable (as
-// invoked, symlinks kept), else the build tree's, else $PATH; empty if none.
-QString matutectlPath();
-
 class CommandPalette;
 class Overlay;
 class PopupMenu;
@@ -144,6 +140,12 @@ public:
     // or the New Tab picker's "Edit Layouts…").
     void openLayouts();
 
+    // The command palette's "Save Tab as Layout…": the Layouts window with a
+    // new, unsaved layout that opens a tab like the active one (its splits
+    // and sizes, name, color, icon and directories; no commands). A message
+    // instead when the tab is more than a layout holds.
+    void saveTabAsLayout();
+
     // Sets background.animation in the user's file (the sidebar switcher):
     // the value is replaced in place or added, saved, and applied like any
     // other change. A file with errors refuses the save (the banner says why).
@@ -170,12 +172,6 @@ public:
     [[nodiscard]] LayoutsWindow* layoutsWindow() const;
     [[nodiscard]] SettingsStore& settingsStore() const { return *m_settings; }
     [[nodiscard]] SettingsBanner& settingsBanner() const { return *m_settingsBanner; }
-
-    // "Install/Remove Claude Code Hooks…": the same plan/apply code as
-    // matutectl (ctl/hook_setup.h) on the default settings file, shown as a
-    // confirmation overlay, then a result overlay. animate = false skips the
-    // fades (screenshots).
-    void manageClaudeHooks(bool install, bool animate = true);
 
     // "Quit and Kill All Sessions…": asks, then daemon.shutdown
     // {kill_sessions} and closes the window.
@@ -262,7 +258,8 @@ private:
     // shown).
     void cycleTab(int step);
 
-    // Action::GoBack: activates the tab after the active one in m_recentTabs
+    // Action::GoBack: first to a pane asking for attention (attentionTarget),
+    // each one once; then activates the tab after the active one in m_recentTabs
     // (wrapping). The order only changes once a tab has stayed active for
     // kTabVisitDelay, so repeating it quickly walks further back. Tabs hidden
     // by the sidebar filter are skipped (nothing when no other tab is shown).
@@ -270,6 +267,27 @@ private:
 
     // The tab goBack would activate; 0 when there is nowhere to go.
     [[nodiscard]] protocol::TabId goBackTarget() const;
+
+    // The pane Go Back goes to before it walks the visit order: one whose
+    // agent needs input (the longest-waiting first), else one that is done,
+    // that Go Back has not gone to yet since it got that way. Never the pane
+    // being looked at. With tabs.sticky-filter on, only panes of the tabs the
+    // filter shows. 0 when no pane asks for attention.
+    [[nodiscard]] protocol::PaneId attentionTarget() const;
+
+    // A pane dragged by its header with the pointer at a global position:
+    // marks where it would land (half of another pane or its place, a tab's
+    // row in the sidebar, or the empty space below the rows for a tab of its
+    // own) and returns the pane.move params of that drop; empty, with every
+    // mark cleared, where a drop does nothing.
+    QJsonObject markPaneDrop(protocol::PaneId pane, QPoint globalPosition);
+
+    // Clears the marks of markPaneDrop.
+    void clearPaneDrop();
+
+    // Enables the Go Back buttons while there is somewhere to go and marks
+    // them while that is a pane asking for attention.
+    void updateGoBackButtons();
 
     // Keeps m_recentTabs in step with a new layout: closed tabs leave, new
     // ones join at the end, and a changed active tab (re)starts m_visitTimer.
@@ -341,8 +359,8 @@ private:
     // that leaves those states withdraws its notification.
     void notifyAgentChange(protocol::PaneId pane, protocol::AgentState previous);
 
-    // OSC 9/777 from a pane without hooks, under the same visibility rule.
-    void notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool hooked);
+    // OSC 9/777 from a pane with no agent reporting, under the same visibility rule.
+    void notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool fromAgent);
 
     // Withdraws notifications of panes that are visible now or gone.
     void withdrawSeenNotifications();
@@ -386,6 +404,13 @@ private:
     // counts as visited when m_visitTimer fires with it still active.
     std::vector<protocol::TabId> m_recentTabs;
     QTimer* m_visitTimer;
+
+    // Panes in needs_input or done, numbered in the order they got there
+    // (attentionTarget: the lowest number waited longest), and those Go Back
+    // already went to in their current state.
+    std::map<protocol::PaneId, std::uint64_t> m_attentionSince;
+    std::set<protocol::PaneId> m_attentionOffered;
+    std::uint64_t m_attentionCount = 0;
 
     // Latest title and directory of every pane (pane.meta, attach result).
     std::map<protocol::PaneId, PaneInfo> m_panes;

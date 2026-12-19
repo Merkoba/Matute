@@ -28,7 +28,6 @@
 #include "common/web_token.h"
 #include "config/color_themes.h"
 #include "config/tab_symbols.h"
-#include "ctl/hook_setup.h"
 #include "ctl/layout_template.h"
 #include "ctl/web_address.h"
 
@@ -52,6 +51,7 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <array>
 #include <expected>
 #include <memory>
 #include <set>
@@ -257,11 +257,7 @@ MainWindow::MainWindow(QWidget* parent)
     // The Go Back button is dimmed while it has nowhere to go: a single tab,
     // or a filter showing no other tab. Every layout and filter change ends
     // up here.
-    connect(m_tabs, &TabList::visibleTabsChanged, this, [this] {
-        const bool enabled = goBackTarget() != 0;
-        m_titleBar->actions().setGoBackEnabled(enabled);
-        m_sidebar->actions().setGoBackEnabled(enabled);
-    });
+    connect(m_tabs, &TabList::visibleTabsChanged, this, &MainWindow::updateGoBackButtons);
 
     // The x button and the tab menu always ask about running programs;
     // about idle tabs only while tabs.confirm-close is on.
@@ -338,6 +334,19 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_area, &TerminalArea::focusRequested, this, [this](protocol::PaneId pane) {
         m_daemon->request(method::kPaneFocus, paneParams(pane));
+    });
+
+    // A pane header dragged: show where the pane would land, move it on the drop.
+    connect(m_area, &TerminalArea::paneDragged, this, &MainWindow::markPaneDrop);
+    connect(m_area, &TerminalArea::paneDragCancelled, this, &MainWindow::clearPaneDrop);
+
+    connect(m_area, &TerminalArea::paneDropped, this, [this](protocol::PaneId pane, QPoint globalPosition) {
+        const QJsonObject move = markPaneDrop(pane, globalPosition);
+        clearPaneDrop();
+
+        if (!move.isEmpty()) {
+            m_daemon->request(method::kPaneMove, move);
+        }
     });
 
     connect(m_area, &TerminalArea::ratiosChanged, this, [this](protocol::NodeId node, const std::vector<double>& ratios) {
@@ -638,6 +647,54 @@ SettingsWindow* MainWindow::settingsWindow() const
     return m_settingsWindow;
 }
 
+void MainWindow::saveTabAsLayout()
+{
+    const protocol::TabLayout* tab = findTab(m_layout.activeTab);
+
+    if (tab == nullptr) {
+        return;
+    }
+
+    std::map<protocol::PaneId, ctl::TabPane> panes;
+
+    for (const protocol::PaneId pane : protocol::panesInOrder(tab->root)) {
+        const auto info = m_panes.find(pane);
+
+        // A pane on another host has no directory a new pane could start in.
+        if (info != m_panes.end()) {
+            panes.emplace(pane, ctl::TabPane{.name = info->second.program, .cwd = info->second.remoteHost.isEmpty() ? info->second.cwd : QString()});
+        }
+    }
+
+    auto layout = ctl::layoutFromTab(*tab, panes);
+
+    if (!layout) {
+        auto* card = new Overlay(this);
+        card->setTitle(QStringLiteral("This tab can\u2019t be a layout"));
+        card->setMessage(layout.error());
+        card->setButtons({Overlay::Button{.label = QStringLiteral("OK"), .kind = TextButton::Kind::Primary, .cancel = true, .accept = true}});
+        showOverlay(card);
+        return;
+    }
+
+    // The layout's name in the picker, from the tab's: "My Tab" -> "my-tab".
+    for (const QChar c : tab->name.toLower()) {
+        if (c.isLetterOrNumber()) {
+            layout->id.append(c);
+        } else if (!layout->id.isEmpty() && !layout->id.endsWith(QLatin1Char('-'))) {
+            layout->id.append(QLatin1Char('-'));
+        }
+    }
+
+    while (layout->id.endsWith(QLatin1Char('-'))) {
+        layout->id.chop(1);
+    }
+
+    // A file whose layouts can't be edited says why in the window itself.
+    openLayouts();
+    m_layoutsWindow->addDraftLayout(std::move(*layout));
+}
+
 void MainWindow::openLayouts()
 {
     if (m_layoutsWindow == nullptr) {
@@ -695,7 +752,17 @@ void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
     info.agentState = protocol::agentStateFromString(agent.value(QLatin1String("state")).toString()).value_or(protocol::AgentState::None);
     info.agentName = agent.value(QLatin1String("name")).toString();
     info.agentMessage = agent.value(QLatin1String("message")).toString();
-    info.hooked = agent.value(QLatin1String("hooked")).toBool();
+
+    // A new state is a new reason (or none) for Go Back to come here.
+    if (info.agentState != previous) {
+        m_attentionOffered.erase(pane);
+        m_attentionSince.erase(pane);
+
+        if (info.agentState == protocol::AgentState::NeedsInput || info.agentState == protocol::AgentState::Done) {
+            m_attentionSince.emplace(pane, ++m_attentionCount);
+        }
+    }
+
     paneInfoChanged();
 
     if (live && info.agentState != previous) {
@@ -754,13 +821,13 @@ void MainWindow::notifyAgentChange(protocol::PaneId pane, protocol::AgentState p
     m_notifier->show(pane, agentHeadline(info), info.agentMessage.isEmpty() ? tab : info.agentMessage + QLatin1Char('\n') + tab);
 }
 
-void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool hooked)
+void MainWindow::notifyFromPane(protocol::PaneId pane, const QString& title, const QString& body, bool fromAgent)
 {
     const protocol::TabId tab = tabOf(pane);
 
-    // An agent with hooks reports through them; its own OSC notifications
-    // would notify twice for one event.
-    if (hooked || tab == 0) {
+    // An agent that reports its state notifies through that; its own OSC
+    // notifications would notify twice for one event.
+    if (fromAgent || tab == 0) {
         return;
     }
 
@@ -829,6 +896,7 @@ void MainWindow::paneInfoChanged()
 
     m_area->setAttentionPanes(std::move(attention));
     m_area->setPaneLabels(std::move(labels));
+    updateGoBackButtons();
 }
 
 const protocol::TabLayout* MainWindow::findTab(protocol::TabId tab) const
@@ -1222,6 +1290,10 @@ void MainWindow::runAction(Action action)
     case Action::ScrollPageDown:
     case Action::ScrollToTop:
     case Action::ScrollToBottom:
+    case Action::PreviousCommand:
+    case Action::NextCommand:
+    case Action::CopyCommand:
+    case Action::CopyCommandOutput:
         break;
     }
 }
@@ -1268,8 +1340,112 @@ void MainWindow::cycleTab(int step)
 
 void MainWindow::goBack()
 {
+    if (const protocol::PaneId pane = attentionTarget(); pane != 0) {
+        // Once per state: an agent left waiting does not keep Go Back from
+        // reaching the others and, after them, the tabs used before.
+        m_attentionOffered.insert(pane);
+
+        // A filter hiding the tab would leave the sidebar without its row.
+        if (!std::ranges::contains(m_tabs->visibleTabs(), tabOf(pane))) {
+            m_sidebar->filterField()->clear();
+        }
+
+        m_daemon->request(method::kPaneFocus, paneParams(pane));
+        updateGoBackButtons();
+        return;
+    }
+
     if (const protocol::TabId target = goBackTarget(); target != 0) {
         activateTab(target);
+    }
+}
+
+QJsonObject MainWindow::markPaneDrop(protocol::PaneId pane, QPoint globalPosition)
+{
+    clearPaneDrop();
+    const protocol::TabLayout* tab = findTab(tabOf(pane));
+
+    if (tab == nullptr) {
+        return {};
+    }
+
+    QJsonObject move = paneParams(pane);
+
+    if (const auto zone = m_area->dropZoneAt(pane, m_area->mapFromGlobal(globalPosition)); zone) {
+        static constexpr std::array kPlaces = {QLatin1StringView("left"), QLatin1StringView("right"), QLatin1StringView("up"), QLatin1StringView("down"), QLatin1StringView("swap")};
+        m_area->showDropZone(zone->area);
+        move.insert(QStringLiteral("target"), static_cast<qint64>(zone->target));
+        move.insert(QStringLiteral("place"), kPlaces.at(static_cast<std::size_t>(zone->place)));
+        return move;
+    }
+
+    // The sidebar's list, while it shows.
+    const TabList::PaneDrop drop = m_tabs->isVisible() ? m_tabs->paneDropAt(m_tabs->mapFromGlobal(globalPosition)) : TabList::PaneDrop{};
+
+    // Onto its own tab, or out of a tab it is alone in: nothing to do.
+    if (drop.kind == TabList::PaneDrop::Kind::Tab && drop.tab != tab->id) {
+        move.insert(QStringLiteral("tab"), static_cast<qint64>(drop.tab));
+    } else if (drop.kind == TabList::PaneDrop::Kind::NewTab && !tab->root.isLeaf()) {
+        move.insert(QStringLiteral("new_tab"), true);
+    } else {
+        return {};
+    }
+
+    m_tabs->setPaneDrop(drop);
+    return move;
+}
+
+void MainWindow::clearPaneDrop()
+{
+    m_area->showDropZone({});
+    m_tabs->setPaneDrop({});
+}
+
+protocol::PaneId MainWindow::attentionTarget() const
+{
+    const protocol::TabLayout* active = findTab(m_layout.activeTab);
+    const protocol::PaneId watched = active == nullptr ? 0 : active->focusedPane;
+    const bool filtered = theme::settings().stickyFilter;
+    const std::vector<protocol::TabId> shown = filtered ? m_tabs->visibleTabs() : std::vector<protocol::TabId>{};
+    protocol::PaneId best = 0;
+    bool bestNeedsInput = false;
+    std::uint64_t bestSince = 0;
+
+    for (const auto& [pane, since] : m_attentionSince) {
+        const auto info = m_panes.find(pane);
+        const protocol::TabId tab = tabOf(pane);
+
+        if (info == m_panes.end() || tab == 0 || pane == watched || m_attentionOffered.contains(pane)) {
+            continue;
+        }
+
+        if (filtered && !std::ranges::contains(shown, tab)) {
+            continue;
+        }
+
+        // Needing input comes before being done; within a kind, the one
+        // that got there first.
+        const bool needsInput = info->second.agentState == protocol::AgentState::NeedsInput;
+        const bool better = best == 0 || (needsInput && !bestNeedsInput) || (needsInput == bestNeedsInput && since < bestSince);
+
+        if (better) {
+            best = pane;
+            bestNeedsInput = needsInput;
+            bestSince = since;
+        }
+    }
+
+    return best;
+}
+
+void MainWindow::updateGoBackButtons()
+{
+    const bool attention = attentionTarget() != 0;
+    const bool enabled = attention || goBackTarget() != 0;
+
+    for (ActionButtons* actions : {&m_titleBar->actions(), &m_sidebar->actions()}) {
+        actions->setGoBackEnabled(enabled);
+        actions->setGoBackAttention(attention);
     }
 }
 
@@ -1410,8 +1586,6 @@ void MainWindow::openMainMenu(bool animate)
     MenuItem newTab = item(QStringLiteral("New Tab"), Action::NewTab);
     newTab.enabled = attached;
 
-    const bool hooksInstalled = !m_preview && ctl::claudeHooksInstalled();
-
     std::vector<MenuItem> items = {
         newTab,
         splitRight,
@@ -1431,13 +1605,6 @@ void MainWindow::openMainMenu(bool animate)
             .run =
                 [this] {
                     showWebAccess();
-                },
-        },
-        MenuItem{
-            .label = hooksInstalled ? QStringLiteral("Remove Claude Code Hooks…") : QStringLiteral("Install Claude Code Hooks…"),
-            .run =
-                [this, hooksInstalled] {
-                    manageClaudeHooks(!hooksInstalled);
                 },
         },
         MenuItem::line(),
@@ -1527,7 +1694,7 @@ void MainWindow::openCommandPalette()
             .detail = shortcutText(action),
             .run =
                 [this, action] {
-                    // Copy, Paste, Scroll… and Find are the focused pane's own.
+                    // Copy, Paste, Scroll…, the command actions and Find are the focused pane's own.
                     TerminalView* view = m_area->viewFor(m_area->focusedPane());
 
                     if (view != nullptr) {
@@ -1566,16 +1733,15 @@ void MainWindow::openCommandPalette()
             });
         }
 
-        const bool hooksInstalled = !m_preview && ctl::claudeHooksInstalled();
-
         items.push_back(PaletteItem{
-            .label = hooksInstalled ? QStringLiteral("Remove Claude Code Hooks") : QStringLiteral("Install Claude Code Hooks"),
+            .label = QStringLiteral("Save Tab as Layout\u2026"),
             .detail = {},
             .run =
-                [this, hooksInstalled] {
-                    manageClaudeHooks(!hooksInstalled);
+                [this] {
+                    saveTabAsLayout();
                 },
         });
+
     }
 
     if (kHaveWebClient) {
@@ -1677,6 +1843,29 @@ void MainWindow::openPaneContextMenu(protocol::PaneId pane, QPoint globalPositio
                     }
                 },
             .enabled = hasClipboard,
+        },
+        MenuItem::line(),
+        // The last command's, or scrolled back, those of the command at the
+        // top of the view; nothing is copied where the shell marks no prompts.
+        MenuItem{
+            .label = QStringLiteral("Copy Command"),
+            .shortcut = shortcutText(Action::CopyCommand),
+            .run =
+                [target] {
+                    if (!target.isNull()) {
+                        target->runAction(Action::CopyCommand);
+                    }
+                },
+        },
+        MenuItem{
+            .label = QStringLiteral("Copy Command Output"),
+            .shortcut = shortcutText(Action::CopyCommandOutput),
+            .run =
+                [target] {
+                    if (!target.isNull()) {
+                        target->runAction(Action::CopyCommandOutput);
+                    }
+                },
         },
         MenuItem::line(),
         MenuItem{
@@ -1904,146 +2093,6 @@ void MainWindow::newTabWithLayout(const config::LayoutDefinition& layout)
             qCWarning(lcUi) << "opening layout" << id << "failed:" << reply.error().message;
         }
     });
-}
-
-namespace {
-
-// Lets a long path wrap after its slashes (QLabel wraps only at spaces).
-QString wrappablePath(const QString& path)
-{
-    QString out = shortenHome(path);
-    out.replace(QLatin1Char('/'), QStringLiteral("/\u200B"));
-    return out;
-}
-
-// "add the hook to 12 events, update it in 1": the plan's changes, counted.
-QString describeChangesShort(const ctl::HookPlan& plan)
-{
-    const auto count = [&plan](ctl::HookChange::Kind kind) {
-        return std::ranges::count(plan.changes, kind, &ctl::HookChange::kind);
-    };
-
-    const auto events = [](qsizetype n) {
-        return n == 1 ? QStringLiteral("1 event") : QStringLiteral("%1 events").arg(n);
-    };
-
-    QStringList parts;
-
-    if (const auto added = count(ctl::HookChange::Kind::Added)) {
-        parts.append(QStringLiteral("add Matute's hook to ") + events(added));
-    }
-
-    if (const auto updated = count(ctl::HookChange::Kind::Updated)) {
-        parts.append(QStringLiteral("update it in ") + events(updated));
-    }
-
-    if (const auto removed = count(ctl::HookChange::Kind::Removed)) {
-        parts.append(QStringLiteral("remove it from ") + events(removed));
-    }
-
-    QString text = parts.join(QStringLiteral(", "));
-    text[0] = text.at(0).toUpper();
-    return text + QLatin1Char('.');
-}
-
-} // namespace
-
-QString matutectlPath()
-{
-    const QString self = ctl::invokedExecutablePath(QCoreApplication::arguments().value(0), QCoreApplication::applicationFilePath());
-    const QDir dir = QFileInfo(self).dir();
-
-    for (const QString& candidate : {dir.filePath(QStringLiteral("matutectl")), dir.filePath(QStringLiteral("../ctl/matutectl"))}) {
-        const QFileInfo info(candidate);
-
-        if (info.isFile() && info.isExecutable()) {
-            return QDir::cleanPath(info.absoluteFilePath());
-        }
-    }
-
-    return QStandardPaths::findExecutable(QStringLiteral("matutectl"));
-}
-
-void MainWindow::manageClaudeHooks(bool install, bool animate)
-{
-    const auto action = install ? ctl::HookAction::Install : ctl::HookAction::Uninstall;
-    const QString settings = ctl::defaultClaudeSettingsPath();
-    const QString tool = install ? matutectlPath() : QString();
-    const QString what = install ? QStringLiteral("install") : QStringLiteral("remove");
-
-    // A message card with one OK button.
-    const auto inform = [this, animate](const QString& title, const QString& message) {
-        auto* card = new Overlay(this);
-        card->setTitle(title);
-        card->setMessage(message);
-        card->setButtons({Overlay::Button{.label = QStringLiteral("OK"), .kind = TextButton::Kind::Primary, .cancel = true, .accept = true}});
-        showOverlay(card, animate);
-    };
-
-    if (install && tool.isEmpty()) {
-        inform(QStringLiteral("Couldn't install the hooks"), QStringLiteral("matutectl was not found next to Matute or in $PATH."));
-        return;
-    }
-
-    auto plan = ctl::planClaudeHooks(action, settings, tool);
-
-    if (!plan) {
-        inform(QStringLiteral("Couldn't %1 the hooks").arg(what), plan.error());
-        return;
-    }
-
-    if (!plan->hasChanges()) {
-        inform(
-            install ? QStringLiteral("Hooks already installed") : QStringLiteral("No hooks to remove"),
-            install ? QStringLiteral("Matute's Claude Code hooks are already in %1.").arg(wrappablePath(settings))
-                    : QStringLiteral("%1 has no Matute hooks.").arg(wrappablePath(settings))
-        );
-
-        return;
-    }
-
-    QString message = describeChangesShort(*plan) + QStringLiteral("\n\nSettings: ") + wrappablePath(settings);
-
-    if (install) {
-        message += QStringLiteral("\nCommand: ") + wrappablePath(tool);
-    }
-
-    message += QStringLiteral("\n\nA backup of the file is saved next to it first.");
-
-    const auto apply = [inform, install, what, planned = *plan] {
-        auto result = ctl::applyClaudeHooks(planned);
-
-        if (!result) {
-            inform(QStringLiteral("Couldn't %1 the hooks").arg(what), result.error());
-            return;
-        }
-
-        QString text = install ? QStringLiteral("Tabs now show what Claude Code is doing. Running sessions pick up the change by "
-                                                "themselves; hooks run in folders you have trusted in Claude Code.")
-                               : QStringLiteral("Matute's hooks were removed from Claude Code's settings.");
-
-        if (!result->backupPath.isEmpty()) {
-            text += QStringLiteral("\n\nBackup: ") + wrappablePath(result->backupPath);
-        }
-
-        inform(install ? QStringLiteral("Claude Code hooks installed") : QStringLiteral("Claude Code hooks removed"), text);
-    };
-
-    auto* dialog = new Overlay(this);
-    dialog->setTitle(install ? QStringLiteral("Install Claude Code hooks?") : QStringLiteral("Remove Claude Code hooks?"));
-    dialog->setMessage(message);
-
-    dialog->setButtons({
-        Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
-        Overlay::Button{
-            .label = install ? QStringLiteral("Install Hooks") : QStringLiteral("Remove Hooks"),
-            .kind = TextButton::Kind::Primary,
-            .run = apply,
-            .accept = true,
-        },
-    });
-
-    showOverlay(dialog, animate);
 }
 
 void MainWindow::showAbout()
@@ -2481,6 +2530,17 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
         return tabOf(entry.first) == 0;
     });
 
+    std::erase_if(m_attentionSince, [this](const auto& entry) {
+        return !m_panes.contains(entry.first);
+    });
+
+    std::erase_if(m_attentionOffered, [this](protocol::PaneId pane) {
+        return !m_panes.contains(pane);
+    });
+
+    // A pane being dragged may be gone, or what its drop was marked on:
+    // the next pointer move marks it again.
+    clearPaneDrop();
     m_tabs->setSessionLayout(layout);
     m_area->applyLayout(layout);
     paneInfoChanged();

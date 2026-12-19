@@ -3,11 +3,15 @@
 
 #include "ctl/layout_template.h"
 
+#include "config/layout_edit.h"
 #include "config/tab_symbols.h"
 
 #include <QDir>
 
 #include <algorithm>
+#include <cmath>
+#include <set>
+#include <vector>
 
 namespace matute::ctl {
 
@@ -91,6 +95,124 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout)
     }
 
     return params;
+}
+
+namespace {
+
+// A pane name the shape syntax takes: letters, digits, "-" and "_" of
+// `text`, lowercased ("shell" when nothing is left), with a number added
+// until no pane of `used` has it.
+QString paneName(const QString& text, std::set<QString>& used)
+{
+    QString base;
+
+    for (const QChar c : text.toLower()) {
+        if (c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_')) {
+            base.append(c);
+        }
+    }
+
+    // "_" alone is the shape's unnamed pane.
+    if (base.isEmpty() || base == QLatin1String("_")) {
+        base = QStringLiteral("shell");
+    }
+
+    QString name = base;
+
+    for (int number = 2; used.contains(name); ++number) {
+        name = base + QString::number(number);
+    }
+
+    used.insert(name);
+    return name;
+}
+
+// A directory as a layout writes it: home as "~".
+QString homeRelative(const QString& path)
+{
+    const QString home = QDir::homePath();
+
+    if (path == home) {
+        return QStringLiteral("~");
+    }
+
+    if (!home.isEmpty() && home != QLatin1String("/") && path.startsWith(home + QLatin1Char('/'))) {
+        return QLatin1Char('~') + path.sliced(home.size());
+    }
+
+    return path;
+}
+
+// The shape of a split tree; names maps each pane to the name it got.
+config::ShapeNode shapeOf(const protocol::LayoutNode& node, const std::map<protocol::PaneId, TabPane>& panes, std::set<QString>& used, std::map<protocol::PaneId, QString>& names)
+{
+    config::ShapeNode shape;
+
+    if (node.isLeaf()) {
+        const auto known = panes.find(node.pane);
+        shape.name = paneName(known == panes.end() ? QString() : known->second.name, used);
+        names.emplace(node.pane, shape.name);
+        return shape;
+    }
+
+    shape.kind = node.orientation == protocol::Orientation::Horizontal ? config::ShapeNode::Kind::SideBySide : config::ShapeNode::Kind::Stacked;
+
+    for (const protocol::LayoutNode& child : node.children) {
+        shape.children.push_back(shapeOf(child, panes, used, names));
+    }
+
+    // Equal shares are what a shape without sizes means.
+    const bool equal = std::ranges::all_of(node.ratios, [&node](double ratio) {
+        return std::abs(ratio - node.ratios.front()) < 0.005;
+    });
+
+    if (!equal && node.ratios.size() == shape.children.size()) {
+        config::setShapeSizes(shape, node.ratios);
+    }
+
+    return shape;
+}
+
+} // namespace
+
+std::expected<config::LayoutDefinition, QString> layoutFromTab(const protocol::TabLayout& tab, const std::map<protocol::PaneId, TabPane>& panes)
+{
+    config::LayoutDefinition layout;
+    std::set<QString> used;
+    std::map<protocol::PaneId, QString> names;
+    layout.shape = shapeOf(tab.root, panes, used, names);
+    layout.shapeText = config::formatShape(layout.shape);
+
+    // What the settings file would refuse can't be saved as a layout.
+    if (const auto parsed = config::parseShape(layout.shapeText); !parsed) {
+        return std::unexpected(parsed.error().message);
+    }
+
+    layout.name = tab.customName ? tab.name : QString();
+    layout.color = tab.color;
+    layout.icon = tab.icon;
+
+    const auto directoryOf = [&panes](protocol::PaneId pane) {
+        const auto known = panes.find(pane);
+        return known == panes.end() ? QString() : homeRelative(known->second.cwd);
+    };
+
+    const std::vector<protocol::PaneId> order = protocol::panesInOrder(tab.root);
+    const protocol::PaneId focused = std::ranges::contains(order, tab.focusedPane) ? tab.focusedPane : order.front();
+    layout.cwd = directoryOf(focused);
+
+    for (const protocol::PaneId pane : order) {
+        if (const QString directory = directoryOf(pane); !directory.isEmpty() && directory != layout.cwd) {
+            layout.panes[names.at(pane)].cwd = directory;
+        }
+    }
+
+    // The first pane has the focus unless the layout names another.
+    if (focused != order.front()) {
+        layout.focus = names.at(focused);
+    }
+
+    return layout;
 }
 
 const config::LayoutDefinition* findLayout(std::span<const config::LayoutDefinition> layouts, const QString& id)

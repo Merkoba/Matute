@@ -6,10 +6,12 @@
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/key_bindings.h"
+#include "client/theme.h"
 
 #include <QBoxLayout>
 
 #include <initializer_list>
+#include <optional>
 
 namespace matute::client {
 
@@ -73,7 +75,8 @@ ActionButtons::~ActionButtons() = default;
 void ActionButtons::refreshShortcuts()
 {
     m_newTab->setAction(QStringLiteral("New Tab"), shortcutText(Action::NewTab));
-    m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), QStringLiteral("To the tab used before; click again to go further back"));
+    const QString goBackHint = m_goBackAttention ? QStringLiteral("To the agent that is waiting for you") : QStringLiteral("To the tab used before; click again to go further back");
+    m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), goBackHint);
     m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
     m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
     m_palette->setAction(QStringLiteral("Command Palette"), shortcutText(Action::CommandPalette), QStringLiteral("Every action, tab and layout"));
@@ -82,6 +85,17 @@ void ActionButtons::refreshShortcuts()
 void ActionButtons::setGoBackEnabled(bool enabled)
 {
     m_goBack->setEnabled(enabled);
+}
+
+void ActionButtons::setGoBackAttention(bool attention)
+{
+    if (m_goBackAttention == attention) {
+        return;
+    }
+
+    m_goBackAttention = attention;
+    m_goBack->setTint(attention ? std::optional{theme::kStateAttention} : std::nullopt);
+    refreshShortcuts();
 }
 
 bool ActionButtons::goBackEnabled() const

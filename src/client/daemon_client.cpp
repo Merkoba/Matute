@@ -481,7 +481,7 @@ void DaemonClient::handleNotification(const protocol::Notification& notification
             static_cast<protocol::PaneId>(params.value(QLatin1String("pane")).toInteger()),
             params.value(QLatin1String("title")).toString(),
             params.value(QLatin1String("body")).toString(),
-            params.value(QLatin1String("hooked")).toBool()
+            params.value(QLatin1String("from_agent")).toBool()
         );
     } else if (name == method::kSessionDetached) {
         const QString reason = params.value(QLatin1String("reason")).toString();

@@ -26,6 +26,10 @@ enum class Action {
     ScrollPageDown,
     ScrollToTop,
     ScrollToBottom,
+    PreviousCommand,
+    NextCommand,
+    CopyCommand,
+    CopyCommandOutput,
     Find,
 
     // Handled by MainWindow (TerminalView forwards them).

@@ -389,7 +389,6 @@ protocol::PaneMeta Pane::meta() const
     meta.agentState = m_agent.state;
     meta.agentName = m_agent.agent;
     meta.agentMessage = m_agent.message;
-    meta.hooked = m_agent.hooked;
     return meta;
 }
 
@@ -522,8 +521,8 @@ void Pane::resize(PtySize size)
 
 void Pane::reportAgentState(protocol::AgentState state, const QString& agent, const QString& message)
 {
-    if (applyHookReport(m_agent, state, agent, message)) {
-        qCDebug(lcAgent) << "pane" << m_id << "hook ->" << protocol::agentStateName(state) << message;
+    if (applyNotify(m_agent, state, agent, message)) {
+        qCDebug(lcAgent) << "pane" << m_id << "notify ->" << protocol::agentStateName(state) << message;
         Q_EMIT metaChanged(m_id);
     }
 }

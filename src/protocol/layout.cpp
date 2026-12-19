@@ -102,6 +102,22 @@ void forgetSplitFrom(LayoutNode& node, PaneId pane)
     }
 }
 
+// The leaf holding `pane`, or nullptr.
+LayoutNode* findLeaf(LayoutNode& node, PaneId pane)
+{
+    if (node.isLeaf()) {
+        return node.pane == pane ? &node : nullptr;
+    }
+
+    for (LayoutNode& child : node.children) {
+        if (LayoutNode* found = findLeaf(child, pane)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
 // Finds the split that directly contains the leaf for `pane`. Returns the
 // parent and the child index, or nullptr if the pane is the root or absent.
 LayoutNode* findParent(LayoutNode& node, PaneId pane, std::size_t& index)
@@ -530,6 +546,30 @@ RemoveResult removePane(LayoutNode& root, PaneId pane)
     rescale(parent->ratios);
     normalize(root);
     return RemoveResult::Removed;
+}
+
+bool swapPanes(LayoutNode& rootA, PaneId a, LayoutNode& rootB, PaneId b)
+{
+    LayoutNode* first = findLeaf(rootA, a);
+    LayoutNode* second = findLeaf(rootB, b);
+
+    if (first == nullptr || second == nullptr || a == b) {
+        return false;
+    }
+
+    // Only the ids trade places: the tree, and so every size, stays. What
+    // was split from what no longer says who gets the space back.
+    first->pane = b;
+    second->pane = a;
+    first->splitFrom = 0;
+    second->splitFrom = 0;
+
+    for (LayoutNode* root : {&rootA, &rootB}) {
+        forgetSplitFrom(*root, a);
+        forgetSplitFrom(*root, b);
+    }
+
+    return true;
 }
 
 void normalize(LayoutNode& node)

@@ -201,6 +201,12 @@ enum class RemoveResult {
 // entry is dropped, the siblings keep theirs.
 RemoveResult removePane(LayoutNode& root, PaneId pane);
 
+// Exchanges the places of two panes, each keeping the size of the place it
+// takes. The trees may be the same one or two tabs'. Neither pane stays tied
+// to the pane it was split from. False (nothing changed) unless a is in
+// rootA and b in rootB.
+bool swapPanes(LayoutNode& rootA, PaneId a, LayoutNode& rootB, PaneId b);
+
 // Restores the invariants listed on LayoutNode.
 void normalize(LayoutNode& node);
 

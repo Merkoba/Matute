@@ -18,15 +18,12 @@ struct AgentStatus {
     QString agent;
     QString message;
 
-    // A hook (matutectl notify) has registered this pane. While set, OSC 7501
-    // reports are ignored and OSC 9/777 notifications are not shown.
-    bool hooked = false;
-
     friend bool operator==(const AgentStatus&, const AgentStatus&) = default;
 };
 
-// A report from `matutectl notify`.
-bool applyHookReport(AgentStatus& status, protocol::AgentState state, const QString& agent, const QString& message);
+// A report from `matutectl notify` (agent.notify): the state as given;
+// `none` also forgets the agent's name.
+bool applyNotify(AgentStatus& status, protocol::AgentState state, const QString& agent, const QString& message);
 
 // The user typed or pasted into the pane: acknowledges `done`.
 bool applyUserInput(AgentStatus& status);
@@ -34,15 +31,13 @@ bool applyUserInput(AgentStatus& status);
 // Focus moved to this pane from a different one: acknowledges `done`.
 bool applyFocusArrived(AgentStatus& status);
 
-// An OSC 7501 program status report (root record only). Drives the pane
-// while no hook is registered; for a hooked pane only idle/done/error may end
-// working or needs_input (turns ended by an interrupt fire no hook).
+// An OSC 7501 program status report, what agents send by themselves (root
+// record only). A blocked report without a message gets a word for what it
+// waits for (its kind).
 bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report);
 
 // OSC 133 prompt start: per the program status spec, working and blocked
-// records set by OSC 7501 end when the shell prompt returns. A hooked pane
-// still working or needing input when the prompt returns lost its agent
-// without SessionEnd and goes back to none (unregistered).
+// end when the shell prompt returns (the program is gone).
 bool applyPromptStart(AgentStatus& status);
 
 // Removes control and bidi-override characters from untrusted text and

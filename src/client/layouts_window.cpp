@@ -1017,6 +1017,26 @@ void LayoutsWindow::addLayout()
     m_id->selectAll();
 }
 
+bool LayoutsWindow::addDraftLayout(config::LayoutDefinition layout)
+{
+    if (!isEditable()) {
+        return false;
+    }
+
+    layout.id = uniqueId(layout.id.isEmpty() ? QStringLiteral("tab") : layout.id);
+    m_layouts.push_back(std::move(layout));
+    m_current = static_cast<int>(m_layouts.size()) - 1;
+    m_pane.clear();
+    m_shapeNotice.clear();
+    m_message.clear();
+    refresh();
+
+    // Its name first: the one it got is only a start.
+    m_id->setFocus();
+    m_id->selectAll();
+    return true;
+}
+
 void LayoutsWindow::duplicateLayout()
 {
     const config::LayoutDefinition* layout = current();

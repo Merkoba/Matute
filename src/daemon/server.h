@@ -97,6 +97,7 @@ private:
     Result handleTabCreate(const QJsonObject& params);
     Result handleTabCloseInfo(const QJsonObject& params);
     Result handlePaneSplit(const QJsonObject& params);
+    Result handlePaneMove(const QJsonObject& params);
     Result handlePaneInfo(const QJsonObject& params);
     Result handlePaneResize(const QJsonObject& params);
     Result handleSetRatios(const QJsonObject& params);
@@ -107,6 +108,8 @@ private:
     Result handleSelectionText(const QJsonObject& params);
     Result handleSearch(const QJsonObject& params);
     Result handleHyperlink(const QJsonObject& params);
+    Result handlePromptRow(const QJsonObject& params);
+    Result handleCommandText(const QJsonObject& params);
 
     // Notification handlers for pane.input.* (see registerHandlers()).
     void registerInputHandlers();

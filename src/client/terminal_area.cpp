@@ -16,6 +16,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -69,6 +70,39 @@ private:
     TextButton* m_button;
 };
 
+// How near an edge of a pane (as a share of its width or height) a dragged
+// pane docks on that side; further in, the two swap.
+constexpr qreal kDockBand = 0.3;
+
+constexpr qreal kDropFillAlpha = 0.16;
+constexpr qreal kDropOutlineAlpha = 0.9;
+
+// The highlight over the place a dragged pane would take: an accent wash
+// with an outline. Never takes the mouse.
+class DropIndicator : public QWidget {
+public:
+    explicit DropIndicator(QWidget* parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor fill = theme::color(theme::kAccent);
+        fill.setAlphaF(static_cast<float>(kDropFillAlpha));
+        QColor outline = theme::color(theme::kAccent);
+        outline.setAlphaF(static_cast<float>(kDropOutlineAlpha));
+        painter.setBrush(fill);
+        painter.setPen(QPen(outline, 2));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), theme::kRadiusButton, theme::kRadiusButton);
+    }
+};
+
 // Appends the ids of every split in the tree under `node`.
 void collectSplits(const protocol::LayoutNode& node, std::vector<protocol::NodeId>& splits)
 {
@@ -97,7 +131,9 @@ TerminalArea::TerminalArea(DaemonClient& daemon, QWidget* parent)
     , m_stack(new QStackedWidget(this))
     , m_empty(new EmptyState(this))
     , m_parking(new QWidget(this))
+    , m_dropIndicator(new DropIndicator(this))
 {
+    m_dropIndicator->hide();
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -126,6 +162,9 @@ PaneFrame* TerminalArea::ensureFrame(protocol::PaneId pane)
         connect(view, &TerminalView::contextMenuRequested, this, &TerminalArea::contextMenuRequested);
         connect(frame, &PaneFrame::closeRequested, this, &TerminalArea::closeRequested);
         connect(frame, &PaneFrame::zoomRequested, this, &TerminalArea::toggleZoomOf);
+        connect(frame, &PaneFrame::moveDragged, this, &TerminalArea::paneDragged);
+        connect(frame, &PaneFrame::moveDropped, this, &TerminalArea::paneDropped);
+        connect(frame, &PaneFrame::moveCancelled, this, &TerminalArea::paneDragCancelled);
 
         connect(view, &TerminalView::clickedToFocus, this, [this](protocol::PaneId clicked) {
             if (clicked != focusedPaneOf(m_layout)) {
@@ -229,6 +268,94 @@ protocol::PaneId TerminalArea::zoomedPane(protocol::TabId tab) const
 {
     const auto found = m_zoomed.find(tab);
     return found == m_zoomed.end() ? 0 : found->second;
+}
+
+std::optional<TerminalArea::DropZone> TerminalArea::dropZoneAt(protocol::PaneId dragged, QPoint position) const
+{
+    const auto tab = std::ranges::find(m_layout.tabs, m_layout.activeTab, &protocol::TabLayout::id);
+
+    if (tab == m_layout.tabs.end() || !m_stack->isVisible()) {
+        return std::nullopt;
+    }
+
+    for (const protocol::PaneId pane : protocol::panesInOrder(tab->root)) {
+        const PaneFrame* frame = frameFor(pane);
+
+        // Panes hidden by a zoom take no drops.
+        if (frame == nullptr || !frame->isVisible()) {
+            continue;
+        }
+
+        const QRect area(frame->mapTo(this, QPoint(0, 0)), frame->size());
+
+        if (!area.contains(position)) {
+            continue;
+        }
+
+        if (pane == dragged) {
+            return std::nullopt;
+        }
+
+        // The nearest edge, each distance as a share of the pane's size.
+        const qreal x = static_cast<qreal>(position.x() - area.left()) / std::max(area.width(), 1);
+        const qreal y = static_cast<qreal>(position.y() - area.top()) / std::max(area.height(), 1);
+
+        const std::array<std::pair<qreal, DropPlace>, 4> edges = {{
+            {x, DropPlace::Left},
+            {1 - x, DropPlace::Right},
+            {y, DropPlace::Up},
+            {1 - y, DropPlace::Down},
+        }};
+
+        const auto nearest = std::ranges::min_element(edges, {}, &std::pair<qreal, DropPlace>::first);
+        DropZone zone{.target = pane, .place = DropPlace::Swap, .area = area};
+
+        if (nearest->first >= kDockBand) {
+            return zone;
+        }
+
+        zone.place = nearest->second;
+        const int halfWidth = area.width() / 2;
+        const int halfHeight = area.height() / 2;
+
+        switch (zone.place) {
+        case DropPlace::Left:
+            zone.area.setWidth(halfWidth);
+            break;
+        case DropPlace::Right:
+            zone.area.setLeft(area.left() + halfWidth);
+            break;
+        case DropPlace::Up:
+            zone.area.setHeight(halfHeight);
+            break;
+        case DropPlace::Down:
+            zone.area.setTop(area.top() + halfHeight);
+            break;
+        case DropPlace::Swap:
+            break;
+        }
+
+        return zone;
+    }
+
+    return std::nullopt;
+}
+
+void TerminalArea::showDropZone(const QRect& area)
+{
+    if (area.isEmpty()) {
+        m_dropIndicator->hide();
+        return;
+    }
+
+    m_dropIndicator->setGeometry(area);
+    m_dropIndicator->show();
+    m_dropIndicator->raise();
+}
+
+QRect TerminalArea::shownDropZone() const
+{
+    return m_dropIndicator->isVisible() ? m_dropIndicator->geometry() : QRect();
 }
 
 void TerminalArea::updateZoom()
@@ -598,7 +725,6 @@ void TerminalArea::updatePaneDecorations()
             frame->header()->setLabels(hasTitle ? label->second.first : QStringLiteral("Terminal"), label != m_labels.end() ? label->second.second : QString());
             frame->header()->setFocused(pane == tab.focusedPane);
             frame->header()->setVisible(several && headers);
-            frame->header()->refreshCursor();
             frame->view()->setDimmed(split && pane != tab.focusedPane);
             frame->view()->setAttention(split && m_attention.contains(pane));
         }

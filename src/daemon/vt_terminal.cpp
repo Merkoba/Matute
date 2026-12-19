@@ -391,6 +391,10 @@ struct VtTerminal::Impl {
     // report libghostty would send with zero pixel sizes.
     bool dropPtyWrites = false;
 
+    // The command line the shell reported for the command it ran last (OSC
+    // 133 C with a cmdline); empty when it sent none.
+    QString lastCommandLine;
+
     Impl() = default;
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
@@ -558,6 +562,20 @@ struct VtTerminal::Impl {
             return;
         }
 
+        switch (report->kind) {
+        case GHOSTTY_PROGRAM_STATUS_KIND_PERMISSION:
+            out.kind = ProgramStatusReport::Kind::Permission;
+            break;
+        case GHOSTTY_PROGRAM_STATUS_KIND_QUESTION:
+            out.kind = ProgramStatusReport::Kind::Question;
+            break;
+        case GHOSTTY_PROGRAM_STATUS_KIND_AUTH:
+            out.kind = ProgramStatusReport::Kind::Auth;
+            break;
+        default:
+            break;
+        }
+
         out.id = toQString(report->id);
         out.app = toQString(report->app);
         out.message = toQString(report->message);
@@ -568,8 +586,17 @@ struct VtTerminal::Impl {
     {
         Impl& self = from(userdata);
 
-        if (self.callbacks.promptStart && event != nullptr && event->kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START
-            && event->prompt_kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) {
+        if (event == nullptr) {
+            return;
+        }
+
+        // Kept for commandText(): shells that don't mark the typed input on
+        // the screen may still say what they are about to run.
+        if (event->kind == GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START) {
+            self.lastCommandLine = toQString(event->command);
+        }
+
+        if (self.callbacks.promptStart && event->kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START && event->prompt_kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) {
             self.callbacks.promptStart();
         }
     }
@@ -853,6 +880,138 @@ struct VtTerminal::Impl {
         }
 
         return historyDropped;
+    }
+
+    // The OSC 133 mark of a screen row: a prompt's first line, a line it
+    // continues on, or none (also outside the screen).
+    [[nodiscard]] GhosttyRowSemanticPrompt promptMark(std::uint32_t y) const
+    {
+        GhosttyGridRef ref{};
+        GhosttyRow row = 0;
+        GhosttyRowSemanticPrompt mark = GHOSTTY_ROW_SEMANTIC_NONE;
+
+        if (!gridRef(GHOSTTY_POINT_TAG_SCREEN, 0, y, ref) || ghostty_grid_ref_row(&ref, &row) != GHOSTTY_SUCCESS
+            || ghostty_row_get(row, GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &mark) != GHOSTTY_SUCCESS) {
+            return GHOSTTY_ROW_SEMANTIC_NONE;
+        }
+
+        return mark;
+    }
+
+    // True if a soft wrap continues screen row y on the next row.
+    [[nodiscard]] bool rowWraps(std::uint32_t y) const
+    {
+        GhosttyGridRef ref{};
+        GhosttyRow row = 0;
+        bool wraps = false;
+
+        return gridRef(GHOSTTY_POINT_TAG_SCREEN, 0, y, ref) && ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS
+            && ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wraps) == GHOSTTY_SUCCESS && wraps;
+    }
+
+    // True for a cell the shell marked as typed input (OSC 133 B).
+    [[nodiscard]] bool isInputCell(std::uint16_t x, std::uint32_t y) const
+    {
+        GhosttyGridRef ref{};
+        GhosttyCell cell = 0;
+        GhosttyCellSemanticContent content = GHOSTTY_CELL_SEMANTIC_OUTPUT;
+
+        return gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) && ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS
+            && ghostty_cell_get(cell, GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &content) == GHOSTTY_SUCCESS && content == GHOSTTY_CELL_SEMANTIC_INPUT;
+    }
+
+    // The last row at or above y where a prompt starts.
+    [[nodiscard]] std::optional<std::uint32_t> promptAtOrAbove(std::uint32_t y) const
+    {
+        for (std::uint32_t row = y;; --row) {
+            if (promptMark(row) == GHOSTTY_ROW_SEMANTIC_PROMPT) {
+                return row;
+            }
+
+            if (row == 0) {
+                return std::nullopt;
+            }
+        }
+    }
+
+    // The first row below y (and above `total`) where a prompt starts.
+    [[nodiscard]] std::optional<std::uint32_t> promptBelow(std::uint32_t y, std::uint32_t total) const
+    {
+        for (std::uint32_t row = y + 1; row < total; ++row) {
+            if (promptMark(row) == GHOSTTY_ROW_SEMANTIC_PROMPT) {
+                return row;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    // What was typed at the prompt starting on row `prompt`: the input cells
+    // of that row and of the rows the prompt continues on (before `end`),
+    // one line per row unless a soft wrap joins them.
+    [[nodiscard]] QString typedCommand(std::uint32_t prompt, std::uint32_t end, std::uint16_t width) const
+    {
+        QString text;
+        bool joined = true;
+
+        for (std::uint32_t y = prompt; y < end && (y == prompt || promptMark(y) == GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION); ++y) {
+            std::optional<std::uint16_t> first;
+            std::uint16_t last = 0;
+
+            for (std::uint16_t x = 0; x < width; ++x) {
+                if (isInputCell(x, y)) {
+                    first = first.value_or(x);
+                    last = x;
+                }
+            }
+
+            GhosttySelection selection{};
+            const bool wraps = rowWraps(y);
+
+            if (first && gridRef(GHOSTTY_POINT_TAG_SCREEN, *first, y, selection.start) && gridRef(GHOSTTY_POINT_TAG_SCREEN, last, y, selection.end)) {
+                QString line = formatSelection(&selection);
+
+                // A right prompt (fish) is drawn after the input started, so
+                // it counts as input too: text that ends at the row's edge
+                // without wrapping, set off from the command by blanks.
+                if (!wraps && last + 2 >= width) {
+                    line.truncate(std::max<qsizetype>(line.lastIndexOf(QLatin1String("  ")), 0));
+                }
+
+                while (line.endsWith(QLatin1Char(' '))) {
+                    line.chop(1);
+                }
+
+                text += (joined || text.isEmpty() ? QString() : QStringLiteral("\n")) + line;
+            }
+
+            joined = wraps;
+        }
+
+        return text;
+    }
+
+    // What the command of the prompt on row `prompt` printed: the library's
+    // own output selection, asked for at the first cell before `end` that
+    // counts as output (the blank end of the prompt's line will do).
+    [[nodiscard]] QString commandOutput(std::uint32_t prompt, std::uint32_t end, std::uint16_t width) const
+    {
+        // The output starts right after the prompt's lines; a prompt with
+        // more lines than this has none worth looking for.
+        constexpr std::uint32_t kMaxPromptRows = 64;
+
+        for (std::uint32_t y = prompt; y < end && y - prompt < kMaxPromptRows; ++y) {
+            for (const std::uint16_t x : {static_cast<std::uint16_t>(width - 1), std::uint16_t{0}}) {
+                GhosttyGridRef ref{};
+                GhosttySelection selection{};
+
+                if (gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) && ghostty_terminal_select_output(terminal, &ref, &selection) == GHOSTTY_SUCCESS) {
+                    return formatSelection(&selection);
+                }
+            }
+        }
+
+        return {};
     }
 
     // The OSC 8 link target of a cell in screen coordinates; empty if it has
@@ -1760,6 +1919,117 @@ void VtTerminal::restoreHistory(QByteArrayView text, const QString& note)
     write(QByteArrayLiteral("\r\n\x1b[0;2;7m ") + sanitizeHistory(note.toUtf8()) + QByteArrayLiteral(" \x1b[0m\r\n"));
 
     m_impl->dropPtyWrites = false;
+}
+
+VtTerminal::PromptRow VtTerminal::promptRow(std::optional<std::uint32_t> from, bool backward, std::optional<std::uint64_t> historyDropped) const
+{
+    const Impl& impl = *m_impl;
+    PromptRow result;
+    result.historyDropped = m_impl->updateHistoryDropped();
+    const auto screen = impl.get<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY);
+    const auto total = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0));
+
+    if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY || total == 0) {
+        return result;
+    }
+
+    std::uint32_t start = total;
+
+    // The client's row numbers may lag behind rows dropped since. A row
+    // that was dropped itself stands for the oldest one left.
+    if (from) {
+        start = *from;
+
+        if (historyDropped) {
+            if (*historyDropped > result.historyDropped) {
+                return result;
+            }
+
+            const std::uint64_t moved = result.historyDropped - *historyDropped;
+
+            if (start < moved && backward) {
+                return result;
+            }
+
+            start = start < moved ? 0 : static_cast<std::uint32_t>(start - moved);
+        }
+    }
+
+    // A prompt waiting for input has no command yet.
+    const bool atPrompt = impl.get<bool>(GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT, false);
+    const std::optional<std::uint32_t> waiting = atPrompt ? impl.promptAtOrAbove(total - 1) : std::nullopt;
+
+    if (backward) {
+        result.row = start == 0 ? std::nullopt : impl.promptAtOrAbove(std::min(start, total) - 1);
+
+        if (result.row && result.row == waiting) {
+            result.row = *waiting == 0 ? std::nullopt : impl.promptAtOrAbove(*waiting - 1);
+        }
+    } else {
+        result.row = impl.promptBelow(start, total);
+
+        if (result.row == waiting) {
+            result.row.reset();
+        }
+    }
+
+    return result;
+}
+
+QString VtTerminal::commandText(CommandPart part, std::optional<std::uint32_t> row, std::optional<std::uint64_t> historyDropped) const
+{
+    const Impl& impl = *m_impl;
+    const std::uint64_t dropped = m_impl->updateHistoryDropped();
+    const auto screen = impl.get<GhosttyTerminalScreen>(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY);
+    const auto total = clampToU32(impl.get<std::size_t>(GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0));
+    const std::uint16_t width = cols();
+
+    if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY || total == 0 || width == 0) {
+        return {};
+    }
+
+    std::optional<std::uint32_t> prompt;
+
+    if (row) {
+        std::uint32_t from = *row;
+
+        if (historyDropped) {
+            if (*historyDropped > dropped || from < dropped - *historyDropped) {
+                return {};
+            }
+
+            from = static_cast<std::uint32_t>(from - (dropped - *historyDropped));
+        }
+
+        prompt = impl.promptAtOrAbove(std::min(from, total - 1));
+    } else {
+        prompt = impl.promptAtOrAbove(total - 1);
+
+        // A prompt waiting for input is the next command's: the last one run
+        // is the one before it.
+        if (prompt && impl.get<bool>(GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT, false)) {
+            prompt = *prompt == 0 ? std::nullopt : impl.promptAtOrAbove(*prompt - 1);
+        }
+    }
+
+    if (!prompt) {
+        return {};
+    }
+
+    const std::uint32_t end = impl.promptBelow(*prompt, total).value_or(total);
+    QString text;
+
+    // What the shell said it ran is exact, but only known for the last
+    // command; any other is read from the input cells on the screen.
+    if (part == CommandPart::Output) {
+        text = impl.commandOutput(*prompt, end, width);
+    } else if (!row && !impl.lastCommandLine.isEmpty()) {
+        text = impl.lastCommandLine;
+    } else {
+        text = impl.typedCommand(*prompt, end, width);
+    }
+
+    return text.size() > kMaxCommandText ? text.last(kMaxCommandText) : text;
 }
 
 protocol::SearchResult VtTerminal::search(const QString& text) const

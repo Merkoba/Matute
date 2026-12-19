@@ -51,10 +51,6 @@ int run(int argc, char** argv)
         return matute::ctl::runShutdown(args);
     }
 
-    if (command == QLatin1String("install-hooks") || command == QLatin1String("uninstall-hooks")) {
-        return matute::ctl::runInstallHooks(args, command == QLatin1String("install-hooks"));
-    }
-
     if (command == QLatin1String("config")) {
         return matute::ctl::runConfig(args);
     }

@@ -45,6 +45,7 @@ inline constexpr QLatin1StringView kTabMove{"tab.move"};
 inline constexpr QLatin1StringView kTabActivate{"tab.activate"};
 inline constexpr QLatin1StringView kPaneSplit{"pane.split"};
 inline constexpr QLatin1StringView kPaneClose{"pane.close"};
+inline constexpr QLatin1StringView kPaneMove{"pane.move"};
 inline constexpr QLatin1StringView kPaneFocus{"pane.focus"};
 inline constexpr QLatin1StringView kPaneInfo{"pane.info"};
 inline constexpr QLatin1StringView kSplitSetRatios{"split.set_ratios"};
@@ -60,6 +61,8 @@ inline constexpr QLatin1StringView kPaneReadRows{"pane.read_rows"};
 inline constexpr QLatin1StringView kPaneSelectionText{"pane.selection_text"};
 inline constexpr QLatin1StringView kPaneSearch{"pane.search"};
 inline constexpr QLatin1StringView kPaneHyperlink{"pane.hyperlink"};
+inline constexpr QLatin1StringView kPanePromptRow{"pane.prompt_row"};
+inline constexpr QLatin1StringView kPaneCommandText{"pane.command_text"};
 
 // matutectl → daemon
 inline constexpr QLatin1StringView kPaneDump{"pane.dump"};
@@ -123,7 +126,6 @@ struct PaneMeta {
     AgentState agentState = AgentState::None;
     QString agentName;
     QString agentMessage;
-    bool hooked = false;
 
     [[nodiscard]] QJsonObject toJson() const;
     friend bool operator==(const PaneMeta&, const PaneMeta&) = default;

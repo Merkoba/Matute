@@ -50,6 +50,7 @@ private Q_SLOTS:
     void renderHoldCallback();
     void defaultCursorStyle();
     void searchFindsMatches();
+    void promptsAndCommandText();
     void hyperlinkAtCell();
     void sanitizesHistory();
     void historyRoundTrip();
@@ -835,6 +836,57 @@ void TestVtTerminal::searchFindsMatches()
 
     // Searching doesn't disturb the screen.
     QCOMPARE((*vt)->plainText(false).section(QLatin1Char('\n'), -1), QStringLiteral("last"));
+}
+
+// The shell's OSC 133 marks: where prompts start, and a command's typed
+// text and output, for the last command and for one further up.
+void TestVtTerminal::promptsAndCommandText()
+{
+    using Part = VtTerminal::CommandPart;
+    auto unmarked = VtTerminal::create(40, 6, {});
+    auto vt = VtTerminal::create(40, 6, {});
+    QVERIFY(unmarked.has_value() && vt.has_value());
+
+    // Nothing marked: no prompts, no commands.
+    (*unmarked)->write("$ echo one\r\none\r\n$ ");
+    QVERIFY(!(*unmarked)->promptRow(5, true).row.has_value());
+    QVERIFY(!(*unmarked)->promptRow(0, false).row.has_value());
+    QVERIFY((*unmarked)->commandText(Part::Command).isEmpty());
+    QVERIFY((*unmarked)->commandText(Part::Output, 1).isEmpty());
+
+    // Rows: 0 "$ echo one", 1 "one", 2 "$ seq 2", 3 "1", 4 "2", 5 "$ " (waiting).
+    (*vt)->write("\x1b]133;A\x07$ \x1b]133;B\x07" "echo one\x1b]133;C\x07\r\none\r\n\x1b]133;D;0\x07");
+    (*vt)->write("\x1b]133;A\x07$ \x1b]133;B\x07seq 2\x1b]133;C\x07\r\n1\r\n2\r\n\x1b]133;D;0\x07");
+    (*vt)->write("\x1b]133;A\x07$ \x1b]133;B\x07");
+    QCOMPARE((*vt)->promptRow(5, true).row, std::optional<std::uint32_t>{2});
+    QCOMPARE((*vt)->promptRow(2, true).row, std::optional<std::uint32_t>{0});
+    QVERIFY(!(*vt)->promptRow(0, true).row.has_value());
+    QCOMPARE((*vt)->promptRow(0, false).row, std::optional<std::uint32_t>{2});
+
+    // The prompt waiting for input (row 5) is no command: from the end the
+    // last one run is found, and nothing comes after it.
+    QCOMPARE((*vt)->promptRow(std::nullopt, true).row, std::optional<std::uint32_t>{2});
+    QVERIFY(!(*vt)->promptRow(3, false).row.has_value());
+    QVERIFY(!(*vt)->promptRow(std::nullopt, false).row.has_value());
+
+    // The last command is the one before the prompt that waits for input.
+    QCOMPARE((*vt)->commandText(Part::Command), QStringLiteral("seq 2"));
+    QCOMPARE((*vt)->commandText(Part::Output), QStringLiteral("1\n2"));
+
+    // From a row: the command whose prompt is at or above it.
+    QCOMPARE((*vt)->commandText(Part::Command, 1), QStringLiteral("echo one"));
+    QCOMPARE((*vt)->commandText(Part::Output, 0), QStringLiteral("one"));
+    QCOMPARE((*vt)->commandText(Part::Command, 4), QStringLiteral("seq 2"));
+    QVERIFY((*vt)->commandText(Part::Output, 5).isEmpty());
+
+    // Row numbers from a numbering the terminal never had are refused.
+    QVERIFY((*vt)->commandText(Part::Command, 1, 99).isEmpty());
+    QVERIFY(!(*vt)->promptRow(5, true, 99).row.has_value());
+
+    // A full-screen program's screen has no commands.
+    (*vt)->write("\x1b[?1049h");
+    QVERIFY(!(*vt)->promptRow(5, true).row.has_value());
+    QVERIFY((*vt)->commandText(Part::Output).isEmpty());
 }
 
 void TestVtTerminal::hyperlinkAtCell()
