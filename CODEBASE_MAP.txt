@@ -669,7 +669,7 @@ src/ctl/      (library matute_ctl + executable matutectl)
                         startServing, stopServing. pageAddress (validates --url).
   layout_template.h/.cpp  Shared by matutectl and the GUI: layoutTemplate (config::LayoutDefinition -> protocol::LayoutTemplate;
                         joinDirectory, ~ expanded; static_asserts: config limits fit the template bounds), layoutFromTab (protocol::TabLayout + TabPane {name, cwd} per pane -> LayoutDefinition:
-                        shape with whole-percent sizes, panes named after their programs, directories with ~, focus; no id, no commands), tabCreateParams (layout + name + color + icon resolved by parseTabSymbol), findLayout.
+                        shape with whole-percent sizes, panes named after their programs, directories with ~, focus; no id, no commands), tabCreateParams (layout + name + color + icon resolved by parseTabSymbol; subtabs get the layout's cwd joined with theirs), findLayout.
   rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
 
 tests/
@@ -678,7 +678,7 @@ tests/
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit, fontconfig config pattern after an application font).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
-  (test_config layoutSubtabs: parsing, warnings, tabCreateParams "subtabs", TOML round trip; test_settings_window layoutsWindowSubtabs; test_integration subtabs: tab.create "subtabs"; test_daemon_client subtabsInTheSidebar: the group close card)
+  (test_config layoutSubtabs: parsing, warnings, tabCreateParams "subtabs", TOML round trip; layoutSubtabsStartInTheGroupDirectory: subtab cwd; test_settings_window layoutsWindowSubtabs; test_integration subtabs: tab.create "subtabs"; test_daemon_client subtabsInTheSidebar: the group close card)
   test_layout.cpp       Subtabs (jsonTabParent: round trip, bad parents dropped; moveTabAmongSiblingsKeepsGroups); split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), swapTradesPlaces (swapPanes in one tree and across two), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color + icon JSON (unknown / not isTabIcon -> automatic), LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds; searchResultRoundTrip, hyperlinkRoundTrip (+ rejects).

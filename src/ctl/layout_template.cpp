@@ -99,9 +99,14 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout, std::span<co
     QJsonArray subtabs;
 
     for (const QString& id : layout.subtabs) {
-        // Each as a tab of its own would open, minus its own subtabs.
+        // Each as a tab of its own would open, minus its own subtabs, in the
+        // group's directory: the daemon would otherwise start one without a
+        // cwd where the previously active tab is. Its own cwd still wins, and
+        // a relative one goes under the group's, like a pane's.
         if (const config::LayoutDefinition* subtab = findLayout(layouts, id); subtab != nullptr && subtab->id != layout.id) {
-            subtabs.append(tabCreateParams(*subtab));
+            config::LayoutDefinition placed = *subtab;
+            placed.cwd = joinDirectory(layout.cwd, subtab->cwd);
+            subtabs.append(tabCreateParams(placed));
         }
     }
 

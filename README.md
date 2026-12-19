@@ -828,7 +828,7 @@ fails right away.
 and everything that belongs with it, and the tab itself stays the active
 one. Each subtab opens as its layout says (shape, name, color, icon,
 commands), in the same directory as the tab unless it has a `cwd` of its
-own. It goes one level deep: the subtabs those layouts name themselves are
+own (a relative one goes under the tab's). It goes one level deep: the subtabs those layouts name themselves are
 not opened. A name that isn't a layout is ignored with a warning.
 
 With layouts defined, the **New Tab** button opens a picker: **Single

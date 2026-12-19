@@ -76,6 +76,7 @@ private Q_SLOTS:
     void layoutsParseInFileOrder();
     void layoutDiagnostics();
     void layoutSubtabs();
+    void layoutSubtabsStartInTheGroupDirectory();
     void tabSymbols();
     void customButtons();
     void shapeFormatsBack();
@@ -1215,6 +1216,51 @@ void TestConfig::layoutSubtabs()
     const ParseResult again = parseSettings(text + QStringLiteral("\n\n[layouts.logs]\nshape = \"_\"\n\n[layouts.notes]\nshape = \"_\"\n"));
     QCOMPARE(again.settings.layouts.at(0).subtabs, dev.subtabs);
     QVERIFY(buildReference().text.contains(QStringLiteral("# subtabs = [")));
+}
+
+// A layout's subtabs open in its directory (not wherever the active tab
+// is): an absolute cwd of their own wins, a relative one goes under it.
+void TestConfig::layoutSubtabsStartInTheGroupDirectory()
+{
+    const ParseResult result = parseSettings(QStringLiteral(
+        "[layouts.app]\n"
+        "shape = \"_\"\n"
+        "cwd = \"/srv/app\"\n"
+        "subtabs = [\"plain\", \"logs\", \"docs\"]\n"
+        "\n"
+        "[layouts.bare]\n"
+        "shape = \"_\"\n"
+        "subtabs = [\"plain\"]\n"
+        "\n"
+        "[layouts.plain]\n"
+        "shape = \"_\"\n"
+        "\n"
+        "[layouts.logs]\n"
+        "shape = \"_\"\n"
+        "cwd = \"/var/log\"\n"
+        "\n"
+        "[layouts.docs]\n"
+        "shape = \"_\"\n"
+        "cwd = \"docs\"\n"
+    ));
+
+    QCOMPARE(result.settings.layouts.size(), std::size_t{5});
+
+    const auto subtabDirectories = [&result](std::size_t index) {
+        QStringList out;
+        const QJsonObject params = matute::ctl::tabCreateParams(result.settings.layouts.at(index), result.settings.layouts);
+
+        for (const auto& subtab : params.value(QLatin1String("subtabs")).toArray()) {
+            out.append(subtab.toObject().value(QLatin1String("layout")).toObject().value(QLatin1String("cwd")).toString());
+        }
+
+        return out;
+    };
+
+    QCOMPARE(subtabDirectories(0), (QStringList{QStringLiteral("/srv/app"), QStringLiteral("/var/log"), QStringLiteral("/srv/app/docs")}));
+
+    // Without a directory of its own the group leaves it to the daemon, as before.
+    QCOMPARE(subtabDirectories(1), QStringList{QString()});
 }
 
 void TestConfig::layoutDiagnostics()

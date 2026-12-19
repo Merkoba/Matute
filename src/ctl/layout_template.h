@@ -25,7 +25,8 @@ protocol::LayoutTemplate layoutTemplate(const config::LayoutDefinition& layout);
 // The full tab.create params for a layout: "layout", plus "name", "color"
 // and "icon" when the layout gives its tab one, and "subtabs" with the same
 // for each layout it names as a subtab that is found in `layouts` (the
-// subtabs of those are not opened: one level).
+// subtabs of those are not opened: one level). A subtab starts in this
+// layout's cwd unless it has an absolute one; a relative one goes under it.
 QJsonObject tabCreateParams(const config::LayoutDefinition& layout, std::span<const config::LayoutDefinition> layouts = {});
 
 // What layoutFromTab is told about a pane of the tab.
