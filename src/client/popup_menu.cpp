@@ -82,8 +82,9 @@ PopupMenu::PopupMenu(QWidget* parent)
         update();
     });
 
-    // The pointer stayed on another row: its submenu (or none) replaces the
-    // open one, unless the pointer made it into the open one meanwhile.
+    // The pointer stayed on another row, or off the rows: that row's
+    // submenu (or none) replaces the open one, unless the pointer made it
+    // into the open one meanwhile.
     connect(m_subTimer, &QTimer::timeout, this, [this] {
         if (m_subHovered < 0) {
             syncSubmenu();
@@ -328,10 +329,17 @@ void PopupMenu::pointerAt(QPointF position)
     const int index = rowAt(cardRect(), m_items, position);
     setHighlight(index, -1);
 
-    // Off the rows (between the cards, or outside them) the open submenu
-    // stays; so it does on its own row.
-    if (index < 0 || index == m_openSub) {
+    // On its own row the open submenu stays.
+    if (index == m_openSub) {
         m_subTimer->stop();
+        return;
+    }
+
+    // Off the rows (between the cards, or outside them) it closes once the
+    // pointer has stayed away for a moment. The timer is not restarted, so
+    // wandering around out there doesn't keep it open.
+    if (index < 0) {
+        closeSubmenuSoon();
         return;
     }
 
@@ -439,8 +447,10 @@ void PopupMenu::keyPressEvent(QKeyEvent* event)
 
 void PopupMenu::leaveEvent(QEvent* /*event*/)
 {
-    m_subTimer->stop();
+    // The submenu goes too, after the usual moment (the pointer may only
+    // have overshot the window's edge on its way into it).
     setHighlight(-1, -1);
+    closeSubmenuSoon();
 }
 
 void PopupMenu::hideEvent(QHideEvent* event)
@@ -537,6 +547,13 @@ void PopupMenu::syncSubmenu()
         m_openSub = target;
         m_subHovered = -1;
         update();
+    }
+}
+
+void PopupMenu::closeSubmenuSoon()
+{
+    if (m_openSub >= 0 && !m_subTimer->isActive()) {
+        m_subTimer->start();
     }
 }
 

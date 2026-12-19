@@ -2710,6 +2710,10 @@ void TestDaemonClient::colorThemeMenuPreviews()
     QCoreApplication::sendEvent(&menu, &leave);
     QCOMPARE(settings().colorTheme, QString(first.name));
 
+    // The submenu itself closes a moment after the pointer left.
+    QCOMPARE(menu.openSubmenu(), 2);
+    QTRY_COMPARE_WITH_TIMEOUT(menu.openSubmenu(), -1, 5000);
+
     // Escape closes the whole menu and drops a preview. With no highlight
     // left, Down starts from the top again: the default theme, then the group.
     QTest::keyClick(&menu, Qt::Key_Down);

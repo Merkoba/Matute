@@ -65,8 +65,9 @@ struct MenuItem {
 // the same popup window (the widget is sized for the largest one up front,
 // so nothing depends on nested or resized Wayland popups). Hovering the item
 // opens it (switching from one open submenu to another waits a moment, so
-// the pointer can cross other items on its way into the card); Right or
-// Enter moves into it, Left back out.
+// the pointer can cross other items on its way into the card), and it closes
+// a moment after the pointer leaves the item without entering the card;
+// Right or Enter moves into it, Left back out.
 class PopupMenu : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(PopupMenu)
@@ -154,6 +155,10 @@ private:
     // Shows the submenu of the highlighted item, or none if it has none.
     void syncSubmenu();
 
+    // Starts the delay that closes the open submenu, unless it is already
+    // running: the pointer is off the rows, or left the menu.
+    void closeSubmenuSoon();
+
     // Opens the highlighted item's submenu and moves into it (keyboard).
     void enterSubmenu();
 
@@ -172,8 +177,8 @@ private:
     QSize m_cardSize;
     QSize m_subSpace;
 
-    // Delays switching or closing the open submenu while the pointer moves
-    // over other rows (it may be on its way into the submenu).
+    // Delays switching or closing the open submenu while the pointer is on
+    // other rows or off the rows (it may be on its way into the submenu).
     QTimer* m_subTimer;
 
     bool m_itemChosen = false;

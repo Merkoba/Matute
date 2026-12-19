@@ -452,7 +452,7 @@ src/client/   (library matute_client + executable matute)
                         before the label), checked (check mark on the right), destructive, separator}; card + shadow, fade + 4px slide, hover/arrow keys/Enter/Escape, runs the action
                         after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open); setCurrentItem
                         (index, subIndex: preselect after popup); submenus: MenuItem::submenu opens a second card in the same
-                        window (setItems sizes it for the largest; subCardRect; pointerAt + m_subTimer delayed switch;
+                        window (setItems sizes it for the largest; subCardRect; pointerAt + m_subTimer delayed switch, closeSubmenuSoon: closes after the pointer rests off the rows or leaves;
                         Right/Enter in, Left out; openSubmenu()); setHighlight -> MenuItem::highlight callback or
                         highlightCleared (no such item highlighted, pointer left); itemChosen() (closing for a choice, for
                         closed() handlers).
@@ -761,7 +761,7 @@ tests/
                         commandPaletteRunsActions (recent rows first, filterPaletteItems order, title bar button, Ctrl+Shift+P once bound, filter + Enter, pane
                         actions, toggle); closingABusyPaneAsks (fg program -> confirmation, Escape,
                         confirm); colorThemeMenuPreviews (submenu by keyboard, highlight previews without a key press or a save, group row /
-                        Leave / Escape revert); colorThemeMenuSaves (Enter saves, reopens inside the group, the file's colors stay); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
+                        Leave / Escape revert, Leave closes the submenu after the delay); colorThemeMenuSaves (Enter saves, reopens inside the group, the file's colors stay); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
                         restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
                         Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
                         reattachRestoresEverything (close the window, daemon + shells survive, new window: same layout,
