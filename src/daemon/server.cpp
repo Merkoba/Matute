@@ -1622,6 +1622,16 @@ void Server::sendLayoutIfChanged()
 
     notifyAttached(method::kLayoutChanged, protocol::toJson(layout));
     m_sentLayout = std::move(layout);
+
+    // A pane the clients have never been told about (a new tab, split or
+    // subtab) gets its first pane.meta now: nothing else may change for it
+    // (a shell that sets no title), and without one the clients don't know
+    // its directory.
+    for (const Pane* pane : m_session.panes()) {
+        if (!m_sentMeta.contains(pane->id())) {
+            sendPaneMetaIfChanged(pane->id());
+        }
+    }
 }
 
 void Server::sendPaneMetaIfChanged(protocol::PaneId paneId)

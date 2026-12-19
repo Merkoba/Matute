@@ -57,6 +57,7 @@ private Q_SLOTS:
     void sessionRestore();
     void shellExitClosesTab();
     void paneMetaNamesTheRunningProgram();
+    void paneMetaTellsTheDirectory();
     void daemonWithoutSocketExits();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
@@ -1667,6 +1668,69 @@ void TestIntegration::paneMetaNamesTheRunningProgram()
     }
 
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
+    gui.disconnect();
+}
+
+// pane.meta's "cwd" with a shell that reports nothing (no title, no OSC 7,
+// like the test shell): a new pane is announced with its directory even when
+// it never prints, and a cd shows up after the shell's next output.
+void TestIntegration::paneMetaTellsTheDirectory()
+{
+    QTemporaryDir first;
+    QTemporaryDir second;
+    QVERIFY(first.isValid() && second.isValid());
+    const QString firstPath = QFileInfo(first.path()).canonicalFilePath();
+    const QString secondPath = QFileInfo(second.path()).canonicalFilePath();
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+
+    const auto metaFor = [](qint64 pane, const QString& cwd) {
+        return [pane, cwd](const QJsonObject& params) {
+            return params.value(QLatin1String("pane")).toInteger() == pane && params.value(QLatin1String("cwd")).toString() == cwd;
+        };
+    };
+
+    // Silent from the start: nothing but the new layout would announce it.
+    const QJsonObject silent{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("cwd"), firstPath},
+        {QStringLiteral("command"), QStringLiteral("sleep 30")},
+        {QStringLiteral("exec"), true},
+    };
+
+    const auto quiet = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), silent}});
+    QVERIFY(quiet.has_value());
+    const qint64 quietTab = quiet->toObject().value(QLatin1String("tab")).toInteger();
+    const qint64 quietPane = quiet->toObject().value(QLatin1String("pane")).toInteger();
+    QVERIFY(gui.waitForNotification(QStringLiteral("pane.meta"), metaFor(quietPane, firstPath), 3000).has_value());
+
+    // A shell that changes directory without saying so.
+    const QJsonObject shell{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("cwd"), firstPath},
+    };
+
+    const auto created = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), shell}});
+    QVERIFY(created.has_value());
+    const qint64 tab = created->toObject().value(QLatin1String("tab")).toInteger();
+    const qint64 pane = created->toObject().value(QLatin1String("pane")).toInteger();
+    QVERIFY(gui.waitForNotification(QStringLiteral("pane.meta"), metaFor(pane, firstPath), 3000).has_value());
+
+    TestClient ctl;
+    QVERIFY(ctl.connect(socketPath(), QStringLiteral("ctl")));
+
+    const auto sent = ctl.call(
+        QStringLiteral("pane.send_text"),
+        {{QStringLiteral("pane"), pane}, {QStringLiteral("text"), QStringLiteral("run cd '%1'\n").arg(secondPath)}}
+    );
+
+    QVERIFY(sent.has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("pane.meta"), metaFor(pane, secondPath), 5000).has_value());
+    ctl.disconnect();
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), quietTab}}).has_value());
     QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
     gui.disconnect();
 }

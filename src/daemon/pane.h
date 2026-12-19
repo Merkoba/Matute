@@ -167,8 +167,8 @@ private:
     bool readAvailable(qsizetype budget);
 
     // After output, at most every kProgramCheckMs: emits metaChanged when the
-    // running program changed (nothing else tells: starting one needn't
-    // change the title).
+    // running program or the directory changed (nothing else tells: starting
+    // one needn't change the title, and a shell without OSC 7 doesn't report a cd).
     void checkProgram();
 
     protocol::PaneId m_id;
@@ -178,9 +178,10 @@ private:
     QSocketNotifier* m_readNotifier = nullptr;
     QSocketNotifier* m_writeNotifier = nullptr;
 
-    // checkProgram's delay, and the program it last saw.
+    // checkProgram's delay, and the program and directory it last saw.
     QTimer* m_programTimer = nullptr;
     QString m_program;
+    QString m_directory;
 
     // Input not yet written to the PTY: bytes before m_pendingOffset are
     // written already (dropped in bulk, not per partial write).

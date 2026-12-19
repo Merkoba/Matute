@@ -234,7 +234,7 @@ src/daemon/   (library matute_daemon + executable matuted)
   pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI; command = "shell -c", a layout's exec pane, m_runsCommand; hold = stays after the command ended until Enter, m_held, hasExited); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
                         notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), typeCommand (layout
                         command lines + Enter), command()/holds() (what restarts an exec pane on restore), runningProgram()
-                        + checkProgram (m_programTimer: kProgramCheckMs after output, metaChanged when the program changed), meta()/title()/
+                        + checkProgram (m_programTimer: kProgramCheckMs after output, metaChanged when the program or the /proc directory changed), meta()/title()/
                         currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path(), decodeOsc7Remote()
                         (PaneMeta.remote when OSC 7 names another host).
   agent_state.h/.cpp    AgentStatus + pure transitions: applyNotify (matutectl notify)/UserInput/FocusArrived/ProgramStatus (OSC 7501, what agents send by themselves;
@@ -718,7 +718,7 @@ tests/
                         servesFilesAndRefusesTheRest (in-process WebServer over a raw socket: 200/404/405/400/431/403),
                         wrongTokenIsDenied (delay, close), relaysBetweenBrowserAndDaemon (QWebSocket -> WebServer -> real
                         matuted: web.ready, session.watch, typing, read_rows, refused methods, new token, daemon exit).
-  test_integration.cpp  Real matuted + matutectl + TestClient: paneMetaNamesTheRunningProgram (pane.meta program), new-tab, send-text, GUI input/read_rows/selection_text
+  test_integration.cpp  Real matuted + matutectl + TestClient: paneMetaNamesTheRunningProgram (pane.meta program), paneMetaTellsTheDirectory (first pane.meta of a silent new pane, cd without OSC 7), new-tab, send-text, GUI input/read_rows/selection_text
                         (attached-only input), mirrorsAttachBesideTheGui (mirror attach + session.watch, both type and get
                         updates, no detach, mirror can't resize, watch nothing, second GUI takes over the first only), screen.update (attach snapshot + theme, resize, incremental, session.configure theme -> full update, burst rate limit,
                         render hold, tab visibility), dump, notify, leftoverClaudeHookDoesNothing (notify --claude-hook: no-op; install-hooks gone), programStatusDrivesTheAgentState (OSC 7501 blocked + kind, idle),
@@ -958,7 +958,8 @@ Input from the GUI: pane.input.* notification -> Server::registerInputHandlers l
 Input from ctl: commands.cpp runSendText -> pane.send_text -> Server::handleSendText -> Pane::sendInput
   -> Pane::onWritable (write notifier enabled while buffer non-empty).
 New tab: commands.cpp runNewTab -> tab.create -> Server::handleTabCreate -> Session::createTab -> Session::spawnPane
-  -> Pane::spawn -> PtyProcess::spawn (forkpty) -> layoutChanged -> Server::sendLayoutIfChanged.
+  -> Pane::spawn -> PtyProcess::spawn (forkpty) -> layoutChanged -> Server::sendLayoutIfChanged
+  (layout.changed, then a first pane.meta for each pane not in m_sentMeta yet).
 Shell exit: SIGCHLD -> signal_pipe.cpp onSignal (pipe write) -> SignalPipe::drain -> childStateChanged
   -> main.cpp reapChildren (waitpid loop) -> Session::handleChildExit -> Pane::handleChildExit -> Pane::exited
   -> Session::removePane (layout collapse, tab removal) -> retire() -> layout.changed.

@@ -372,8 +372,13 @@ void Pane::checkProgram()
 {
     QString program = runningProgram();
 
-    if (program != m_program) {
+    // A shell that sends no OSC 7 doesn't say when it changes directory;
+    // the prompt it prints after a cd brings us here, and /proc tells.
+    QString directory = currentDirectory();
+
+    if (program != m_program || directory != m_directory) {
         m_program = std::move(program);
+        m_directory = std::move(directory);
         Q_EMIT metaChanged(m_id);
     }
 }
