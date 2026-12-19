@@ -37,6 +37,7 @@ enum class Apply {
 QString describeApply(Apply apply);
 
 using Palette = std::array<Rgba, 16>;
+using Buttons = std::vector<ButtonDefinition>;
 
 // The member a setting fills; its type is the setting's TOML type.
 using Field = std::variant<
@@ -45,7 +46,8 @@ using Field = std::variant<
     double Settings::*,
     QString Settings::*,
     Rgba Settings::*,
-    Palette Settings::*>;
+    Palette Settings::*,
+    Buttons Settings::*>;
 
 struct SettingSpec {
     QLatin1StringView table;

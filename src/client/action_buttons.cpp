@@ -20,8 +20,8 @@ namespace {
 // Space between the buttons.
 constexpr int kButtonGap = 2;
 
-// Extra room before the Command Palette button, setting it apart from the
-// tab and split buttons.
+// Extra room before the Command Palette button, and between it and the
+// settings' buttons, setting the groups apart.
 constexpr int kPaletteGap = 6;
 
 // The buttons are as tall as the menu button next to them.
@@ -33,16 +33,15 @@ ActionButtons::ActionButtons(QWidget* parent)
     : QWidget(parent)
     , m_newTab(new IconButton(Icon::Plus, this))
     , m_goBack(new IconButton(Icon::GoBack, this))
-    , m_splitRight(new IconButton(Icon::SplitRight, this))
-    , m_splitDown(new IconButton(Icon::SplitDown, this))
     , m_palette(new IconButton(Icon::Palette, this))
+    , m_customRow(new QHBoxLayout())
 {
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kButtonGap);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-    for (IconButton* button : std::initializer_list<IconButton*>{m_goBack, m_newTab, m_splitDown, m_splitRight, m_palette}) {
+    for (IconButton* button : std::initializer_list<IconButton*>{m_goBack, m_newTab, m_palette}) {
         button->setFixedSize(kButtonSize, kButtonSize);
     }
 
@@ -56,17 +55,14 @@ ActionButtons::ActionButtons(QWidget* parent)
     // Go Back leads, at the edge where it is easiest to find.
     layout->addWidget(m_goBack);
     layout->addWidget(m_newTab);
-    layout->addWidget(m_splitDown);
-    layout->addWidget(m_splitRight);
     layout->addSpacing(kPaletteGap);
     layout->addWidget(m_palette);
+    m_customRow->setContentsMargins(0, 0, 0, 0);
+    m_customRow->setSpacing(kButtonGap);
+    layout->addLayout(m_customRow);
     refreshShortcuts();
     connect(m_newTab, &QAbstractButton::clicked, this, &ActionButtons::newTabClicked);
     connect(m_goBack, &QAbstractButton::clicked, this, &ActionButtons::goBackClicked);
-    connect(m_splitRight, &QAbstractButton::clicked, this, &ActionButtons::splitRightClicked);
-    connect(m_splitDown, &QAbstractButton::clicked, this, &ActionButtons::splitDownClicked);
-    connect(m_splitRight, &IconButton::middleClicked, this, &ActionButtons::splitLeftClicked);
-    connect(m_splitDown, &IconButton::middleClicked, this, &ActionButtons::splitUpClicked);
     connect(m_palette, &QAbstractButton::clicked, this, &ActionButtons::commandPaletteClicked);
 }
 
@@ -77,9 +73,43 @@ void ActionButtons::refreshShortcuts()
     m_newTab->setAction(QStringLiteral("New Tab"), shortcutText(Action::NewTab));
     const QString goBackHint = m_goBackAttention ? QStringLiteral("To the agent that is waiting for you") : QStringLiteral("To the tab used before; click again to go further back");
     m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), goBackHint);
-    m_splitRight->setAction(QStringLiteral("Split Right"), shortcutText(Action::SplitRight), QStringLiteral("Middle-click: Split Left"));
-    m_splitDown->setAction(QStringLiteral("Split Down"), shortcutText(Action::SplitDown), QStringLiteral("Middle-click: Split Up"));
     m_palette->setAction(QStringLiteral("Command Palette"), shortcutText(Action::CommandPalette), QStringLiteral("Every action, tab and layout"));
+}
+
+void ActionButtons::setCustomButtons(const std::vector<CustomButton>& buttons)
+{
+    for (IconButton* button : m_custom) {
+        m_customRow->removeWidget(button);
+        button->hide();
+        button->deleteLater();
+    }
+
+    m_custom.clear();
+
+    m_customRow->setContentsMargins(buttons.empty() ? 0 : kPaletteGap, 0, 0, 0);
+
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        const CustomButton& custom = buttons.at(i);
+        auto* button = new IconButton(Icon::Palette, this);
+        button->setFixedSize(kButtonSize, kButtonSize);
+        button->setGlyph(custom.glyph, custom.symbol);
+        button->setAction(custom.name, custom.shortcut, custom.hint);
+        m_customRow->addWidget(button);
+        m_custom.push_back(button);
+
+        connect(button, &QAbstractButton::clicked, this, [this, index = static_cast<int>(i)] {
+            Q_EMIT customClicked(index);
+        });
+
+        connect(button, &IconButton::middleClicked, this, [this, index = static_cast<int>(i)] {
+            Q_EMIT customMiddleClicked(index);
+        });
+    }
+
+    // The owners size themselves around sizeHint() right away (the sidebar's
+    // minimum width), before the layout would get to it.
+    layout()->activate();
+    updateGeometry();
 }
 
 void ActionButtons::setGoBackEnabled(bool enabled)

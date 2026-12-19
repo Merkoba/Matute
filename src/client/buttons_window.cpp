@@ -1,0 +1,700 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
+// Copyright (C) 2026 Merkoba
+
+#include "client/buttons_window.h"
+
+#include "client/controls.h"
+#include "client/icon_picker.h"
+#include "client/overlay.h"
+#include "client/settings_store.h"
+#include "client/tab_badge.h"
+#include "client/theme.h"
+#include "config/config_file.h"
+#include "config/tab_symbols.h"
+
+#include <QCloseEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QShortcut>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <utility>
+
+namespace matute::client {
+
+namespace {
+
+using Kind = config::ButtonDefinition::Kind;
+
+constexpr QSize kWindowSize(720, 520);
+constexpr int kSidePanelWidth = 250;
+constexpr int kBarHeight = 52;
+
+// Item data of a row of the Matute commands list: the button kind it
+// stands for and its command (an action's name or a layout's id).
+constexpr int kKindRole = Qt::UserRole;
+constexpr int kCommandRole = Qt::UserRole + 1;
+
+// The icon a new button starts with.
+const QString kNewIcon = QStringLiteral("fa-play");
+
+QLabel* makeLabel(const QString& text, QRgb color, int pixelSize = theme::kUiTextPx)
+{
+    auto* label = new QLabel(text);
+    label->setFont(theme::uiFont(pixelSize));
+    label->setTextFormat(Qt::PlainText);
+    label->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
+    return label;
+}
+
+QLineEdit* makeField(const QString& placeholder, const QString& toolTip)
+{
+    auto* field = new QLineEdit();
+    field->setPlaceholderText(placeholder);
+    field->setToolTip(toolTip);
+    field->setMaxLength(static_cast<int>(config::kMaxButtonCommand));
+    field->setFont(theme::uiFont(theme::kUiTextPx));
+
+    field->setStyleSheet(
+        QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
+                       "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
+            .arg(
+                theme::color(theme::kBgCard).name(),
+                theme::color(theme::kText).name(),
+                theme::color(theme::kBorder).name(),
+                theme::color(theme::kSelection).name(QColor::HexArgb),
+                theme::color(theme::kAccent).name()
+            )
+    );
+
+    return field;
+}
+
+// The look of the window's lists; `framed` gives the card look of a field.
+void styleList(QListWidget* list, bool framed)
+{
+    // The symbols font after the UI font, so a row can start with its icon.
+    QFont font = theme::uiFont(theme::kUiTextPx);
+    QStringList families = font.families();
+    families.append(QStringLiteral("Symbols Nerd Font Mono"));
+    font.setFamilies(families);
+    list->setFont(font);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setTextElideMode(Qt::ElideRight);
+
+    const QString frame = framed
+        ? QStringLiteral("background: %1; border: 1px solid %2; border-radius: 6px; padding: 3px;").arg(theme::color(theme::kBgCard).name(), theme::color(theme::kBorder).name())
+        : QStringLiteral("background: transparent; border: none;");
+
+    list->setStyleSheet(QStringLiteral("QListWidget { %4 color: %1; outline: none; }"
+                                       "QListWidget::item { padding: %5px 10px; border: none; border-radius: 6px; }"
+                                       "QListWidget::item:hover { background: %2; }"
+                                       "QListWidget::item:selected { background: %3; color: %1; }")
+                            .arg(theme::color(theme::kText).name(), theme::color(theme::kBgHover).name(), theme::color(theme::kBgActive).name(), frame)
+                            .arg(framed ? 5 : 8));
+}
+
+// Writes a field only when it shows something else, so the caret of a field
+// being typed in stays where it is.
+void setFieldText(QLineEdit* field, const QString& text)
+{
+    if (field->text() != text) {
+        field->setText(text);
+    }
+}
+
+// What a button does, as its row and its tooltip say it.
+QString describe(const config::ButtonDefinition& button)
+{
+    switch (button.kind) {
+    case Kind::Action:
+        if (const config::ActionSpec* spec = config::findAction(button.command)) {
+            return spec->label;
+        }
+
+        break;
+    case Kind::Layout:
+        if (!button.command.isEmpty()) {
+            return QStringLiteral("New Tab: %1").arg(button.command);
+        }
+
+        break;
+    case Kind::Run:
+        if (!button.command.trimmed().isEmpty()) {
+            return button.command.simplified();
+        }
+
+        break;
+    }
+
+    return QStringLiteral("Nothing yet");
+}
+
+// A button's icon as a list row shows it: the glyph or letter, or a dot for
+// a value that can't be drawn.
+QString iconText(const QString& icon)
+{
+    const std::optional<TabBadge> badge = iconBadge(config::parseTabSymbol(icon).value_or(QString()));
+    return badge ? badge->text : QStringLiteral("·");
+}
+
+} // namespace
+
+ButtonsWindow::ButtonsWindow(SettingsStore& store, QWidget* parent)
+    : QWidget(parent, Qt::Window)
+    , m_store(store)
+    , m_list(new QListWidget())
+    , m_new(new TextButton(QStringLiteral("New"), TextButton::Kind::Normal))
+    , m_remove(new TextButton(QStringLiteral("Remove"), TextButton::Kind::Normal))
+    , m_moveUp(new TextButton(QStringLiteral("Move Up"), TextButton::Kind::Normal))
+    , m_moveDown(new TextButton(QStringLiteral("Move Down"), TextButton::Kind::Normal))
+    , m_pages(new QStackedWidget())
+    , m_icon(new TabIconField())
+    , m_iconName(makeLabel(QString(), theme::kTextMuted))
+    , m_matute(new CheckBox(QStringLiteral("A Matute command")))
+    , m_run(new CheckBox(QStringLiteral("A shell command")))
+    , m_kindPages(new QStackedWidget())
+    , m_filter(makeField(QStringLiteral("Search commands"), QStringLiteral("Every action, and New Tab with each of your layouts")))
+    , m_commands(new QListWidget())
+    , m_shell(makeField(QStringLiteral("git status"), QStringLiteral("Typed into the focused pane, as if you had typed it")))
+    , m_enter(new CheckBox(QStringLiteral("Press Enter after typing it")))
+    , m_status(makeLabel(QString(), theme::kTextMuted))
+    , m_defaults(new TextButton(QStringLiteral("Restore Defaults"), TextButton::Kind::Flat))
+    , m_revert(new TextButton(QStringLiteral("Revert"), TextButton::Kind::Normal))
+    , m_save(new TextButton(QStringLiteral("Save"), TextButton::Kind::Primary))
+{
+    setWindowTitle(QStringLiteral("Matute Buttons"));
+    resize(kWindowSize);
+    setAttribute(Qt::WA_StyledBackground);
+    setObjectName(QStringLiteral("buttons"));
+    setStyleSheet(QStringLiteral("#buttons { background: %1; }").arg(theme::color(theme::kBgTerminal).name()));
+    auto* notice = makeLabel(QStringLiteral("No buttons. “New” adds one to the title bar."), theme::kTextMuted);
+    notice->setAlignment(Qt::AlignCenter);
+    m_pages->addWidget(buildEditor());
+    m_pages->addWidget(notice);
+    auto* body = new QHBoxLayout();
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    body->addWidget(buildSidePanel());
+    body->addWidget(m_pages, 1);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+    root->addLayout(body, 1);
+    root->addWidget(buildBar());
+
+    connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (!m_syncing) {
+            setCurrentRow(row);
+        }
+    });
+
+    connect(m_new, &TextButton::clicked, this, &ButtonsWindow::addButton);
+    connect(m_remove, &TextButton::clicked, this, &ButtonsWindow::removeButton);
+
+    connect(m_moveUp, &TextButton::clicked, this, [this] {
+        moveButton(-1);
+    });
+
+    connect(m_moveDown, &TextButton::clicked, this, [this] {
+        moveButton(1);
+    });
+
+    connect(m_icon, &TabIconField::clicked, this, [this] {
+        openIconPicker();
+    });
+
+    // The two kinds: a shell command keeps what the field holds, a Matute
+    // command starts with none chosen.
+    connect(m_matute, &CheckBox::clicked, this, [this] {
+        if (const config::ButtonDefinition* button = current(); button != nullptr && button->kind == Kind::Run) {
+            setCommand(Kind::Action, QString());
+        }
+    });
+
+    connect(m_run, &CheckBox::clicked, this, [this] {
+        if (const config::ButtonDefinition* button = current(); button != nullptr && button->kind != Kind::Run) {
+            setCommand(Kind::Run, m_shell->text());
+        }
+    });
+
+    connect(m_filter, &QLineEdit::textEdited, this, [this] {
+        fillCommands();
+    });
+
+    connect(m_commands, &QListWidget::currentItemChanged, this, [this](const QListWidgetItem* item) {
+        if (!m_syncing && item != nullptr) {
+            setCommand(static_cast<Kind>(item->data(kKindRole).toInt()), item->data(kCommandRole).toString());
+        }
+    });
+
+    connect(m_shell, &QLineEdit::textEdited, this, [this](const QString& text) {
+        setCommand(Kind::Run, text);
+    });
+
+    connect(m_enter, &CheckBox::clicked, this, &ButtonsWindow::setPressEnter);
+    connect(m_defaults, &TextButton::clicked, this, &ButtonsWindow::restoreDefaults);
+    connect(m_revert, &TextButton::clicked, this, &ButtonsWindow::revert);
+
+    connect(m_save, &TextButton::clicked, this, [this] {
+        save();
+    });
+
+    connect(&m_store, &SettingsStore::fileReloaded, this, &ButtonsWindow::onFileReloaded);
+    auto* saveShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_S), this);
+
+    connect(saveShortcut, &QShortcut::activated, this, [this] {
+        save();
+    });
+
+    auto* closeShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_W), this);
+    connect(closeShortcut, &QShortcut::activated, this, &QWidget::close);
+    loadFromStore();
+}
+
+ButtonsWindow::~ButtonsWindow() = default;
+
+QWidget* ButtonsWindow::buildSidePanel()
+{
+    auto* panel = new QWidget();
+    panel->setObjectName(QStringLiteral("side"));
+    panel->setAttribute(Qt::WA_StyledBackground);
+    panel->setFixedWidth(kSidePanelWidth);
+
+    panel->setStyleSheet(QStringLiteral("#side { background: %1; border-right: 1px solid %2; }")
+                             .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
+
+    styleList(m_list, false);
+    m_new->setToolTip(QStringLiteral("A new button, after the others"));
+    m_remove->setToolTip(QStringLiteral("Remove this button (nothing is written until Save)"));
+    m_moveUp->setToolTip(QStringLiteral("Further left in the title bar"));
+    m_moveDown->setToolTip(QStringLiteral("Further right in the title bar"));
+    auto* moves = new QHBoxLayout();
+    moves->setSpacing(6);
+    moves->addWidget(m_moveUp, 1);
+    moves->addWidget(m_moveDown, 1);
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(8, 8, 9, 10);
+    layout->setSpacing(6);
+    layout->addWidget(m_list, 1);
+    layout->addWidget(m_new);
+    layout->addLayout(moves);
+    layout->addWidget(m_remove);
+    return panel;
+}
+
+QWidget* ButtonsWindow::buildEditor()
+{
+    auto* page = new QWidget();
+    m_icon->setToolTip(QStringLiteral("Choose the button's icon"));
+    QFont shellFont = theme::terminalFont();
+    shellFont.setPixelSize(theme::kUiTextPx);
+    m_shell->setFont(shellFont);
+    styleList(m_commands, true);
+
+    // One of the two is always checked.
+    m_matute->setAutoExclusive(true);
+    m_run->setAutoExclusive(true);
+
+    auto* iconRow = new QHBoxLayout();
+    iconRow->setSpacing(10);
+    iconRow->addWidget(m_icon);
+    iconRow->addWidget(m_iconName, 1);
+    auto* kinds = new QWidget();
+    auto* kindRow = new QHBoxLayout(kinds);
+    kindRow->setContentsMargins(0, 0, 0, 0);
+    kindRow->setSpacing(20);
+    kindRow->addWidget(m_run);
+    kindRow->addWidget(m_matute);
+    kindRow->addStretch(1);
+    m_enter->setToolTip(QStringLiteral("Off: the command waits at the prompt, for you to finish it or press Enter yourself"));
+    auto* shellHint = makeLabel(QStringLiteral("Typed into the focused pane, as if you had typed it."), theme::kTextMuted, theme::kUiSmallPx + 1);
+    shellHint->setWordWrap(true);
+    auto* shellPage = new QWidget();
+    auto* shellLayout = new QVBoxLayout(shellPage);
+    shellLayout->setContentsMargins(0, 0, 0, 0);
+    shellLayout->setSpacing(8);
+    shellLayout->addWidget(m_shell);
+    shellLayout->addWidget(shellHint);
+    shellLayout->addWidget(m_enter);
+    shellLayout->addStretch(1);
+    auto* matutePage = new QWidget();
+    auto* matuteLayout = new QVBoxLayout(matutePage);
+    matuteLayout->setContentsMargins(0, 0, 0, 0);
+    matuteLayout->setSpacing(8);
+    matuteLayout->addWidget(m_filter);
+    matuteLayout->addWidget(m_commands, 1);
+    m_kindPages->addWidget(shellPage);
+    m_kindPages->addWidget(matutePage);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(20, 18, 20, 16);
+    layout->setSpacing(8);
+    layout->addWidget(makeLabel(QStringLiteral("Icon"), theme::kTextMuted));
+    layout->addLayout(iconRow);
+    layout->addSpacing(10);
+    layout->addWidget(makeLabel(QStringLiteral("A click runs"), theme::kTextMuted));
+    layout->addWidget(kinds);
+    layout->addWidget(m_kindPages, 1);
+    return page;
+}
+
+QWidget* ButtonsWindow::buildBar()
+{
+    auto* bar = new QWidget();
+    bar->setObjectName(QStringLiteral("bar"));
+    bar->setAttribute(Qt::WA_StyledBackground);
+    bar->setFixedHeight(kBarHeight);
+
+    bar->setStyleSheet(QStringLiteral("#bar { background: %1; border-top: 1px solid %2; }")
+                           .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
+
+    m_status->setWordWrap(true);
+    m_defaults->setToolTip(QStringLiteral("The buttons Matute starts with: Split Down and Split Right (nothing is written until Save)"));
+    m_revert->setToolTip(QStringLiteral("Back to the buttons of the file"));
+    m_save->setToolTip(QStringLiteral("Save to config.toml and apply  Ctrl+S"));
+    auto* layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(16, 0, 12, 0);
+    layout->setSpacing(8);
+    layout->addWidget(m_status, 1);
+    layout->addWidget(m_defaults);
+    layout->addWidget(m_revert);
+    layout->addWidget(m_save);
+    return bar;
+}
+
+config::ButtonDefinition* ButtonsWindow::current()
+{
+    return m_current >= 0 && std::cmp_less(m_current, m_buttons.size()) ? &m_buttons.at(static_cast<std::size_t>(m_current)) : nullptr;
+}
+
+QString ButtonsWindow::status() const
+{
+    return m_status->text();
+}
+
+void ButtonsWindow::setCurrentRow(int row)
+{
+    m_current = m_buttons.empty() ? -1 : std::clamp(row, 0, static_cast<int>(m_buttons.size()) - 1);
+    m_filter->clear();
+    refresh();
+}
+
+void ButtonsWindow::loadFromStore()
+{
+    m_buttons = m_store.settings().buttons;
+    m_saved = m_buttons;
+    m_message.clear();
+    setCurrentRow(std::max(m_current, 0));
+}
+
+void ButtonsWindow::onFileReloaded()
+{
+    // Edits in progress stay; the layouts on offer may still have changed.
+    if (hasUnsavedChanges()) {
+        refresh();
+    } else {
+        loadFromStore();
+    }
+}
+
+void ButtonsWindow::addButton()
+{
+    if (std::cmp_greater_equal(m_buttons.size(), config::kMaxButtons)) {
+        return;
+    }
+
+    m_buttons.push_back(config::ButtonDefinition{.icon = kNewIcon, .kind = Kind::Run, .command = {}, .enter = true});
+    m_message.clear();
+    setCurrentRow(static_cast<int>(m_buttons.size()) - 1);
+    m_shell->setFocus();
+}
+
+void ButtonsWindow::removeButton()
+{
+    if (current() == nullptr) {
+        return;
+    }
+
+    m_buttons.erase(std::next(m_buttons.begin(), m_current));
+    m_message.clear();
+    setCurrentRow(m_current);
+}
+
+void ButtonsWindow::moveButton(int delta)
+{
+    const int target = m_current + delta;
+
+    if (current() == nullptr || target < 0 || std::cmp_greater_equal(target, m_buttons.size())) {
+        return;
+    }
+
+    std::swap(m_buttons.at(static_cast<std::size_t>(m_current)), m_buttons.at(static_cast<std::size_t>(target)));
+    m_message.clear();
+    m_current = target;
+    refresh();
+}
+
+void ButtonsWindow::setIcon(const QString& value)
+{
+    if (config::ButtonDefinition* button = current()) {
+        button->icon = value;
+        m_message.clear();
+        refresh();
+    }
+}
+
+void ButtonsWindow::setCommand(Kind kind, const QString& command)
+{
+    if (config::ButtonDefinition* button = current()) {
+        button->kind = kind;
+        button->command = command;
+
+        // Only a typed command can wait for Enter.
+        if (kind != Kind::Run) {
+            button->enter = true;
+        }
+
+        m_message.clear();
+        refresh();
+    }
+}
+
+void ButtonsWindow::setPressEnter(bool enter)
+{
+    if (config::ButtonDefinition* button = current(); button != nullptr && button->kind == Kind::Run) {
+        button->enter = enter;
+        m_message.clear();
+        refresh();
+    }
+}
+
+void ButtonsWindow::revert()
+{
+    loadFromStore();
+}
+
+void ButtonsWindow::restoreDefaults()
+{
+    m_buttons = config::Settings().buttons;
+    m_message.clear();
+    setCurrentRow(0);
+}
+
+QString ButtonsWindow::problem() const
+{
+    const std::vector<config::LayoutDefinition>& layouts = m_store.settings().layouts;
+
+    for (std::size_t i = 0; i < m_buttons.size(); ++i) {
+        const config::ButtonDefinition& button = m_buttons.at(i);
+        const QString which = QStringLiteral("Button %1").arg(i + 1);
+
+        if (button.icon.isEmpty() || !config::parseTabSymbol(button.icon)) {
+            return which + QStringLiteral(" needs an icon.");
+        }
+
+        if (button.command.trimmed().isEmpty()) {
+            return which + (button.kind == Kind::Run ? QStringLiteral(" needs a command to run.") : QStringLiteral(" needs a command: pick one from the list."));
+        }
+
+        if (button.kind == Kind::Action && config::findAction(button.command) == nullptr) {
+            return which + QStringLiteral(": there is no action “%1”.").arg(button.command);
+        }
+
+        if (button.kind == Kind::Layout && std::ranges::find(layouts, button.command, &config::LayoutDefinition::id) == layouts.end()) {
+            return which + QStringLiteral(": there is no layout “%1”.").arg(button.command);
+        }
+    }
+
+    return {};
+}
+
+bool ButtonsWindow::save()
+{
+    const config::SettingSpec* spec = config::findSetting(u"interface", u"buttons");
+
+    if (const QString wrong = problem(); !wrong.isEmpty() || spec == nullptr) {
+        m_message = wrong;
+        refresh();
+        return false;
+    }
+
+    config::Settings settings = m_store.settings();
+    settings.buttons = m_buttons;
+    const QString base = m_store.text().isEmpty() ? config::newFileTemplate() : m_store.text();
+    const auto text = config::setSetting(base, *spec, settings);
+
+    if (!text) {
+        m_message = text.error();
+        refresh();
+        return false;
+    }
+
+    if (const auto saved = m_store.save(*text); !saved) {
+        m_message = saved.error();
+        refresh();
+        return false;
+    }
+
+    // What the file now reads as (the same buttons, unless it was laid out
+    // in a way the value couldn't be replaced in).
+    loadFromStore();
+    return true;
+}
+
+Overlay* ButtonsWindow::openIconPicker(bool animate)
+{
+    if (current() == nullptr) {
+        return nullptr;
+    }
+
+    const auto chosen = [this](const QString& value) {
+        setIcon(value);
+    };
+
+    Overlay* dialog = createIconPickerDialog(this, QStringLiteral("Button Icon"), current()->icon, chosen, false);
+    dialog->open(animate);
+    return dialog;
+}
+
+void ButtonsWindow::fillCommands()
+{
+    const config::ButtonDefinition* button = current();
+    const QStringList words = m_filter->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const bool syncing = std::exchange(m_syncing, true);
+    m_commands->clear();
+
+    // A row for a command, selected when it is the button's own.
+    const auto add = [&](Kind kind, const QString& command, const QString& label) {
+        const bool matches = std::ranges::all_of(words, [&label](const QString& word) {
+            return label.contains(word, Qt::CaseInsensitive);
+        });
+
+        if (!matches) {
+            return;
+        }
+
+        auto* item = new QListWidgetItem(label, m_commands);
+        item->setData(kKindRole, static_cast<int>(kind));
+        item->setData(kCommandRole, command);
+
+        if (button != nullptr && button->kind == kind && button->command == command) {
+            m_commands->setCurrentItem(item);
+        }
+    };
+
+    for (const config::ActionSpec& spec : config::actionSpecs()) {
+        add(Kind::Action, spec.name, spec.label);
+    }
+
+    for (const config::LayoutDefinition& layout : m_store.settings().layouts) {
+        add(Kind::Layout, layout.id, QStringLiteral("New Tab: %1").arg(layout.id));
+    }
+
+    // The button's own command in view, whatever the list's length.
+    if (QListWidgetItem* chosen = m_commands->currentItem()) {
+        m_commands->scrollToItem(chosen, QAbstractItemView::PositionAtCenter);
+    }
+
+    m_syncing = syncing;
+}
+
+void ButtonsWindow::refresh()
+{
+    m_syncing = true;
+
+    // The list: one row per button, its icon then what it does.
+    // takeItem hands the row over; the unique_ptr frees it.
+    while (m_list->count() > static_cast<int>(m_buttons.size())) {
+        const std::unique_ptr<QListWidgetItem> dropped(m_list->takeItem(m_list->count() - 1));
+    }
+
+    for (std::size_t i = 0; i < m_buttons.size(); ++i) {
+        const int row = static_cast<int>(i);
+        const QString text = iconText(m_buttons.at(i).icon) + QStringLiteral("   ") + describe(m_buttons.at(i));
+
+        if (row >= m_list->count()) {
+            m_list->addItem(text);
+        } else if (m_list->item(row)->text() != text) {
+            m_list->item(row)->setText(text);
+        }
+    }
+
+    m_list->setCurrentRow(m_current);
+    const config::ButtonDefinition* button = current();
+    m_pages->setCurrentIndex(button != nullptr ? 0 : 1);
+
+    if (button != nullptr) {
+        const bool run = button->kind == Kind::Run;
+        m_icon->setTabIcon(button->icon, QString());
+        m_iconName->setText(button->icon);
+        m_run->setChecked(run);
+        m_matute->setChecked(!run);
+        m_kindPages->setCurrentIndex(run ? 0 : 1);
+
+        if (run) {
+            setFieldText(m_shell, button->command);
+            m_enter->setChecked(button->enter);
+        }
+
+        fillCommands();
+    }
+
+    m_new->setEnabled(std::cmp_less(m_buttons.size(), config::kMaxButtons));
+    m_remove->setEnabled(button != nullptr);
+    m_moveUp->setEnabled(button != nullptr && m_current > 0);
+    m_moveDown->setEnabled(button != nullptr && std::cmp_less(m_current + 1, m_buttons.size()));
+    m_defaults->setEnabled(m_buttons != config::Settings().buttons);
+    m_revert->setEnabled(hasUnsavedChanges());
+    m_save->setEnabled(hasUnsavedChanges());
+
+    // The bar: what the last save said, else what is in the way of the next.
+    const QString wrong = !m_message.isEmpty() ? m_message : problem();
+    QString status = wrong;
+
+    if (status.isEmpty()) {
+        status = hasUnsavedChanges() ? QStringLiteral("Unsaved changes") : QStringLiteral("These show after the Command Palette button in the title bar.");
+    }
+
+    m_status->setText(status);
+    m_status->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(wrong.isEmpty() ? theme::kTextMuted : theme::kDanger).name()));
+    m_syncing = false;
+}
+
+void ButtonsWindow::closeEvent(QCloseEvent* event)
+{
+    if (!hasUnsavedChanges()) {
+        event->accept();
+        return;
+    }
+
+    event->ignore();
+    auto* confirm = new Overlay(this);
+    confirm->setTitle(QStringLiteral("Discard unsaved changes?"));
+    confirm->setMessage(QStringLiteral("Your changes to the buttons haven't been saved."));
+
+    confirm->setButtons({
+        Overlay::Button{.label = QStringLiteral("Keep Editing"), .cancel = true},
+        Overlay::Button{
+            .label = QStringLiteral("Discard"),
+            .kind = TextButton::Kind::Destructive,
+            .run =
+                [this] {
+                    // Back to the file, so the second close goes through.
+                    loadFromStore();
+                    close();
+                },
+            .accept = true,
+        },
+    });
+
+    confirm->open();
+}
+
+} // namespace matute::client

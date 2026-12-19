@@ -5,6 +5,8 @@
 # reference. QtCore only; shared by the GUI and matutectl. The daemon doesn't
 # read settings: the GUI sends what it needs (session.attach/configure).
 add_library(matute_config STATIC
+    buttons.cpp
+    buttons.h
     color_themes.cpp
     color_themes.h
     config_file.cpp

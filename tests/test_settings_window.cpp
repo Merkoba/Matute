@@ -3,6 +3,7 @@
 
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
+#include "client/buttons_window.h"
 #include "client/code_editor.h"
 #include "client/controls.h"
 #include "client/icon_picker.h"
@@ -54,6 +55,7 @@ private Q_SLOTS:
     void ctrlSlashTogglesComments();
     void lineCommands();
     void tabSymbolNamesComplete();
+    void buttonsWindowEdits();
     void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
     void restartSettingsAreNamedOnSave();
@@ -340,6 +342,95 @@ void TestSettingsWindow::tabSymbolNamesComplete()
     editor.setPlainText(QString());
     QTest::keyClicks(&editor, QStringLiteral("tabs.symbols.jabo = \"rocke"));
     QVERIFY(!editor.completionItems().empty());
+}
+
+void TestSettingsWindow::buttonsWindowEdits()
+{
+    using Kind = config::ButtonDefinition::Kind;
+    write(QStringLiteral("# mine\nfont.size = 13\n\n[layouts.dev]\nshape = \"a | b\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    ButtonsWindow window(store);
+    window.show();
+
+    // The two split buttons to start with, like any others.
+    QCOMPARE(window.buttons().size(), std::size_t{2});
+    QCOMPARE(window.list().item(0)->text().section(QStringLiteral("   "), 1), QStringLiteral("Split Down"));
+    QVERIFY(!window.hasUnsavedChanges());
+
+    // A new button is a shell command waiting for its text: not saved as is.
+    window.addButton();
+    QCOMPARE(window.currentRow(), 2);
+    QVERIFY(window.hasUnsavedChanges());
+    QVERIFY(!window.save());
+    QVERIFY(window.status().contains(QStringLiteral("Button 3")));
+    QTest::keyClicks(&window.shellField(), QStringLiteral("make test"));
+    QCOMPARE(window.buttons().back().command, QStringLiteral("make test"));
+    QCOMPARE(window.list().item(2)->text().section(QStringLiteral("   "), 1), QStringLiteral("make test"));
+
+    // Enter after it unless the box is cleared.
+    QVERIFY(window.enterBox().isChecked() && window.buttons().back().enter);
+    window.enterBox().click();
+    QVERIFY(!window.buttons().back().enter);
+
+    // Another one runs a Matute command picked from the list: the actions
+    // and New Tab with each layout, narrowed by the search field.
+    window.addButton();
+    window.setCommand(Kind::Action, QString());
+    QVERIFY(window.commandList().count() > 10);
+    QTest::keyClicks(&window.commandFilter(), QStringLiteral("new tab: d"));
+    QCOMPARE(window.commandList().count(), 1);
+    window.commandList().setCurrentRow(0);
+    QCOMPARE(window.buttons().back().kind, Kind::Layout);
+    QCOMPARE(window.buttons().back().command, QStringLiteral("dev"));
+    window.setIcon(QStringLiteral("md-rocket"));
+
+    // Moved first, the splits removed, then saved: the file gets the list,
+    // the rest stays.
+    window.moveButton(-1);
+    window.moveButton(-1);
+    window.moveButton(-1);
+    QCOMPARE(window.currentRow(), 0);
+    window.setCurrentRow(1);
+    window.removeButton();
+    window.removeButton();
+    QVERIFY(window.save());
+    QVERIFY(!window.hasUnsavedChanges());
+    QCOMPARE(store.settings().buttons.size(), std::size_t{2});
+    QCOMPARE(store.settings().buttons.front().icon, QStringLiteral("md-rocket"));
+    QCOMPARE(store.settings().buttons.back().kind, Kind::Run);
+    QVERIFY(!store.settings().buttons.back().enter);
+    QVERIFY(read().startsWith(QStringLiteral("# mine\nfont.size = 13\ninterface.buttons = [\n")));
+    QVERIFY(read().contains(QStringLiteral("run = \"make test\", enter = false }")));
+    QVERIFY(read().contains(QStringLiteral("[layouts.dev]\nshape = \"a | b\"")));
+
+    // Removing and reverting; a change of the file shows when nothing is unsaved.
+    window.removeButton();
+    QCOMPARE(window.buttons().size(), std::size_t{1});
+    window.revert();
+    QCOMPARE(window.buttons().size(), std::size_t{2});
+    QVERIFY(store.save(QStringLiteral("font.size = 13\ninterface.buttons = []\n")));
+    QVERIFY(window.buttons().empty());
+
+    // Restore Defaults brings the two splits back, saved like any edit.
+    window.restoreDefaults();
+    QCOMPARE(window.buttons(), config::Settings().buttons);
+    QVERIFY(window.hasUnsavedChanges());
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().buttons, config::Settings().buttons);
+
+    // The settings editor completes a button's icon and action.
+    SettingsWindow settings(store);
+    settings.show();
+    CodeEditor& editor = settings.fileEditor();
+    editor.setPlainText(QStringLiteral("interface.buttons = [\n"));
+    editor.moveCursor(QTextCursor::End);
+    QTest::keyClicks(&editor, QStringLiteral("{ icon = \"md-rocke"));
+    QVERIFY(!editor.completionItems().empty());
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("md-rocket"));
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QTest::keyClicks(&editor, QStringLiteral(", action = \"split-r"));
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("split-right"));
 }
 
 void TestSettingsWindow::ctrlSlashTogglesComments()

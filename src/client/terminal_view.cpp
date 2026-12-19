@@ -613,6 +613,43 @@ void TerminalView::pasteText(const QString& text, bool primary)
     returnToBottom();
 }
 
+void TerminalView::runCommand(const QString& command, bool pressEnter)
+{
+    if (m_pane == 0 || command.size() > protocol::kMaxInputText) {
+        return;
+    }
+
+    QStringList lines;
+
+    for (const QString& line : command.split(QLatin1Char('\n'))) {
+        if (!line.trimmed().isEmpty()) {
+            lines.append(line);
+        }
+    }
+
+    // Each line as typed text, not a paste (a bracketed paste would show as
+    // one block), and Enter as the key it is: the daemon drops control
+    // characters from text, and the key is encoded for whatever keyboard
+    // mode the program in the pane asked for.
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        m_daemon.notify(method::kPaneInputText, protocol::TextInput{m_pane, lines.at(i)}.toJson(false));
+
+        if (!pressEnter && i + 1 == lines.size()) {
+            break;
+        }
+
+        for (const protocol::KeyAction action : {protocol::KeyAction::Press, protocol::KeyAction::Release}) {
+            protocol::KeyInput key;
+            key.pane = m_pane;
+            key.action = action;
+            key.code = QStringLiteral("Enter");
+            m_daemon.notify(method::kPaneInputKey, key.toJson());
+        }
+    }
+
+    returnToBottom();
+}
+
 bool TerminalView::acceptDrop(QDropEvent& event) const
 {
     const QMimeData* mime = event.mimeData();

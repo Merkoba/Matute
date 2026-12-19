@@ -15,6 +15,7 @@
 
 class QLabel;
 class QLineEdit;
+class QTimer;
 
 namespace matute::client {
 
@@ -49,17 +50,22 @@ public:
     // glyph shows by its name). Empty: nothing highlighted.
     void setValue(const QString& value);
 
-    // The highlighted cell's value; empty when none is.
-    [[nodiscard]] QString value() const;
+    // The highlighted cell's value; empty when none is. These three answer
+    // for the field's text as it is now (flush()).
+    [[nodiscard]] QString value();
+    [[nodiscard]] const std::vector<Item>& items();
+    [[nodiscard]] int currentIndex();
 
-    [[nodiscard]] const std::vector<Item>& items() const { return m_items; }
-    [[nodiscard]] int currentIndex() const { return m_current; }
     void setCurrentIndex(int index);
+
+    // Typing is searched for after a short pause, so a fast typist doesn't
+    // wait on every key; this does a pending search now.
+    void flush();
     [[nodiscard]] QLineEdit& field() const { return *m_field; }
 
     // Where a cell is, in the picker's coordinates (tests); empty when it
     // is scrolled out of view.
-    [[nodiscard]] QRect cellRect(int index) const;
+    [[nodiscard]] QRect cellRect(int index);
 
 Q_SIGNALS:
     // Enter in the field (with a cell highlighted), or a double-click on a cell.
@@ -80,6 +86,7 @@ private:
     QLineEdit* m_field;
     IconGrid* m_grid;
     QLabel* m_name;
+    QTimer* m_rebuildTimer;
     std::vector<Item> m_items;
     int m_current = -1;
 };
@@ -87,8 +94,15 @@ private:
 // The Icon… dialog over `window`: an IconPicker starting at `current`, with
 // Cancel, Automatic (done with an empty value) and Choose (done with the
 // picker's value; Enter in the picker presses it). The caller shows it
-// (MainWindow::showOverlay, or open()).
-Overlay* createIconPickerDialog(QWidget* window, const QString& title, const QString& current, const std::function<void(const QString& value)>& done);
+// (MainWindow::showOverlay, or open()). automatic = false leaves the
+// Automatic button out, for an icon that has no automatic choice.
+Overlay* createIconPickerDialog(
+    QWidget* window,
+    const QString& title,
+    const QString& current,
+    const std::function<void(const QString& value)>& done,
+    bool automatic = true
+);
 
 // A tab icon as a square button (the Layouts window, before the tab name):
 // the icon on a tint of the tab's color, like the sidebar's badge, or the

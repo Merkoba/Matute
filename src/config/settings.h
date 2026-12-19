@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "config/buttons.h"
 #include "config/keybindings.h"
 #include "config/layouts.h"
 
@@ -30,6 +31,13 @@ struct Settings {
     bool titleBar = true;
     bool shortenHome = true;
     QString interfaceTheme = QStringLiteral("dark");
+
+    // The buttons after the window's own (buttons.h): the two splits unless
+    // the file lists others.
+    std::vector<ButtonDefinition> buttons = {
+        ButtonDefinition{.icon = QStringLiteral("cod-split_vertical"), .kind = ButtonDefinition::Kind::Action, .command = QStringLiteral("split-down"), .enter = true},
+        ButtonDefinition{.icon = QStringLiteral("cod-split_horizontal"), .kind = ButtonDefinition::Kind::Action, .command = QStringLiteral("split-right"), .enter = true},
+    };
 
     // [font]
     QString fontFamily = QStringLiteral("JetBrains Mono");

@@ -30,6 +30,7 @@ class Overlay;
 class PopupMenu;
 class SettingsBanner;
 class SettingsStore;
+class ButtonsWindow;
 class LayoutsWindow;
 class SettingsWindow;
 class Sidebar;
@@ -140,6 +141,21 @@ public:
     // or the New Tab picker's "Edit Layouts…").
     void openLayouts();
 
+    // The Buttons window (main menu, command palette): the user's own title
+    // bar buttons (interface.buttons) without writing them by hand.
+    void openButtons();
+    [[nodiscard]] ButtonsWindow* buttonsWindow() const;
+
+    // What a click on the user's button at `index` of interface.buttons
+    // does: its action, a new tab with its layout, or its command typed
+    // into the focused pane. middle: a middle click, which splits left or up
+    // on a Split Right or Split Down button and does nothing on any other.
+    void runCustomButton(int index, bool middle = false);
+
+    // Shows the settings' interface.buttons (theme::settings()) in both
+    // sets of action buttons.
+    void updateCustomButtons();
+
     // The command palette's "Save Tab as Layout…": the Layouts window with a
     // new, unsaved layout that opens a tab like the active one (its splits
     // and sizes, name, color, icon and directories; no commands). A message
@@ -242,6 +258,10 @@ private:
     // Title bar shown with interface.titlebar unless fullscreen; the
     // sidebar header carries the menu when the setting is off.
     void updateTitleBar();
+
+    // Runs an action as the palette and the buttons do: the focused pane's
+    // view takes it first (Copy, Find and the like are its own).
+    void runActionInFocus(Action action);
 
     // The visible main menu button (title bar or sidebar), or null.
     [[nodiscard]] AppHeader* menuButton() const;
@@ -392,6 +412,7 @@ private:
     SettingsBanner* m_settingsBanner;
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<LayoutsWindow> m_layoutsWindow;
+    QPointer<ButtonsWindow> m_buttonsWindow;
 
     // A settings file was applied at least once (errors keep "previous"
     // settings rather than the defaults).

@@ -6,6 +6,7 @@
 // typing into a MainWindow (keys and IME commits) until the shell echoes it.
 
 #include "client/action_buttons.h"
+#include "client/buttons_window.h"
 #include "client/command_palette.h"
 #include "client/controls.h"
 #include "client/daemon_client.h"
@@ -272,6 +273,7 @@ private Q_SLOTS:
     void findInScrollback();
     void commandMarksAndCopies();
     void commandPaletteRunsActions();
+    void customButtonsRunCommands();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
     void incompatibleCard();
@@ -2814,6 +2816,12 @@ void TestDaemonClient::commandPaletteRunsActions()
     QCOMPARE(matute::client::filterPaletteItems(items, QStringLiteral("side")), (std::vector<std::size_t>{0}));
     QVERIFY(matute::client::filterPaletteItems(items, QStringLiteral("nothing")).empty());
 
+    // The rows run recently lead their group, the last one run first; a
+    // label that is no longer a row is skipped.
+    const QStringList recent = {QStringLiteral("Split Down"), QStringLiteral("Gone"), QStringLiteral("Go to Tab: split-test")};
+    QCOMPARE(matute::client::filterPaletteItems(items, QString(), recent), (std::vector<std::size_t>{3, 2, 0, 1}));
+    QCOMPARE(matute::client::filterPaletteItems(items, QStringLiteral("split"), recent), (std::vector<std::size_t>{3, 1, 2}));
+
     matute::client::MainWindow window;
     window.resize(900, 500);
     window.show();
@@ -2869,8 +2877,10 @@ void TestDaemonClient::commandPaletteRunsActions()
     view->closeFind();
 
     // Escape closes it without running anything; the binding toggles it.
+    // The two rows run above now lead the list, the last one first.
     window.openCommandPalette();
     QVERIFY(window.commandPalette() != nullptr);
+    QCOMPARE(window.commandPalette()->shownLabels().mid(0, 2), (QStringList{QStringLiteral("Find"), QStringLiteral("Toggle Sidebar")}));
     QTest::keyClick(window.commandPalette()->field(), Qt::Key_Escape);
     QVERIFY(window.commandPalette() == nullptr);
     window.openCommandPalette();
@@ -2889,6 +2899,75 @@ void TestDaemonClient::commandPaletteRunsActions()
     // The sidebar's visibility is remembered: put it back for the next test.
     window.runAction(matute::client::Action::ToggleSidebar);
     QVERIFY(window.sidebar().isVisible());
+}
+
+void TestDaemonClient::customButtonsRunCommands()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QVERIFY(window.sidebar().isVisible());
+
+    // Without the setting: Split Down and Split Right.
+    QCOMPARE(window.titleBar().actions().customButtons().size(), std::size_t{2});
+    QCOMPARE(window.titleBar().actions().customButtons().front()->accessibleName(), QStringLiteral("Split Down"));
+
+    // interface.buttons replaces them, in both sets, with what each runs as
+    // its tooltip.
+    const QString buttons = QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"md-rocket\", action = \"toggle-sidebar\" },\n"
+        "    { icon = \"T\", run = \"echo custom-button-ran\" },\n"
+        "    { icon = \"W\", run = \"echo custom-button-waits\", enter = false },\n"
+        "]\n"
+    );
+
+    QVERIFY(window.settingsStore().save(buttons));
+    const auto& custom = window.titleBar().actions().customButtons();
+    QCOMPARE(custom.size(), std::size_t{3});
+    QCOMPARE(window.sidebar().actions().customButtons().size(), std::size_t{3});
+    QCOMPARE(custom.at(0)->accessibleName(), QStringLiteral("Toggle Sidebar"));
+    QCOMPARE(custom.at(1)->accessibleName(), QStringLiteral("echo custom-button-ran"));
+    QCOMPARE(custom.at(1)->glyph(), QStringLiteral("T"));
+    QVERIFY(window.titleBar().actions().geometry().right() < window.titleBar().minimizeButton().geometry().left());
+
+    // An action button runs its action.
+    QTest::mouseClick(custom.at(0), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.sidebar().isVisible(), 5000);
+    window.runAction(matute::client::Action::ToggleSidebar);
+    QVERIFY(window.sidebar().isVisible());
+
+    // A run button types its command into the focused pane and presses Enter.
+    QTest::mouseClick(window.titleBar().actions().customButtons().at(1), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("custom-button-ran")) >= 2, 10000);
+
+    // With enter = false the command is typed and left at the prompt, until
+    // Enter is pressed.
+    QTest::mouseClick(window.titleBar().actions().customButtons().at(2), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("custom-button-waits")), 1, 10000);
+    QTest::qWait(300);
+    QCOMPARE(screenText(*view).count(QStringLiteral("custom-button-waits")), 1);
+    QTest::keyClick(view, Qt::Key_Return);
+    QTRY_COMPARE_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("custom-button-waits")), 2, 10000);
+
+    // The palette lists the shell command too, and "Buttons…" opens the editor.
+    window.openCommandPalette();
+    QVERIFY(window.commandPalette() != nullptr);
+    QVERIFY(window.commandPalette()->shownLabels().contains(QStringLiteral("Run: echo custom-button-ran")));
+    QTest::keyClicks(window.commandPalette()->field(), QStringLiteral("buttons"));
+    QTest::keyClick(window.commandPalette()->field(), Qt::Key_Return);
+    QVERIFY(window.buttonsWindow() != nullptr);
+    QCOMPARE(window.buttonsWindow()->buttons().size(), std::size_t{3});
+    window.buttonsWindow()->close();
+
+    // An empty list shows none; without the setting the splits are back.
+    QVERIFY(window.settingsStore().save(QStringLiteral("interface.buttons = []\n")));
+    QVERIFY(window.titleBar().actions().customButtons().empty());
+    QVERIFY(window.settingsStore().save(QString()));
+    QCOMPARE(window.titleBar().actions().customButtons().size(), std::size_t{2});
 }
 
 void TestDaemonClient::mainMenuAboutAndQuitAll()

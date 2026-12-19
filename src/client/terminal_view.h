@@ -83,6 +83,12 @@ public:
     // Shows the find bar with the keyboard focus in its field (again: just
     // focuses it), and takes it away again, with the highlights.
     void openFind();
+
+    // Types a shell command into the pane as if from the keyboard (a custom
+    // button's "run"), then presses Enter unless pressEnter is false: the
+    // command then waits at the prompt. Several lines are entered one after
+    // the other, Enter between them either way.
+    void runCommand(const QString& command, bool pressEnter = true);
     void closeFind();
 
     // Shows a search result as if the daemon had answered the find bar's

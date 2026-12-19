@@ -25,6 +25,11 @@ namespace matute::client {
 
 namespace {
 
+// An IconButton's glyph (setGlyph): a symbol the size of the line icons, or
+// a letter.
+constexpr int kGlyphPx = 11;
+constexpr int kGlyphLetterPx = 12;
+
 constexpr int kButtonHeight = 32;
 constexpr int kButtonPadding = 14;
 constexpr int kIconTextGap = 8;
@@ -285,6 +290,13 @@ void IconButton::setTint(std::optional<theme::Token> tint)
     update();
 }
 
+void IconButton::setGlyph(const QString& text, bool symbol)
+{
+    m_glyph = text;
+    m_glyphIsSymbol = symbol;
+    update();
+}
+
 QSize IconButton::sizeHint() const
 {
     return {theme::kActionRowHeight, theme::kActionRowHeight};
@@ -311,7 +323,16 @@ void IconButton::paintEvent(QPaintEvent* /*event*/)
     painter.setBrush(fill);
     painter.drawRoundedRect(area, theme::kRadiusButton, theme::kRadiusButton);
     const QColor iconColor = m_tint ? theme::color(*m_tint) : mix(theme::color(theme::kTextMuted), theme::color(theme::kText), m_hover->value());
-    paintIcon(painter, area, m_icon, theme::kIconSize, isEnabled() ? iconColor : theme::color(theme::kBorder));
+    const QColor color = isEnabled() ? iconColor : theme::color(theme::kBorder);
+
+    if (m_glyph.isEmpty()) {
+        paintIcon(painter, area, m_icon, theme::kIconSize, color);
+        return;
+    }
+
+    painter.setPen(color);
+    painter.setFont(m_glyphIsSymbol ? theme::symbolFont(kGlyphPx) : theme::uiFont(kGlyphLetterPx, QFont::DemiBold));
+    painter.drawText(area, Qt::AlignCenter, m_glyph);
 }
 
 void IconButton::enterEvent(QEnterEvent* event)

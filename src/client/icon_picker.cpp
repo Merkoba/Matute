@@ -37,6 +37,9 @@ constexpr int kLetterPx = 15;
 // Matches for typed text: enough to scroll through, few enough to paint.
 constexpr std::size_t kMaxMatches = 200;
 
+// The search runs this long after the last key typed.
+constexpr int kSearchDelayMs = 120;
+
 // TabIconField: its side (a text field's height) and the swatch's inset.
 constexpr int kFieldHeight = 30;
 constexpr int kFieldPadding = 6;
@@ -219,6 +222,7 @@ IconPicker::IconPicker(QWidget* parent)
     : QWidget(parent)
     , m_field(new QLineEdit())
     , m_name(new QLabel())
+    , m_rebuildTimer(new QTimer(this))
 {
     m_grid = new IconGrid(m_items, [this](int index, bool chosen) {
         setCurrentIndex(index);
@@ -259,10 +263,12 @@ IconPicker::IconPicker(QWidget* parent)
     column->addWidget(m_grid, 0, Qt::AlignHCenter);
     column->addWidget(m_name);
 
-    connect(m_field, &QLineEdit::textChanged, this, [this] {
-        rebuild();
-    });
-
+    // Typing waits for a pause before the cells are searched for again
+    // (flush() for whoever needs them at once).
+    m_rebuildTimer->setSingleShot(true);
+    m_rebuildTimer->setInterval(kSearchDelayMs);
+    connect(m_rebuildTimer, &QTimer::timeout, this, &IconPicker::rebuild);
+    connect(m_field, &QLineEdit::textChanged, m_rebuildTimer, qOverload<>(&QTimer::start));
     rebuild();
 }
 
@@ -283,23 +289,47 @@ void IconPicker::setValue(const QString& value)
 
     // textChanged rebuilds the cells; the same text leaves them as they are.
     m_field->setText(text);
+    flush();
 }
 
-QString IconPicker::value() const
+void IconPicker::flush()
 {
+    if (m_rebuildTimer->isActive()) {
+        m_rebuildTimer->stop();
+        rebuild();
+    }
+}
+
+const std::vector<IconPicker::Item>& IconPicker::items()
+{
+    flush();
+    return m_items;
+}
+
+int IconPicker::currentIndex()
+{
+    flush();
+    return m_current;
+}
+
+QString IconPicker::value()
+{
+    flush();
     return m_current >= 0 ? m_items.at(static_cast<std::size_t>(m_current)).value : QString();
 }
 
 void IconPicker::setCurrentIndex(int index)
 {
+    flush();
     m_current = std::cmp_less(index, m_items.size()) ? std::max(index, -1) : -1;
     m_grid->showItems(m_current);
     refreshName();
     Q_EMIT currentChanged(m_current);
 }
 
-QRect IconPicker::cellRect(int index) const
+QRect IconPicker::cellRect(int index)
 {
+    flush();
     const QRect cell = m_grid->cellRect(index);
     return cell.isEmpty() ? QRect() : cell.translated(m_grid->pos());
 }
@@ -319,7 +349,9 @@ void IconPicker::rebuild()
     // pasted glyph or an exact name.
     QSet<QString> shown;
 
-    if (const auto exact = config::parseTabSymbol(typed)) {
+    // tabSymbolText, not parseTabSymbol: that one looks for the closest of
+    // every glyph name when the text is no value, far too slow per key.
+    if (const auto exact = config::tabSymbolText(typed)) {
         if (auto item = itemFor(*exact, typed)) {
             shown.insert(item->text);
             m_items.push_back(std::move(*item));
@@ -371,6 +403,21 @@ bool IconPicker::eventFilter(QObject* watched, QEvent* event)
     }
 
     const auto* key = dynamic_cast<QKeyEvent*>(event);
+
+    // Keys that act on the cells act on those of the text as it is now.
+    switch (key->key()) {
+    case Qt::Key_Up:
+    case Qt::Key_Down:
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        flush();
+        break;
+    default:
+        break;
+    }
+
     const int last = static_cast<int>(m_items.size()) - 1;
 
     const auto move = [this, last](int delta) {
@@ -420,37 +467,40 @@ void IconPicker::showEvent(QShowEvent* event)
     });
 }
 
-Overlay* createIconPickerDialog(QWidget* window, const QString& title, const QString& current, const std::function<void(const QString& value)>& done)
+Overlay* createIconPickerDialog(QWidget* window, const QString& title, const QString& current, const std::function<void(const QString& value)>& done, bool automatic)
 {
     auto* dialog = new Overlay(window);
     dialog->setTitle(title);
     auto* picker = new IconPicker();
     picker->setValue(current);
     dialog->addContent(picker);
+    std::vector<Overlay::Button> buttons = {Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true}};
 
-    dialog->setButtons({
-        Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
-        Overlay::Button{
+    if (automatic) {
+        buttons.push_back(Overlay::Button{
             .label = QStringLiteral("Automatic"),
             .run =
                 [done] {
                     done(QString());
                 },
-        },
-        Overlay::Button{
-            .label = QStringLiteral("Choose"),
-            .kind = TextButton::Kind::Primary,
-            .run =
-                [done, picker] {
-                    // The overlay deletes itself later, so the picker is still
-                    // there. Nothing highlighted (Ctrl+Enter on no match) is a cancel.
-                    if (const QString value = picker->value(); !value.isEmpty()) {
-                        done(value);
-                    }
-                },
-            .accept = true,
-        },
+        });
+    }
+
+    buttons.push_back(Overlay::Button{
+        .label = QStringLiteral("Choose"),
+        .kind = TextButton::Kind::Primary,
+        .run =
+            [done, picker] {
+                // The overlay deletes itself later, so the picker is still
+                // there. Nothing highlighted (Ctrl+Enter on no match) is a cancel.
+                if (const QString value = picker->value(); !value.isEmpty()) {
+                    done(value);
+                }
+            },
+        .accept = true,
     });
+
+    dialog->setButtons(std::move(buttons));
 
     // Choose needs a highlighted icon.
     const auto enableChoose = [dialog, picker] {

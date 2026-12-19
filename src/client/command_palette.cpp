@@ -48,7 +48,7 @@ int matchRank(const QString& label, const QString& filter)
 
 } // namespace
 
-std::vector<std::size_t> filterPaletteItems(const std::vector<PaletteItem>& items, const QString& filter)
+std::vector<std::size_t> filterPaletteItems(const std::vector<PaletteItem>& items, const QString& filter, const QStringList& recent)
 {
     const QString trimmed = filter.trimmed();
     const QStringList words = trimmed.split(QLatin1Char(' '), Qt::SkipEmptyParts);
@@ -66,20 +66,28 @@ std::vector<std::size_t> filterPaletteItems(const std::vector<PaletteItem>& item
         }
     }
 
+    // A row's place among the recent ones; the rows never run share the last.
+    const auto recency = [&items, &recent](std::size_t index) {
+        const qsizetype place = recent.indexOf(items.at(index).label);
+        return place < 0 ? recent.size() : place;
+    };
+
     std::vector<std::size_t> out;
 
-    for (const std::vector<std::size_t>& group : ranked) {
+    for (std::vector<std::size_t>& group : ranked) {
+        std::ranges::stable_sort(group, {}, recency);
         out.insert(out.end(), group.begin(), group.end());
     }
 
     return out;
 }
 
-CommandPalette::CommandPalette(QWidget* window, std::vector<PaletteItem> items)
+CommandPalette::CommandPalette(QWidget* window, std::vector<PaletteItem> items, QStringList recent)
     : QWidget(window)
     , m_window(window)
     , m_field(new QLineEdit(this))
     , m_items(std::move(items))
+    , m_recent(std::move(recent))
 {
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
@@ -144,7 +152,7 @@ QString CommandPalette::highlightedLabel() const
 
 void CommandPalette::applyFilter()
 {
-    m_shown = filterPaletteItems(m_items, m_field->text());
+    m_shown = filterPaletteItems(m_items, m_field->text(), m_recent);
     m_highlighted = 0;
     m_scroll = 0;
     layoutCard();
@@ -179,8 +187,11 @@ void CommandPalette::runHighlighted()
 
     // Closed first: the row may open something that wants the focus (a
     // rename field, a menu), and finished() gives it back to the terminal.
-    const std::function<void()> run = m_items.at(m_shown.at(static_cast<std::size_t>(m_highlighted))).run;
+    const PaletteItem& item = m_items.at(m_shown.at(static_cast<std::size_t>(m_highlighted)));
+    const std::function<void()> run = item.run;
+    const QString label = item.label;
     dismiss();
+    Q_EMIT itemRun(label);
 
     if (run) {
         run();

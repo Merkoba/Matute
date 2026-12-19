@@ -125,10 +125,15 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         typo suggestions) / formatKey (file syntax) / displayKey + displayKeyCaps ("PgDn"); defaultKeys;
                         unsuitableKey (keys the terminal needs); withNeededShift (Ctrl+? -> Ctrl+Shift+?);
                         formatKeysValue/formatKeyBinding (TOML).
+  buttons.h/.cpp        The user's own buttons (interface.buttons): ButtonDefinition {icon (a [tabs.symbols] value as written),
+                        Kind Action/Layout/Run, command (action name / layout id / shell line), enter (run: press Enter after it; false is
+                        written as `enter = false`)}; default = Split Down + Split Right (settings.h Settings::buttons); kMaxButtons, kMaxButtonCommand,
+                        buttonKindKey ("action"/"layout"/"run"), formatButtons (the TOML list, one inline table per line),
+                        buttonCompletionAt (cursor in an open icon or action string of a button; insideButtonsList) -> ButtonCompletion.
   tab_symbols.h/.cpp    Tab icon symbols: NerdFontGlyph table (nerd_font_glyphs.inc, generated from the bundled font by
                         tools/gen_nerd_font_names.py, sorted by name) + nerdFontGlyph (name, "nf-" prefix, bare name via kBareNameSets)
                         / nerdFontHas / nerdFontGlyphName (code point -> first name; the icon picker); kWords built-in word -> glyph name (builtinTabSymbolWords, builtinTabSymbol: resolved once, a
-                        missing glyph drops the word); parseTabSymbol ([tabs.symbols] value: one char / name / code point;
+                        missing glyph drops the word); tabSymbolText (the value's icon text or nullopt, no suggestion search: the icon picker, per search), parseTabSymbol ([tabs.symbols] value: one char / name / code point;
                         TabSymbolError with suggestion); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
                         an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted; or of layouts.<id>.icon) + tabSymbolCandidates
                         (prefix match, shorter first; the settings editor's completion).
@@ -142,7 +147,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         rescales), setShapeSizes (whole percents summing to 100), uniquePaneName, normalizedLayout (only what the
                         file would mean: pane details of shape panes, exec with a command, hold with exec, focus on a pane),
                         formatLayout (LayoutDefinition -> its [layouts.<id>] + [.panes] TOML; tomlKey quotes non-bare keys).
-  schema.h/.cpp         tomlString (a TOML basic string literal); SettingSpec {table, key, Field (member pointer variant = type), minimum/maximum, choices (strings), Apply Live/NewPanes/
+  schema.h/.cpp         tomlString (a TOML basic string literal); SettingSpec {table, key, Field (member pointer variant = type; Buttons = interface.buttons), minimum/maximum, choices (strings), Apply Live/NewPanes/
                         Restart (describeApply),
                         doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
                         formatValue (TOML literal) / formatAssignment (the full-name line `table.key = value`), editDistance (OSA) + closestMatch (typo suggestions),
@@ -156,6 +161,8 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         settings tables, [keybindings], layouts and their panes, [tabs.symbols], [tabs.colors]), checkTabSymbols (tabs.symbols
                         table via checkTable; values through parseTabSymbol, bad ones = symbolWarning + suggestion, ignored), checkTabColors
                         (tabs.colors table; values through layoutColor, unknown = Warning + closest color, ignored),
+                        checkButtons/checkButton/checkButtonAction (interface.buttons: wrong types = errors; no icon, unknown action,
+                        no or several commands = Warning, button ignored; a layout that doesn't exist is reported in finish via m_buttonLayouts),
                         types, ranges, choices (unknown value = Warning, ignored; closest-match fix), colors, palette, same-as-default hints (against
                         m_baseline: defaults + the file's colors.theme, applied first by applyTheme; "Same as the theme's"); checkLayouts/checkLayout/checkShape (shape
                         errors mapped into the string)/checkLayoutPanes (layoutCommand: string or list; layoutFlag: exec, hold)/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
@@ -288,7 +295,8 @@ src/client/   (library matute_client + executable matute)
                         QPixmapCache), paintIcon (device-pixel
                         snapped, uses the paint engine's device DPR).
   controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
-                        (tooltip "Name  Shortcut" + optional hint line, middleClicked, setTint: icon in a theme color), TipAbove (watched widgets' tooltips centered above them, own
+                        (tooltip "Name  Shortcut" + optional hint line, middleClicked, setTint: icon in a theme color, setGlyph: a symbol
+                        font character or a letter instead of the line icon), TipAbove (watched widgets' tooltips centered above them, own
                         QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TipGuard (app event
                         filter, main.cpp: every Qt::ToolTip window input-transparent, kept clear below the cursor or
                         flipped above it at the window's bottom, so Wayland tips don't land on the pointer), TextButton
@@ -327,8 +335,13 @@ src/client/   (library matute_client + executable matute)
                         configureSession(previous theme) (session.configure, then TerminalArea::refetchHistory if the colors changed);
                         openPaneContextMenu (right-click pane menu: Copy/Paste/Copy Command/Copy Command Output/Split/Zoom/Close), openDividerMenu (right-click divider menu in m_paneMenu: Reset/Reset All/Left|Top, Half, Right|Bottom; findSplit), showAbout, confirmQuitAll
                         (daemon.shutdown {kill_sessions} -> DaemonClient::stop -> close); openCommandPalette (PaletteItems: every
-                        action but itself -> the focused view's runAction or runAction, "Go to Tab: …", "New Tab: <layout>", "Save Tab as Layout…",
-                        About; again = close) + commandPalette(); runAction Find -> focused view's openFind; connection cards:
+                        action but itself -> runActionInFocus (the focused view's runAction or runAction), "Go to Tab: …", "New Tab: <layout>", "Save Tab as Layout…",
+                        "Run: <command>" per run button, "Buttons…", About; recent rows first: kRecentCommandsKey + rememberCommand
+                        (itemRun; the last kMaxRecentCommands labels); again = close) + commandPalette();
+                        updateCustomButtons (interface.buttons -> both ActionButtons; constructor + applyUserSettings), runCustomButton(index, middle)
+                        (action -> runActionInFocus, middle on split-right/split-down -> splitPane left/up, layout -> newTabWithLayout,
+                        run -> TerminalView::runCommand(command, enter)), openButtons /
+                        buttonsWindow() (one ButtonsWindow, WA_DeleteOnClose; main menu "Buttons…", palette); runAction Find -> focused view's openFind; connection cards:
                         onStateChanged -> updateConnectionCard -> createConnectionCard(state, detail) (Disconnected: Reconnect,
                         retries continue; TakenOver: Reattach Here; Incompatible: Restart Daemon… -> confirmRestartDaemon ->
                         DaemonClient::restartDaemon, error card on failure); last terminals stay behind the card;
@@ -362,11 +375,18 @@ src/client/   (library matute_client + executable matute)
                         font can't draw (QRawFont, drawable) are skipped; else first letter/digit; color: the tab's, else
                         colorFor ([tabs.colors] whole key, then words), else automaticTabColor = FNV-1a of the key, never the program);
                         iconBadge (an icon text as it shows: letter uppercased, or a drawable glyph; the icon picker).
+  buttons_window.h/.cpp ButtonsWindow (top-level; main menu / palette "Buttons…"): interface.buttons without writing it. Side list
+                        (icon + what it does; New, Move Up/Down, Remove), editor (TabIconField -> openIconPicker; "A shell command"
+                        field + "Press Enter after typing it" CheckBox (setPressEnter) / "A Matute command": search field + list of every action and "New Tab: <layout>", fillCommands), bar
+                        (status = problem() or the last save's error, Restore Defaults (restoreDefaults: Settings{}.buttons, unsaved), Revert, Save Ctrl+S: config::setSetting on the store's text ->
+                        SettingsStore::save); addButton/removeButton/moveButton/setIcon/setCommand/save/revert; unsaved changes
+                        confirm on close; onFileReloaded reloads unless edits are pending.
   icon_picker.h/.cpp    IconPicker (search QLineEdit + IconGrid of glyph cells (kColumns x kVisibleRows, wheel scrolls rows) + name
+                        (typing is searched kSearchDelayMs after the last key: m_rebuildTimer; flush() / items() / currentIndex() / value() / the arrow and Enter keys search at once)
                         label; empty: builtinItems = built-in words' glyphs; typed: parseTabSymbol's exact value, then
                         tabSymbolCandidates; Up/Down a row, Left/Right an item on an empty field, Enter / double-click -> chosen;
                         value() = highlighted cell's [tabs.symbols] value; setValue takes a value or a glyph (shown by name));
-                        createIconPickerDialog (Overlay: Cancel / Automatic -> done("") / Choose -> done(value), Enter presses
+                        createIconPickerDialog (Overlay: Cancel / Automatic (left out with automatic = false: a button's icon) -> done("") / Choose -> done(value), Enter presses
                         Choose, disabled without a highlight); TabIconField (square button: icon on a tint of the tab color, or the
                         slashed ring of automatic, red-edged when the font can't show it; tooltip names the value; click -> the owner
                         opens the picker; the Layouts window).
@@ -390,16 +410,19 @@ src/client/   (library matute_client + executable matute)
                         row's start, replacing the state slot; textOffset moves the text and the rename editor),
                         wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, program, agentState,
                         agentName, agentMessage}.
-  action_buttons.h/.cpp ActionButtons: New Tab/Go Back (goBackClicked; setGoBackEnabled/goBackEnabled: dimmed with a single tab or a
+  action_buttons.h/.cpp ActionButtons (the splits are not built in: they are interface.buttons' default): New Tab/Go Back (goBackClicked; setGoBackEnabled/goBackEnabled: dimmed with a single tab or a
                         filter showing no other tab; setGoBackAttention/goBackAttention: amber + another tooltip while Go Back leads to a waiting agent)/Split Down/Split Right (middle-click: splitUpClicked/splitLeftClicked);
                         28px IconButtons (Go Back, New Tab, Split Down, Split Right, then after a gap
-                        Command Palette -> commandPaletteClicked -> MainWindow::openCommandPalette); one set in the TitleBar, one in the
+                        Command Palette -> commandPaletteClicked -> MainWindow::openCommandPalette), then the user's buttons
+                        (setCustomButtons(CustomButton {glyph, symbol, name, shortcut, hint}) / customButtons(), customClicked(index) /
+                        customMiddleClicked(index) -> MainWindow::runCustomButton(index, middle)); one set in the TitleBar, one in the
                         Sidebar's header row (shown only with interface.titlebar = false); refreshShortcuts (tooltips), newTabButton().
   find_bar.h/.cpp       FindBar: the find bar of one pane (field, "3 of 17" count / "No results" / setProblem, previous / next / close
                         IconButtons); textChanged, stepRequested(backward), closeRequested; Enter = previous (up), Shift+Enter / Down = next,
                         Escape closes (eventFilter on the field). TerminalView does the searching.
   command_palette.h/.cpp  PaletteItem {label, detail, run}, filterPaletteItems (every word in the label; label prefix, then word
-                        prefix, then the rest), CommandPalette (covers the window, card near the top: QLineEdit + painted rows, Up/Down/
+                        prefix, then the rest; in each group the `recent` labels first, by last use), CommandPalette (recent labels
+                        in, itemRun(label) out: MainWindow keeps them in QSettings palette/recent) (covers the window, card near the top: QLineEdit + painted rows, Up/Down/
                         PageUp/PageDown/Enter/Escape, hover + click, wheel; dismiss() -> finished() before the row runs; deletes itself).
   web_access.h/.cpp     The Web Access card (main menu, command palette; hidden when MATUTE_BUILD_WEB=OFF): WebAccess
                         {enabled, port, token, tokenError, address, tailscale, problem}, WebAccessActions {turnOn, turnOff,
@@ -473,6 +496,8 @@ src/client/   (library matute_client + executable matute)
                         frame blitted in (createBuffers); applySettings (animation, speed, brightness),
                         advance(frames) (screenshots); falls back to the plain background if GL fails.
   terminal_view.h/.cpp  TerminalView (QWidget): applySettings (new renderer: font, padding; repaint, blink, resize),
+                        runCommand(command, pressEnter) (a button's shell command: each line as pane.input.text, Enter as a pane.input.key
+                        press + release; pressEnter false leaves the last line at the prompt),
                         setDimmed (panes.unfocused-dim overlay), setAttention (paintAttention: 2px
                         kStateAttention line on top, not dimmed), clickedToFocus (MouseFocusReason only),
                         actionRequested (window-level bindings); ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
@@ -522,7 +547,7 @@ src/client/   (library matute_client + executable matute)
                         -selection-1x, terminal-theme-<name>-1x (every color theme, with a selection), controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
                         canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
                         state, frozen animations), titlebar-{agents,narrow,remote}-2x, sidebar-header{,-wide}-2x (title bar off: icon only / with wordmark), card-{disconnected,taken-over,incompatible}-1x,
-                        window-find-1x + find-bar-2x, palette-1x + palette-filter-2x, the light interface (renderWindowScreenshots(dir, true):
+                        window-find-1x + find-bar-2x, palette-1x + palette-filter-2x, titlebar-buttons-2x (the user's buttons), buttons-window-1x + buttons-window-command-{1,2}x (ButtonsWindow), the light interface (renderWindowScreenshots(dir, true):
                         window-light-1x, sidebar-light-2x, menu-main-light-2x, palette-light-1x, dialog-close-tab-light-1x),
                         menu-main-2x, menu-color-theme-2x (a submenu open), 
                         dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
@@ -559,8 +584,8 @@ src/client/   (library matute_client + executable matute)
                         lastResult/rejected/readError/text.
   settings_window.h/.cpp  SettingsWindow (top-level, main menu / Action::Settings): QTabBar My Settings | Reference; CodeEditor + problem
                         list (hidden until the bar's Problems (N) toggle or a refused Save: setProblemsShown,
-                        updateProblemsToggle), tabSymbolCompletion (the editor's CompletionProvider: Nerd Font names with
-                        their glyphs) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
+                        updateProblemsToggle), settingsCompletion (the editor's CompletionProvider: glyphCompletions = Nerd Font names with
+                        their glyphs for a [tabs.symbols] value, a layout's or a button's icon; actionCompletions = action names for a button's action) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
                         Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
                         (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting / insertKeyBinding (referenceEntryAtCursor), value
                         selected); startSearch (Ctrl+F: the shown tab's field, prefilled from a one-line selection) +
@@ -651,7 +676,8 @@ tests/
                         broken tabs skipped (active index follows), unusable files and newer versions rejected, historyNames
                         (pane-<id>.vt only, never a path; names round-trip, foreign ones dropped).
   test_agent_state.cpp  Agent state transitions, matutectl notify, OSC 7501 (mapping, blocked kind as the message, after a notify), prompt start, sanitizing.
-  test_config.cpp       Settings: colors, color themes (matute = defaults, every theme: unique name, a choice, contrast, consecutive groups; file keys win, theme's hint, typo fix), suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
+  test_config.cpp       customButtons (interface.buttons: kinds, formatButtons, setSetting, warnings + errors, buttonCompletionAt);
+                        Settings: colors, color themes (matute = defaults, every theme: unique name, a choice, contrast, consecutive groups; file keys win, theme's hint, typo fix), suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
                         table headers (toml++ >= 3.5.1 regression), reference
                         (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases (full-name lines, their place above the first section), settingBelowASection, path + read/write; keybindings
                         (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
@@ -660,7 +686,8 @@ tests/
                         sizes / names, layoutFormatsAsToml + normalizedLayout, layoutFromTabKeepsTheTab (ctl::layoutFromTab: shape, names, directories, focus, too many panes), setLayoutsKeepsTheRest: unchanged text kept, changed /
                         removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
                         strings, inline / dotted layouts and broken input refused).
-  test_settings_window.cpp  SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves, tabSymbolNamesComplete)
+  test_settings_window.cpp  ButtonsWindow (buttonsWindowEdits: add, pick a command, move, save, revert, button completion in the editor),
+                        SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves, tabSymbolNamesComplete)
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
                         a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
@@ -720,7 +747,8 @@ tests/
                         (failed Notify leaves nothing shown; close() reporting back synchronously);
                         oscNotificationsAndAttach (OSC 777 from a background pane, dropped once an agent reports from the pane, attach-time
                         states don't notify); findInScrollback (find bound to Ctrl+Shift+F in the settings, typing searches, Enter / Shift+Enter step and wrap,
-                        No results, Escape); commandPaletteRunsActions (filterPaletteItems order, title bar button, Ctrl+Shift+P once bound, filter + Enter, pane
+                        No results, Escape); customButtonsRunCommands (interface.buttons in both button sets, action + run clicks, palette "Run:" row, Buttons…);
+                        commandPaletteRunsActions (recent rows first, filterPaletteItems order, title bar button, Ctrl+Shift+P once bound, filter + Enter, pane
                         actions, toggle); closingABusyPaneAsks (fg program -> confirmation, Escape,
                         confirm); colorThemeMenuPreviews (submenu by keyboard, highlight previews without a key press or a save, group row /
                         Leave / Escape revert); colorThemeMenuSaves (Enter saves, reopens inside the group, the file's colors stay); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
@@ -941,7 +969,12 @@ Find: Find action (palette / bound key) -> TerminalView::openFind -> FindBar::te
 OSC 8 link: Ctrl+hover -> TerminalView::updateHoveredUrl -> requestHyperlink -> pane.hyperlink -> Server::handleHyperlink
   -> VtTerminal::hyperlinkAt -> Hyperlink {uri, spans} -> m_hoveredUrl (underline, tooltip) -> Ctrl+click -> urlActivated
   -> QDesktopServices::openUrl.
-Command palette: title bar button / main menu / bound key -> MainWindow::openCommandPalette -> CommandPalette (filterPaletteItems on every key)
+Custom buttons: config interface.buttons -> parseSettings (checkButtons) -> MainWindow::applyUserSettings -> updateCustomButtons ->
+  ActionButtons::setCustomButtons (title bar + sidebar header); click -> customClicked -> MainWindow::runCustomButton ->
+  runActionInFocus | newTabWithLayout | TerminalView::runCommand (pane.input.text, then pane.input.key Enter unless enter = false). Editing: main menu / palette "Buttons…" ->
+  openButtons -> ButtonsWindow -> Save -> config::setSetting -> SettingsStore::save -> the Settings flow.
+Command palette: title bar button / main menu / bound key -> MainWindow::openCommandPalette -> CommandPalette (filterPaletteItems on every key,
+  QSettings palette/recent first; a row run -> itemRun -> rememberCommand)
   -> Enter / click -> dismiss (finished -> focusTerminal) -> the row's run.
 Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
   -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
@@ -1110,5 +1143,6 @@ ENV VARS AND PATHS
   Settings ~/.config/matute/config.toml (only what the user changed; reference generated, never written there)
   Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
   QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized, sidebar/width, sidebar/visible,
-                  layouts/recent (picker order; ":single" = Single Pane)
+                  layouts/recent (picker order; ":single" = Single Pane),
+                  palette/recent (the command palette's last rows run, by label)
                   client/main_window.cpp

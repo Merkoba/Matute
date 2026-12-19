@@ -65,6 +65,11 @@ public:
     // to those). A disabled button stays dimmed.
     void setTint(std::optional<theme::Token> tint);
 
+    // Shows a character instead of the line icon: a Symbols Nerd Font glyph
+    // (symbol) or a letter in the UI font (the user's own buttons).
+    void setGlyph(const QString& text, bool symbol);
+    [[nodiscard]] const QString& glyph() const { return m_glyph; }
+
     [[nodiscard]] QSize sizeHint() const override;
 
 Q_SIGNALS:
@@ -82,6 +87,11 @@ private:
     Icon m_icon;
     HoverFader* m_hover;
     std::optional<theme::Token> m_tint;
+
+    // Drawn in place of m_icon when not empty.
+    QString m_glyph;
+    bool m_glyphIsSymbol = false;
+
     bool m_middlePressed = false;
 };
 

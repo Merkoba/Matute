@@ -7,6 +7,7 @@
 #include "client/about.h"
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
+#include "client/buttons_window.h"
 #include "client/command_palette.h"
 #include "client/icon_picker.h"
 #include "client/layouts_window.h"
@@ -90,6 +91,38 @@ void rememberLayoutChoice(const QString& choice)
     recent.removeAll(choice);
     recent.prepend(choice);
     settings.setValue(kRecentLayoutsKey, recent);
+}
+
+// The command palette's rows by last use, most recent first (their labels).
+const QString kRecentCommandsKey = QStringLiteral("palette/recent");
+constexpr qsizetype kMaxRecentCommands = 8;
+
+// Moves a palette row to the front of the remembered ones.
+void rememberCommand(const QString& label)
+{
+    QSettings settings;
+    QStringList recent = settings.value(kRecentCommandsKey).toStringList();
+    recent.removeAll(label);
+    recent.prepend(label);
+
+    while (recent.size() > kMaxRecentCommands) {
+        recent.removeLast();
+    }
+
+    settings.setValue(kRecentCommandsKey, recent);
+}
+
+// A shell command as one line of a tooltip or palette row.
+QString commandLabel(const QString& command)
+{
+    constexpr qsizetype kLongest = 80;
+    QString line = command.simplified();
+
+    if (line.size() > kLongest) {
+        line = line.left(kLongest - 1) + QStringLiteral("\u2026");
+    }
+
+    return line;
 }
 
 protocol::PaneId paneOf(const QJsonObject& meta)
@@ -194,26 +227,21 @@ MainWindow::MainWindow(QWidget* parent)
             runAction(Action::GoBack);
         });
 
-        connect(actions, &ActionButtons::splitRightClicked, this, [this] {
-            runAction(Action::SplitRight);
-        });
-
-        connect(actions, &ActionButtons::splitDownClicked, this, [this] {
-            runAction(Action::SplitDown);
-        });
-
-        connect(actions, &ActionButtons::splitLeftClicked, this, [this] {
-            splitPane(m_area->focusedPane(), true, true);
-        });
-
-        connect(actions, &ActionButtons::splitUpClicked, this, [this] {
-            splitPane(m_area->focusedPane(), false, true);
-        });
-
         connect(actions, &ActionButtons::commandPaletteClicked, this, [this] {
             openCommandPalette();
         });
+
+        connect(actions, &ActionButtons::customClicked, this, [this](int index) {
+            runCustomButton(index);
+        });
+
+        connect(actions, &ActionButtons::customMiddleClicked, this, [this](int index) {
+            runCustomButton(index, true);
+        });
     }
+
+    // The default buttons, until the settings file is read.
+    updateCustomButtons();
 
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
 
@@ -430,6 +458,7 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     setKeyBindings(settings);
     m_sidebar->refreshShortcuts();
     m_titleBar->refreshShortcuts();
+    updateCustomButtons();
     m_area->applySettings();
     m_sidebar->backgroundSwitcher()->refresh();
 
@@ -714,6 +743,129 @@ void MainWindow::openLayouts()
 LayoutsWindow* MainWindow::layoutsWindow() const
 {
     return m_layoutsWindow;
+}
+
+void MainWindow::openButtons()
+{
+    if (m_buttonsWindow == nullptr) {
+        m_buttonsWindow = new ButtonsWindow(*m_settings, this);
+        m_buttonsWindow->setAttribute(Qt::WA_DeleteOnClose);
+    }
+
+    m_buttonsWindow->show();
+    m_buttonsWindow->raise();
+    m_buttonsWindow->activateWindow();
+}
+
+ButtonsWindow* MainWindow::buttonsWindow() const
+{
+    return m_buttonsWindow;
+}
+
+void MainWindow::updateCustomButtons()
+{
+    std::vector<CustomButton> buttons;
+
+    for (const config::ButtonDefinition& definition : theme::settings().buttons) {
+        // The settings only keep buttons whose icon shows; a dot all the same.
+        const std::optional<TabBadge> badge = iconBadge(config::parseTabSymbol(definition.icon).value_or(QString()));
+        CustomButton button{.glyph = badge ? badge->text : QStringLiteral("\u00b7"), .symbol = badge && badge->symbol, .name = {}, .shortcut = {}, .hint = {}};
+
+        switch (definition.kind) {
+        case config::ButtonDefinition::Kind::Action:
+            if (const config::ActionSpec* spec = config::findAction(definition.command)) {
+                button.name = spec->label;
+                button.shortcut = shortcutText(spec->action);
+
+                // The two splits go the other way on a middle click (runCustomButton).
+                if (spec->action == Action::SplitRight) {
+                    button.hint = QStringLiteral("Middle-click: Split Left");
+                } else if (spec->action == Action::SplitDown) {
+                    button.hint = QStringLiteral("Middle-click: Split Up");
+                }
+            }
+
+            break;
+        case config::ButtonDefinition::Kind::Layout:
+            button.name = QStringLiteral("New Tab: %1").arg(definition.command);
+            break;
+        case config::ButtonDefinition::Kind::Run:
+            button.name = commandLabel(definition.command);
+            break;
+        }
+
+        buttons.push_back(std::move(button));
+    }
+
+    m_titleBar->actions().setCustomButtons(buttons);
+    m_sidebar->actions().setCustomButtons(buttons);
+}
+
+void MainWindow::runActionInFocus(Action action)
+{
+    // Copy, Paste, Scroll…, the command actions and Find are the focused pane's own.
+    TerminalView* view = m_area->viewFor(m_area->focusedPane());
+
+    if (view != nullptr) {
+        view->runAction(action);
+    } else {
+        runAction(action);
+    }
+}
+
+void MainWindow::runCustomButton(int index, bool middle)
+{
+    const std::vector<config::ButtonDefinition>& buttons = theme::settings().buttons;
+
+    if (index < 0 || std::cmp_greater_equal(index, buttons.size())) {
+        return;
+    }
+
+    // A copy: running it may change the settings (and so the buttons).
+    const config::ButtonDefinition button = buttons.at(static_cast<std::size_t>(index));
+    const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
+
+    // A middle click is only the splits': the new pane goes left or above.
+    if (middle) {
+        const config::ActionSpec* spec = button.kind == config::ButtonDefinition::Kind::Action ? config::findAction(button.command) : nullptr;
+
+        if (spec != nullptr && (spec->action == Action::SplitRight || spec->action == Action::SplitDown)) {
+            splitPane(m_area->focusedPane(), spec->action == Action::SplitRight, true);
+        }
+
+        return;
+    }
+
+    switch (button.kind) {
+    case config::ButtonDefinition::Kind::Action:
+        if (const config::ActionSpec* spec = config::findAction(button.command)) {
+            // Like the palette: nothing that needs a session while there is none.
+            const bool standalone = spec->action == Action::Settings || spec->action == Action::Shortcuts || spec->action == Action::Layouts || spec->action == Action::CommandPalette;
+
+            if (attached || standalone) {
+                runActionInFocus(spec->action);
+            }
+        }
+
+        break;
+    case config::ButtonDefinition::Kind::Layout: {
+        const std::vector<config::LayoutDefinition>& layouts = theme::settings().layouts;
+        const auto found = std::ranges::find(layouts, button.command, &config::LayoutDefinition::id);
+
+        if (attached && found != layouts.end()) {
+            newTabWithLayout(config::LayoutDefinition(*found));
+        }
+
+        break;
+    }
+    case config::ButtonDefinition::Kind::Run:
+        if (TerminalView* view = m_area->viewFor(m_area->focusedPane())) {
+            view->runCommand(button.command, button.enter);
+            m_area->focusTerminal();
+        }
+
+        break;
+    }
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
@@ -1597,6 +1749,13 @@ void MainWindow::openMainMenu(bool animate)
         item(isFullScreen() ? QStringLiteral("Exit Fullscreen") : QStringLiteral("Fullscreen"), Action::ToggleFullScreen),
         item(QStringLiteral("Color Theme…"), Action::ColorTheme),
         item(QStringLiteral("Layouts…"), Action::Layouts),
+        MenuItem{
+            .label = QStringLiteral("Buttons…"),
+            .run =
+                [this] {
+                    openButtons();
+                },
+        },
         item(QStringLiteral("Settings…"), Action::Settings),
         item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
@@ -1694,14 +1853,7 @@ void MainWindow::openCommandPalette()
             .detail = shortcutText(action),
             .run =
                 [this, action] {
-                    // Copy, Paste, Scroll…, the command actions and Find are the focused pane's own.
-                    TerminalView* view = m_area->viewFor(m_area->focusedPane());
-
-                    if (view != nullptr) {
-                        view->runAction(action);
-                    } else {
-                        runAction(action);
-                    }
+                    runActionInFocus(action);
                 },
         });
     }
@@ -1742,7 +1894,34 @@ void MainWindow::openCommandPalette()
                 },
         });
 
+        // The shell commands of the user's buttons, so they can be run (and
+        // repeated) from here too.
+        const std::vector<config::ButtonDefinition>& buttons = theme::settings().buttons;
+
+        for (std::size_t i = 0; i < buttons.size(); ++i) {
+            if (buttons.at(i).kind != config::ButtonDefinition::Kind::Run || m_area->focusedPane() == 0) {
+                continue;
+            }
+
+            items.push_back(PaletteItem{
+                .label = QStringLiteral("Run: %1").arg(commandLabel(buttons.at(i).command)),
+                .detail = QStringLiteral("Button"),
+                .run =
+                    [this, index = static_cast<int>(i)] {
+                        runCustomButton(index);
+                    },
+            });
+        }
     }
+
+    items.push_back(PaletteItem{
+        .label = QStringLiteral("Buttons\u2026"),
+        .detail = {},
+        .run =
+            [this] {
+                openButtons();
+            },
+    });
 
     if (kHaveWebClient) {
         items.push_back(PaletteItem{
@@ -1769,7 +1948,8 @@ void MainWindow::openCommandPalette()
         open->dismiss();
     }
 
-    auto* palette = new CommandPalette(this, std::move(items));
+    auto* palette = new CommandPalette(this, std::move(items), QSettings().value(kRecentCommandsKey).toStringList());
+    connect(palette, &CommandPalette::itemRun, this, &rememberCommand);
 
     connect(palette, &CommandPalette::finished, this, [this] {
         m_area->focusTerminal();

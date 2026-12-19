@@ -30,6 +30,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <iterator>
+
 namespace matute::client {
 
 namespace {
@@ -85,25 +87,64 @@ QString plural(int count, const QString& word)
     return QStringLiteral("%1 %2%3").arg(count).arg(word, count == 1 ? QString() : QStringLiteral("s"));
 }
 
-// Nerd Font names for a [tabs.symbols] value being typed, each shown with its
-// glyph. Something typed first, unless asked with Ctrl+Space.
-std::optional<Completion> tabSymbolCompletion(const QString& text, int position, bool explicitly)
+// Nerd Font names that complete `typed`, each shown with its glyph.
+std::vector<CompletionItem> glyphCompletions(const QString& typed)
 {
     constexpr std::size_t kLimit = 60;
-    const auto at = config::tabSymbolCompletionAt(text, position);
+    std::vector<CompletionItem> items;
 
-    if (!at || (at->typed.isEmpty() && !explicitly)) {
+    for (const config::NerdFontGlyph& glyph : config::tabSymbolCandidates(typed, kLimit)) {
+        const QString name = QString::fromLatin1(glyph.name);
+        items.push_back(CompletionItem{.label = QString::fromUcs4(&glyph.codePoint, 1) + QStringLiteral("  ") + name, .insert = name});
+    }
+
+    return items;
+}
+
+// Action names ([keybindings]) that complete `typed`, each with its label:
+// the names that start with it, then those that only contain it.
+std::vector<CompletionItem> actionCompletions(const QString& typed)
+{
+    std::vector<CompletionItem> starting;
+    std::vector<CompletionItem> containing;
+
+    for (const config::ActionSpec& spec : config::actionSpecs()) {
+        const QString name = spec.name;
+        CompletionItem item{.label = name + QStringLiteral("  ") + spec.label, .insert = name};
+
+        if (name.startsWith(typed, Qt::CaseInsensitive)) {
+            starting.push_back(std::move(item));
+        } else if (name.contains(typed, Qt::CaseInsensitive)) {
+            containing.push_back(std::move(item));
+        }
+    }
+
+    starting.insert(starting.end(), std::make_move_iterator(containing.begin()), std::make_move_iterator(containing.end()));
+    return starting;
+}
+
+// The settings editor's completion: Nerd Font names for an icon being typed
+// (a [tabs.symbols] value, a layout's icon, a button's icon) and action
+// names for a button's action. Something typed first, unless asked with
+// Ctrl+Space.
+std::optional<Completion> settingsCompletion(const QString& text, int position, bool explicitly)
+{
+    if (const auto symbol = config::tabSymbolCompletionAt(text, position)) {
+        if (symbol->typed.isEmpty() && !explicitly) {
+            return std::nullopt;
+        }
+
+        return Completion{.start = static_cast<int>(symbol->start), .items = glyphCompletions(symbol->typed)};
+    }
+
+    const auto button = config::buttonCompletionAt(text, position);
+
+    if (!button || (button->typed.isEmpty() && !explicitly)) {
         return std::nullopt;
     }
 
-    Completion out{.start = static_cast<int>(at->start), .items = {}};
-
-    for (const config::NerdFontGlyph& glyph : config::tabSymbolCandidates(at->typed, kLimit)) {
-        const QString name = QString::fromLatin1(glyph.name);
-        out.items.push_back(CompletionItem{.label = QString::fromUcs4(&glyph.codePoint, 1) + QStringLiteral("  ") + name, .insert = name});
-    }
-
-    return out;
+    const bool icon = button->field == config::ButtonCompletion::Field::Icon;
+    return Completion{.start = static_cast<int>(button->start), .items = icon ? glyphCompletions(button->typed) : actionCompletions(button->typed)};
 }
 
 // A search field for a tab's bar. Escape goes back to the text it
@@ -296,7 +337,7 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     });
 
     connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, &SettingsWindow::updateFixButton);
-    m_editor->setCompletionProvider(&tabSymbolCompletion);
+    m_editor->setCompletionProvider(&settingsCompletion);
 
     connect(m_problems, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const auto index = item->data(Qt::UserRole).toInt();

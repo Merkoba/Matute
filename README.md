@@ -312,7 +312,40 @@ The **command palette** (the title bar's list button, **Command Palette…** in
 the main menu, or `command-palette` under `[keybindings]`) lists every action with its shortcut, your other tabs (`Go to Tab:
 api`) and your layouts (`New Tab: dev`). Type a few letters of any of its
 words, pick with Up and Down, run with Enter. It is the quick way to
-everything that has no key by default.
+everything that has no key by default. The commands you ran last lead the
+list, the most recent first, so repeating one is the palette and Enter.
+
+#### Your own buttons
+
+The buttons after the Command Palette one are yours to choose. Out of the
+box they are Split Down and Split Right; list your own and those show
+instead (keep the two splits in the list if you still want them). A button
+is an icon and what a click does: an action, a new tab with one of your
+layouts, or a shell command typed into the focused pane, followed by Enter
+unless you add `enter = false` (the command then waits at the prompt for you
+to finish it):
+
+```toml
+interface.buttons = [
+    { icon = "cod-split_vertical", action = "split-down" },
+    { icon = "cod-split_horizontal", action = "split-right" },
+    { icon = "fa-play", run = "make test" },
+    { icon = "fa-git", run = "git commit -m ", enter = false },
+    { icon = "md-rocket", layout = "dev" },
+]
+```
+
+`icon` takes any `[tabs.symbols]` value (a Nerd Font name, a code point, a
+letter), `action` the names under `[keybindings]`. The settings editor
+completes both as you type. A button's tooltip shows what it runs, and the
+shell commands are in the command palette too (`Run: make test`). Up to 12
+buttons.
+
+You don't have to write them by hand: **Buttons…** in the main menu (or the
+command palette) opens a window to add, order and remove them, pick each
+one's icon from the icon picker and its command from a searchable list, and
+choose whether a shell command gets its Enter. **Restore Defaults** there
+brings back the buttons Matute starts with.
 
 The title bar shows the focused pane's title, its full directory (`host:/path`
 inside ssh when the remote shell reports it), its position when the tab is
@@ -320,7 +353,7 @@ split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the icons next to it are Go
-Back, New Tab, Split Down and Split Right, then the Command Palette, the buttons on its right
+Back and New Tab, then the Command Palette, then your buttons (Split Down and Split Right unless you chose others), the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,

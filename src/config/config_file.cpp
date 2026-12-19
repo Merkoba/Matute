@@ -183,6 +183,19 @@ public:
 
         result.settings.layouts = std::move(layouts);
 
+        // A button of a layout the file doesn't have can't open anything.
+        for (const auto& [where, id] : m_buttonLayouts) {
+            if (std::ranges::find(result.settings.layouts, id, &LayoutDefinition::id) != result.settings.layouts.end()) {
+                continue;
+            }
+
+            add(Severity::Warning, where, QStringLiteral("interface.buttons: there is no layout “%1”, so the button is ignored").arg(id));
+
+            std::erase_if(result.settings.buttons, [&id](const ButtonDefinition& button) {
+                return button.kind == ButtonDefinition::Kind::Layout && button.command == id;
+            });
+        }
+
         std::ranges::sort(result.present, std::less{});
 
         std::ranges::stable_sort(result.diagnostics, [](const Diagnostic& a, const Diagnostic& b) {
@@ -1058,6 +1071,10 @@ private:
             }
 
             out = *parsed;
+        } else if constexpr (std::is_same_v<T, Buttons>) {
+            if (!checkButtons(spec, node, out)) {
+                return false;
+            }
         } else {
             const auto* array = node.as_array();
 
@@ -1087,6 +1104,168 @@ private:
         }
 
         return true;
+    }
+
+    // interface.buttons: a list of inline tables. A wrong type is an error; a
+    // button that can't work (no icon, an unknown action, no command) is
+    // ignored with a warning, like an unknown choice.
+    bool checkButtons(const SettingSpec& spec, const toml::node& node, Buttons& out)
+    {
+        const toml::array* list = node.as_array();
+
+        if (list == nullptr) {
+            invalid(spec, node);
+            return false;
+        }
+
+        if (std::cmp_greater(list->size(), kMaxButtons)) {
+            invalid(spec, node, QStringLiteral("it has %1").arg(list->size()));
+            return false;
+        }
+
+        Buttons buttons;
+        bool ok = true;
+
+        for (const toml::node& item : *list) {
+            if (const toml::table* table = item.as_table()) {
+                ok = checkButton(*table, item.source(), buttons) && ok;
+            } else {
+                add(Severity::Error, item.source(), QStringLiteral("A button must be a table, like { icon = \"md-rocket\", action = \"split-right\" }"));
+                ok = false;
+            }
+        }
+
+        if (!ok) {
+            return false;
+        }
+
+        out = std::move(buttons);
+        return true;
+    }
+
+    // One button of interface.buttons, added to buttons when it can work.
+    // False (with an error) only for a value of the wrong type.
+    bool checkButton(const toml::table& table, const toml::source_region& where, Buttons& buttons)
+    {
+        static const QStringList keys = {
+            QStringLiteral("icon"),
+            QStringLiteral("action"),
+            QStringLiteral("layout"),
+            QStringLiteral("run"),
+            QStringLiteral("enter"),
+        };
+
+        ButtonDefinition button;
+        std::optional<toml::source_region> layoutSource;
+        int commands = 0;
+        bool usable = true;
+
+        for (auto&& [key, value] : table) {
+            const QString name = fromToml(key.str());
+
+            if (!keys.contains(name)) {
+                unknownLayoutKey(QStringLiteral("“%1” in a button").arg(name), name, keys, key.source());
+                continue;
+            }
+
+            if (name == QLatin1String("enter")) {
+                if (value.as_boolean() == nullptr) {
+                    add(Severity::Error, value.source(), QStringLiteral("A button's enter must be true or false"));
+                    return false;
+                }
+
+                button.enter = value.as_boolean()->get();
+                continue;
+            }
+
+            const std::optional<QString> text = layoutString(QStringLiteral("A button's %1").arg(name), value);
+
+            if (!text) {
+                return false;
+            }
+
+            if (name == QLatin1String("icon")) {
+                // An empty icon is the same as none: reported below.
+                if (const auto symbol = parseTabSymbol(*text); symbol || text->isEmpty()) {
+                    button.icon = *text;
+                } else {
+                    symbolWarning(QStringLiteral("The button's icon"), symbol.error(), value);
+                    button.icon = *text;
+                    usable = false;
+                }
+
+                continue;
+            }
+
+            ++commands;
+            button.command = *text;
+
+            if (text->trimmed().isEmpty()) {
+                add(Severity::Warning, value.source(), QStringLiteral("The button's %1 is empty, so the button is ignored").arg(name));
+                usable = false;
+            } else if (name == QLatin1String("action")) {
+                button.kind = ButtonDefinition::Kind::Action;
+                usable = checkButtonAction(*text, value) && usable;
+            } else if (name == QLatin1String("layout")) {
+                button.kind = ButtonDefinition::Kind::Layout;
+                layoutSource = value.source();
+            } else {
+                button.kind = ButtonDefinition::Kind::Run;
+            }
+        }
+
+        if (button.icon.isEmpty()) {
+            add(Severity::Warning, where, QStringLiteral("A button needs an icon, like icon = \"md-rocket\", so this one is ignored"));
+            usable = false;
+        }
+
+        if (commands != 1) {
+            add(Severity::Warning, where, QStringLiteral("A button needs one of action, layout or run, so this one is ignored"));
+            usable = false;
+        }
+
+        if (!usable) {
+            return true;
+        }
+
+        // Only a typed command can wait for Enter; equal buttons compare equal.
+        if (button.kind != ButtonDefinition::Kind::Run) {
+            button.enter = true;
+        }
+
+        // Whether the layout exists is known once the whole file is read (finish).
+        if (layoutSource) {
+            m_buttonLayouts.emplace_back(*layoutSource, button.command);
+        }
+
+        buttons.push_back(std::move(button));
+        return true;
+    }
+
+    // A button's action: one of the [keybindings] names. False with a
+    // warning (and the closest name as the fix) for anything else.
+    bool checkButtonAction(const QString& name, const toml::node& node)
+    {
+        if (findAction(name) != nullptr) {
+            return true;
+        }
+
+        QStringList names;
+
+        for (const ActionSpec& action : actionSpecs()) {
+            names.append(action.name);
+        }
+
+        const QString guess = closestMatch(name, names);
+
+        if (guess.isEmpty()) {
+            add(Severity::Warning, node.source(), QStringLiteral("There is no action “%1” (the names are those under [keybindings]), so the button is ignored").arg(name));
+        } else {
+            const QString message = QStringLiteral("There is no action “%1”, so the button is ignored. Did you mean “%2”?").arg(name, guess);
+            add(Severity::Warning, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
+        }
+
+        return false;
     }
 
     void checkValue(const SettingSpec& spec, const toml::node& node)
@@ -1128,6 +1307,9 @@ private:
 
     // Each parsed layout's line and index in result.settings.layouts.
     std::vector<std::pair<int, std::size_t>> m_layoutLines;
+
+    // The layout buttons kept so far: where each names its layout, and the id.
+    std::vector<std::pair<toml::source_region, QString>> m_buttonLayouts;
 };
 
 } // namespace

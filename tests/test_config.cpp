@@ -74,6 +74,7 @@ private Q_SLOTS:
     void layoutsParseInFileOrder();
     void layoutDiagnostics();
     void tabSymbols();
+    void customButtons();
     void shapeFormatsBack();
     void shapeEdits();
     void layoutFormatsAsToml();
@@ -802,6 +803,125 @@ void TestConfig::setLayoutsHandlesOddFiles()
     const auto refused = setLayouts(QString(), {broken});
     QVERIFY(!refused.has_value());
     QVERIFY(refused.error().contains(QStringLiteral("never closed")));
+}
+
+void TestConfig::customButtons()
+{
+    using Kind = ButtonDefinition::Kind;
+
+    const QString text = QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"md-rocket\", action = \"split-right\" },\n"
+        "    { icon = \"D\", layout = \"dev\" },\n"
+        "    { icon = \"fa-play\", run = \"make test\" },\n"
+        "    { icon = \"N\", run = \"nano \", enter = false },\n"
+        "]\n"
+        "\n"
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+    );
+
+    // Without the setting: the two split buttons.
+    const Settings defaults;
+    QCOMPARE(defaults.buttons.size(), std::size_t{2});
+    QCOMPARE(defaults.buttons.front().command, QStringLiteral("split-down"));
+    QCOMPARE(defaults.buttons.back().command, QStringLiteral("split-right"));
+    QVERIFY(parseTabSymbol(defaults.buttons.front().icon).has_value() && parseTabSymbol(defaults.buttons.back().icon).has_value());
+    QCOMPARE(parseSettings(QStringLiteral("interface.buttons = []\n")).settings.buttons.size(), std::size_t{0});
+
+    // The three kinds, in the file's order; enter = false on a typed command.
+    const ParseResult result = parseSettings(text);
+    QVERIFY(result.diagnostics.empty());
+
+    const std::vector<ButtonDefinition> expected = {
+        ButtonDefinition{.icon = QStringLiteral("md-rocket"), .kind = Kind::Action, .command = QStringLiteral("split-right"), .enter = true},
+        ButtonDefinition{.icon = QStringLiteral("D"), .kind = Kind::Layout, .command = QStringLiteral("dev"), .enter = true},
+        ButtonDefinition{.icon = QStringLiteral("fa-play"), .kind = Kind::Run, .command = QStringLiteral("make test"), .enter = true},
+        ButtonDefinition{.icon = QStringLiteral("N"), .kind = Kind::Run, .command = QStringLiteral("nano "), .enter = false},
+    };
+
+    QCOMPARE(result.settings.buttons, expected);
+
+    // formatButtons writes what parses back; an empty list is "[]".
+    QCOMPARE(formatButtons({}), QStringLiteral("[]"));
+    const SettingSpec* spec = findSetting(u"interface", u"buttons");
+    QVERIFY(spec != nullptr);
+    QCOMPARE(formatValue(*spec, result.settings), text.section(QStringLiteral(" = "), 1).section(QStringLiteral("\n\n"), 0, 0));
+
+    // setSetting replaces the list in place (the Buttons window's Save) and
+    // adds it to a file without one.
+    Settings changed = result.settings;
+    changed.buttons.erase(changed.buttons.begin());
+    changed.buttons.at(1).command = QStringLiteral("echo \"hi\"");
+    const auto replaced = setSetting(text, *spec, changed);
+    QVERIFY(replaced);
+    QVERIFY(replaced->endsWith(QStringLiteral("[layouts.dev]\nshape = \"a | b\"\n")));
+    QCOMPARE(parseSettings(*replaced).settings.buttons, changed.buttons);
+    const auto added = setSetting(QStringLiteral("font.size = 13\n"), *spec, changed);
+    QVERIFY(added);
+    QCOMPARE(parseSettings(*added).settings.buttons, changed.buttons);
+
+    // enter is true or false, and only a run button keeps a false.
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = [{ icon = \"N\", run = \"ls\", enter = 1 }]\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = [{ icon = \"N\", action = \"find\", enter = false }]\n")).settings.buttons.front().enter);
+
+    // tabSymbolText: parseTabSymbol's value without its error.
+    QCOMPARE(tabSymbolText(u"md-rocket"), parseTabSymbol(u"md-rocket").value());
+    QCOMPARE(tabSymbolText(u"J"), QStringLiteral("J"));
+    QVERIFY(!tabSymbolText(u"md-rokcet").has_value() && !tabSymbolText(u"").has_value());
+
+    // A button that can't work is ignored with a warning; the others stay.
+    const ParseResult partly = parseSettings(QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"md-rocket\", action = \"split-rigth\" },\n"
+        "    { action = \"split-right\" },\n"
+        "    { icon = \"md-rocket\" },\n"
+        "    { icon = \"md-rocket\", layout = \"nope\" },\n"
+        "    { icon = \"md-no-such-glyph-at-all\", run = \"ls\" },\n"
+        "    { icon = \"md-rocket\", run = \"ls\" },\n"
+        "]\n"
+    ));
+
+    QVERIFY(!partly.hasErrors());
+    QCOMPARE(partly.count(Severity::Warning), 5);
+    QCOMPARE(partly.settings.buttons.size(), std::size_t{1});
+    QCOMPARE(partly.settings.buttons.front().command, QStringLiteral("ls"));
+    QCOMPARE(partly.diagnostics.front().line, 2);
+    QCOMPARE(partly.diagnostics.front().replacement, QStringLiteral("\"split-right\""));
+
+    // Wrong types are errors, and so are too many buttons.
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = \"md-rocket\"\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = [\"md-rocket\"]\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = [{ icon = 1, run = \"ls\" }]\n")).hasErrors());
+    QString many = QStringLiteral("interface.buttons = [\n");
+
+    for (int i = 0; i <= kMaxButtons; ++i) {
+        many += QStringLiteral("    { icon = \"md-rocket\", run = \"ls\" },\n");
+    }
+
+    QVERIFY(parseSettings(many + QStringLiteral("]\n")).hasErrors());
+
+    // Completion: a button's icon or action being typed, on the list's own
+    // line or on one below it, under [interface] too; nowhere else.
+    const QString typing = QStringLiteral("interface.buttons = [\n    { icon = \"md-roc");
+    const auto icon = buttonCompletionAt(typing, typing.size());
+    QVERIFY(icon.has_value());
+    QCOMPARE(icon->field, ButtonCompletion::Field::Icon);
+    QCOMPARE(icon->typed, QStringLiteral("md-roc"));
+    QCOMPARE(icon->start, typing.size() - 6);
+    const QString second = QStringLiteral("[interface]\nbuttons = [\n    { icon = \"a\", run = \"ls\" },\n    # more\n    { icon = \"b\", action = \"spl");
+    const auto action = buttonCompletionAt(second, second.size());
+    QVERIFY(action.has_value());
+    QCOMPARE(action->field, ButtonCompletion::Field::Action);
+    QCOMPARE(action->typed, QStringLiteral("spl"));
+    const QString sameLine = QStringLiteral("interface.buttons = [{ icon = \"");
+    QVERIFY(buttonCompletionAt(sameLine, sameLine.size()).has_value());
+    const QString run = QStringLiteral("interface.buttons = [\n    { icon = \"a\", run = \"l");
+    QVERIFY(!buttonCompletionAt(run, run.size()).has_value());
+    const QString elsewhere = QStringLiteral("[layouts.dev.panes]\na = { icon = \"md");
+    QVERIFY(!buttonCompletionAt(elsewhere, elsewhere.size()).has_value());
+    const QString closed = QStringLiteral("interface.buttons = [\n    { icon = \"a\"");
+    QVERIFY(!buttonCompletionAt(closed, closed.size()).has_value());
 }
 
 void TestConfig::tabSymbols()

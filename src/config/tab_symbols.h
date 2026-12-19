@@ -66,6 +66,10 @@ struct TabSymbolError {
 
 std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value);
 
+// The same without the error: the icon text of a value, or nullopt. Cheap
+// (no search for a suggestion), for a search field checked on every key.
+std::optional<QString> tabSymbolText(QStringView value);
+
 // Where a [tabs.symbols] value is being typed in a settings file: the
 // cursor (`position`) is inside the opening quote of a string value of an
 // entry whose full name is tabs.symbols.<name> (under [tabs.symbols], a

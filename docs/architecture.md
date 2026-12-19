@@ -419,7 +419,7 @@ See `docs/protocol.md`.
 MainWindow (frameless QWidget)                        main_window.cpp
  ├─ TitleBar (interface.titlebar)                     title_bar.cpp
  │   ├─ AppHeader (app icon + "Matute" → main menu)
- │   ├─ ActionButtons: Go Back | New Tab | Split Down | Split Right | Command Palette (IconButton)  action_buttons.cpp
+ │   ├─ ActionButtons: Go Back | New Tab | Command Palette | interface.buttons (default: Split Down, Split Right) (IconButton)  action_buttons.cpp
  │   ├─ focused pane's title (centered)
  │   └─ minimize | maximize/restore | close
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
@@ -723,7 +723,23 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   word typed must occur in a row's label; rows starting with the text come
   first. It closes before running a row, so the row can take the focus
   (rename field, menu). Actions that belong to a pane (Copy, Paste, Find,
-  scrolling) run on the focused pane's view.
+  scrolling) run on the focused pane's view. The labels of the last 8 rows
+  run are kept in QSettings (`palette/recent`); within each match group those
+  rows come first, the most recent one leading, so an empty filter starts
+  with the commands used last.
+- The settings' buttons (`interface.buttons`, `config/buttons.h`): a list of
+  `{ icon, action | layout | run [, enter] }` checked by `config_file.cpp` (a
+  button that can't work is a warning and is left out). Its default is Split
+  Down and Split Right, which are no longer built in: a file that lists
+  buttons shows only those. `MainWindow::updateCustomButtons`
+  shows them after the built-in action buttons (both sets);
+  `runCustomButton` runs the action like the palette does (a middle click on
+  a split-right / split-down button splits left / up), opens a new tab
+  with the layout, or has the focused `TerminalView` type the command
+  (`runCommand`: each line as `pane.input.text`, then Enter as a
+  `pane.input.key` press and release, since the daemon drops control
+  characters from text; `enter = false` leaves the last line at the prompt). The Buttons window (`buttons_window.h`, main menu and
+  palette) edits the list and saves it with `config::setSetting`.
 - About lists the third-party components (`about.cpp`, in sync with
   `THIRD_PARTY.md`) and shows their full license texts, compiled in from
   `resources/licenses/`.

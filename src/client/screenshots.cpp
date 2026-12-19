@@ -5,7 +5,9 @@
 #include "client/web_access.h"
 
 #include "client/about.h"
+#include "client/action_buttons.h"
 #include "client/background_switcher.h"
+#include "client/buttons_window.h"
 #include "client/background_view.h"
 #include "client/code_editor.h"
 #include "client/command_palette.h"
@@ -424,6 +426,18 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-agents-2x.png"));
     failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-agents-2x.png"));
 
+    // The user's own buttons (interface.buttons) in place of the two splits.
+    window.titleBar().actions().setCustomButtons({
+        CustomButton{.glyph = QStringLiteral("\uf04b"), .symbol = true, .name = QStringLiteral("make test"), .shortcut = {}, .hint = {}},
+        CustomButton{.glyph = QStringLiteral("\uf1d3"), .symbol = true, .name = QStringLiteral("git status"), .shortcut = {}, .hint = {}},
+        CustomButton{.glyph = QStringLiteral("D"), .symbol = false, .name = QStringLiteral("New Tab: dev"), .shortcut = {}, .hint = {}},
+    });
+
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-buttons-2x.png"));
+    window.updateCustomButtons();
+    QCoreApplication::processEvents();
+
     // A narrow window cuts the title bar's info: status and pill go first,
     // then the directory elides from the left.
     window.resize(560, kWindowSize.height());
@@ -659,6 +673,32 @@ int renderWindowScreenshots(const QString& dir, bool light)
         failures += saveImage(grabWidget(layouts, 1.0), dir + QStringLiteral("/layouts-window-empty-1x.png"));
         layouts.revert();
         layouts.close();
+
+        // The Buttons window, on the same file plus three buttons: a shell
+        // command selected, then a Matute command.
+        const QString withButtons = QStringLiteral(
+            "interface.buttons = [\n"
+            "    { icon = \"fa-play\", run = \"make test\" },\n"
+            "    { icon = \"fa-git\", run = \"git status\" },\n"
+            "    { icon = \"md-view_split_vertical\", action = \"split-right\" },\n"
+            "    { icon = \"D\", layout = \"dev\" },\n"
+            "]\n\n"
+        );
+
+        if (auto saved = store.save(withButtons + sample); !saved) {
+            qWarning().noquote() << "screenshots: cannot write the sample buttons:" << saved.error();
+            ++failures;
+        }
+
+        ButtonsWindow buttons(store);
+        buttons.show();
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-1x.png"));
+        buttons.setCurrentRow(2);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-command-1x.png"));
+        failures += saveImage(grabWidget(buttons, 2.0), dir + QStringLiteral("/buttons-window-command-2x.png"));
+        buttons.close();
     }
 
     // The connection cards (the window keeps its last terminals behind them).

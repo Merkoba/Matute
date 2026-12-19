@@ -338,6 +338,26 @@ std::optional<char32_t> builtinTabSymbol(QStringView word)
     return found == symbols.constEnd() ? std::nullopt : std::optional(*found);
 }
 
+std::optional<QString> tabSymbolText(QStringView value)
+{
+    const QStringView text = value.trimmed();
+
+    if (const QList<uint> codePoints = text.toUcs4(); codePoints.size() == 1) {
+        const auto codePoint = static_cast<char32_t>(codePoints.front());
+        return QChar::isLetterOrNumber(codePoint) || nerdFontHas(codePoint) ? std::optional{text.toString()} : std::nullopt;
+    }
+
+    if (const auto glyph = nerdFontGlyph(text)) {
+        return textOf(*glyph);
+    }
+
+    if (const auto codePoint = parseCodePoint(text); codePoint && nerdFontHas(*codePoint)) {
+        return textOf(*codePoint);
+    }
+
+    return std::nullopt;
+}
+
 std::expected<QString, TabSymbolError> parseTabSymbol(QStringView value)
 {
     const QStringView text = value.trimmed();
