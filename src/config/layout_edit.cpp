@@ -350,6 +350,16 @@ QString formatLayout(const LayoutDefinition& layout)
         lines.append(QStringLiteral("focus = ") + tomlString(clean.focus));
     }
 
+    if (!clean.subtabs.isEmpty()) {
+        QStringList ids;
+
+        for (const QString& id : clean.subtabs) {
+            ids.append(tomlString(id));
+        }
+
+        lines.append(QStringLiteral("subtabs = [") + ids.join(QStringLiteral(", ")) + QLatin1Char(']'));
+    }
+
     if (clean.panes.empty()) {
         return lines.join(QLatin1Char('\n'));
     }

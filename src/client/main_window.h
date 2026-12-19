@@ -64,6 +64,18 @@ public:
         std::function<void()> cancelled = {}
     );
 
+    // The card asked before closing a tab that has subtabs (closeTab): what
+    // the tab alone and the whole group hold (`own`, `group`: "2 panes ·
+    // running: vim"), with Close Group and Close Only This Tab. Not shown yet.
+    Overlay* createGroupCloseDialog(
+        const QString& name,
+        qint64 subtabs,
+        const QString& own,
+        const QString& group,
+        std::function<void()> closeOne,
+        std::function<void()> closeGroup
+    );
+
     // The card for a connection problem (disconnected, taken over,
     // incompatible daemon) with the client's detail text; nullptr for the
     // other states. Not shown yet.
@@ -361,12 +373,23 @@ private:
 
     // Closing a tab asks first (tab.close_info lists what dies), except with
     // `askWhenIdle` false (middle-click, or tabs.confirm-close off) when
-    // nothing but shells run in it.
+    // nothing but shells run in it. A tab with subtabs always asks, and
+    // what to close: see closeTabWithSubtabs.
     void closeTab(protocol::TabId tab, bool askWhenIdle);
+
+    // The subtabs of a tab, in order (none for a subtab or a tab without any).
+    [[nodiscard]] std::vector<protocol::TabId> subtabsOf(protocol::TabId tab) const;
+
+    // Closing a tab that has subtabs: one card, whatever the settings and
+    // however idle the tabs, that offers the whole group (Close Group) or
+    // the tab alone (Close Only This Tab: its first subtab then heads the
+    // group), with what runs in each.
+    void closeTabWithSubtabs(protocol::TabId tab, const std::vector<protocol::TabId>& subtabs);
 
     // Closes several tabs after one confirmation that counts them and lists
     // what runs in all of them (the sidebar's multi-selection); with
-    // `askWhenIdle` false, at once when nothing but shells run in them.
+    // `askWhenIdle` false, at once when nothing but shells run in them and
+    // none of them has subtabs.
     void closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhenIdle);
 
     // Ctrl+Shift+W: the tab's last pane closes the tab (like its x button:

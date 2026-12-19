@@ -7,6 +7,7 @@
 #include "config/tab_symbols.h"
 
 #include <QDir>
+#include <QJsonArray>
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +23,7 @@ namespace {
 static_assert(config::kMaxLayoutPanes <= protocol::kMaxTemplatePanes);
 static_assert(config::kMaxShapeDepth + 1 <= protocol::kMaxTemplateDepth);
 static_assert(config::kMaxLayoutText <= protocol::kMaxTemplateText);
+static_assert(config::kMaxLayoutSubtabs <= protocol::kMaxTabSubtabs);
 
 // The pane's directory: absolute paths win, relative ones go under the
 // layout's directory (or stay relative to the tab's when it has none).
@@ -73,7 +75,7 @@ protocol::LayoutTemplate layoutTemplate(const config::LayoutDefinition& layout)
     return convert(layout.shape, layout);
 }
 
-QJsonObject tabCreateParams(const config::LayoutDefinition& layout)
+QJsonObject tabCreateParams(const config::LayoutDefinition& layout, std::span<const config::LayoutDefinition> layouts)
 {
     QJsonObject params{{QStringLiteral("layout"), protocol::toJson(layoutTemplate(layout))}};
 
@@ -92,6 +94,19 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout)
         if (const auto icon = config::parseTabSymbol(layout.icon); icon && protocol::isTabIcon(*icon)) {
             params.insert(QStringLiteral("icon"), *icon);
         }
+    }
+
+    QJsonArray subtabs;
+
+    for (const QString& id : layout.subtabs) {
+        // Each as a tab of its own would open, minus its own subtabs.
+        if (const config::LayoutDefinition* subtab = findLayout(layouts, id); subtab != nullptr && subtab->id != layout.id) {
+            subtabs.append(tabCreateParams(*subtab));
+        }
+    }
+
+    if (!subtabs.isEmpty()) {
+        params.insert(QStringLiteral("subtabs"), subtabs);
     }
 
     return params;

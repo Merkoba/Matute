@@ -137,7 +137,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         TabSymbolError with suggestion: closestGlyphName, closestMatch's rules over every glyph name without allocating (length + character-set prefilter, boundedDistance)); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
                         an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted; or of layouts.<id>.icon) + tabSymbolCandidates
                         (prefix match, shorter first, only the first `limit` sorted; the settings editor's completion).
-  layouts.h/.cpp        Tab layouts: ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
+  layouts.h/.cpp        Tab layouts (LayoutDefinition::subtabs: other layouts by id opened as the tab's subtabs, kMaxLayoutSubtabs; config_file checkLayoutSubtabs + finish: unknown / own name / too many = Warning, ignored; formatLayout writes them): ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
                         descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
                         kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
                         {command (lines joined with "\n"), cwd, exec, hold}, LayoutDefinition {id, shapeText, shape, name, color (protocol::kTabColors; config_file layoutColor: unknown -> warning, ignored), icon ([tabs.symbols] value as written; config_file layoutIcon: unresolvable -> warning, ignored), cwd, focus, panes}, expandHome.
@@ -239,7 +239,7 @@ src/daemon/   (library matute_daemon + executable matuted)
   agent_state.h/.cpp    AgentStatus + pure transitions: applyNotify (matutectl notify)/UserInput/FocusArrived/ProgramStatus (OSC 7501, what agents send by themselves;
                         a blocked report without a message gets its kind's word, blockedKindText)/PromptStart (working/needs_input -> idle),
                         sanitizeAgentText.
-  session.h/.cpp        Session: tabs -> LayoutNode -> panes; Tab::parent (subtabs; groups kept contiguous); createTab (optional LayoutTemplate via buildTemplate: spawns
+  session.h/.cpp        Session: tabs -> LayoutNode -> panes; Tab::parent (subtabs; groups kept contiguous); TabSpec + createTab's `subtabs` (a group opened at once: same directory, all or nothing, the tab stays active; tab.create "subtabs" via server.cpp tabSpecFromJson, protocol::kMaxTabSubtabs); createTab (optional LayoutTemplate via buildTemplate: spawns
                         depth-first, rolls back on failure, normalize; name -> customName, color, icon; parent -> a subtab after the group's last tab)/setTabParent (into a group with its own subtabs, or 0 = out, after the group)/moveTab (protocol::moveTabAmongSiblings)/movePaneToNewTab(pane, subtab)/detachPane (a tab that goes: first subtab heads the group, inheriting name/color/icon; active tab stays in the group)/splitPane/closePane/movePane (PanePlace Left/Right/Up/Down/Swap beside a target pane of any tab; trial copy against withinLimits)/movePaneToTab/movePaneToNewTab (detachPane: out of its tab's tree, pane alive; acknowledgeMovedFocus)/closeTab/renameTab/setTabColor/setTabIcon/moveTab/activateTab/
                         focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
                         setScrollbackLines (new panes), setCursorStyle (every pane, now and later); owns panes (retired
@@ -556,7 +556,7 @@ src/client/   (library matute_client + executable matute)
                         menu-main-2x, menu-color-theme-2x (a submenu open), 
                         dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
                         dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), dialog-tab-icon-{1,2}x + dialog-tab-icon-empty-{1,2}x (createIconPickerDialog), menu-pane-2x, menu-divider-2x, sidebar-subtabs-2x (an open group, a folded one with "+1" and a working agent) + menu-subtab-2x (a subtab's menu), window-pane-drag-1x (a pane drag's drop zone + the sidebar's "New tab" slot), sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
+                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), dialog-tab-icon-{1,2}x + dialog-tab-icon-empty-{1,2}x (createIconPickerDialog), menu-pane-2x, menu-divider-2x, dialog-close-group-2x (createGroupCloseDialog), sidebar-subtabs-2x (an open group, a folded one with "+1" and a working agent) + menu-subtab-2x (a subtab's menu), window-pane-drag-1x (a pane drag's drop zone + the sidebar's "New tab" slot), sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
                         window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference,completion}-1x
                         (sample file under a temp HOME, so the path label reads ~/.config/matute/config.toml),
                         window-settings-banner-1x; grabWidget(widget, scale).
@@ -674,6 +674,7 @@ tests/
   lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit, fontconfig config pattern after an application font).
   test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
   test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
+  (test_config layoutSubtabs: parsing, warnings, tabCreateParams "subtabs", TOML round trip; test_settings_window layoutsWindowSubtabs; test_integration subtabs: tab.create "subtabs"; test_daemon_client subtabsInTheSidebar: the group close card)
   test_layout.cpp       Subtabs (jsonTabParent: round trip, bad parents dropped; moveTabAmongSiblingsKeepsGroups); split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), swapTradesPlaces (swapPanes in one tree and across two), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color + icon JSON (unknown / not isTabIcon -> automatic), LayoutTemplate round trip + rejects.
   test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
                         updates, binary truncation/trailing bytes/allocation bounds; searchResultRoundTrip, hyperlinkRoundTrip (+ rejects).
@@ -800,6 +801,7 @@ Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser),
   tab.set_color       C->D    lambda -> Session::setTabColor            (C: TabList::colorRequested -> MainWindow)
   tab.set_icon        C->D    lambda -> Session::setTabIcon             (C: TabList::iconRequested -> MainWindow: createIconPickerDialog -> parseTabSymbol -> per tab)
   tab.move            C->D    lambda -> Session::moveTab                (C: TabList::moveRequested -> MainWindow; index among siblings)
+  tab.create "subtabs"        a layout's subtabs: ctl::tabCreateParams(layout, layouts) (MainWindow::newTabWithLayout, matutectl new-tab --layout) -> Server::handleTabCreate -> Session::createTab(..., subtabs)
   tab.set_parent      C->D    lambda -> Session::setTabParent           (C: TabList::parentRequested -> MainWindow)
   tab.activate        C->D    lambda -> Session::activateTab            (C: MainWindow::activateTab, cycleTab)
   pane.split          C->D    Server::handlePaneSplit -> Session::splitPane   (C: MainWindow::splitPane)
@@ -1033,6 +1035,8 @@ Orphaned daemon: Server::checkSocket (5 s timer): socketFile() Missing/Replaced 
 Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> SessionStore::finish (last write) -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
 Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
   -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
+Closing a tab with subtabs: MainWindow::closeTab (x, menu, middle click, CloseTab, last pane) -> subtabsOf -> closeTabWithSubtabs (tab.close_info per tab) -> createGroupCloseDialog: Close Group (subtabs, then the tab) / Close Only This Tab; always asked. closeTabs (a selection) always confirms when one of its tabs has subtabs.
+Layout subtabs: [layouts.x] subtabs = ["a", "b"]; Layouts window: m_subtabs field (subtabsFromText) + Add Subtab (m_subtabMenu, subtabChoices/addSubtab), problem() checks them, id rename / removeLayout follow through.
 Subtabs: New Subtab (tab menu / Action::NewSubtab) -> MainWindow::newSubtab -> tab.create {parent} -> Session::createTab; layout.changed carries each tab's "parent";
   TabList::buildRows shows the active group's subtabs, folds the rest; folded row click -> groupTarget -> activateRequested; menu -> parentRequested -> tab.set_parent.
 Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);

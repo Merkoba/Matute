@@ -11,6 +11,7 @@
 #include "ctl/layout_template.h"
 #include "protocol/layout.h"
 
+#include <QJsonArray>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -73,6 +74,7 @@ private Q_SLOTS:
     void shapeRatiosShareTheRest();
     void layoutsParseInFileOrder();
     void layoutDiagnostics();
+    void layoutSubtabs();
     void tabSymbols();
     void customButtons();
     void shapeFormatsBack();
@@ -1104,6 +1106,74 @@ void TestConfig::tabSymbols()
     QVERIFY(bare.indexOf(QStringLiteral("fa-rocket")) < bare.indexOf(QStringLiteral("md-rocket_launch")));
     QCOMPARE(names(u"md", 3).size(), 3);
     QVERIFY(names(u"zzzzzz", 10).isEmpty());
+}
+
+// A layout's subtabs: other layouts by name, kept in order; what can't be
+// opened is dropped with a warning, and tab.create gets each one whole.
+void TestConfig::layoutSubtabs()
+{
+    const ParseResult result = parseSettings(QStringLiteral(
+        "[layouts.dev]\n"
+        "shape = \"editor | shell\"\n"
+        "subtabs = [\"logs\", \"nope\", \"dev\", \"notes\", \"logs\"]\n"
+        "\n"
+        "[layouts.logs]\n"
+        "shape = \"a / b\"\n"
+        "name = \"Logs\"\n"
+        "color = \"teal\"\n"
+        "subtabs = \"notes\"\n"
+        "\n"
+        "[layouts.notes]\n"
+        "shape = \"_\"\n"
+        "subtabs = [3]\n"
+        "\n"
+        "[layouts.odd]\n"
+        "shape = \"_\"\n"
+        "subtabs = 5\n"
+    ));
+
+    QCOMPARE(result.settings.layouts.size(), std::size_t{4});
+    const LayoutDefinition& dev = result.settings.layouts.at(0);
+    QCOMPARE(dev.subtabs, (QStringList{QStringLiteral("logs"), QStringLiteral("notes"), QStringLiteral("logs")}));
+
+    // One name alone is a list of one.
+    QCOMPARE(result.settings.layouts.at(1).subtabs, QStringList{QStringLiteral("notes")});
+    QVERIFY(result.settings.layouts.at(2).subtabs.isEmpty());
+    QVERIFY(result.settings.layouts.at(3).subtabs.isEmpty());
+
+    // Line 3: the layout that doesn't exist and the layout itself.
+    int warnings = 0;
+
+    for (const Diagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.severity == Severity::Warning && diagnostic.line == 3) {
+            QVERIFY(diagnostic.message.contains(QStringLiteral("no layout “nope”")) || diagnostic.message.contains(QStringLiteral("its own subtab")));
+            ++warnings;
+        }
+    }
+
+    QCOMPARE(warnings, 2);
+    QVERIFY(findDiagnostic(result, Severity::Error, 13)->message.contains(QStringLiteral("must be a string")));
+    QVERIFY(findDiagnostic(result, Severity::Error, 17)->message.contains(QStringLiteral("list of layout names")));
+
+    // tab.create: the subtabs as the tabs they open, in order, without
+    // their own subtabs (one level), and none without the list of layouts.
+    const QJsonObject params = matute::ctl::tabCreateParams(dev, result.settings.layouts);
+    const QJsonArray subtabs = params.value(QLatin1String("subtabs")).toArray();
+    QCOMPARE(subtabs.size(), 3);
+    QCOMPARE(subtabs.at(0).toObject().value(QLatin1String("name")).toString(), QStringLiteral("Logs"));
+    QCOMPARE(subtabs.at(0).toObject().value(QLatin1String("color")).toString(), QStringLiteral("teal"));
+    QVERIFY(subtabs.at(0).toObject().value(QLatin1String("layout")).isObject());
+    QVERIFY(!subtabs.at(0).toObject().contains(QLatin1String("subtabs")));
+    QVERIFY(!subtabs.at(1).toObject().contains(QLatin1String("name")));
+    QVERIFY(!matute::ctl::tabCreateParams(dev).contains(QLatin1String("subtabs")));
+    QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(2), result.settings.layouts).contains(QLatin1String("subtabs")));
+
+    // As TOML, read back the same.
+    const QString text = formatLayout(dev);
+    QVERIFY(text.contains(QStringLiteral("subtabs = [\"logs\", \"notes\", \"logs\"]")));
+    const ParseResult again = parseSettings(text + QStringLiteral("\n\n[layouts.logs]\nshape = \"_\"\n\n[layouts.notes]\nshape = \"_\"\n"));
+    QCOMPARE(again.settings.layouts.at(0).subtabs, dev.subtabs);
+    QVERIFY(buildReference().text.contains(QStringLiteral("# subtabs = [")));
 }
 
 void TestConfig::layoutDiagnostics()

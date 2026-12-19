@@ -831,11 +831,10 @@ bool TabList::inMultiSelection(protocol::TabId tab) const
 
 void TabList::requestClose(protocol::TabId tab)
 {
-    // A collapsed group's row closes the whole group.
-    const std::vector<protocol::TabId> closing = withFolded(inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab});
-
-    if (closing.size() > 1) {
-        Q_EMIT closeSelectedRequested(closing);
+    // A selection closes with the subtabs folded into its rows; a single
+    // tab with subtabs is for the window to ask about (group or tab).
+    if (inMultiSelection(tab)) {
+        Q_EMIT closeSelectedRequested(withFolded(selectedTabs()));
     } else {
         Q_EMIT closeRequested(tab);
     }
@@ -1593,9 +1592,6 @@ void TabList::mousePressEvent(QMouseEvent* event)
     } else if (event->button() == Qt::LeftButton) {
         m_pressedTab = tab;
         m_pressPosition = position;
-    } else if (event->button() == Qt::MiddleButton && foldedSubtabs(tabAt(index)) > 0) {
-        // A whole group is not closed without asking.
-        requestClose(tab);
     } else if (event->button() == Qt::MiddleButton) {
         Q_EMIT quickCloseRequested(tab);
     } else if (event->button() == Qt::RightButton) {
@@ -1975,8 +1971,9 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
         }
     }
 
-    // What the row's "x" closes: the selection, a collapsed group, or the tab.
-    const std::size_t closing = withFolded(inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab}).size();
+    // What the row's "x" closes: the selection (with the subtabs folded
+    // into its rows), or the tab.
+    const std::size_t closing = inMultiSelection(tab) ? withFolded(selectedTabs()).size() : 1;
     items.push_back(MenuItem::line());
 
     items.push_back(MenuItem{

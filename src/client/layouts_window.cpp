@@ -6,6 +6,7 @@
 #include "client/controls.h"
 #include "client/icon_picker.h"
 #include "client/overlay.h"
+#include "client/popup_menu.h"
 #include "client/settings_store.h"
 #include "client/theme.h"
 #include "config/config_file.h"
@@ -20,6 +21,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QRegularExpression>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QStackedWidget>
@@ -31,7 +33,7 @@ namespace matute::client {
 
 namespace {
 
-constexpr QSize kWindowSize(940, 700);
+constexpr QSize kWindowSize(940, 740);
 constexpr int kSidePanelWidth = 220;
 constexpr int kBarHeight = 52;
 constexpr int kNoticeWidth = 440;
@@ -93,6 +95,13 @@ void setFieldText(QLineEdit* field, const QString& text)
     if (field->text() != text) {
         field->setText(text);
     }
+}
+
+// The layout names typed into the subtabs field, separated by commas or spaces.
+QStringList subtabsFromText(const QString& text)
+{
+    static const QRegularExpression separators(QStringLiteral("[,\\s]+"));
+    return text.split(separators, Qt::SkipEmptyParts);
 }
 
 // A command editor's text as a pane's command: its lines, without the empty
@@ -495,6 +504,12 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
     , m_color(new ColorPicker())
     , m_icon(new TabIconField())
     , m_cwd(makeField(QStringLiteral("The current tab's directory"), QStringLiteral("Where every pane starts unless it says otherwise, e.g. ~/code/app")))
+    , m_subtabs(makeField(
+          QStringLiteral("None"),
+          QStringLiteral("Other layouts to open as subtabs of this one's tab, by name: notes, logs. The subtabs those name themselves are not opened.")
+      ))
+    , m_addSubtab(new TextButton(QStringLiteral("Add Subtab"), TextButton::Kind::Normal))
+    , m_subtabMenu(new PopupMenu(this))
     , m_diagram(new ShapeDiagram())
     , m_splitRight(new TextButton(QStringLiteral("Split Right"), TextButton::Kind::Normal))
     , m_splitDown(new TextButton(QStringLiteral("Split Down"), TextButton::Kind::Normal))
@@ -560,7 +575,20 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
     // The layout's own fields.
     connect(m_id, &QLineEdit::textEdited, this, [this](const QString& text) {
         if (config::LayoutDefinition* layout = current()) {
-            layout->id = text.trimmed();
+            const QString previous = layout->id;
+            const QString renamed = text.trimmed();
+
+            // The layouts that open this one as a subtab keep doing so
+            // (while the name is this layout's alone, and still a name).
+            const bool follow = !previous.isEmpty() && !renamed.isEmpty() && std::ranges::count(m_layouts, previous, &config::LayoutDefinition::id) == 1;
+
+            for (config::LayoutDefinition& other : m_layouts) {
+                if (follow) {
+                    std::ranges::replace(other.subtabs, previous, renamed);
+                }
+            }
+
+            layout->id = renamed;
             m_message.clear();
             refresh();
         }
@@ -592,6 +620,31 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
             m_message.clear();
             refresh();
         }
+    });
+
+    connect(m_subtabs, &QLineEdit::textEdited, this, [this](const QString& text) {
+        if (config::LayoutDefinition* layout = current()) {
+            layout->subtabs = subtabsFromText(text);
+            m_message.clear();
+            refresh();
+        }
+    });
+
+    connect(m_addSubtab, &TextButton::clicked, this, [this] {
+        std::vector<MenuItem> items;
+
+        for (const QString& id : subtabChoices()) {
+            items.push_back(MenuItem{
+                .label = id,
+                .run =
+                    [this, id] {
+                        addSubtab(id);
+                    },
+            });
+        }
+
+        m_subtabMenu->setItems(std::move(items));
+        m_subtabMenu->popup(m_addSubtab->mapToGlobal(QPoint(0, m_addSubtab->height() + 4)));
     });
 
     // The shape, from the diagram or as text.
@@ -794,6 +847,12 @@ QWidget* LayoutsWindow::buildEditor()
     tabName->setSpacing(6);
     tabName->addWidget(m_icon);
     tabName->addWidget(m_tabName, 1);
+    // The layouts opened under this one's tab: their names, and a picker.
+    m_addSubtab->setToolTip(QStringLiteral("Open another layout as a subtab of this one's tab"));
+    auto* subtabs = new QHBoxLayout();
+    subtabs->setSpacing(8);
+    subtabs->addWidget(m_subtabs, 1);
+    subtabs->addWidget(m_addSubtab);
     auto* paneTitle = makeLabel(QStringLiteral("Selected pane"), theme::kText);
     paneTitle->setFont(theme::uiFont(theme::kUiTextPx, QFont::DemiBold));
     auto* grid = new QGridLayout(page);
@@ -812,6 +871,9 @@ QWidget* LayoutsWindow::buildEditor()
     grid->addWidget(m_cwd, row, 1);
     grid->addWidget(caption(QStringLiteral("Tab color")), row, 2);
     grid->addWidget(m_color, row, 3, Qt::AlignLeft | Qt::AlignVCenter);
+    ++row;
+    grid->addWidget(caption(QStringLiteral("Subtabs")), row, 0);
+    grid->addLayout(subtabs, row, 1, 1, 3);
     ++row;
     grid->addWidget(m_diagram, row, 0, 1, 4);
     grid->setRowStretch(row, 1);
@@ -1061,7 +1123,16 @@ void LayoutsWindow::removeLayout()
         return;
     }
 
+    // No layout keeps opening it as a subtab (unless another has its name).
+    const QString removed = current()->id;
     m_layouts.erase(m_layouts.begin() + m_current);
+
+    for (config::LayoutDefinition& other : m_layouts) {
+        if (std::ranges::count(m_layouts, removed, &config::LayoutDefinition::id) == 0) {
+            other.subtabs.removeAll(removed);
+        }
+    }
+
     m_current = std::min(m_current, static_cast<int>(m_layouts.size()) - 1);
     m_pane.clear();
     m_shapeNotice.clear();
@@ -1288,6 +1359,33 @@ void LayoutsWindow::setFocusPane(bool focus)
     refresh();
 }
 
+QStringList LayoutsWindow::subtabChoices() const
+{
+    QStringList choices;
+    const config::LayoutDefinition* shown = current();
+
+    for (const config::LayoutDefinition& layout : m_layouts) {
+        if (shown != nullptr && &layout != shown && !layout.id.isEmpty() && layout.id != shown->id) {
+            choices.append(layout.id);
+        }
+    }
+
+    return choices;
+}
+
+void LayoutsWindow::addSubtab(const QString& id)
+{
+    config::LayoutDefinition* layout = current();
+
+    if (layout == nullptr || !isEditable() || id.isEmpty()) {
+        return;
+    }
+
+    layout->subtabs.append(id);
+    m_message.clear();
+    refresh();
+}
+
 QString LayoutsWindow::problem(int* index) const
 {
     for (std::size_t i = 0; i < m_layouts.size(); ++i) {
@@ -1300,6 +1398,17 @@ QString LayoutsWindow::problem(int* index) const
             found = QStringLiteral("Two layouts are named “%1”.").arg(layout.id);
         } else if (const auto shape = config::parseShape(layout.shapeText); !shape) {
             found = QStringLiteral("%1: %2").arg(layout.id, sentence(shape.error().message));
+        } else if (layout.subtabs.contains(layout.id)) {
+            found = QStringLiteral("%1: a layout can't be its own subtab.").arg(layout.id);
+        } else if (layout.subtabs.size() > config::kMaxLayoutSubtabs) {
+            found = QStringLiteral("%1: a layout opens %2 subtabs at most.").arg(layout.id).arg(config::kMaxLayoutSubtabs);
+        }
+
+        // Every subtab is one of the layouts.
+        for (const QString& subtab : layout.subtabs) {
+            if (found.isEmpty() && std::ranges::find(m_layouts, subtab, &config::LayoutDefinition::id) == m_layouts.end()) {
+                found = QStringLiteral("%1: there is no layout “%2” to open as a subtab.").arg(layout.id, subtab);
+            }
         }
 
         if (!found.isEmpty()) {
@@ -1397,6 +1506,12 @@ void LayoutsWindow::refresh()
         m_cwd->setText(layout->cwd);
     }
 
+    // The names as typed stay (separators and all) while they mean the same.
+    if (subtabsFromText(m_subtabs->text()) != layout->subtabs) {
+        m_subtabs->setText(layout->subtabs.join(QStringLiteral(", ")));
+    }
+
+    m_addSubtab->setEnabled(!subtabChoices().isEmpty());
     setFieldText(m_shape, layout->shapeText);
 
     // The selection follows the shape: a pane that is gone gives way to the first.

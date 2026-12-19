@@ -218,6 +218,9 @@ inline constexpr int kMaxTemplatePanes = 16;
 inline constexpr int kMaxTemplateDepth = 8;
 inline constexpr qsizetype kMaxTemplateText = 4096;
 
+// Subtabs one tab.create opens with its tab.
+inline constexpr int kMaxTabSubtabs = 16;
+
 // Bounds the layout parsers accept. The daemon must never build a layout
 // beyond them, or the GUI would reject it.
 inline constexpr int kMaxLayoutDepth = 32;

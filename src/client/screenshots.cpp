@@ -63,7 +63,7 @@ namespace flag = protocol::styleflag;
 
 // The settings window's screenshot size.
 constexpr QSize kSettingsWindowSize(900, 640);
-constexpr QSize kLayoutsWindowSize(940, 700);
+constexpr QSize kLayoutsWindowSize(940, 740);
 
 // Logical size of the terminal screenshots.
 constexpr QSize kScreenshotSize(820, 420);
@@ -487,6 +487,15 @@ int renderWindowScreenshots(const QString& dir, bool light)
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-1x.png"));
     failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-tab-2x.png"));
+
+    // Closing a tab that has subtabs: the group, or the tab alone.
+    window.showOverlay(
+        window.createGroupCloseDialog(QStringLiteral("claude"), 2, QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("5 panes · running: claude, vim, make"), {}, {}),
+        false
+    );
+
+    QCoreApplication::processEvents();
+    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-group-2x.png"));
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
@@ -647,6 +656,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
             "icon = \"md-rocket\"\n"
             "cwd = \"~/code/app\"\n"
             "focus = \"shell\"\n"
+            "subtabs = [\"notes\", \"servers\"]\n"
             "\n"
             "[layouts.dev.panes]\n"
             "editor = { command = \"nvim .\" }\n"

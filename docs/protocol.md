@@ -287,7 +287,7 @@ noted). "notif" = notification (no response).
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "parent"?: id}` (cwd default: focused pane of active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32004`) | `{"tab": id, "pane": id}` (the focused pane) |
+| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "parent"?: id, "subtabs"?: [...]}` (cwd default: focused pane of active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32004`; `subtabs`: up to 16 objects with their own optional `layout`, `name`, `color` and `icon`, opened in the same directory as subtabs of the new tab, which stays the active one; if any of them is invalid or fails to start, no tab is added) | `{"tab": id, "pane": id}` (the focused pane) |
 | `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first). Its subtabs stay: the first takes its place at the head of the group, with its name, color and icon where it has none of its own | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
@@ -609,7 +609,8 @@ made them unnecessary, and entries left in a `settings.json` stay harmless.
   `tab.set_parent`, so every tab is a tab of its own, and an older GUI or
   the web page shows the subtabs as ordinary tabs in the same order. The
   session file marks a subtab with `"subtab": true` (it belongs to the
-  nearest tab before it that isn't one).
+  nearest tab before it that isn't one). `tab.create`'s `subtabs` came the
+  same way: an older daemon opens the tab without them.
 - Tab icons (`tab.set_icon`, the tab's `icon`, `tab.create`'s `icon`) came
   the same way: an older daemon refuses `tab.set_icon` and ignores `icon`
   in `tab.create` (the tab keeps its automatic icon), and an older GUI

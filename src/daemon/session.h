@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace matute::daemon {
@@ -35,6 +36,15 @@ public:
         protocol::PaneId pane = 0;
     };
 
+    // What a new tab is made of besides its place: the panes (none: one
+    // shell), and its custom name, color and icon (see createTab).
+    struct TabSpec {
+        std::optional<protocol::LayoutTemplate> layout;
+        QString name;
+        QString color;
+        QString icon;
+    };
+
     // New tab (appended, made active) with one shell, or with the panes of
     // `layout` when given (its focused pane, else the first, gets focus). The
     // tab's directory comes from cwdFromPane, else the active tab's focused
@@ -44,14 +54,19 @@ public:
     // (protocol::isTabIcon, else ignored) its icon. If a pane fails to
     // start, the ones already started are closed and nothing is added.
     // With `parent` the tab is a subtab of that tab (of its parent, if that
-    // one is a subtab itself), placed after the group's last one.
+    // one is a subtab itself), placed after the group's last one. `subtabs`
+    // are opened with it, in the same directory, as subtabs of the new tab
+    // (of `parent`'s group, when the tab is a subtab itself); the new tab
+    // stays the active one, and if any of them fails to start none of the
+    // tabs is added.
     std::expected<NewTab, protocol::RpcError> createTab(
         std::optional<protocol::PaneId> cwdFromPane,
         const protocol::LayoutTemplate* layout = nullptr,
         const QString& name = {},
         const QString& color = {},
         const QString& icon = {},
-        protocol::TabId parent = 0
+        protocol::TabId parent = 0,
+        std::span<const TabSpec> subtabs = {}
     );
 
     // Splits a pane; the new pane starts in the same directory and gets focus.

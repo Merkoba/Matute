@@ -78,7 +78,8 @@ QString agentSummary(const PaneInfo& pane);
 // collapsed to its first tab's row, which then carries a "+N" pill, the
 // most urgent agent state of the whole group, and leads to the tab of the
 // group that asks for attention (an agent waiting or done, else an unread
-// bell), else to the one used last; its "x" closes the group. Dragging moves a subtab among
+// bell), else to the one used last; its "x", like every way of closing a tab that has subtabs, lets the window ask
+// whether the group or only the tab goes. Dragging moves a subtab among
 // its siblings and any other tab, with its subtabs, among the tabs that
 // aren't subtabs. A filter (setFilter, typed in the sidebar's field) hides the
 // tabs that don't match and lists subtabs like any tab; reordering is off while it is set, and the field's
@@ -329,7 +330,7 @@ private:
     [[nodiscard]] protocol::TabId foldedRowTarget(const protocol::TabLayout& tab) const;
 
     // `tabs` plus the folded subtabs of the collapsed groups among them:
-    // what closing those rows closes.
+    // what closing a selection of those rows closes.
     [[nodiscard]] std::vector<protocol::TabId> withFolded(const std::vector<protocol::TabId>& tabs) const;
 
     // The rows the dragged tab can drop among: [first, last] slots, those of

@@ -783,7 +783,8 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         lines,
         QStringLiteral("Optional: name (the tab's name), color and icon (the tab's; values as in [tabs.colors] and "
         "[tabs.symbols]), cwd (where panes start; default: the current tab's directory), "
-        "focus (the pane with the cursor; default: the first), and per pane under [layouts.<name>.panes]: command "
+        "focus (the pane with the cursor; default: the first), subtabs (a list of other layouts, opened as this "
+        "tab's subtabs; the subtabs those name themselves are not opened), and per pane under [layouts.<name>.panes]: command "
         "(typed into its shell; a list types several, one after the other), cwd (relative paths are under the "
         "layout's cwd), exec (true runs the command in place of the shell, so the pane closes when it ends) and hold "
         "(with exec: true keeps the pane, with the command's last output and exit status, until Enter is pressed).")
@@ -794,6 +795,7 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# cwd = \"~/code/app\""));
     lines.append(QStringLiteral("# icon = \"md-rocket\""));
     lines.append(QStringLiteral("# focus = \"editor\""));
+    lines.append(QStringLiteral("# subtabs = [\"notes\", \"servers\"]"));
     lines.append(QStringLiteral("#"));
     lines.append(QStringLiteral("# [layouts.dev.panes]"));
     lines.append(QStringLiteral("# editor = { command = \"nvim .\" }"));

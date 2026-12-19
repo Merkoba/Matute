@@ -1783,24 +1783,45 @@ void TestDaemonClient::subtabsInTheSidebar()
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, a, 5000);
     QVERIFY(tabs.rowRect(a1).isNull());
 
-    // The "x" of a collapsed group's row closes all of it (nothing runs in
-    // these tabs, so without asking).
+    // Closing a tab that has subtabs always asks what to close, whatever
+    // tabs.confirm-close says and though nothing runs: here from the "x"
+    // of the collapsed group's row. Cancel keeps everything.
     QTest::mouseMove(&tabs, tabs.rowRect(a).center());
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(a).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QVERIFY(window.overlay()->button(QStringLiteral("Close Group")) != nullptr);
+    QVERIFY(window.overlay()->button(QStringLiteral("Close Only This Tab")) != nullptr);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QCOMPARE(layout.tabs.size(), std::size_t{4});
+
+    // A middle click asks too; Close Group closes the tab and its subtabs.
+    QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(a).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Group")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
     QCOMPARE(layout.tabs.front().id, b);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
 
-    // In an open group it closes that tab alone; the first subtab of the
-    // tab heading the group then heads it.
+    // Close Only This Tab: the first subtab of the tab heading the group
+    // then heads it. A subtab itself closes like any tab.
     window.runAction(Action::NewSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
     window.runAction(Action::NewSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{4}, 10000);
     const TabId b1 = layout.tabs.at(1).id;
     const TabId b2 = layout.tabs.at(2).id;
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, layout.tabs.at(3).id, 5000);
+    window.runAction(Action::CloseTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    QVERIFY(window.overlay() == nullptr);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b2, 5000);
     QTest::mouseMove(&tabs, tabs.rowRect(b).center());
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(b).center());
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Only This Tab")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
     QCOMPARE(layout.tabs.at(0).id, b1);
     QCOMPARE(layout.tabs.at(0).parent, TabId{0});

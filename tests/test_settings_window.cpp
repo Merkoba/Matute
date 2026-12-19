@@ -72,6 +72,7 @@ private Q_SLOTS:
     void layoutsWindowIcon();
     void layoutsWindowPaneDetails();
     void layoutsWindowListAndProblems();
+    void layoutsWindowSubtabs();
     void layoutsWindowBlockedAndOutsideChanges();
     void layoutsWindowFromTheMainWindow();
 
@@ -1344,6 +1345,56 @@ void TestSettingsWindow::layoutsWindowListAndProblems()
     QCOMPARE(store.settings().layouts.at(3).id, QStringLiteral("layout"));
     QVERIFY(read().contains(QStringLiteral("# the one I use\n[layouts.dev]\nshape = \"editor:60 | (shell / logs)\"  # wide editor\n")));
     QVERIFY(read().contains(QStringLiteral("[layouts.\"dev 2\"]\n")));
+}
+
+// A layout's subtabs: typed or picked, checked against the layouts there
+// are, and following a layout that is renamed or removed.
+void TestSettingsWindow::layoutsWindowSubtabs()
+{
+    write(kLayoutsFile);
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QCOMPARE(window.idField().text(), QStringLiteral("dev"));
+    QVERIFY(window.subtabsField().text().isEmpty());
+
+    // The picker offers the other layouts.
+    QCOMPARE(window.subtabChoices(), QStringList{QStringLiteral("pair")});
+    QVERIFY(window.addSubtabButton().isEnabled());
+    window.addSubtab(QStringLiteral("pair"));
+    QCOMPARE(window.subtabsField().text(), QStringLiteral("pair"));
+    QCOMPARE(window.layouts().at(0).subtabs, QStringList{QStringLiteral("pair")});
+
+    // Typed: commas or spaces; a name no layout has, or its own, stops Save.
+    typeInto(window.subtabsField(), QStringLiteral("pair, nope"));
+    QVERIFY(window.statusText().contains(QStringLiteral("no layout “nope”")));
+    QVERIFY(!window.saveButton().isEnabled());
+    typeInto(window.subtabsField(), QStringLiteral("pair dev"));
+    QVERIFY(window.statusText().contains(QStringLiteral("its own subtab")));
+    typeInto(window.subtabsField(), QStringLiteral("pair  pair"));
+    QCOMPARE(window.layouts().at(0).subtabs, (QStringList{QStringLiteral("pair"), QStringLiteral("pair")}));
+    QVERIFY(window.saveButton().isEnabled());
+
+    // Renaming the layout it names follows through.
+    window.selectLayout(1);
+    typeInto(window.idField(), QStringLiteral("duo"));
+    QCOMPARE(window.layouts().at(0).subtabs, (QStringList{QStringLiteral("duo"), QStringLiteral("duo")}));
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().layouts.at(0).subtabs, (QStringList{QStringLiteral("duo"), QStringLiteral("duo")}));
+    QVERIFY(read().contains(QStringLiteral("subtabs = [\"duo\", \"duo\"]\n")));
+    window.selectLayout(0);
+    QCOMPARE(window.subtabsField().text(), QStringLiteral("duo, duo"));
+
+    // Removing it leaves no layout naming it.
+    window.selectLayout(1);
+    window.removeLayout();
+    QVERIFY(window.layouts().at(0).subtabs.isEmpty());
+    QVERIFY(window.subtabsField().text().isEmpty());
+    QVERIFY(!window.addSubtabButton().isEnabled());
+    QVERIFY(window.save());
+    QVERIFY(!read().contains(QStringLiteral("subtabs")));
 }
 
 void TestSettingsWindow::layoutsWindowBlockedAndOutsideChanges()

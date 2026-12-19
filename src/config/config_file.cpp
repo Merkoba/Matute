@@ -183,6 +183,26 @@ public:
 
         result.settings.layouts = std::move(layouts);
 
+        // A layout's subtabs are other layouts of the file, a few at most.
+        for (const LayoutSubtab& named : m_layoutSubtabs) {
+            const auto owner = std::ranges::find(result.settings.layouts, named.layout, &LayoutDefinition::id);
+
+            // The layout itself was left out (a broken shape).
+            if (owner == result.settings.layouts.end()) {
+                continue;
+            }
+
+            if (named.subtab == named.layout) {
+                add(Severity::Warning, named.where, QStringLiteral("layouts.%1.subtabs: a layout can't be its own subtab, so this one is ignored").arg(named.layout));
+            } else if (std::ranges::find(result.settings.layouts, named.subtab, &LayoutDefinition::id) == result.settings.layouts.end()) {
+                add(Severity::Warning, named.where, QStringLiteral("layouts.%1.subtabs: there is no layout “%2”, so this subtab is ignored").arg(named.layout, named.subtab));
+            } else if (owner->subtabs.size() >= kMaxLayoutSubtabs) {
+                add(Severity::Warning, named.where, QStringLiteral("layouts.%1.subtabs: a layout opens %2 subtabs at most, so this one is ignored").arg(named.layout).arg(kMaxLayoutSubtabs));
+            } else {
+                owner->subtabs.append(named.subtab);
+            }
+        }
+
         // A button of a layout the file doesn't have can't open anything.
         for (const ButtonLayout& named : m_buttonLayouts) {
             if (std::ranges::find(result.settings.layouts, named.id, &LayoutDefinition::id) != result.settings.layouts.end()) {
@@ -588,6 +608,7 @@ private:
             QStringLiteral("icon"),
             QStringLiteral("cwd"),
             QStringLiteral("focus"),
+            QStringLiteral("subtabs"),
             QStringLiteral("panes"),
         };
 
@@ -621,6 +642,8 @@ private:
             } else if (name == QLatin1String("focus")) {
                 layout.focus = layoutString(what, node).value_or(QString());
                 focusNode = &node;
+            } else if (name == QLatin1String("subtabs")) {
+                checkLayoutSubtabs(id, what, node);
             } else if (name == QLatin1String("panes")) {
                 panesTable = node.as_table();
 
@@ -660,6 +683,34 @@ private:
 
         m_layoutLines.emplace_back(static_cast<int>(where.begin.line), result.settings.layouts.size());
         result.settings.layouts.push_back(std::move(layout));
+    }
+
+    // A layout's subtabs: a list of layout names (one name alone is a list
+    // of one). Whether they exist is known once the whole file is read, so
+    // they are only noted here (finish).
+    void checkLayoutSubtabs(const QString& id, const QString& what, const toml::node& node)
+    {
+        const toml::array* list = node.as_array();
+
+        if (list == nullptr && !node.is_string()) {
+            add(Severity::Error, node.source(), QStringLiteral("%1 must be a list of layout names, like subtabs = [\"notes\", \"logs\"]").arg(what));
+            return;
+        }
+
+        const auto note = [this, &id, &what](const toml::node& entry) {
+            if (const auto name = layoutString(what, entry)) {
+                m_layoutSubtabs.push_back(LayoutSubtab{.where = entry.source(), .layout = id, .subtab = *name});
+            }
+        };
+
+        if (list == nullptr) {
+            note(node);
+            return;
+        }
+
+        for (const toml::node& entry : *list) {
+            note(entry);
+        }
     }
 
     // Parses a shape; errors point into the string, past its opening quote.
@@ -1417,6 +1468,15 @@ private:
     };
 
     std::vector<ButtonLayout> m_buttonLayouts;
+
+    // A name in a layout's subtabs, checked in finish().
+    struct LayoutSubtab {
+        toml::source_region where;
+        QString layout;
+        QString subtab;
+    };
+
+    std::vector<LayoutSubtab> m_layoutSubtabs;
 };
 
 } // namespace

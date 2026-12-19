@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <ranges>
 #include <utility>
 
 namespace matute::daemon {
@@ -96,7 +97,8 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     const QString& name,
     const QString& color,
     const QString& icon,
-    protocol::TabId parent
+    protocol::TabId parent,
+    std::span<const TabSpec> subtabs
 )
 {
     // A subtab's subtab is its parent's: groups are one level deep.
@@ -124,7 +126,45 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     }
 
     const protocol::LayoutTemplate single;
-    return addTab(cwd.isEmpty() ? QDir::homePath() : cwd, layout != nullptr ? *layout : single, name, color, icon, parent);
+    const QString directory = cwd.isEmpty() ? QDir::homePath() : cwd;
+    const protocol::TabId activeBefore = m_activeTab;
+    const auto head = addTab(directory, layout != nullptr ? *layout : single, name, color, icon, parent);
+
+    if (!head || subtabs.empty()) {
+        return head;
+    }
+
+    const protocol::TabId group = parent != 0 ? parent : head->tab;
+    std::vector<protocol::TabId> opened = {head->tab};
+
+    for (const TabSpec& subtab : subtabs) {
+        const auto added = addTab(directory, subtab.layout ? *subtab.layout : single, subtab.name, subtab.color, subtab.icon, group);
+
+        if (added) {
+            opened.push_back(added->tab);
+            continue;
+        }
+
+        // Half a group is worse than none: close what did open, the
+        // subtabs first so none is left heading the group.
+        for (const protocol::TabId tab : opened | std::views::reverse) {
+            for (const protocol::PaneId pane : panesOfTab(tab)) {
+                removePane(pane);
+            }
+        }
+
+        if (findTab(activeBefore) != nullptr && m_activeTab != activeBefore) {
+            m_activeTab = activeBefore;
+            Q_EMIT layoutChanged();
+        }
+
+        return std::unexpected(added.error());
+    }
+
+    // Each subtab became active as it opened.
+    m_activeTab = head->tab;
+    Q_EMIT layoutChanged();
+    return head;
 }
 
 std::expected<Session::NewTab, RpcError> Session::addTab(

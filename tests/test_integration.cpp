@@ -1134,6 +1134,46 @@ void TestIntegration::subtabs()
     }
 
     QCOMPARE(tabs(), before);
+
+    // tab.create with "subtabs" opens the whole group at once: the tab
+    // stays active, each subtab with its own name, color and layout.
+    const QJsonObject pair{
+        {QStringLiteral("type"), QStringLiteral("split")},
+        {QStringLiteral("orientation"), QStringLiteral("horizontal")},
+        {QStringLiteral("children"), QJsonArray{QJsonObject{{QStringLiteral("type"), QStringLiteral("pane")}}, QJsonObject{{QStringLiteral("type"), QStringLiteral("pane")}}}},
+        {QStringLiteral("ratios"), QJsonArray{0.5, 0.5}},
+    };
+
+    const QJsonArray wanted{
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("logs")}, {QStringLiteral("color"), QStringLiteral("teal")}, {QStringLiteral("layout"), pair}},
+        QJsonObject{},
+    };
+
+    const auto group = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("name"), QStringLiteral("project")}, {QStringLiteral("subtabs"), wanted}});
+    QVERIFY(group.has_value());
+    const qint64 project = group->toObject().value(QLatin1String("tab")).toInteger();
+    const QJsonObject opened = listJson().value(QLatin1String("layout")).toObject();
+    const QJsonArray openedTabs = opened.value(QLatin1String("tabs")).toArray();
+    QCOMPARE(openedTabs.size(), before.size() + 3);
+    QCOMPARE(opened.value(QLatin1String("active_tab")).toInteger(), project);
+    const QJsonObject logs = openedTabs.at(before.size() + 1).toObject();
+    QCOMPARE(logs.value(QLatin1String("parent")).toInteger(), project);
+    QCOMPARE(logs.value(QLatin1String("name")).toString(), QStringLiteral("logs"));
+    QCOMPARE(logs.value(QLatin1String("color")).toString(), QStringLiteral("teal"));
+    QCOMPARE(logs.value(QLatin1String("root")).toObject().value(QLatin1String("children")).toArray().size(), 2);
+    QCOMPARE(openedTabs.at(before.size() + 2).toObject().value(QLatin1String("parent")).toInteger(), project);
+
+    // A subtab the daemon can't accept opens nothing at all.
+    const auto bad = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("subtabs"), QJsonArray{QJsonObject{{QStringLiteral("color"), QStringLiteral("nope")}}}}});
+    QVERIFY(!bad.has_value());
+    QVERIFY(!gui.call(QStringLiteral("tab.create"), {{QStringLiteral("subtabs"), QStringLiteral("x")}}).has_value());
+    QCOMPARE(listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().size(), before.size() + 3);
+
+    for (qsizetype i = before.size() + 2; i >= before.size(); --i) {
+        QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), openedTabs.at(i).toObject().value(QLatin1String("id")).toInteger()}}).has_value());
+    }
+
+    QCOMPARE(tabs(), before);
     QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), activeBefore}}).has_value());
     gui.disconnect();
 }

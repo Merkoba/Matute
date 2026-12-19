@@ -1077,8 +1077,150 @@ void MainWindow::showOverlay(Overlay* overlay, bool animate)
     m_frame->raiseGrips();
 }
 
+namespace {
+
+// "2 panes · running: claude, vim" for what closing tabs would end.
+QString closeDetail(qint64 panes, const QStringList& running)
+{
+    const QString count = panes == 1 ? QStringLiteral("1 pane") : QStringLiteral("%1 panes").arg(panes);
+    return count + (running.isEmpty() ? QStringLiteral(" · nothing running") : QStringLiteral(" · running: %1").arg(running.join(QStringLiteral(", "))));
+}
+
+} // namespace
+
+std::vector<protocol::TabId> MainWindow::subtabsOf(protocol::TabId tab) const
+{
+    std::vector<protocol::TabId> subtabs;
+
+    for (const protocol::TabLayout& other : m_layout.tabs) {
+        if (other.parent == tab) {
+            subtabs.push_back(other.id);
+        }
+    }
+
+    return subtabs;
+}
+
+void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<protocol::TabId>& subtabs)
+{
+    // Ask every tab of the group what would die; the last reply puts up the card.
+    struct Pending {
+        std::size_t waiting = 0;
+        std::vector<protocol::TabId> subtabs;
+        qint64 ownPanes = 0;
+        QStringList ownRunning;
+        qint64 panes = 0;
+        QStringList running;
+    };
+
+    auto pending = std::make_shared<Pending>();
+    pending->waiting = subtabs.size() + 1;
+    std::vector<protocol::TabId> group = {tab};
+    group.insert(group.end(), subtabs.begin(), subtabs.end());
+
+    for (const protocol::TabId member : group) {
+        const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(member)}};
+
+        m_daemon->request(method::kTabCloseInfo, params, [this, tab, member, pending](const DaemonClient::Reply& reply) {
+            --pending->waiting;
+
+            // Tabs that went away in the meantime are left out.
+            if (reply && findTab(member) != nullptr) {
+                const QJsonObject info = reply->toObject();
+                QStringList running;
+
+                for (const auto& name : info.value(QLatin1String("running")).toArray()) {
+                    running.append(name.toString());
+                }
+
+                pending->panes += info.value(QLatin1String("panes")).toInteger();
+
+                for (const QString& name : std::as_const(running)) {
+                    if (!pending->running.contains(name)) {
+                        pending->running.append(name);
+                    }
+                }
+
+                if (member == tab) {
+                    pending->ownPanes = info.value(QLatin1String("panes")).toInteger();
+                    pending->ownRunning = running;
+                } else {
+                    pending->subtabs.push_back(member);
+                }
+            }
+
+            if (pending->waiting > 0) {
+                return;
+            }
+
+            const protocol::TabLayout* found = findTab(tab);
+
+            if (found == nullptr) {
+                return;
+            }
+
+            // The subtabs closed meanwhile: a tab like any other.
+            if (pending->subtabs.empty()) {
+                closeTab(tab, theme::settings().confirmTabClose);
+                return;
+            }
+
+            const auto closeOne = [this, tab] {
+                m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+            };
+
+            // The subtabs first, so none of them is left heading the group.
+            const auto closeGroup = [this, tab, closing = pending->subtabs] {
+                for (const protocol::TabId id : closing) {
+                    m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(id)}});
+                }
+
+                m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+            };
+
+            showOverlay(createGroupCloseDialog(
+                found->name.isEmpty() ? QStringLiteral("Terminal") : found->name,
+                static_cast<qint64>(pending->subtabs.size()),
+                closeDetail(pending->ownPanes, pending->ownRunning),
+                closeDetail(pending->panes, pending->running),
+                closeOne,
+                closeGroup
+            ));
+        });
+    }
+}
+
+Overlay* MainWindow::createGroupCloseDialog(
+    const QString& name,
+    qint64 subtabs,
+    const QString& own,
+    const QString& group,
+    std::function<void()> closeOne,
+    std::function<void()> closeGroup
+)
+{
+    const QString count = subtabs == 1 ? QStringLiteral("1 subtab") : QStringLiteral("%1 subtabs").arg(subtabs);
+    auto* dialog = new Overlay(this);
+    dialog->setTitle(QStringLiteral("Close tab \u201C%1\u201D?").arg(name));
+    dialog->setMessage(QStringLiteral("It has %1. Close them too, or only this tab?\n\nThis tab: %2\nThe group: %3").arg(count, own, group));
+
+    dialog->setButtons({
+        Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
+        Overlay::Button{.label = QStringLiteral("Close Only This Tab"), .kind = TextButton::Kind::Normal, .run = std::move(closeOne)},
+        Overlay::Button{.label = QStringLiteral("Close Group"), .kind = TextButton::Kind::Destructive, .run = std::move(closeGroup), .accept = true},
+    });
+
+    return dialog;
+}
+
 void MainWindow::closeTab(protocol::TabId tab, bool askWhenIdle)
 {
+    // With subtabs there is a choice to make, so this one always asks.
+    if (const std::vector<protocol::TabId> subtabs = subtabsOf(tab); !subtabs.empty()) {
+        closeTabWithSubtabs(tab, subtabs);
+        return;
+    }
+
     const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
 
     m_daemon->request(method::kTabCloseInfo, params, [this, tab, params, askWhenIdle](const DaemonClient::Reply& reply) {
@@ -1123,6 +1265,11 @@ void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhe
 
         return;
     }
+
+    // A group among them is never closed without a word.
+    askWhenIdle = askWhenIdle || std::ranges::any_of(tabs, [this](protocol::TabId tab) {
+        return !subtabsOf(tab).empty();
+    });
 
     // Ask every tab what would die; the last reply puts up one confirmation.
     struct Pending {
@@ -2305,7 +2452,7 @@ void MainWindow::openNewTab(bool animate)
 void MainWindow::newTabWithLayout(const config::LayoutDefinition& layout)
 {
     rememberLayoutChoice(layout.id);
-    QJsonObject params = ctl::tabCreateParams(layout);
+    QJsonObject params = ctl::tabCreateParams(layout, theme::settings().layouts);
 
     // Like New Tab: the layout's relative directories start from the
     // focused pane's.

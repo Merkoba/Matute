@@ -85,7 +85,11 @@ Pane           { id, Pty, VtTerminal, title, cwd, agent state, size, ... }
   inheriting the name, color and icon it doesn't have itself; the active
   tab stays in the group while it has tabs. The group helpers
   (`groupOf`, `groupRange`, `moveTabAmongSiblings`) are templates in
-  `layout.h`, shared with the GUI's optimistic reorder. How a group looks
+  `layout.h`, shared with the GUI's optimistic reorder. `tab.create` can
+  open a whole group (`subtabs`: `Session::createTab` adds them after the
+  tab, in its directory, rolls all of it back if one fails, and leaves the
+  tab active); that is how a layout's `subtabs` (other layouts by name,
+  resolved by `ctl::tabCreateParams`, one level) open. How a group looks
   is the client's business: the GUI folds every group but the active
   tab's (§4.3), the web page lists the tabs flat.
 - IDs are 64-bit integers, monotonically increasing per daemon run, never
@@ -708,6 +712,10 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   (`dragRange`), any other tab with every group folded meanwhile
   (`m_foldAll`), so rows and `tab.move` indexes line up. `MainWindow`
   steps `cycleTab` and `goToTab` by group and `cycleSubtab` inside one.
+  Closing a tab with subtabs (`MainWindow::closeTab`, from any path: the
+  "x", the menu, a middle click, Close Tab, the last pane) always goes
+  through `closeTabWithSubtabs`: one card with Close Group and Close Only
+  This Tab, whatever `tabs.confirm-close` says.
 - Tooltips of the sidebar's bottom row (the background switcher) go
   through `TipAbove`, which shows them centered above the button: a
   `QToolTip` placed under the cursor at the window's bottom edge runs past

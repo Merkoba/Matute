@@ -364,7 +364,7 @@ int runNewTab(const QStringList& args)
             return 1;
         }
 
-        params = ctl::tabCreateParams(*layout);
+        params = ctl::tabCreateParams(*layout, settings.settings.layouts);
     }
 
     // A subtab: under that tab, or under its parent when it is one itself.

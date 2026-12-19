@@ -430,8 +430,9 @@ Previous Tab and Next Tab (and Go to Tab 1–8) step from group to group;
 Dragging moves a subtab within its group and a tab together with its
 subtabs; **Move Out of Group** makes a subtab a tab again and **Make Subtab
 Of** puts a tab (with its subtabs) under another. Closing a tab that has
-subtabs leaves them: the first takes its place. The ✕ on a folded group's
-row closes the whole group, after the usual confirmation. A filter lists
+subtabs always asks first, whatever `tabs.confirm-close` says and even
+when nothing is running: **Close Group** closes it with its subtabs,
+**Close Only This Tab** leaves them, and the first subtab takes its place. A filter lists
 subtabs like any other tab.
 
 The tab you are on never drops out of the list under you: if it stops matching (opening a `>done` tab acknowledges it), it
@@ -793,6 +794,7 @@ name = "app"            # tab name (optional)
 color = "teal"          # tab color (optional): red, orange, yellow, green, teal, blue, purple, pink
 icon = "md-rocket"      # tab icon (optional): any [tabs.symbols] value
 focus = "editor"        # pane with the cursor (default: the first)
+subtabs = ["notes", "servers"]   # other layouts opened as this tab's subtabs (optional)
 
 [layouts.dev.panes]
 editor = { command = "nvim ." }                    # typed into the pane's shell
@@ -809,6 +811,14 @@ place of the shell (`$SHELL -c`), and the pane closes when it ends. Add
 last output and exit status until you press Enter: handy when a command
 fails right away.
 
+`subtabs` names other layouts to open with this one, as
+[subtabs](#using-the-gui) of its tab, in that order: one click gives you the tab
+and everything that belongs with it, and the tab itself stays the active
+one. Each subtab opens as its layout says (shape, name, color, icon,
+commands), in the same directory as the tab unless it has a `cwd` of its
+own. It goes one level deep: the subtabs those layouts name themselves are
+not opened. A name that isn't a layout is ignored with a warning.
+
 With layouts defined, the **New Tab** button opens a picker: **Single
 Pane** first, then your layouts by last use, with your last choice
 highlighted so Enter repeats it. Ctrl+Shift+T always opens a single pane.
@@ -818,7 +828,9 @@ are underlined in the settings editor like any other setting.
 
 You don't have to write layouts by hand: **Layouts…** in the main menu (or
 **Edit Layouts…** at the bottom of the New Tab picker) opens a window that
-adds, edits, duplicates, reorders and removes them. And a tab you have
+adds, edits, duplicates, reorders and removes them, and sets each one's
+subtabs (type the names, or pick them with **Add Subtab**; renaming or
+removing a layout follows through to the layouts that open it). And a tab you have
 already arranged can become one: **Save Tab as Layout…** in the command
 palette opens that window with a new layout made from the tab you are on,
 with its splits and their sizes, its name, color and icon, and each pane's

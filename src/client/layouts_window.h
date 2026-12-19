@@ -24,6 +24,7 @@ namespace matute::client {
 class CheckBox;
 class ColorPicker;
 class Overlay;
+class PopupMenu;
 class SettingsStore;
 class TabIconField;
 class TextButton;
@@ -112,7 +113,10 @@ private:
 // The Layouts window (main menu, Action::Layouts or the New Tab picker's
 // "Edit Layouts…"): the tab layouts of config.toml without writing them by
 // hand. On the left the layouts (New, Duplicate, Remove, Move Up / Down); on
-// the right the selected one: its name, tab name, icon, color and directory, its shape as
+// the right the selected one: its name, tab name, icon, color, directory and
+// subtabs (other layouts opened under its tab: their names, typed or picked
+// from Add Subtab; renaming or removing a layout follows through to the
+// layouts that name it), its shape as
 // a diagram (select a pane, Split Right / Split Down / Remove Pane, drag a
 // gap to resize) with the shape text below it, in step both ways, and the
 // selected pane's name, command, directory and options.
@@ -173,6 +177,15 @@ public:
     [[nodiscard]] QLineEdit& idField() const { return *m_id; }
     [[nodiscard]] QLineEdit& tabNameField() const { return *m_tabName; }
     [[nodiscard]] QLineEdit& directoryField() const { return *m_cwd; }
+    [[nodiscard]] QLineEdit& subtabsField() const { return *m_subtabs; }
+    [[nodiscard]] TextButton& addSubtabButton() const { return *m_addSubtab; }
+
+    // Add Subtab's choices: the other layouts, by name (those already
+    // listed too: a layout can open twice).
+    [[nodiscard]] QStringList subtabChoices() const;
+
+    // Adds a layout (by name) to the shown layout's subtabs.
+    void addSubtab(const QString& id);
     [[nodiscard]] ColorPicker& colorPicker() const { return *m_color; }
     [[nodiscard]] TabIconField& iconField() const { return *m_icon; }
 
@@ -252,6 +265,9 @@ private:
     ColorPicker* m_color;
     TabIconField* m_icon;
     QLineEdit* m_cwd;
+    QLineEdit* m_subtabs;
+    TextButton* m_addSubtab;
+    PopupMenu* m_subtabMenu;
     ShapeDiagram* m_diagram;
     TextButton* m_splitRight;
     TextButton* m_splitDown;

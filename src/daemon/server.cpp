@@ -1049,21 +1049,16 @@ Server::Result Server::handleList(const QJsonObject& /*params*/)
     };
 }
 
-Server::Result Server::handleTabCreate(const QJsonObject& params)
+namespace {
+
+// What tab.create says about a tab, or one of its "subtabs": an optional
+// name, color and icon, and an optional layout to build instead of a
+// single pane.
+std::expected<Session::TabSpec, RpcError> tabSpecFromJson(const QJsonObject& params)
 {
-    auto cwdFrom = protocol::optionalId(params, QLatin1StringView("cwd_from_pane"));
     auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
     auto color = protocol::optionalString(params, QLatin1StringView("color"), kMaxShortText);
     auto icon = protocol::optionalString(params, QLatin1StringView("icon"), kMaxShortText);
-    auto parent = protocol::optionalId(params, QLatin1StringView("parent"));
-
-    if (!cwdFrom) {
-        return std::unexpected(invalidParams(cwdFrom.error()));
-    }
-
-    if (!parent) {
-        return std::unexpected(invalidParams(parent.error()));
-    }
 
     if (!name) {
         return std::unexpected(invalidParams(name.error()));
@@ -1085,8 +1080,7 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
         return std::unexpected(invalidParams(QStringLiteral("a tab icon is one character")));
     }
 
-    // An optional layout to build instead of a single pane.
-    std::optional<protocol::LayoutTemplate> layout;
+    Session::TabSpec spec{.layout = std::nullopt, .name = name->value_or(QString()), .color = color->value_or(QString()), .icon = icon->value_or(QString())};
 
     if (const QJsonValue value = params.value(QLatin1String("layout")); !value.isUndefined() && !value.isNull()) {
         if (!value.isObject()) {
@@ -1099,16 +1093,65 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
             return std::unexpected(invalidParams(parsed.error()));
         }
 
-        layout = std::move(*parsed);
+        spec.layout = std::move(*parsed);
+    }
+
+    return spec;
+}
+
+} // namespace
+
+Server::Result Server::handleTabCreate(const QJsonObject& params)
+{
+    auto cwdFrom = protocol::optionalId(params, QLatin1StringView("cwd_from_pane"));
+    auto parent = protocol::optionalId(params, QLatin1StringView("parent"));
+    const auto spec = tabSpecFromJson(params);
+
+    if (!cwdFrom) {
+        return std::unexpected(invalidParams(cwdFrom.error()));
+    }
+
+    if (!parent) {
+        return std::unexpected(invalidParams(parent.error()));
+    }
+
+    if (!spec) {
+        return std::unexpected(spec.error());
+    }
+
+    // Tabs opened with it, as its subtabs.
+    std::vector<Session::TabSpec> subtabs;
+
+    if (const QJsonValue value = params.value(QLatin1String("subtabs")); !value.isUndefined() && !value.isNull()) {
+        const QJsonArray list = value.toArray();
+
+        if (!value.isArray() || list.size() > protocol::kMaxTabSubtabs) {
+            return std::unexpected(invalidParams(QStringLiteral("subtabs must be a list of at most %1 tabs").arg(protocol::kMaxTabSubtabs)));
+        }
+
+        for (const auto& entry : list) {
+            if (!entry.isObject()) {
+                return std::unexpected(invalidParams(QStringLiteral("a subtab must be an object")));
+            }
+
+            auto subtab = tabSpecFromJson(entry.toObject());
+
+            if (!subtab) {
+                return std::unexpected(subtab.error());
+            }
+
+            subtabs.push_back(std::move(*subtab));
+        }
     }
 
     const auto added = m_session.createTab(
         *cwdFrom,
-        layout ? &*layout : nullptr,
-        name->value_or(QString()),
-        color->value_or(QString()),
-        icon->value_or(QString()),
-        parent->value_or(0)
+        spec->layout ? &*spec->layout : nullptr,
+        spec->name,
+        spec->color,
+        spec->icon,
+        parent->value_or(0),
+        subtabs
     );
 
     return added.transform([](const Session::NewTab& created) {

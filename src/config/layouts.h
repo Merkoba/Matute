@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 #include <QStringView>
 
 #include <expected>
@@ -29,6 +30,10 @@ namespace matute::config {
 // put panes N + 1 levels deep.
 inline constexpr int kMaxLayoutPanes = 16;
 inline constexpr int kMaxShapeDepth = 7;
+
+// Subtabs one layout can name (protocol::kMaxTabSubtabs; checked in
+// ctl/layout_template.cpp).
+inline constexpr int kMaxLayoutSubtabs = 16;
 
 // Longest name, cwd or command string in a layout (also kMaxTemplateText).
 inline constexpr qsizetype kMaxLayoutText = 4096;
@@ -126,6 +131,10 @@ struct LayoutDefinition {
 
     // The pane that gets the focus (empty: the first).
     QString focus;
+
+    // Other layouts (by id) opened as this tab's subtabs, in this order.
+    // One level: the subtabs those layouts name themselves are not opened.
+    QStringList subtabs;
 
     std::map<QString, LayoutPane> panes;
 
