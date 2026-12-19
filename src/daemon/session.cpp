@@ -713,14 +713,7 @@ std::expected<void, RpcError> Session::acknowledgePane(protocol::PaneId paneId)
         return std::unexpected(noSuchPane(paneId));
     }
 
-    const Tab* active = findTab(m_activeTab);
-
-    // A report that crossed a focus change is about a pane the user has
-    // left: its state stays for when they come back.
-    if (active != nullptr && active->focusedPane == paneId) {
-        target->acknowledgeFocus();
-    }
-
+    target->acknowledgeFocus();
     return {};
 }
 

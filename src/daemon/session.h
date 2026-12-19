@@ -139,9 +139,10 @@ public:
     // from a different pane acknowledges a `done` agent state.
     std::expected<void, protocol::RpcError> focusPane(protocol::PaneId pane);
 
-    // A client has the pane in front of the user (focused, in an active
-    // window): acknowledges a `done` agent state. Does nothing unless it is
-    // the active tab's focused pane.
+    // A client had the pane in front of the user (focused, in an active
+    // window) while it was done: acknowledges a `done` agent state. The
+    // client judges that by the layout it had when the state reached it, so
+    // it isn't checked again against the focus here.
     std::expected<void, protocol::RpcError> acknowledgePane(protocol::PaneId pane);
 
     std::expected<void, protocol::RpcError> setRatios(protocol::NodeId node, const std::vector<double>& ratios);

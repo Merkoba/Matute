@@ -372,7 +372,7 @@ unit-tested:
 | OSC 133 prompt start                                             | `working`/`needs_input` → `idle` |
 | user input to pane (key/text/paste) while `done`                 | → `idle`                        |
 | `pane.focus` that moves focus *to* this pane from another while `done` | → `idle`                  |
-| `pane.acknowledge` for the active tab's focused pane while `done` (the GUI: its window is active, the user is on the pane) | → `idle` |
+| `pane.acknowledge` while `done` (the GUI: the pane is the active tab's focused one and its window is active; it shows such a pane as `idle` without waiting) | → `idle` |
 | `needs_input` then `working` or `done`                           | normal set                      |
 | pane closed                                                      | gone                            |
 

@@ -305,7 +305,7 @@ noted). "notif" = notification (no response).
 | `pane.close`      | `{"pane": id}` (SIGHUP its process group)                      | `{}`                   |
 | `pane.move`       | `{"pane": id}` plus exactly one destination: `"target": id, "place": "left" \| "right" \| "up" \| "down" \| "swap"` (beside another pane, in any tab: on half of its space on that side, or the two trade places and sizes), `"tab": id` (into that tab, right of its focused pane) or `"new_tab": true` (a tab of its own, after its tab's group, made active; with `"subtab": true` a subtab of its tab's group, right after its tab). The pane keeps running and gets its tab's focus; a tab left empty goes away; the active tab stays unless it was that one | `{}`, or `{"tab": id}` for `new_tab` (the tab it is in, if it was already alone) |
 | `pane.focus`      | `{"pane": id}` (sets the tab's focused pane; acknowledges `done`, §6) | `{}`           |
-| `pane.acknowledge` | `{"pane": id}` (the user is in front of this pane: acknowledges `done`, §6; does nothing unless it is the active tab's focused pane) | `{}` |
+| `pane.acknowledge` | `{"pane": id}` (the user is in front of this pane: acknowledges `done`, §6) | `{}` |
 | `pane.info`       | `{"pane": id}`                                                | `{"shell_pid", "fg_comm", "fg_is_shell", "cwd", "title"}` |
 | `split.set_ratios`| `{"node": id, "ratios": [..]}` (after the user drags a divider) | `{}`                 |
 
@@ -535,15 +535,17 @@ state of its panes: `needs_input > done > working > idle > none`.
 
 - `done → idle` when the user acknowledges it: any key/text/paste input to
   that pane, a `pane.focus` that moves focus to it from a different pane
-  (including via switching tabs), or a `pane.acknowledge` for it while it is
-  the active tab's focused pane.
+  (including via switching tabs), or a `pane.acknowledge` for it.
 - The daemon doesn't know which window the user is looking at, so the GUI
   sends `pane.acknowledge`: whenever the focused pane of the active tab is
   `done` while its window is active and not minimized (the state arriving,
-  the window being activated, a layout or attach). A pane the user is on
-  therefore never keeps `done`; one that finishes behind another window
-  keeps it until they come back, and an unfocused pane of a split until
-  they focus it.
+  the window being activated, a layout or attach). The daemon takes the
+  client's word: messages are ordered, so the client judged by the layout
+  the daemon had when it sent the state. When `done` arrives for such a
+  pane the GUI shows it as `idle` at once, without waiting for the answer,
+  so a pane the user is on never shows `done`; one that finishes behind
+  another window keeps it until they come back, and an unfocused pane of a
+  split until they focus it.
 - `needs_input` is left when the agent reports `working` or `done`.
 
 ### OSC 7501: what agents report by themselves

@@ -864,6 +864,16 @@ void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
     info.agentName = agent.value(QLatin1String("name")).toString();
     info.agentMessage = agent.value(QLatin1String("message")).toString();
 
+    // Done arriving in the pane the user is on is seen as it arrives: the
+    // daemon is told, and the pane is kept idle here at once, as the daemon
+    // will have it a moment later. Showing done until then would flash the
+    // mark this is meant to spare.
+    if (live && info.agentState == protocol::AgentState::Done && paneInFront(pane)) {
+        info.agentState = protocol::AgentState::Idle;
+        info.agentMessage.clear();
+        m_daemon->request(method::kPaneAcknowledge, paneParams(pane));
+    }
+
     // A new state is a new reason (or none) for Go Back to come here.
     if (info.agentState != previous) {
         m_attentionOffered.erase(pane);
@@ -878,7 +888,6 @@ void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
 
     if (live && info.agentState != previous) {
         notifyAgentChange(pane, previous);
-        acknowledgeSeenAgent();
     }
 }
 
@@ -969,17 +978,23 @@ void MainWindow::withdrawSeenNotifications()
     }
 }
 
-void MainWindow::acknowledgeSeenAgent()
+bool MainWindow::paneInFront(protocol::PaneId pane) const
 {
     // A preview has no daemon, and its staged states are there to be shown.
     if (m_preview || m_daemon->state() != DaemonClient::State::Attached || !isActiveWindow() || isMinimized()) {
-        return;
+        return false;
     }
 
     const protocol::TabLayout* active = findTab(m_layout.activeTab);
+    return active != nullptr && active->focusedPane == pane;
+}
+
+void MainWindow::acknowledgeSeenAgent()
+{
+    const protocol::TabLayout* active = findTab(m_layout.activeTab);
     const auto found = active == nullptr ? m_panes.end() : m_panes.find(active->focusedPane);
 
-    if (found != m_panes.end() && found->second.agentState == protocol::AgentState::Done) {
+    if (found != m_panes.end() && found->second.agentState == protocol::AgentState::Done && paneInFront(found->first)) {
         m_daemon->request(method::kPaneAcknowledge, paneParams(found->first));
     }
 }

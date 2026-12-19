@@ -425,9 +425,14 @@ private:
     // Withdraws notifications of panes that are visible now or gone.
     void withdrawSeenNotifications();
 
-    // The focused pane of the active window is in front of the user: an
-    // agent done there has been seen, so the daemon is told (pane.acknowledge)
-    // and the pane never keeps its done mark while the user is on it.
+    // The pane is in front of the user: the active tab's focused pane, in
+    // an active window that is attached (never in a preview).
+    [[nodiscard]] bool paneInFront(protocol::PaneId pane) const;
+
+    // An agent done in the pane in front of the user has been seen: the
+    // daemon is told (pane.acknowledge). For a done state found there by
+    // coming back to the window, a layout or an attach; one that arrives
+    // while the user is on the pane is taken as seen in storePaneMeta.
     void acknowledgeSeenAgent();
 
     // A notification was clicked: raise the window (xdg-activation token)
