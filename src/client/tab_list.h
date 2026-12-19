@@ -313,9 +313,6 @@ private:
     // subtabs (the other groups are collapsed to the row of their first tab).
     void buildRows();
 
-    // The tabs of the group headed by `head`, in order.
-    [[nodiscard]] std::vector<protocol::TabId> groupTabs(protocol::TabId head) const;
-
     // How many subtabs the tab's row stands for besides the tab itself: those
     // of a collapsed group, 0 for every other row.
     [[nodiscard]] int foldedSubtabs(const protocol::TabLayout& tab) const;

@@ -390,6 +390,11 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         return std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id) == m_layout.tabs.end();
     });
 
+    // So do subtabs whose group folded: what is selected is always in sight.
+    std::erase_if(m_selected, [this](protocol::TabId tab) {
+        return indexOf(tab) < 0;
+    });
+
     // A ">bell" filter no longer matches the tab whose bell this clears (it
     // stays listed while active only if it was showing: m_kept).
     if (m_bells.erase(m_layout.activeTab) > 0 && !m_filter.isEmpty()) {
@@ -552,19 +557,6 @@ void TabList::buildRows()
             m_visible.push_back(i);
         }
     }
-}
-
-std::vector<protocol::TabId> TabList::groupTabs(protocol::TabId head) const
-{
-    std::vector<protocol::TabId> tabs;
-
-    for (const protocol::TabLayout& tab : m_layout.tabs) {
-        if (protocol::groupOf(tab) == head) {
-            tabs.push_back(tab.id);
-        }
-    }
-
-    return tabs;
 }
 
 int TabList::foldedSubtabs(const protocol::TabLayout& tab) const
@@ -983,6 +975,11 @@ void TabList::paintAgentState(QPainter& painter, QPointF center, protocol::Agent
 
 void TabList::flashBell(protocol::TabId tab)
 {
+    // A folded subtab flashes the row of its group.
+    if (const auto found = std::ranges::find(m_layout.tabs, tab, &protocol::TabLayout::id); found != m_layout.tabs.end() && indexOf(tab) < 0 && found->parent != 0) {
+        tab = found->parent;
+    }
+
     m_flashes[tab].start();
     m_animationTimer->start();
     update();

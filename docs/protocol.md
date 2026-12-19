@@ -287,7 +287,7 @@ noted). "notif" = notification (no response).
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "parent"?: id}` (cwd default: focused pane of active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32001`) | `{"tab": id, "pane": id}` (the focused pane) |
+| `tab.create`      | `{"cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "parent"?: id}` (cwd default: focused pane of active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32004`) | `{"tab": id, "pane": id}` (the focused pane) |
 | `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first). Its subtabs stay: the first takes its place at the head of the group, with its name, color and icon where it has none of its own | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
