@@ -32,11 +32,26 @@ struct Settings {
     bool shortenHome = true;
     QString interfaceTheme = QStringLiteral("dark");
 
-    // The buttons after the window's own (buttons.h): the two splits unless
-    // the file lists others.
+    // The window's buttons, next to the main menu (buttons.h): these unless
+    // the file lists others. None is built in.
     std::vector<ButtonDefinition> buttons = {
-        ButtonDefinition{.icon = QStringLiteral("cod-split_vertical"), .kind = ButtonDefinition::Kind::Action, .command = QStringLiteral("split-down"), .enter = true},
-        ButtonDefinition{.icon = QStringLiteral("cod-split_horizontal"), .kind = ButtonDefinition::Kind::Action, .command = QStringLiteral("split-right"), .enter = true},
+        ButtonDefinition{.icon = QStringLiteral("cod-reply"), .kind = ButtonKind::Action, .command = QStringLiteral("go-back"), .enter = true, .middle = {}},
+        ButtonDefinition{.icon = QStringLiteral("cod-add"), .kind = ButtonKind::Action, .command = QStringLiteral("new-tab"), .enter = true, .middle = {}},
+        ButtonDefinition{.icon = QStringLiteral("cod-list_selection"), .kind = ButtonKind::Action, .command = QStringLiteral("command-palette"), .enter = true, .middle = {}},
+        ButtonDefinition{
+            .icon = QStringLiteral("cod-split_vertical"),
+            .kind = ButtonKind::Action,
+            .command = QStringLiteral("split-down"),
+            .enter = true,
+            .middle = ButtonCommand{.kind = ButtonKind::Action, .command = QStringLiteral("split-up"), .enter = true},
+        },
+        ButtonDefinition{
+            .icon = QStringLiteral("cod-split_horizontal"),
+            .kind = ButtonKind::Action,
+            .command = QStringLiteral("split-right"),
+            .enter = true,
+            .middle = ButtonCommand{.kind = ButtonKind::Action, .command = QStringLiteral("split-left"), .enter = true},
+        },
     };
 
     // [font]

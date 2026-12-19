@@ -426,12 +426,19 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-agents-2x.png"));
     failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-agents-2x.png"));
 
-    // The user's own buttons (interface.buttons) in place of the two splits.
-    window.titleBar().actions().setCustomButtons({
-        CustomButton{.glyph = QStringLiteral("\uf04b"), .symbol = true, .name = QStringLiteral("make test"), .shortcut = {}, .hint = {}},
-        CustomButton{.glyph = QStringLiteral("\uf1d3"), .symbol = true, .name = QStringLiteral("git status"), .shortcut = {}, .hint = {}},
-        CustomButton{.glyph = QStringLiteral("D"), .symbol = false, .name = QStringLiteral("New Tab: dev"), .shortcut = {}, .hint = {}},
-    });
+    // Buttons of the user's own (interface.buttons) after two of the
+    // default ones.
+    {
+        using Kind = config::ButtonDefinition::Kind;
+
+        window.titleBar().actions().setButtons({
+            config::ButtonDefinition{.icon = QStringLiteral("cod-reply"), .kind = Kind::Action, .command = QStringLiteral("go-back"), .enter = true},
+            config::ButtonDefinition{.icon = QStringLiteral("cod-add"), .kind = Kind::Action, .command = QStringLiteral("new-tab"), .enter = true},
+            config::ButtonDefinition{.icon = QStringLiteral("fa-play"), .kind = Kind::Run, .command = QStringLiteral("make test"), .enter = true},
+            config::ButtonDefinition{.icon = QStringLiteral("fa-git"), .kind = Kind::Run, .command = QStringLiteral("git status"), .enter = true},
+            config::ButtonDefinition{.icon = QStringLiteral("D"), .kind = Kind::Layout, .command = QStringLiteral("dev"), .enter = true},
+        });
+    }
 
     QCoreApplication::processEvents();
     failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-buttons-2x.png"));
@@ -677,13 +684,16 @@ int renderWindowScreenshots(const QString& dir, bool light)
         layouts.revert();
         layouts.close();
 
-        // The Buttons window, on the same file plus three buttons: a shell
-        // command selected, then a Matute command.
+        // The Buttons window, on the same file plus its own buttons: a shell
+        // command selected (the README's img/buttons.png is the 2x one),
+        // then a Matute command.
         const QString withButtons = QStringLiteral(
             "interface.buttons = [\n"
-            "    { icon = \"fa-play\", run = \"make test\" },\n"
+            "    { icon = \"cod-reply\", action = \"go-back\" },\n"
+            "    { icon = \"cod-add\", action = \"new-tab\" },\n"
+            "    { icon = \"fa-play\", run = \"make test\", middle = { run = \"make clean\" } },\n"
             "    { icon = \"fa-git\", run = \"git status\" },\n"
-            "    { icon = \"md-view_split_vertical\", action = \"split-right\" },\n"
+            "    { icon = \"md-view_split_vertical\", action = \"split-right\", middle = { action = \"split-left\" } },\n"
             "    { icon = \"D\", layout = \"dev\" },\n"
             "]\n\n"
         );
@@ -695,12 +705,19 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
         ButtonsWindow buttons(store);
         buttons.show();
+        buttons.setCurrentRow(2);
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-1x.png"));
-        buttons.setCurrentRow(2);
+        failures += saveImage(grabWidget(buttons, 2.0), dir + QStringLiteral("/buttons-window-2x.png"));
+        buttons.setCurrentRow(4);
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-command-1x.png"));
         failures += saveImage(grabWidget(buttons, 2.0), dir + QStringLiteral("/buttons-window-command-2x.png"));
+
+        // The same button's middle click.
+        buttons.setEditingMiddle(true);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-middle-1x.png"));
         buttons.close();
     }
 

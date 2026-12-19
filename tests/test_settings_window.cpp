@@ -353,25 +353,38 @@ void TestSettingsWindow::buttonsWindowEdits()
     ButtonsWindow window(store);
     window.show();
 
-    // The two split buttons to start with, like any others.
-    QCOMPARE(window.buttons().size(), std::size_t{2});
-    QCOMPARE(window.list().item(0)->text().section(QStringLiteral("   "), 1), QStringLiteral("Split Down"));
+    // The default buttons to start with, like any others.
+    QCOMPARE(window.buttons().size(), std::size_t{5});
+    QCOMPARE(window.list().item(0)->text().section(QStringLiteral("   "), 1), QStringLiteral("Go Back"));
+    QCOMPARE(window.list().item(4)->text().section(QStringLiteral("   "), 1), QStringLiteral("Split Right"));
     QVERIFY(!window.hasUnsavedChanges());
 
     // A new button is a shell command waiting for its text: not saved as is.
     window.addButton();
-    QCOMPARE(window.currentRow(), 2);
+    QCOMPARE(window.currentRow(), 5);
     QVERIFY(window.hasUnsavedChanges());
     QVERIFY(!window.save());
-    QVERIFY(window.status().contains(QStringLiteral("Button 3")));
+    QVERIFY(window.status().contains(QStringLiteral("Button 6")));
     QTest::keyClicks(&window.shellField(), QStringLiteral("make test"));
     QCOMPARE(window.buttons().back().command, QStringLiteral("make test"));
-    QCOMPARE(window.list().item(2)->text().section(QStringLiteral("   "), 1), QStringLiteral("make test"));
+    QCOMPARE(window.list().item(5)->text().section(QStringLiteral("   "), 1), QStringLiteral("make test"));
 
     // Enter after it unless the box is cleared.
     QVERIFY(window.enterBox().isChecked() && window.buttons().back().enter);
     window.enterBox().click();
     QVERIFY(!window.buttons().back().enter);
+
+    // Its middle click runs nothing until it is given a command of its own;
+    // the click's command stays as it is.
+    window.setEditingMiddle(true);
+    QVERIFY(!window.buttons().back().middle.has_value());
+    window.setCommand(Kind::Action, QStringLiteral("split-left"));
+    QCOMPARE(window.buttons().back().middle, (config::ButtonCommand{.kind = Kind::Action, .command = QStringLiteral("split-left"), .enter = true}));
+    QCOMPARE(window.buttons().back().command, QStringLiteral("make test"));
+    window.clearMiddle();
+    QVERIFY(!window.buttons().back().middle.has_value());
+    window.setCommand(Kind::Action, QStringLiteral("split-left"));
+    window.setEditingMiddle(false);
 
     // Another one runs a Matute command picked from the list: the actions
     // and New Tab with each layout, narrowed by the search field.
@@ -385,15 +398,19 @@ void TestSettingsWindow::buttonsWindowEdits()
     QCOMPARE(window.buttons().back().command, QStringLiteral("dev"));
     window.setIcon(QStringLiteral("md-rocket"));
 
-    // Moved first, the splits removed, then saved: the file gets the list,
-    // the rest stays.
-    window.moveButton(-1);
-    window.moveButton(-1);
-    window.moveButton(-1);
+    // Moved first, the default ones removed, then saved: the file gets the
+    // list, the rest stays.
+    for (int i = 0; i < 6; ++i) {
+        window.moveButton(-1);
+    }
+
     QCOMPARE(window.currentRow(), 0);
     window.setCurrentRow(1);
-    window.removeButton();
-    window.removeButton();
+
+    for (int i = 0; i < 5; ++i) {
+        window.removeButton();
+    }
+
     QVERIFY(window.save());
     QVERIFY(!window.hasUnsavedChanges());
     QCOMPARE(store.settings().buttons.size(), std::size_t{2});
@@ -401,7 +418,7 @@ void TestSettingsWindow::buttonsWindowEdits()
     QCOMPARE(store.settings().buttons.back().kind, Kind::Run);
     QVERIFY(!store.settings().buttons.back().enter);
     QVERIFY(read().startsWith(QStringLiteral("# mine\nfont.size = 13\ninterface.buttons = [\n")));
-    QVERIFY(read().contains(QStringLiteral("run = \"make test\", enter = false }")));
+    QVERIFY(read().contains(QStringLiteral("run = \"make test\", enter = false, middle = { action = \"split-left\" } }")));
     QVERIFY(read().contains(QStringLiteral("[layouts.dev]\nshape = \"a | b\"")));
 
     // Removing and reverting; a change of the file shows when nothing is unsaved.
@@ -412,7 +429,7 @@ void TestSettingsWindow::buttonsWindowEdits()
     QVERIFY(store.save(QStringLiteral("font.size = 13\ninterface.buttons = []\n")));
     QVERIFY(window.buttons().empty());
 
-    // Restore Defaults brings the two splits back, saved like any edit.
+    // Restore Defaults brings the default buttons back, saved like any edit.
     window.restoreDefaults();
     QCOMPARE(window.buttons(), config::Settings().buttons);
     QVERIFY(window.hasUnsavedChanges());
@@ -847,12 +864,8 @@ void TestSettingsWindow::titleBarFollowsTheSetting()
     {
         Sidebar sidebar;
 
-        // With the two buttons the window gives it by default (the splits).
-        sidebar.actions().setCustomButtons({
-            CustomButton{.glyph = QStringLiteral("A"), .symbol = false, .name = QStringLiteral("Split Down"), .shortcut = {}, .hint = {}},
-            CustomButton{.glyph = QStringLiteral("B"), .symbol = false, .name = QStringLiteral("Split Right"), .shortcut = {}, .hint = {}},
-        });
-
+        // The default buttons, whatever settings the tests before left.
+        sidebar.actions().setButtons(config::Settings().buttons);
         sidebar.setHeaderVisible(true);
         sidebar.resize(theme::kSidebarWidth, 600);
         sidebar.show();

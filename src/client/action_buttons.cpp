@@ -6,11 +6,12 @@
 #include "client/controls.h"
 #include "client/icons.h"
 #include "client/key_bindings.h"
+#include "client/tab_badge.h"
 #include "client/theme.h"
+#include "config/tab_symbols.h"
 
 #include <QBoxLayout>
 
-#include <initializer_list>
 #include <optional>
 
 namespace matute::client {
@@ -20,91 +21,95 @@ namespace {
 // Space between the buttons.
 constexpr int kButtonGap = 2;
 
-// Extra room before the Command Palette button, and between it and the
-// settings' buttons, setting the groups apart.
-constexpr int kPaletteGap = 6;
-
 // The buttons are as tall as the menu button next to them.
 constexpr int kButtonSize = 28;
 
+// The action a command runs, or nullopt for a layout or a shell command.
+std::optional<Action> actionOf(const config::ButtonCommand& command)
+{
+    if (command.kind != config::ButtonKind::Action) {
+        return std::nullopt;
+    }
+
+    const config::ActionSpec* spec = config::findAction(command.command);
+    return spec != nullptr ? std::optional{spec->action} : std::nullopt;
+}
+
+// A command as a tooltip names it: the action's label, "New Tab: dev", or
+// the shell command.
+QString describe(const config::ButtonCommand& command)
+{
+    if (const std::optional<Action> action = actionOf(command)) {
+        return config::actionSpec(*action).label;
+    }
+
+    return command.kind == config::ButtonKind::Layout ? QStringLiteral("New Tab: %1").arg(command.command) : buttonCommandLabel(command.command);
+}
+
 } // namespace
+
+QString buttonCommandLabel(const QString& command)
+{
+    constexpr qsizetype kLongest = 80;
+    QString line = command.simplified();
+
+    if (line.size() > kLongest) {
+        line = line.left(kLongest - 1) + QStringLiteral("…");
+    }
+
+    return line;
+}
 
 ActionButtons::ActionButtons(QWidget* parent)
     : QWidget(parent)
-    , m_newTab(new IconButton(Icon::Plus, this))
-    , m_goBack(new IconButton(Icon::GoBack, this))
-    , m_palette(new IconButton(Icon::Palette, this))
-    , m_customRow(new QHBoxLayout())
 {
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(kButtonGap);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-
-    for (IconButton* button : std::initializer_list<IconButton*>{m_goBack, m_newTab, m_palette}) {
-        button->setFixedSize(kButtonSize, kButtonSize);
-    }
-
-    m_goBack->setEnabled(false);
-
-    // Qt hands a disabled widget's mouse events to its parent: without this,
-    // clicks on the dimmed Go Back reach the title bar, where a double-click
-    // maximizes the window and a drag moves it.
-    m_goBack->setAttribute(Qt::WA_NoMousePropagation);
-
-    // Go Back leads, at the edge where it is easiest to find.
-    layout->addWidget(m_goBack);
-    layout->addWidget(m_newTab);
-    layout->addSpacing(kPaletteGap);
-    layout->addWidget(m_palette);
-    m_customRow->setContentsMargins(0, 0, 0, 0);
-    m_customRow->setSpacing(kButtonGap);
-    layout->addLayout(m_customRow);
-    refreshShortcuts();
-    connect(m_newTab, &QAbstractButton::clicked, this, &ActionButtons::newTabClicked);
-    connect(m_goBack, &QAbstractButton::clicked, this, &ActionButtons::goBackClicked);
-    connect(m_palette, &QAbstractButton::clicked, this, &ActionButtons::commandPaletteClicked);
+    setButtons(theme::settings().buttons);
 }
 
 ActionButtons::~ActionButtons() = default;
 
-void ActionButtons::refreshShortcuts()
+void ActionButtons::setButtons(const std::vector<config::ButtonDefinition>& buttons)
 {
-    m_newTab->setAction(QStringLiteral("New Tab"), shortcutText(Action::NewTab));
-    const QString goBackHint = m_goBackAttention ? QStringLiteral("To the agent that is waiting for you") : QStringLiteral("To the tab used before; click again to go further back");
-    m_goBack->setAction(QStringLiteral("Go Back"), shortcutText(Action::GoBack), goBackHint);
-    m_palette->setAction(QStringLiteral("Command Palette"), shortcutText(Action::CommandPalette), QStringLiteral("Every action, tab and layout"));
-}
-
-void ActionButtons::setCustomButtons(const std::vector<CustomButton>& buttons)
-{
-    for (IconButton* button : m_custom) {
-        m_customRow->removeWidget(button);
+    for (IconButton* button : m_buttons) {
+        layout()->removeWidget(button);
         button->hide();
         button->deleteLater();
     }
 
-    m_custom.clear();
+    m_buttons.clear();
+    m_definitions = buttons;
 
-    m_customRow->setContentsMargins(buttons.empty() ? 0 : kPaletteGap, 0, 0, 0);
+    for (std::size_t i = 0; i < m_definitions.size(); ++i) {
+        // The settings only keep buttons whose icon shows; a dot all the same.
+        const std::optional<TabBadge> badge = iconBadge(config::parseTabSymbol(m_definitions.at(i).icon).value_or(QString()));
 
-    for (std::size_t i = 0; i < buttons.size(); ++i) {
-        const CustomButton& custom = buttons.at(i);
-        auto* button = new IconButton(Icon::Palette, this);
+        // The line icon is never drawn: the glyph takes its place.
+        auto* button = new IconButton(Icon::Plus, this);
         button->setFixedSize(kButtonSize, kButtonSize);
-        button->setGlyph(custom.glyph, custom.symbol);
-        button->setAction(custom.name, custom.shortcut, custom.hint);
-        m_customRow->addWidget(button);
-        m_custom.push_back(button);
+        button->setGlyph(badge ? badge->text : QStringLiteral("·"), badge && badge->symbol);
+
+        // Qt hands a disabled widget's mouse events to its parent: without
+        // this, clicks on a dimmed Go Back reach the title bar, where a
+        // double-click maximizes the window and a drag moves it.
+        button->setAttribute(Qt::WA_NoMousePropagation);
+
+        layout()->addWidget(button);
+        m_buttons.push_back(button);
 
         connect(button, &QAbstractButton::clicked, this, [this, index = static_cast<int>(i)] {
-            Q_EMIT customClicked(index);
+            Q_EMIT clicked(index);
         });
 
         connect(button, &IconButton::middleClicked, this, [this, index = static_cast<int>(i)] {
-            Q_EMIT customMiddleClicked(index);
+            Q_EMIT middleClicked(index);
         });
     }
+
+    refreshButtons();
 
     // The owners size themselves around sizeHint() right away (the sidebar's
     // minimum width), before the layout would get to it.
@@ -112,30 +117,64 @@ void ActionButtons::setCustomButtons(const std::vector<CustomButton>& buttons)
     updateGeometry();
 }
 
+void ActionButtons::refreshShortcuts()
+{
+    refreshButtons();
+}
+
+void ActionButtons::refreshButtons()
+{
+    for (std::size_t i = 0; i < m_buttons.size(); ++i) {
+        const config::ButtonDefinition& definition = m_definitions.at(i);
+        IconButton* button = m_buttons.at(i);
+        const std::optional<Action> action = actionOf(definition.click());
+        const bool goBack = action == Action::GoBack;
+        button->setEnabled(!goBack || m_goBackEnabled);
+        button->setTint(goBack && m_goBackAttention ? std::optional{theme::kStateAttention} : std::nullopt);
+
+        // The tooltip's second line: what the button of some actions is
+        // for, and what a middle click runs.
+        QStringList hints;
+
+        if (goBack) {
+            hints.append(m_goBackAttention ? QStringLiteral("To the agent that is waiting for you") : QStringLiteral("To the tab used before; click again to go further back"));
+        } else if (action == Action::CommandPalette) {
+            hints.append(QStringLiteral("Every action, tab and layout"));
+        }
+
+        if (definition.middle) {
+            hints.append(QStringLiteral("Middle-click: %1").arg(describe(*definition.middle)));
+        }
+
+        button->setAction(describe(definition.click()), action ? shortcutText(*action) : QString(), hints.join(QStringLiteral(" \u00b7 ")));
+    }
+}
+
 void ActionButtons::setGoBackEnabled(bool enabled)
 {
-    m_goBack->setEnabled(enabled);
+    if (m_goBackEnabled != enabled) {
+        m_goBackEnabled = enabled;
+        refreshButtons();
+    }
 }
 
 void ActionButtons::setGoBackAttention(bool attention)
 {
-    if (m_goBackAttention == attention) {
-        return;
+    if (m_goBackAttention != attention) {
+        m_goBackAttention = attention;
+        refreshButtons();
     }
-
-    m_goBackAttention = attention;
-    m_goBack->setTint(attention ? std::optional{theme::kStateAttention} : std::nullopt);
-    refreshShortcuts();
-}
-
-bool ActionButtons::goBackEnabled() const
-{
-    return m_goBack->isEnabled();
 }
 
 QAbstractButton* ActionButtons::newTabButton() const
 {
-    return m_newTab;
+    for (std::size_t i = 0; i < m_buttons.size(); ++i) {
+        if (actionOf(m_definitions.at(i).click()) == Action::NewTab) {
+            return m_buttons.at(i);
+        }
+    }
+
+    return nullptr;
 }
 
 } // namespace matute::client

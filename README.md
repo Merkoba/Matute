@@ -28,7 +28,9 @@ open a tab already split with your editor, logs and tests running
 (`"editor:60 / (shell | logs | tests)"`); a single TOML config with a built-in
 editor that checks as you type, suggests fixes for typos and applies changes
 live; find across a pane's whole history, and a command palette for
-everything without a shortcut. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostty),
+everything without a shortcut that keeps your last commands on top.
+**Your own buttons** in the title bar run the things you do all day in one
+click: `make test`, `git status`, your dev layout, any action. Rendering comes from [libghostty-vt](https://github.com/ghostty-org/ghostty),
 sharp on HiDPI and fractional scaling, with the Kitty keyboard protocol, IME
 and true color. `matutectl` lets scripts and your own tools drive it all
 from the command line, and the built-in **web client** shows your panes on
@@ -80,6 +82,8 @@ brought):
    tab layouts and their editor, bundled fonts
 7. ✅ Tabs and their history restored after a restart, find in history,
    links from programs (OSC 8), the command palette, a light interface
+8. ✅ A title bar made of your own buttons (actions, layouts, shell
+   commands, a second command on middle click) and their editor
 
 ## Install
 
@@ -317,35 +321,67 @@ list, the most recent first, so repeating one is the palette and Enter.
 
 #### Your own buttons
 
-The buttons after the Command Palette one are yours to choose. Out of the
-box they are Split Down and Split Right; list your own and those show
-instead (keep the two splits in the list if you still want them). A button
-is an icon and what a click does: an action, a new tab with one of your
-layouts, or a shell command typed into the focused pane, followed by Enter
-unless you add `enter = false` (the command then waits at the prompt for you
-to finish it):
+The commands you run fifty times a day deserve a button. Every icon next to
+the **Matute** menu is one you chose: run the tests, check `git status`, open
+your dev layout, split a pane, all one click away in the pane you are
+looking at, with no shortcut to remember and nothing to type.
+
+![The Buttons window: the title bar's buttons listed on the left (Go Back, New Tab, make test, git status, Split Right, New Tab: dev), and the selected one's icon and shell command on the right](img/buttons.png)
+
+A button is an icon and what a click runs:
+
+- **a shell command**, typed into the focused pane and entered for you
+  (`make test`), or left at the prompt for you to finish with
+  `enter = false` (`git commit -m `);
+- **a new tab from one of your layouts**: your whole dev setup, editor,
+  logs and tests running, from one icon;
+- **any Matute action**: everything you can bind a key to under
+  `[keybindings]`, from Split Right to Zoom Pane to Settings.
+
+Each button can carry **a second command on a middle click**, so one icon
+does two related things: test and clean, split right and split left, push
+and pull.
+
+**Buttons…** in the main menu (or the command palette) sets all of this up
+without touching a file: add, reorder and remove buttons, pick each icon
+from the thousands in the icon picker, choose its command from a searchable
+list or type a shell command, and say what the middle click does. Nothing in
+the row is fixed: Go Back, New Tab, Command Palette and the two splits are
+just the buttons Matute starts with, so you can move them, swap their icons
+or drop the ones you never click. **Restore Defaults** brings them back.
+
+It is one setting in the file, if you prefer to write it (the settings
+editor completes icon and action names as you type):
 
 ```toml
 interface.buttons = [
-    { icon = "cod-split_vertical", action = "split-down" },
-    { icon = "cod-split_horizontal", action = "split-right" },
-    { icon = "fa-play", run = "make test" },
+    { icon = "cod-reply", action = "go-back" },
+    { icon = "cod-add", action = "new-tab" },
+    { icon = "cod-list_selection", action = "command-palette" },
+    { icon = "cod-split_vertical", action = "split-down", middle = { action = "split-up" } },
+    { icon = "cod-split_horizontal", action = "split-right", middle = { action = "split-left" } },
+    { icon = "fa-play", run = "make test", middle = { run = "make clean" } },
     { icon = "fa-git", run = "git commit -m ", enter = false },
     { icon = "md-rocket", layout = "dev" },
 ]
 ```
 
-`icon` takes any `[tabs.symbols]` value (a Nerd Font name, a code point, a
-letter), `action` the names under `[keybindings]`. The settings editor
-completes both as you type. A button's tooltip shows what it runs, and the
-shell commands are in the command palette too (`Run: make test`). Up to 12
-buttons.
+The details:
 
-You don't have to write them by hand: **Buttons…** in the main menu (or the
-command palette) opens a window to add, order and remove them, pick each
-one's icon from the icon picker and its command from a searchable list, and
-choose whether a shell command gets its Enter. **Restore Defaults** there
-brings back the buttons Matute starts with.
+- Listing buttons replaces the default ones, so keep the lines of those you
+  still want. The row shows them in the file's order, up to 12.
+- `icon` takes any `[tabs.symbols]` value: a Nerd Font name, a code point,
+  or a letter.
+- `action` takes the names under `[keybindings]`; `layout` the name of one
+  of your `[layouts.<name>]`.
+- `middle = { ... }` is written like the button itself: `action`, `layout`,
+  or `run` with an optional `enter`.
+- A button's tooltip says what it runs (with the action's shortcut, and its
+  middle click), and its shell command is in the command palette too
+  (`Run: make test`), where the commands you ran last come first.
+- A few actions' buttons do a little more: `go-back` dims when there is no
+  tab to go back to and turns amber when an agent is waiting for you, and
+  `new-tab` offers your layouts.
 
 The title bar shows the focused pane's title, its full directory (`host:/path`
 inside ssh when the remote shell reports it), its position when the tab is
@@ -353,7 +389,7 @@ split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the icons next to it are Go
-Back and New Tab, then the Command Palette, then your buttons (Split Down and Split Right unless you chose others), the buttons on its right
+Back, New Tab, the Command Palette, Split Down and Split Right unless you chose other buttons, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,

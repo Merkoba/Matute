@@ -55,6 +55,19 @@ QLatin1StringView buttonKindKey(ButtonDefinition::Kind kind)
     return QLatin1StringView("action");
 }
 
+namespace {
+
+// `action = "split-right"`, `run = "nano ", enter = false`: a command as the
+// keys of a button's table. enter is written only where it says something:
+// a typed command that waits at the prompt.
+QString formatCommand(const ButtonCommand& command)
+{
+    const bool waits = command.kind == ButtonKind::Run && !command.enter;
+    return QStringLiteral("%1 = %2%3").arg(buttonKindKey(command.kind), tomlString(command.command), waits ? QStringLiteral(", enter = false") : QString());
+}
+
+} // namespace
+
 QString formatButtons(const std::vector<ButtonDefinition>& buttons)
 {
     if (buttons.empty()) {
@@ -64,11 +77,8 @@ QString formatButtons(const std::vector<ButtonDefinition>& buttons)
     QString out = QStringLiteral("[\n");
 
     for (const ButtonDefinition& button : buttons) {
-        // enter is written only where it says something: a run button that
-        // leaves its command at the prompt.
-        const bool waits = button.kind == ButtonDefinition::Kind::Run && !button.enter;
-        const QString enter = waits ? QStringLiteral(", enter = false") : QString();
-        out += QStringLiteral("    { icon = %1, %2 = %3%4 },\n").arg(tomlString(button.icon), buttonKindKey(button.kind), tomlString(button.command), enter);
+        const QString middle = button.middle ? QStringLiteral(", middle = { %1 }").arg(formatCommand(*button.middle)) : QString();
+        out += QStringLiteral("    { icon = %1, %2%3 },\n").arg(tomlString(button.icon), formatCommand(button.click()), middle);
     }
 
     return out + QLatin1Char(']');

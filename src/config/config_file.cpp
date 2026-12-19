@@ -184,15 +184,27 @@ public:
         result.settings.layouts = std::move(layouts);
 
         // A button of a layout the file doesn't have can't open anything.
-        for (const auto& [where, id] : m_buttonLayouts) {
-            if (std::ranges::find(result.settings.layouts, id, &LayoutDefinition::id) != result.settings.layouts.end()) {
+        for (const ButtonLayout& named : m_buttonLayouts) {
+            if (std::ranges::find(result.settings.layouts, named.id, &LayoutDefinition::id) != result.settings.layouts.end()) {
                 continue;
             }
 
-            add(Severity::Warning, where, QStringLiteral("interface.buttons: there is no layout “%1”, so the button is ignored").arg(id));
+            if (named.middle) {
+                add(Severity::Warning, named.where, QStringLiteral("interface.buttons: there is no layout “%1”, so the middle click is ignored").arg(named.id));
 
-            std::erase_if(result.settings.buttons, [&id](const ButtonDefinition& button) {
-                return button.kind == ButtonDefinition::Kind::Layout && button.command == id;
+                for (ButtonDefinition& button : result.settings.buttons) {
+                    if (button.middle && button.middle->kind == ButtonKind::Layout && button.middle->command == named.id) {
+                        button.middle.reset();
+                    }
+                }
+
+                continue;
+            }
+
+            add(Severity::Warning, named.where, QStringLiteral("interface.buttons: there is no layout “%1”, so the button is ignored").arg(named.id));
+
+            std::erase_if(result.settings.buttons, [&named](const ButtonDefinition& button) {
+                return button.kind == ButtonKind::Layout && button.command == named.id;
             });
         }
 
@@ -1143,6 +1155,92 @@ private:
         return true;
     }
 
+    // One of a button's command keys (action, layout, run, enter) read into
+    // command: `commands` counts the action / layout / run keys seen, usable
+    // goes false (with a warning) for a value that can't work, and
+    // layoutSource is where a layout is named. False (with an error) only
+    // for a value of the wrong type. `whose`: "The button's", "The middle click's".
+    struct CommandCheck {
+        ButtonCommand command;
+        int commands = 0;
+        bool usable = true;
+        std::optional<toml::source_region> layoutSource;
+    };
+
+    bool checkCommandKey(const QString& whose, const QString& name, const toml::node& value, CommandCheck& check)
+    {
+        if (name == QLatin1String("enter")) {
+            if (value.as_boolean() == nullptr) {
+                add(Severity::Error, value.source(), QStringLiteral("%1 enter must be true or false").arg(whose));
+                return false;
+            }
+
+            check.command.enter = value.as_boolean()->get();
+            return true;
+        }
+
+        const std::optional<QString> text = layoutString(QStringLiteral("%1 %2").arg(whose, name), value);
+
+        if (!text) {
+            return false;
+        }
+
+        ++check.commands;
+        check.command.command = *text;
+
+        if (text->trimmed().isEmpty()) {
+            add(Severity::Warning, value.source(), QStringLiteral("%1 %2 is empty, so it is ignored").arg(whose, name));
+            check.usable = false;
+        } else if (name == QLatin1String("action")) {
+            check.command.kind = ButtonKind::Action;
+            check.usable = checkButtonAction(*text, value) && check.usable;
+        } else if (name == QLatin1String("layout")) {
+            check.command.kind = ButtonKind::Layout;
+            check.layoutSource = value.source();
+        } else {
+            check.command.kind = ButtonKind::Run;
+        }
+
+        return true;
+    }
+
+    // A button's `middle = { action | layout | run [, enter] }`: what a
+    // middle click runs. One that can't work is ignored with a warning (the
+    // button stays); false (with an error) only for a wrong type.
+    bool checkButtonMiddle(const toml::node& node, CommandCheck& check)
+    {
+        static const QStringList keys = {
+            QStringLiteral("action"),
+            QStringLiteral("layout"),
+            QStringLiteral("run"),
+            QStringLiteral("enter"),
+        };
+
+        const toml::table* table = node.as_table();
+
+        if (table == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("A button's middle must be a table, like middle = { action = \"split-left\" }"));
+            return false;
+        }
+
+        for (auto&& [key, value] : *table) {
+            const QString name = fromToml(key.str());
+
+            if (!keys.contains(name)) {
+                unknownLayoutKey(QStringLiteral("“%1” in a button's middle").arg(name), name, keys, key.source());
+            } else if (!checkCommandKey(QStringLiteral("The middle click's"), name, value, check)) {
+                return false;
+            }
+        }
+
+        if (check.commands != 1) {
+            add(Severity::Warning, node.source(), QStringLiteral("A button's middle needs one of action, layout or run, so it is ignored"));
+            check.usable = false;
+        }
+
+        return true;
+    }
+
     // One button of interface.buttons, added to buttons when it can work.
     // False (with an error) only for a value of the wrong type.
     bool checkButton(const toml::table& table, const toml::source_region& where, Buttons& buttons)
@@ -1153,11 +1251,12 @@ private:
             QStringLiteral("layout"),
             QStringLiteral("run"),
             QStringLiteral("enter"),
+            QStringLiteral("middle"),
         };
 
         ButtonDefinition button;
-        std::optional<toml::source_region> layoutSource;
-        int commands = 0;
+        CommandCheck click;
+        std::optional<CommandCheck> middle;
         bool usable = true;
 
         for (auto&& [key, value] : table) {
@@ -1168,49 +1267,36 @@ private:
                 continue;
             }
 
-            if (name == QLatin1String("enter")) {
-                if (value.as_boolean() == nullptr) {
-                    add(Severity::Error, value.source(), QStringLiteral("A button's enter must be true or false"));
+            if (name == QLatin1String("middle")) {
+                middle.emplace();
+
+                if (!checkButtonMiddle(value, *middle)) {
                     return false;
                 }
 
-                button.enter = value.as_boolean()->get();
                 continue;
             }
 
-            const std::optional<QString> text = layoutString(QStringLiteral("A button's %1").arg(name), value);
+            if (name != QLatin1String("icon")) {
+                if (!checkCommandKey(QStringLiteral("The button's"), name, value, click)) {
+                    return false;
+                }
+
+                continue;
+            }
+
+            const std::optional<QString> text = layoutString(QStringLiteral("A button's icon"), value);
 
             if (!text) {
                 return false;
             }
 
-            if (name == QLatin1String("icon")) {
-                // An empty icon is the same as none: reported below.
-                if (const auto symbol = parseTabSymbol(*text); symbol || text->isEmpty()) {
-                    button.icon = *text;
-                } else {
-                    symbolWarning(QStringLiteral("The button's icon"), symbol.error(), value);
-                    button.icon = *text;
-                    usable = false;
-                }
+            button.icon = *text;
 
-                continue;
-            }
-
-            ++commands;
-            button.command = *text;
-
-            if (text->trimmed().isEmpty()) {
-                add(Severity::Warning, value.source(), QStringLiteral("The button's %1 is empty, so the button is ignored").arg(name));
+            // An empty icon is the same as none: reported below.
+            if (const auto symbol = parseTabSymbol(*text); !symbol && !text->isEmpty()) {
+                symbolWarning(QStringLiteral("The button's icon"), symbol.error(), value);
                 usable = false;
-            } else if (name == QLatin1String("action")) {
-                button.kind = ButtonDefinition::Kind::Action;
-                usable = checkButtonAction(*text, value) && usable;
-            } else if (name == QLatin1String("layout")) {
-                button.kind = ButtonDefinition::Kind::Layout;
-                layoutSource = value.source();
-            } else {
-                button.kind = ButtonDefinition::Kind::Run;
             }
         }
 
@@ -1219,23 +1305,37 @@ private:
             usable = false;
         }
 
-        if (commands != 1) {
+        if (click.commands != 1) {
             add(Severity::Warning, where, QStringLiteral("A button needs one of action, layout or run, so this one is ignored"));
             usable = false;
         }
 
-        if (!usable) {
+        if (!usable || !click.usable) {
             return true;
         }
 
-        // Only a typed command can wait for Enter; equal buttons compare equal.
-        if (button.kind != ButtonDefinition::Kind::Run) {
-            button.enter = true;
+        // Only a typed command can wait for Enter; equal commands compare equal.
+        const auto settled = [](ButtonCommand command) {
+            command.enter = command.enter || command.kind != ButtonKind::Run;
+            return command;
+        };
+
+        const ButtonCommand command = settled(click.command);
+        button.kind = command.kind;
+        button.command = command.command;
+        button.enter = command.enter;
+
+        // Whether a layout exists is known once the whole file is read (finish).
+        if (click.layoutSource) {
+            m_buttonLayouts.push_back(ButtonLayout{.where = *click.layoutSource, .id = button.command, .middle = false});
         }
 
-        // Whether the layout exists is known once the whole file is read (finish).
-        if (layoutSource) {
-            m_buttonLayouts.emplace_back(*layoutSource, button.command);
+        if (middle && middle->usable) {
+            button.middle = settled(middle->command);
+
+            if (middle->layoutSource) {
+                m_buttonLayouts.push_back(ButtonLayout{.where = *middle->layoutSource, .id = button.middle->command, .middle = true});
+            }
         }
 
         buttons.push_back(std::move(button));
@@ -1308,8 +1408,15 @@ private:
     // Each parsed layout's line and index in result.settings.layouts.
     std::vector<std::pair<int, std::size_t>> m_layoutLines;
 
-    // The layout buttons kept so far: where each names its layout, and the id.
-    std::vector<std::pair<toml::source_region, QString>> m_buttonLayouts;
+    // The layouts named by the buttons kept so far: where, the id, and
+    // whether it is the button's middle click that opens it.
+    struct ButtonLayout {
+        toml::source_region where;
+        QString id;
+        bool middle = false;
+    };
+
+    std::vector<ButtonLayout> m_buttonLayouts;
 };
 
 } // namespace

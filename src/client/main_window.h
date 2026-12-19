@@ -148,8 +148,8 @@ public:
 
     // What a click on the user's button at `index` of interface.buttons
     // does: its action, a new tab with its layout, or its command typed
-    // into the focused pane. middle: a middle click, which splits left or up
-    // on a Split Right or Split Down button and does nothing on any other.
+    // into the focused pane. middle: a middle click, which runs the button's
+    // middle command instead and does nothing on a button without one.
     void runCustomButton(int index, bool middle = false);
 
     // Shows the settings' interface.buttons (theme::settings()) in both

@@ -112,19 +112,6 @@ void rememberCommand(const QString& label)
     settings.setValue(kRecentCommandsKey, recent);
 }
 
-// A shell command as one line of a tooltip or palette row.
-QString commandLabel(const QString& command)
-{
-    constexpr qsizetype kLongest = 80;
-    QString line = command.simplified();
-
-    if (line.size() > kLongest) {
-        line = line.left(kLongest - 1) + QStringLiteral("\u2026");
-    }
-
-    return line;
-}
-
 protocol::PaneId paneOf(const QJsonObject& meta)
 {
     return static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger());
@@ -219,29 +206,14 @@ MainWindow::MainWindow(QWidget* parent)
     // The same buttons twice: the title bar's and, for when it is off, the
     // sidebar's.
     for (const ActionButtons* actions : {&m_titleBar->actions(), &m_sidebar->actions()}) {
-        connect(actions, &ActionButtons::newTabClicked, this, [this] {
-            openNewTab();
-        });
-
-        connect(actions, &ActionButtons::goBackClicked, this, [this] {
-            runAction(Action::GoBack);
-        });
-
-        connect(actions, &ActionButtons::commandPaletteClicked, this, [this] {
-            openCommandPalette();
-        });
-
-        connect(actions, &ActionButtons::customClicked, this, [this](int index) {
+        connect(actions, &ActionButtons::clicked, this, [this](int index) {
             runCustomButton(index);
         });
 
-        connect(actions, &ActionButtons::customMiddleClicked, this, [this](int index) {
+        connect(actions, &ActionButtons::middleClicked, this, [this](int index) {
             runCustomButton(index, true);
         });
     }
-
-    // The default buttons, until the settings file is read.
-    updateCustomButtons();
 
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
 
@@ -764,41 +736,8 @@ ButtonsWindow* MainWindow::buttonsWindow() const
 
 void MainWindow::updateCustomButtons()
 {
-    std::vector<CustomButton> buttons;
-
-    for (const config::ButtonDefinition& definition : theme::settings().buttons) {
-        // The settings only keep buttons whose icon shows; a dot all the same.
-        const std::optional<TabBadge> badge = iconBadge(config::parseTabSymbol(definition.icon).value_or(QString()));
-        CustomButton button{.glyph = badge ? badge->text : QStringLiteral("\u00b7"), .symbol = badge && badge->symbol, .name = {}, .shortcut = {}, .hint = {}};
-
-        switch (definition.kind) {
-        case config::ButtonDefinition::Kind::Action:
-            if (const config::ActionSpec* spec = config::findAction(definition.command)) {
-                button.name = spec->label;
-                button.shortcut = shortcutText(spec->action);
-
-                // The two splits go the other way on a middle click (runCustomButton).
-                if (spec->action == Action::SplitRight) {
-                    button.hint = QStringLiteral("Middle-click: Split Left");
-                } else if (spec->action == Action::SplitDown) {
-                    button.hint = QStringLiteral("Middle-click: Split Up");
-                }
-            }
-
-            break;
-        case config::ButtonDefinition::Kind::Layout:
-            button.name = QStringLiteral("New Tab: %1").arg(definition.command);
-            break;
-        case config::ButtonDefinition::Kind::Run:
-            button.name = commandLabel(definition.command);
-            break;
-        }
-
-        buttons.push_back(std::move(button));
-    }
-
-    m_titleBar->actions().setCustomButtons(buttons);
-    m_sidebar->actions().setCustomButtons(buttons);
+    m_titleBar->actions().setButtons(theme::settings().buttons);
+    m_sidebar->actions().setButtons(theme::settings().buttons);
 }
 
 void MainWindow::runActionInFocus(Action action)
@@ -822,19 +761,15 @@ void MainWindow::runCustomButton(int index, bool middle)
     }
 
     // A copy: running it may change the settings (and so the buttons).
-    const config::ButtonDefinition button = buttons.at(static_cast<std::size_t>(index));
+    const config::ButtonDefinition definition = buttons.at(static_cast<std::size_t>(index));
     const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
 
-    // A middle click is only the splits': the new pane goes left or above.
-    if (middle) {
-        const config::ActionSpec* spec = button.kind == config::ButtonDefinition::Kind::Action ? config::findAction(button.command) : nullptr;
-
-        if (spec != nullptr && (spec->action == Action::SplitRight || spec->action == Action::SplitDown)) {
-            splitPane(m_area->focusedPane(), spec->action == Action::SplitRight, true);
-        }
-
+    // A middle click runs the button's middle command, if it has one.
+    if (middle && !definition.middle) {
         return;
     }
+
+    const config::ButtonCommand button = middle ? *definition.middle : definition.click();
 
     switch (button.kind) {
     case config::ButtonDefinition::Kind::Action:
@@ -842,7 +777,14 @@ void MainWindow::runCustomButton(int index, bool middle)
             // Like the palette: nothing that needs a session while there is none.
             const bool standalone = spec->action == Action::Settings || spec->action == Action::Shortcuts || spec->action == Action::Layouts || spec->action == Action::CommandPalette;
 
-            if (attached || standalone) {
+            if (!attached && !standalone) {
+                break;
+            }
+
+            // The New Tab button offers the layouts when there are any.
+            if (spec->action == Action::NewTab) {
+                openNewTab();
+            } else {
                 runActionInFocus(spec->action);
             }
         }
@@ -1904,7 +1846,7 @@ void MainWindow::openCommandPalette()
             }
 
             items.push_back(PaletteItem{
-                .label = QStringLiteral("Run: %1").arg(commandLabel(buttons.at(i).command)),
+                .label = QStringLiteral("Run: %1").arg(buttonCommandLabel(buttons.at(i).command)),
                 .detail = QStringLiteral("Button"),
                 .run =
                     [this, index = static_cast<int>(i)] {

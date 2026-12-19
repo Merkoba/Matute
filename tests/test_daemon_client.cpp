@@ -2911,24 +2911,27 @@ void TestDaemonClient::customButtonsRunCommands()
     QVERIFY(view != nullptr);
     QVERIFY(window.sidebar().isVisible());
 
-    // Without the setting: Split Down and Split Right.
-    QCOMPARE(window.titleBar().actions().customButtons().size(), std::size_t{2});
-    QCOMPARE(window.titleBar().actions().customButtons().front()->accessibleName(), QStringLiteral("Split Down"));
+    // Without the setting: Go Back, New Tab, Command Palette and the splits.
+    QCOMPARE(window.titleBar().actions().buttons().size(), std::size_t{5});
+    QCOMPARE(window.titleBar().actions().buttons().front()->accessibleName(), QStringLiteral("Go Back"));
+    QCOMPARE(window.titleBar().actions().buttons().back()->accessibleName(), QStringLiteral("Split Right"));
+    QVERIFY(window.titleBar().actions().newTabButton() != nullptr);
 
     // interface.buttons replaces them, in both sets, with what each runs as
     // its tooltip.
     const QString buttons = QStringLiteral(
         "interface.buttons = [\n"
-        "    { icon = \"md-rocket\", action = \"toggle-sidebar\" },\n"
+        "    { icon = \"md-rocket\", action = \"toggle-sidebar\", middle = { run = \"echo custom-middle-ran\" } },\n"
         "    { icon = \"T\", run = \"echo custom-button-ran\" },\n"
         "    { icon = \"W\", run = \"echo custom-button-waits\", enter = false },\n"
         "]\n"
     );
 
     QVERIFY(window.settingsStore().save(buttons));
-    const auto& custom = window.titleBar().actions().customButtons();
+    const auto& custom = window.titleBar().actions().buttons();
     QCOMPARE(custom.size(), std::size_t{3});
-    QCOMPARE(window.sidebar().actions().customButtons().size(), std::size_t{3});
+    QVERIFY(window.titleBar().actions().newTabButton() == nullptr);
+    QCOMPARE(window.sidebar().actions().buttons().size(), std::size_t{3});
     QCOMPARE(custom.at(0)->accessibleName(), QStringLiteral("Toggle Sidebar"));
     QCOMPARE(custom.at(1)->accessibleName(), QStringLiteral("echo custom-button-ran"));
     QCOMPARE(custom.at(1)->glyph(), QStringLiteral("T"));
@@ -2940,13 +2943,20 @@ void TestDaemonClient::customButtonsRunCommands()
     window.runAction(matute::client::Action::ToggleSidebar);
     QVERIFY(window.sidebar().isVisible());
 
+    // Its middle click runs its middle command; a button without one ignores it.
+    QVERIFY(custom.at(0)->toolTip().contains(QStringLiteral("Middle-click: echo custom-middle-ran")));
+    QTest::mouseClick(custom.at(0), Qt::MiddleButton);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("custom-middle-ran")) >= 2, 10000);
+    QTest::mouseClick(custom.at(1), Qt::MiddleButton);
+    QVERIFY(window.sidebar().isVisible());
+
     // A run button types its command into the focused pane and presses Enter.
-    QTest::mouseClick(window.titleBar().actions().customButtons().at(1), Qt::LeftButton);
+    QTest::mouseClick(window.titleBar().actions().buttons().at(1), Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("custom-button-ran")) >= 2, 10000);
 
     // With enter = false the command is typed and left at the prompt, until
     // Enter is pressed.
-    QTest::mouseClick(window.titleBar().actions().customButtons().at(2), Qt::LeftButton);
+    QTest::mouseClick(window.titleBar().actions().buttons().at(2), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("custom-button-waits")), 1, 10000);
     QTest::qWait(300);
     QCOMPARE(screenText(*view).count(QStringLiteral("custom-button-waits")), 1);
@@ -2963,11 +2973,11 @@ void TestDaemonClient::customButtonsRunCommands()
     QCOMPARE(window.buttonsWindow()->buttons().size(), std::size_t{3});
     window.buttonsWindow()->close();
 
-    // An empty list shows none; without the setting the splits are back.
+    // An empty list shows none; without the setting the default ones are back.
     QVERIFY(window.settingsStore().save(QStringLiteral("interface.buttons = []\n")));
-    QVERIFY(window.titleBar().actions().customButtons().empty());
+    QVERIFY(window.titleBar().actions().buttons().empty());
     QVERIFY(window.settingsStore().save(QString()));
-    QCOMPARE(window.titleBar().actions().customButtons().size(), std::size_t{2});
+    QCOMPARE(window.titleBar().actions().buttons().size(), std::size_t{5});
 }
 
 void TestDaemonClient::mainMenuAboutAndQuitAll()

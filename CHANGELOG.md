@@ -7,7 +7,20 @@ were written up afterwards from the commit history.
 
 ### Added
 
-- **Command Palette button** in the title bar, right of Split Right.
+- **Your own buttons in the title bar** (`interface.buttons`): each one an
+  icon and what a click runs: a shell command typed into the focused pane
+  (entered for you, or left at the prompt with `enter = false`), a new tab
+  from one of your layouts, or any action. `middle = { ... }` gives a button
+  a second command for a middle click. Nothing in the row is built in any
+  more: Go Back, New Tab, Command Palette, Split Down and Split Right are
+  the setting's default, so they can be reordered, given other icons or
+  removed. **Buttons…** in the main menu and the command palette opens an
+  editor for them (icon picker, searchable command list, Restore Defaults),
+  and the settings editor completes a button's icon and action names.
+- **The command palette remembers**: the commands you ran last lead the
+  list, the most recent first, and it lists your buttons' shell commands
+  (`Run: make test`).
+- **Command Palette button** in the title bar.
 - **Go Back goes to the agents that want you first**: while an agent waits
   for input or has finished in a tab you aren't looking at, the Go Back
   arrow turns amber and takes you there (to the pane, in a split tab):
@@ -59,6 +72,10 @@ were written up afterwards from the commit history.
 
 ### Fixed
 
+- **Searching icons no longer stalls**: the icon picker and the settings
+  editor's icon completion wait for a pause in typing, and checking a
+  settings file with an unfinished icon name takes milliseconds instead of
+  about a second per name (which also froze the animated background).
 - **Leftover pixels from tall glyphs**: a row's text is now kept inside
   the row, so stacked combining marks or a taller fallback font can't leave
   marks in the rows around it (or in the padding) once the row changes.

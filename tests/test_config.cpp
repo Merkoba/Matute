@@ -821,12 +821,18 @@ void TestConfig::customButtons()
         "shape = \"a | b\"\n"
     );
 
-    // Without the setting: the two split buttons.
+    // Without the setting: Go Back, New Tab, Command Palette and the two
+    // splits, each an action with an icon the bundled font has.
     const Settings defaults;
-    QCOMPARE(defaults.buttons.size(), std::size_t{2});
-    QCOMPARE(defaults.buttons.front().command, QStringLiteral("split-down"));
+    QCOMPARE(defaults.buttons.size(), std::size_t{5});
+    QCOMPARE(defaults.buttons.front().command, QStringLiteral("go-back"));
     QCOMPARE(defaults.buttons.back().command, QStringLiteral("split-right"));
-    QVERIFY(parseTabSymbol(defaults.buttons.front().icon).has_value() && parseTabSymbol(defaults.buttons.back().icon).has_value());
+
+    for (const ButtonDefinition& button : defaults.buttons) {
+        QVERIFY(button.kind == Kind::Action && findAction(button.command) != nullptr);
+        QVERIFY(parseTabSymbol(button.icon).has_value());
+    }
+
     QCOMPARE(parseSettings(QStringLiteral("interface.buttons = []\n")).settings.buttons.size(), std::size_t{0});
 
     // The three kinds, in the file's order; enter = false on a typed command.
@@ -865,6 +871,36 @@ void TestConfig::customButtons()
     const auto added = setSetting(QStringLiteral("font.size = 13\n"), *spec, changed);
     QVERIFY(added);
     QCOMPARE(parseSettings(*added).settings.buttons, changed.buttons);
+
+    // middle = { ... }: what a middle click runs, written back as it reads.
+    // The default splits split the other way.
+    QCOMPARE(defaults.buttons.back().middle, (ButtonCommand{.kind = Kind::Action, .command = QStringLiteral("split-left"), .enter = true}));
+    QVERIFY(!defaults.buttons.front().middle.has_value());
+
+    const QString withMiddle = QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"N\", action = \"find\", middle = { run = \"ls \", enter = false } },\n"
+        "    { icon = \"M\", run = \"make\", middle = { layout = \"nope\" } },\n"
+        "    { icon = \"O\", run = \"make\", middle = { action = \"fnid\" } },\n"
+        "    { icon = \"P\", run = \"make\", middle = { } },\n"
+        "]\n"
+    );
+
+    const ParseResult middles = parseSettings(withMiddle);
+    QVERIFY(!middles.hasErrors());
+    QCOMPARE(middles.settings.buttons.size(), std::size_t{4});
+    QCOMPARE(middles.settings.buttons.front().middle, (ButtonCommand{.kind = Kind::Run, .command = QStringLiteral("ls "), .enter = false}));
+
+    // A middle click that can't work is ignored with a warning; its button stays.
+    QCOMPARE(middles.count(Severity::Warning), 3);
+    QVERIFY(!middles.settings.buttons.at(1).middle && !middles.settings.buttons.at(2).middle && !middles.settings.buttons.at(3).middle);
+    QVERIFY(formatValue(*spec, middles.settings).contains(QStringLiteral("{ icon = \"N\", action = \"find\", middle = { run = \"ls \", enter = false } },")));
+    QCOMPARE(parseSettings(QStringLiteral("interface.buttons = ") + formatValue(*spec, middles.settings)).settings.buttons, middles.settings.buttons);
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = [{ icon = \"N\", run = \"ls\", middle = \"find\" }]\n")).hasErrors());
+
+    // An action completes inside middle = { too.
+    const QString middleTyping = QStringLiteral("interface.buttons = [\n    { icon = \"a\", run = \"ls\", middle = { action = \"spl");
+    QVERIFY(buttonCompletionAt(middleTyping, middleTyping.size()).has_value());
 
     // enter is true or false, and only a run button keeps a false.
     QVERIFY(parseSettings(QStringLiteral("interface.buttons = [{ icon = \"N\", run = \"ls\", enter = 1 }]\n")).hasErrors());

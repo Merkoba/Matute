@@ -64,15 +64,17 @@ constexpr std::array kSpecs = {
         .table = "interface"_L1,
         .key = "buttons"_L1,
         .field = &Settings::buttons,
-        .doc = "The buttons after New Tab and the Command Palette in the title bar (at the top of the sidebar with "
-               "interface.titlebar = false): Split Down and Split Right unless you list your own, and then only the ones "
-               "you list. Each one is an icon and what a click does: { icon = \"md-rocket\", action = \"split-right\" } "
-               "runs an action (the names under [keybindings]), { icon = \"md-hammer\", layout = \"dev\" } opens a new "
-               "tab with one of your layouts, and { icon = \"md-git\", run = \"git status\" } types a command into the "
-               "focused pane and presses Enter (add enter = false to leave it at the prompt). Icons take the same values "
-               "as [tabs.symbols]. A middle click on a split-right or split-down button splits left or up. Write one "
-               "button per line between the brackets; \"Buttons\" in the main menu edits them without writing this by "
-               "hand."_L1,
+        .doc = "The buttons next to the Matute menu in the title bar (at the top of the sidebar with "
+               "interface.titlebar = false). None is built in: the default ones below show unless you list your own, and "
+               "then only the ones you list, in your order. Each one is an icon and what a click does: { icon = "
+               "\"md-rocket\", action = \"split-right\" } runs an action (the names under [keybindings]), { icon = "
+               "\"md-hammer\", layout = \"dev\" } opens a new tab with one of your layouts, and { icon = \"md-git\", "
+               "run = \"git status\" } types a command into the focused pane and presses Enter (add enter = false to "
+               "leave it at the prompt). Icons take the same values as [tabs.symbols]. Some actions' buttons do a "
+               "little more: new-tab offers your layouts, go-back dims when there is no tab to go back to, and middle = { ... } gives a button a "
+               "second command for a middle click, written the same way: { icon = \"md-rocket\", action = \"split-right\", "
+               "middle = { action = \"split-left\" } }. Write one button per line between the brackets; "
+               "\"Buttons\" in the main menu edits them without writing this by hand."_L1,
     },
     // [font]
     SettingSpec{
@@ -543,7 +545,7 @@ QString describeType(const SettingSpec& spec)
             } else if constexpr (std::is_same_v<T, Palette>) {
                 return QStringLiteral("a list of 16 colors");
             } else {
-                return QStringLiteral("a list of up to %1 buttons, each { icon = \"...\", action = \"...\" } (or layout, or run with an optional enter)").arg(kMaxButtons);
+                return QStringLiteral("a list of up to %1 buttons, each { icon = \"...\", action = \"...\" } (or layout, or run with an optional enter; and an optional middle)").arg(kMaxButtons);
             }
         },
         spec.field

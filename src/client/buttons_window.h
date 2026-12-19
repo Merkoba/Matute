@@ -7,6 +7,7 @@
 
 #include <QWidget>
 
+#include <optional>
 #include <vector>
 
 class QLabel;
@@ -22,13 +23,14 @@ class SettingsStore;
 class TabIconField;
 class TextButton;
 
-// The Buttons window (main menu, command palette): the user's own title bar
-// buttons (interface.buttons) without writing them by hand. A list of the
+// The Buttons window (main menu, command palette): the title bar's buttons
+// (interface.buttons, the default ones included) without writing them by hand. A list of the
 // buttons on the left (New, Move Up / Down, Remove); on the right the
 // selected one's icon (a click opens the icon picker) and what it does:
 // a Matute command picked from a searchable list (every action, and New Tab
 // with each layout), or a shell command typed into the focused pane, with
-// or without Enter after it.
+// or without Enter after it. "Click" / "Middle click" choose which of the
+// button's two commands those controls edit; the middle click may run nothing.
 // Nothing is written until Save (Ctrl+S), which sets interface.buttons in
 // the settings file (config::setSetting) and applies it; Revert goes back
 // to the file's buttons, Restore Defaults to the ones Matute starts with.
@@ -55,10 +57,19 @@ public:
     void setIcon(const QString& value);
     void setCommand(config::ButtonDefinition::Kind kind, const QString& command);
     void setPressEnter(bool enter);
+
+    // Which of the selected button's two commands the editor shows and
+    // setCommand / setPressEnter change: the click's, or the middle click's.
+    void setEditingMiddle(bool middle);
+    [[nodiscard]] bool editingMiddle() const { return m_editMiddle; }
+
+    // The selected button's middle click runs nothing.
+    void clearMiddle();
     bool save();
     void revert();
 
-    // The buttons Matute starts with (Split Down, Split Right) in place of
+    // The buttons Matute starts with (Go Back, New Tab, Command Palette and
+    // the two splits) in place of
     // the edited ones; like any edit, written by Save.
     void restoreDefaults();
 
@@ -82,6 +93,10 @@ private:
 
     [[nodiscard]] config::ButtonDefinition* current();
 
+    // The command being edited: the selected button's click, or its middle
+    // click (nullopt while that runs nothing, or with no button selected).
+    [[nodiscard]] std::optional<config::ButtonCommand> edited();
+
     // The file's buttons again (dropping any edits).
     void loadFromStore();
     void onFileReloaded();
@@ -102,6 +117,7 @@ private:
     std::vector<config::ButtonDefinition> m_saved;
 
     int m_current = -1;
+    bool m_editMiddle = false;
 
     // What the last save or load had to say (an error); shown in the bar.
     QString m_message;
@@ -117,6 +133,9 @@ private:
     QStackedWidget* m_pages;
     TabIconField* m_icon;
     QLabel* m_iconName;
+    CheckBox* m_onClick;
+    CheckBox* m_onMiddle;
+    CheckBox* m_none;
     CheckBox* m_matute;
     CheckBox* m_run;
     QStackedWidget* m_kindPages;

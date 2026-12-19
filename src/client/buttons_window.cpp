@@ -110,25 +110,25 @@ void setFieldText(QLineEdit* field, const QString& text)
     }
 }
 
-// What a button does, as its row and its tooltip say it.
-QString describe(const config::ButtonDefinition& button)
+// What a command does, as a button's row says it.
+QString describe(const config::ButtonCommand& command)
 {
-    switch (button.kind) {
+    switch (command.kind) {
     case Kind::Action:
-        if (const config::ActionSpec* spec = config::findAction(button.command)) {
+        if (const config::ActionSpec* spec = config::findAction(command.command)) {
             return spec->label;
         }
 
         break;
     case Kind::Layout:
-        if (!button.command.isEmpty()) {
-            return QStringLiteral("New Tab: %1").arg(button.command);
+        if (!command.command.isEmpty()) {
+            return QStringLiteral("New Tab: %1").arg(command.command);
         }
 
         break;
     case Kind::Run:
-        if (!button.command.trimmed().isEmpty()) {
-            return button.command.simplified();
+        if (!command.command.trimmed().isEmpty()) {
+            return command.command.simplified();
         }
 
         break;
@@ -158,6 +158,9 @@ ButtonsWindow::ButtonsWindow(SettingsStore& store, QWidget* parent)
     , m_pages(new QStackedWidget())
     , m_icon(new TabIconField())
     , m_iconName(makeLabel(QString(), theme::kTextMuted))
+    , m_onClick(new CheckBox(QStringLiteral("Click")))
+    , m_onMiddle(new CheckBox(QStringLiteral("Middle click")))
+    , m_none(new CheckBox(QStringLiteral("Nothing")))
     , m_matute(new CheckBox(QStringLiteral("A Matute command")))
     , m_run(new CheckBox(QStringLiteral("A shell command")))
     , m_kindPages(new QStackedWidget())
@@ -211,16 +214,27 @@ ButtonsWindow::ButtonsWindow(SettingsStore& store, QWidget* parent)
         openIconPicker();
     });
 
-    // The two kinds: a shell command keeps what the field holds, a Matute
-    // command starts with none chosen.
+    // Which of the button's two commands the controls below edit.
+    connect(m_onClick, &CheckBox::clicked, this, [this] {
+        setEditingMiddle(false);
+    });
+
+    connect(m_onMiddle, &CheckBox::clicked, this, [this] {
+        setEditingMiddle(true);
+    });
+
+    // The kinds: a shell command keeps what the field holds, a Matute
+    // command starts with none chosen, and a middle click may run nothing.
+    connect(m_none, &CheckBox::clicked, this, &ButtonsWindow::clearMiddle);
+
     connect(m_matute, &CheckBox::clicked, this, [this] {
-        if (const config::ButtonDefinition* button = current(); button != nullptr && button->kind == Kind::Run) {
+        if (const auto command = edited(); !command || command->kind == Kind::Run) {
             setCommand(Kind::Action, QString());
         }
     });
 
     connect(m_run, &CheckBox::clicked, this, [this] {
-        if (const config::ButtonDefinition* button = current(); button != nullptr && button->kind != Kind::Run) {
+        if (const auto command = edited(); !command || command->kind != Kind::Run) {
             setCommand(Kind::Run, m_shell->text());
         }
     });
@@ -299,9 +313,19 @@ QWidget* ButtonsWindow::buildEditor()
     m_shell->setFont(shellFont);
     styleList(m_commands, true);
 
-    // One of the two is always checked.
-    m_matute->setAutoExclusive(true);
-    m_run->setAutoExclusive(true);
+    // One of each row is always checked (each row has its own parent).
+    for (CheckBox* box : {m_onClick, m_onMiddle, m_none, m_matute, m_run}) {
+        box->setAutoExclusive(true);
+    }
+
+    m_onMiddle->setToolTip(QStringLiteral("What a middle click on the button runs, if anything"));
+    auto* targets = new QWidget();
+    auto* targetRow = new QHBoxLayout(targets);
+    targetRow->setContentsMargins(0, 0, 0, 0);
+    targetRow->setSpacing(20);
+    targetRow->addWidget(m_onClick);
+    targetRow->addWidget(m_onMiddle);
+    targetRow->addStretch(1);
 
     auto* iconRow = new QHBoxLayout();
     iconRow->setSpacing(10);
@@ -313,6 +337,7 @@ QWidget* ButtonsWindow::buildEditor()
     kindRow->setSpacing(20);
     kindRow->addWidget(m_run);
     kindRow->addWidget(m_matute);
+    kindRow->addWidget(m_none);
     kindRow->addStretch(1);
     m_enter->setToolTip(QStringLiteral("Off: the command waits at the prompt, for you to finish it or press Enter yourself"));
     auto* shellHint = makeLabel(QStringLiteral("Typed into the focused pane, as if you had typed it."), theme::kTextMuted, theme::kUiSmallPx + 1);
@@ -333,13 +358,17 @@ QWidget* ButtonsWindow::buildEditor()
     matuteLayout->addWidget(m_commands, 1);
     m_kindPages->addWidget(shellPage);
     m_kindPages->addWidget(matutePage);
+
+    // A middle click that runs nothing has nothing to set.
+    m_kindPages->addWidget(new QWidget());
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(8);
     layout->addWidget(makeLabel(QStringLiteral("Icon"), theme::kTextMuted));
     layout->addLayout(iconRow);
     layout->addSpacing(10);
-    layout->addWidget(makeLabel(QStringLiteral("A click runs"), theme::kTextMuted));
+    layout->addWidget(makeLabel(QStringLiteral("What it runs, on a"), theme::kTextMuted));
+    layout->addWidget(targets);
     layout->addWidget(kinds);
     layout->addWidget(m_kindPages, 1);
     return page;
@@ -356,7 +385,7 @@ QWidget* ButtonsWindow::buildBar()
                            .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
 
     m_status->setWordWrap(true);
-    m_defaults->setToolTip(QStringLiteral("The buttons Matute starts with: Split Down and Split Right (nothing is written until Save)"));
+    m_defaults->setToolTip(QStringLiteral("The buttons Matute starts with: Go Back, New Tab, Command Palette, Split Down and Split Right (nothing is written until Save)"));
     m_revert->setToolTip(QStringLiteral("Back to the buttons of the file"));
     m_save->setToolTip(QStringLiteral("Save to config.toml and apply  Ctrl+S"));
     auto* layout = new QHBoxLayout(bar);
@@ -410,8 +439,9 @@ void ButtonsWindow::addButton()
         return;
     }
 
-    m_buttons.push_back(config::ButtonDefinition{.icon = kNewIcon, .kind = Kind::Run, .command = {}, .enter = true});
+    m_buttons.push_back(config::ButtonDefinition{.icon = kNewIcon, .kind = Kind::Run, .command = {}, .enter = true, .middle = {}});
     m_message.clear();
+    m_editMiddle = false;
     setCurrentRow(static_cast<int>(m_buttons.size()) - 1);
     m_shell->setFocus();
 }
@@ -450,26 +480,70 @@ void ButtonsWindow::setIcon(const QString& value)
     }
 }
 
+std::optional<config::ButtonCommand> ButtonsWindow::edited()
+{
+    const config::ButtonDefinition* button = current();
+
+    if (button == nullptr) {
+        return std::nullopt;
+    }
+
+    return m_editMiddle ? button->middle : std::optional{button->click()};
+}
+
 void ButtonsWindow::setCommand(Kind kind, const QString& command)
 {
-    if (config::ButtonDefinition* button = current()) {
+    config::ButtonDefinition* button = current();
+
+    if (button == nullptr) {
+        return;
+    }
+
+    // Only a typed command can wait for Enter.
+    const bool enter = kind != Kind::Run || edited().value_or(config::ButtonCommand{}).enter;
+
+    if (m_editMiddle) {
+        button->middle = config::ButtonCommand{.kind = kind, .command = command, .enter = enter};
+    } else {
         button->kind = kind;
         button->command = command;
-
-        // Only a typed command can wait for Enter.
-        if (kind != Kind::Run) {
-            button->enter = true;
-        }
-
-        m_message.clear();
-        refresh();
+        button->enter = enter;
     }
+
+    m_message.clear();
+    refresh();
 }
 
 void ButtonsWindow::setPressEnter(bool enter)
 {
-    if (config::ButtonDefinition* button = current(); button != nullptr && button->kind == Kind::Run) {
+    config::ButtonDefinition* button = current();
+    const auto command = edited();
+
+    if (button == nullptr || !command || command->kind != Kind::Run) {
+        return;
+    }
+
+    if (m_editMiddle) {
+        button->middle->enter = enter;
+    } else {
         button->enter = enter;
+    }
+
+    m_message.clear();
+    refresh();
+}
+
+void ButtonsWindow::setEditingMiddle(bool middle)
+{
+    m_editMiddle = middle;
+    m_filter->clear();
+    refresh();
+}
+
+void ButtonsWindow::clearMiddle()
+{
+    if (config::ButtonDefinition* button = current(); button != nullptr && m_editMiddle) {
+        button->middle.reset();
         m_message.clear();
         refresh();
     }
@@ -491,6 +565,24 @@ QString ButtonsWindow::problem() const
 {
     const std::vector<config::LayoutDefinition>& layouts = m_store.settings().layouts;
 
+    // What is wrong with a command, after `which` ("Button 2", "Button 2's
+    // middle click"), or empty.
+    const auto wrong = [&layouts](const QString& which, const config::ButtonCommand& command) -> QString {
+        if (command.command.trimmed().isEmpty()) {
+            return which + (command.kind == Kind::Run ? QStringLiteral(" needs a command to run.") : QStringLiteral(" needs a command: pick one from the list."));
+        }
+
+        if (command.kind == Kind::Action && config::findAction(command.command) == nullptr) {
+            return which + QStringLiteral(": there is no action “%1”.").arg(command.command);
+        }
+
+        if (command.kind == Kind::Layout && std::ranges::find(layouts, command.command, &config::LayoutDefinition::id) == layouts.end()) {
+            return which + QStringLiteral(": there is no layout “%1”.").arg(command.command);
+        }
+
+        return {};
+    };
+
     for (std::size_t i = 0; i < m_buttons.size(); ++i) {
         const config::ButtonDefinition& button = m_buttons.at(i);
         const QString which = QStringLiteral("Button %1").arg(i + 1);
@@ -499,16 +591,16 @@ QString ButtonsWindow::problem() const
             return which + QStringLiteral(" needs an icon.");
         }
 
-        if (button.command.trimmed().isEmpty()) {
-            return which + (button.kind == Kind::Run ? QStringLiteral(" needs a command to run.") : QStringLiteral(" needs a command: pick one from the list."));
+        if (const QString message = wrong(which, button.click()); !message.isEmpty()) {
+            return message;
         }
 
-        if (button.kind == Kind::Action && config::findAction(button.command) == nullptr) {
-            return which + QStringLiteral(": there is no action “%1”.").arg(button.command);
+        if (!button.middle) {
+            continue;
         }
 
-        if (button.kind == Kind::Layout && std::ranges::find(layouts, button.command, &config::LayoutDefinition::id) == layouts.end()) {
-            return which + QStringLiteral(": there is no layout “%1”.").arg(button.command);
+        if (const QString message = wrong(which + QStringLiteral("\u2019s middle click"), *button.middle); !message.isEmpty()) {
+            return message;
         }
     }
 
@@ -565,7 +657,7 @@ Overlay* ButtonsWindow::openIconPicker(bool animate)
 
 void ButtonsWindow::fillCommands()
 {
-    const config::ButtonDefinition* button = current();
+    const std::optional<config::ButtonCommand> button = edited();
     const QStringList words = m_filter->text().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const bool syncing = std::exchange(m_syncing, true);
     m_commands->clear();
@@ -584,7 +676,7 @@ void ButtonsWindow::fillCommands()
         item->setData(kKindRole, static_cast<int>(kind));
         item->setData(kCommandRole, command);
 
-        if (button != nullptr && button->kind == kind && button->command == command) {
+        if (button && button->kind == kind && button->command == command) {
             m_commands->setCurrentItem(item);
         }
     };
@@ -617,7 +709,7 @@ void ButtonsWindow::refresh()
 
     for (std::size_t i = 0; i < m_buttons.size(); ++i) {
         const int row = static_cast<int>(i);
-        const QString text = iconText(m_buttons.at(i).icon) + QStringLiteral("   ") + describe(m_buttons.at(i));
+        const QString text = iconText(m_buttons.at(i).icon) + QStringLiteral("   ") + describe(m_buttons.at(i).click());
 
         if (row >= m_list->count()) {
             m_list->addItem(text);
@@ -631,16 +723,22 @@ void ButtonsWindow::refresh()
     m_pages->setCurrentIndex(button != nullptr ? 0 : 1);
 
     if (button != nullptr) {
-        const bool run = button->kind == Kind::Run;
+        // The command shown: the click's, or the middle click's (maybe none).
+        const std::optional<config::ButtonCommand> command = edited();
+        const bool run = command && command->kind == Kind::Run;
         m_icon->setTabIcon(button->icon, QString());
         m_iconName->setText(button->icon);
+        m_onClick->setChecked(!m_editMiddle);
+        m_onMiddle->setChecked(m_editMiddle);
+        m_none->setVisible(m_editMiddle);
+        m_none->setChecked(!command);
         m_run->setChecked(run);
-        m_matute->setChecked(!run);
-        m_kindPages->setCurrentIndex(run ? 0 : 1);
+        m_matute->setChecked(command && !run);
+        m_kindPages->setCurrentIndex(!command ? 2 : (run ? 0 : 1));
 
         if (run) {
-            setFieldText(m_shell, button->command);
-            m_enter->setChecked(button->enter);
+            setFieldText(m_shell, command->command);
+            m_enter->setChecked(command->enter);
         }
 
         fillCommands();
@@ -659,7 +757,7 @@ void ButtonsWindow::refresh()
     QString status = wrong;
 
     if (status.isEmpty()) {
-        status = hasUnsavedChanges() ? QStringLiteral("Unsaved changes") : QStringLiteral("These show after the Command Palette button in the title bar.");
+        status = hasUnsavedChanges() ? QStringLiteral("Unsaved changes") : QStringLiteral("The buttons next to the Matute menu, in this order.");
     }
 
     m_status->setText(status);

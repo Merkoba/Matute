@@ -20,21 +20,39 @@ namespace matute::config {
 //       { icon = "md-hammer", layout = "dev" },
 //       { icon = "md-git", run = "git status" },
 //       { icon = "md-pencil", run = "nano ", enter = false },
+//       { icon = "md-arrow-right", action = "split-right", middle = { action = "split-left" } },
 //   ]
 
 // Buttons the file can list, and the longest shell command of one.
 inline constexpr int kMaxButtons = 12;
 inline constexpr qsizetype kMaxButtonCommand = 4096;
 
+// What a click on a button runs.
+enum class ButtonKind {
+    // Runs an action, named as in [keybindings] ("split-right").
+    Action,
+    // Opens a new tab with one of the user's layouts (its id).
+    Layout,
+    // Types a shell command into the focused pane and presses Enter.
+    Run,
+};
+
+// What a middle click on a button runs (`middle = { ... }`): the same three
+// choices as the click itself.
+struct ButtonCommand {
+    ButtonKind kind = ButtonKind::Action;
+
+    // The action's name, the layout's id or the command line.
+    QString command;
+
+    // Run: press Enter after typing the command.
+    bool enter = true;
+
+    friend bool operator==(const ButtonCommand&, const ButtonCommand&) = default;
+};
+
 struct ButtonDefinition {
-    enum class Kind {
-        // Runs an action, named as in [keybindings] ("split-right").
-        Action,
-        // Opens a new tab with one of the user's layouts (its id).
-        Layout,
-        // Types a shell command into the focused pane and presses Enter.
-        Run,
-    };
+    using Kind = ButtonKind;
 
     // The icon as written: a [tabs.symbols] value (glyph name, code point,
     // glyph or letter; tab_symbols.h parseTabSymbol).
@@ -48,6 +66,12 @@ struct ButtonDefinition {
     // Run: press Enter after typing the command (false leaves it at the
     // prompt, to finish by hand). Unused by the other kinds.
     bool enter = true;
+
+    // What a middle click runs; nothing when unset.
+    std::optional<ButtonCommand> middle = {}; // NOLINT(readability-redundant-member-init)
+
+    // The click's own command (kind, command, enter).
+    [[nodiscard]] ButtonCommand click() const { return ButtonCommand{.kind = kind, .command = command, .enter = enter}; }
 
     friend bool operator==(const ButtonDefinition&, const ButtonDefinition&) = default;
 };
