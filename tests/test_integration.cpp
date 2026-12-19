@@ -1516,6 +1516,9 @@ void TestIntegration::sessionRestore()
         );
 
         QVERIFY(gui.call(QStringLiteral("tab.create"), {}).has_value());
+
+        // And a subtab of the named tab, which sits between the two.
+        QVERIFY(gui.call(QStringLiteral("tab.create"), {{QStringLiteral("parent"), tabId}}).has_value());
         QVERIFY(gui.call(QStringLiteral("tab.activate"), {{QStringLiteral("tab"), tabId}}).has_value());
         QVERIFY(gui.call(QStringLiteral("pane.focus"), {{QStringLiteral("pane"), pane}}).has_value());
 
@@ -1530,8 +1533,10 @@ void TestIntegration::sessionRestore()
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
     file.close();
-    QCOMPARE(saved.value(QLatin1String("tabs")).toArray().size(), 2);
+    QCOMPARE(saved.value(QLatin1String("tabs")).toArray().size(), 3);
     QCOMPARE(saved.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("name")).toString(), rocket);
+    QVERIFY(saved.value(QLatin1String("tabs")).toArray().at(1).toObject().value(QLatin1String("subtab")).toBool());
+    QVERIFY(!saved.value(QLatin1String("tabs")).toArray().at(2).toObject().contains(QLatin1String("subtab")));
     QCOMPARE(QFile::permissions(sessionFile) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
 
     {
@@ -1543,15 +1548,19 @@ void TestIntegration::sessionRestore()
         QVERIFY(attached.has_value());
         const QJsonObject layout = attached->toObject().value(QLatin1String("layout")).toObject();
         const QJsonArray tabs = layout.value(QLatin1String("tabs")).toArray();
-        QCOMPARE(tabs.size(), 2);
+        QCOMPARE(tabs.size(), 3);
         const QJsonObject named = tabs.at(0).toObject();
         QCOMPARE(named.value(QLatin1String("name")).toString(), rocket);
         QVERIFY(named.value(QLatin1String("custom_name")).toBool());
         QCOMPARE(named.value(QLatin1String("color")).toString(), QStringLiteral("green"));
         QCOMPARE(named.value(QLatin1String("icon")).toString(), QStringLiteral("\uF135"));
-        QVERIFY(!tabs.at(1).toObject().value(QLatin1String("custom_name")).toBool());
-        QVERIFY(!tabs.at(1).toObject().contains(QLatin1String("color")));
-        QVERIFY(!tabs.at(1).toObject().contains(QLatin1String("icon")));
+        QVERIFY(!tabs.at(2).toObject().value(QLatin1String("custom_name")).toBool());
+        QVERIFY(!tabs.at(2).toObject().contains(QLatin1String("color")));
+        QVERIFY(!tabs.at(2).toObject().contains(QLatin1String("icon")));
+
+        // The subtab is the named tab's again; the last tab is its own.
+        QCOMPARE(tabs.at(1).toObject().value(QLatin1String("parent")).toInteger(), named.value(QLatin1String("id")).toInteger());
+        QVERIFY(!tabs.at(2).toObject().contains(QLatin1String("parent")));
         QCOMPARE(layout.value(QLatin1String("active_tab")).toInteger(), named.value(QLatin1String("id")).toInteger());
 
         // The split came back stacked, focus on its first pane, which starts
@@ -1570,7 +1579,7 @@ void TestIntegration::sessionRestore()
         // Only a new daemon restores: attaching again doesn't add the tabs twice.
         const auto again = gui.call(QStringLiteral("session.attach"), attachParams);
         QVERIFY(again.has_value());
-        QCOMPARE(tabsOf(*again).size(), 2);
+        QCOMPARE(tabsOf(*again).size(), 3);
         gui.disconnect();
         QVERIFY(stop(second));
     }
