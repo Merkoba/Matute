@@ -45,6 +45,13 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         if (after.hasErrors() || inserted->position < 0 || inserted->position > inserted->text.size()) {
             std::abort();
         }
+
+        // Taken out again (offsets stay inside the text): never longer.
+        const auto removed = unsetSetting(inserted->text, spec);
+
+        if (removed && removed->size() > inserted->text.size()) {
+            std::abort();
+        }
     }
 
     return 0;

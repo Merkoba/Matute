@@ -1901,8 +1901,16 @@ std::expected<QString, QString> unsetSetting(const QString& text, const SettingS
         end = lines.lineEnd(lastLine + 1);
     }
 
+    const bool atEnd = end == text.size();
     QString out = text;
     out.remove(begin, end - begin);
+
+    // Removed from the end of the file, the blank line that was above it
+    // would be left trailing.
+    while (atEnd && out.endsWith(QStringLiteral("\n\n"))) {
+        out.chop(1);
+    }
+
     return out;
 }
 

@@ -196,6 +196,10 @@ void TestConfig::unsetRemovesTheSetting()
     const auto alone = unsetSetting(list, *buttons);
     QVERIFY(alone.has_value() && alone->isEmpty());
 
+    // Last after a blank line: no blank line is left trailing.
+    const auto apart = unsetSetting(QStringLiteral("font.size = 13\n\n") + list, *buttons);
+    QCOMPARE(apart.value_or(QString()), QStringLiteral("font.size = 13\n"));
+
     // Under its [table] header only the key's line goes.
     const auto section = unsetSetting(QStringLiteral("[background]\nanimation = \"drift\"  # nice\nspeed = 2\n"), *animation);
     QCOMPARE(section.value_or(QString()), QStringLiteral("[background]\nspeed = 2\n"));

@@ -776,7 +776,7 @@ tests/
   fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
                         ScreenUpdate::fromJson, readRows, selectionText, search + hyperlinkAt (results must fit the wire format),
                         sanitizeHistory (idempotent), historyText.
-  fuzz/fuzz_config.cpp  parseSettings on arbitrary text (diagnostics inside the text); insertSetting of every spec into
+  fuzz/fuzz_config.cpp  parseSettings on arbitrary text (diagnostics inside the text); insertSetting (then unsetSetting) of every spec into
                         files without errors must still parse.
   fuzz/fuzz_web.cpp     headLength + parseRequestHead on arbitrary bytes (limits must hold), then isWebSocketUpgrade,
                         sameOrigin, findAsset on what parses.
