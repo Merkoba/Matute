@@ -737,7 +737,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   A drag stays among siblings: a subtab between its group's rows
   (`dragRange`), any other tab with every group folded meanwhile
   (`m_foldAll`), so rows and `tab.move` indexes line up. `MainWindow`
-  steps `cycleTab` and `goToTab` by group and `cycleSubtab` inside one.
+  steps `cycleTab` through the rows (`rowStepTarget`: a collapsed group is
+  one stop), `goToTab` by group and `cycleSubtab` inside one.
   Closing a tab with subtabs (`MainWindow::closeTab`, from any path: the
   "x", the menu, a middle click, Close Tab, the last pane) always goes
   through `closeTabWithSubtabs`: one card with Close Group and Close Only

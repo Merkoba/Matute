@@ -2008,6 +2008,7 @@ void TestDaemonClient::foldingGroupsByHand()
     window.runAction(Action::NextTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
     window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
     window.runAction(Action::PreviousTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
 
@@ -2030,11 +2031,13 @@ void TestDaemonClient::foldingGroupsByHand()
     // A click on the folded row goes to the tab used last and leaves the
     // group folded; so do the tab keys, for which it is one step, and the
     // subtab keys.
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    window.runAction(Action::PreviousTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
+    window.runAction(Action::NextSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
     window.runAction(Action::NextTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
-    window.runAction(Action::NextTab);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
     window.runAction(Action::NextSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
