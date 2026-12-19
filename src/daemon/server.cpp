@@ -565,6 +565,18 @@ void Server::registerHandlers()
         });
     });
 
+    m_handlers.insert(method::kPaneAcknowledge, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto pane = protocol::requireId(p, QLatin1StringView("pane"));
+
+        if (!pane) {
+            return std::unexpected(invalidParams(pane.error()));
+        }
+
+        return m_session.acknowledgePane(*pane).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
     m_handlers.insert(method::kPaneInfo, [this](ClientConnection&, const QJsonObject& p) {
         return handlePaneInfo(p);
     });

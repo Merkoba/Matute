@@ -242,7 +242,7 @@ src/daemon/   (library matute_daemon + executable matuted)
                         sanitizeAgentText.
   session.h/.cpp        Session: tabs -> LayoutNode -> panes; Tab::parent (subtabs; groups kept contiguous); Tab::collapsed + setTabCollapsed (a folded group, on the tab heading it), promoteTab (a subtab heads its group); TabSpec + createTab's `subtabs` (a group opened at once: same directory, all or nothing, the tab stays active; tab.create "subtabs" via server.cpp tabSpecFromJson, protocol::kMaxTabSubtabs); createTab (optional LayoutTemplate via buildTemplate: spawns
                         depth-first, rolls back on failure, normalize; name -> customName, color, icon; parent -> a subtab after the group's last tab)/setTabParent (into a group with its own subtabs, or 0 = out, after the group)/moveTab (protocol::moveTabAmongSiblings)/movePaneToNewTab(pane, subtab)/detachPane (a tab that goes: first subtab heads the group, inheriting name/color/icon; active tab stays in the group)/splitPane/closePane/movePane (PanePlace Left/Right/Up/Down/Swap beside a target pane of any tab; trial copy against withinLimits)/movePaneToTab/movePaneToNewTab (detachPane: out of its tab's tree, pane alive; acknowledgeMovedFocus)/closeTab/renameTab/setTabColor/setTabIcon/moveTab/activateTab/
-                        focusPane/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
+                        focusPane/acknowledgePane (pane.acknowledge: done seen on the active tab's focused pane)/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
                         setScrollbackLines (new panes), setCursorStyle (every pane, now and later); owns panes (retired
                         panes destroyed next loop turn). addTab (shared by createTab and restore), snapshot()/snapshotNode
                         (tabs -> SavedSession: names, colors, icons, trees + ratios, pane cwd, exec command/hold, focus), restore(SavedSession)
@@ -354,7 +354,7 @@ src/client/   (library matute_client + executable matute)
                         storePaneMeta (agent fields; live changes -> notifyAgentChange) -> paneInfoChanged (TabList +
                         TerminalArea attention); paneInfo(); notifications: setNotifier/notifier, paneVisible,
                         notifyAgentChange, notifyFromPane (OSC 9/777, not from_agent; also flashes/marks tab bell on inactive tabs per tabs.bell), withdrawSeenNotifications (layout,
-                        ActivationChange), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus);
+                        ActivationChange), acknowledgeSeenAgent (the active tab's focused pane is done and the window is active -> pane.acknowledge; on a live state change, layout, ActivationChange; not in preview), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus);
                         settings: m_settings (SettingsStore), applyUserSettings
                         (theme::setSettings -> TerminalArea::applySettings -> session.configure), updateSettingsBanner,
                         openSettings(line, column) (one SettingsWindow, WA_DeleteOnClose), eventFilter (banner position);
@@ -751,6 +751,7 @@ tests/
                         multi-close confirm, filter drops the selection, x / middle-click idle close); openNamedTabs helper; newTabPicker (no layouts = single pane, picker, last choice
                         preselected); agentBadgesAndAttention (agent.notify -> animation, attention
                         line only when split, done still, focus acknowledges done, hidden window stops animation);
+                        focusedDoneIsAcknowledged (done on the focused pane of the active window -> idle by itself; kept on the other pane of a split and behind another window, until focus / activation);
                         stickyTabBell (tabs.bell sticky/flash/off, inactive bell sticks until clicked, live clear);
                         desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
                         leaving withdraws, click selects tab + pane, inactive window, activation withdraws); notifierBookkeeping
@@ -814,6 +815,7 @@ Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser),
   pane.close          C->D    lambda -> Session::closePane              (C: MainWindow::closePane)
   pane.move           C->D    Server::handlePaneMove -> Session::movePane / movePaneToTab / movePaneToNewTab   (C: MainWindow::markPaneDrop on TerminalArea::paneDropped; pane menu "Move to New Subtab": new_tab + subtab)
   pane.focus          C->D    lambda -> Session::focusPane              (C: TerminalArea::focusRequested, MainWindow::moveFocus)
+  pane.acknowledge    C->D    lambda -> Session::acknowledgePane (done -> idle, only the active tab's focused pane)   (C: MainWindow::acknowledgeSeenAgent)
   pane.info           C->D    Server::handlePaneInfo                    (C: MainWindow::closePane, fg_is_shell/fg_comm)
   pane.resize         C->D    Server::handlePaneResize -> Pane::resize  (C: TerminalView::sendResize)
   split.set_ratios    C->D    Server::handleSetRatios -> Session::setRatios   (C: TerminalArea::ratiosChanged -> MainWindow)
@@ -971,6 +973,7 @@ Agent status: the program's OSC 7501 -> VtTerminal::Impl::onProgramStatus -> Pan
   -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta
   -> DaemonClient::paneMeta -> MainWindow::storePaneMeta -> paneInfoChanged -> TabList::setPaneInfo (mostUrgentPane ->
   paintAgentState, updateAnimation) + TerminalArea::setAttentionPanes -> TerminalView::setAttention;
+  -> MainWindow::acknowledgeSeenAgent (done on the active tab's focused pane, window active) -> pane.acknowledge -> Session::acknowledgePane -> Pane::acknowledgeFocus -> idle;
   -> MainWindow::notifyAgentChange (entered needs_input/done and !paneVisible) -> Notifier::show -> DbusNotifier::send
   (Notify); click: ActivationToken + ActionInvoked -> Notifier::activated -> MainWindow::onNotificationActivated
   (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus).

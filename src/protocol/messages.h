@@ -50,6 +50,7 @@ inline constexpr QLatin1StringView kPaneSplit{"pane.split"};
 inline constexpr QLatin1StringView kPaneClose{"pane.close"};
 inline constexpr QLatin1StringView kPaneMove{"pane.move"};
 inline constexpr QLatin1StringView kPaneFocus{"pane.focus"};
+inline constexpr QLatin1StringView kPaneAcknowledge{"pane.acknowledge"};
 inline constexpr QLatin1StringView kPaneInfo{"pane.info"};
 inline constexpr QLatin1StringView kSplitSetRatios{"split.set_ratios"};
 

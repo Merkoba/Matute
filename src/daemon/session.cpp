@@ -705,6 +705,25 @@ std::expected<void, RpcError> Session::focusPane(protocol::PaneId paneId)
     return {};
 }
 
+std::expected<void, RpcError> Session::acknowledgePane(protocol::PaneId paneId)
+{
+    Pane* target = pane(paneId);
+
+    if (target == nullptr) {
+        return std::unexpected(noSuchPane(paneId));
+    }
+
+    const Tab* active = findTab(m_activeTab);
+
+    // A report that crossed a focus change is about a pane the user has
+    // left: its state stays for when they come back.
+    if (active != nullptr && active->focusedPane == paneId) {
+        target->acknowledgeFocus();
+    }
+
+    return {};
+}
+
 std::expected<void, RpcError> Session::setRatios(protocol::NodeId node, const std::vector<double>& ratios)
 {
     for (Tab& tab : m_tabs) {

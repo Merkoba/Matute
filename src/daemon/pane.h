@@ -128,6 +128,8 @@ public:
     // Agent status updates; emit metaChanged when something changed.
     void reportAgentState(protocol::AgentState state, const QString& agent, const QString& message);
     void acknowledgeInput();
+
+    // Focus arrived at the pane, or the user is in front of it.
     void acknowledgeFocus();
 
     // Signals the shell's process group (SIGHUP to close, SIGKILL to force).

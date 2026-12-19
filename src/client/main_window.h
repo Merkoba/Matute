@@ -425,6 +425,11 @@ private:
     // Withdraws notifications of panes that are visible now or gone.
     void withdrawSeenNotifications();
 
+    // The focused pane of the active window is in front of the user: an
+    // agent done there has been seen, so the daemon is told (pane.acknowledge)
+    // and the pane never keeps its done mark while the user is on it.
+    void acknowledgeSeenAgent();
+
     // A notification was clicked: raise the window (xdg-activation token)
     // and select the pane and its tab.
     void onNotificationActivated(protocol::PaneId pane, const QString& token);

@@ -23,6 +23,12 @@ were written up afterwards from the commit history.
   row leaves it collapsed. Before, the sidebar showed the subtabs of the
   group you were in and folded every other one by itself:
   `tabs.auto-collapse = true` brings that back.
+- **No green ring on the pane you are on**: an agent that finishes in the
+  focused pane while Matute's window is active is taken as seen, and one
+  that finished while you were in another window clears when you come
+  back. Before, it stayed green until you typed or left the pane and
+  returned.
+
 ### Fixed
 
 - **A layout's subtabs open where their tab does**: a subtab layout

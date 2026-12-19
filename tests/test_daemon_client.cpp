@@ -274,6 +274,7 @@ private Q_SLOTS:
     void tabSelectionAndClose();
     void newTabPicker();
     void agentBadgesAndAttention();
+    void focusedDoneIsAcknowledged();
     void stickyTabBell();
     void colorThemeMenuPreviews();
     void colorThemeMenuSaves();
@@ -2975,6 +2976,64 @@ void TestDaemonClient::desktopNotifications()
     QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
     QTRY_COMPARE_WITH_TIMEOUT(notifier->closed.size(), closedBefore + 1, 5000);
 
+    shutdownDaemon(window.daemon());
+}
+
+// A pane the user is on (focused, in the active window) doesn't keep a done
+// mark: the window tells the daemon it was seen. A done pane beside it, or
+// one behind another window, waits until the user is on it.
+void TestDaemonClient::focusedDoneIsAcknowledged()
+{
+    using matute::client::Action;
+    using matute::protocol::AgentState;
+    using matute::protocol::PaneId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.activateWindow();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+    const auto& area = window.terminalArea();
+    const PaneId first = area.focusedPane();
+
+    const auto notify = [&window](PaneId pane, const char* state) {
+        notifyAgent(window, pane, state, {});
+    };
+
+    // Finished in front of the user: working, then idle again by itself.
+    notify(first, "working");
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, first, AgentState::Working), 5000);
+    notify(first, "done");
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, first, AgentState::Idle), 5000);
+
+    // The pane beside the focused one keeps its mark until focus gets there.
+    window.runAction(Action::SplitRight);
+    QTRY_VERIFY_WITH_TIMEOUT(area.focusedPane() != first && area.viewFor(area.focusedPane()) != nullptr, 10000);
+    const PaneId second = area.focusedPane();
+    notify(first, "done");
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, first, AgentState::Done), 5000);
+    QTest::qWait(300);
+    QVERIFY(agentStateIs(window, first, AgentState::Done));
+    window.runAction(Action::FocusLeft);
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, first, AgentState::Idle), 5000);
+    window.runAction(Action::FocusRight);
+    QTRY_COMPARE_WITH_TIMEOUT(area.focusedPane(), second, 5000);
+
+    // Behind another window even the focused pane waits, until the user
+    // comes back to this one.
+    QWidget other;
+    other.show();
+    other.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isActiveWindow(), 5000);
+    notify(second, "done");
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, second, AgentState::Done), 5000);
+    QTest::qWait(300);
+    QVERIFY(agentStateIs(window, second, AgentState::Done));
+    window.activateWindow();
+    QTRY_VERIFY_WITH_TIMEOUT(window.isActiveWindow(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(agentStateIs(window, second, AgentState::Idle), 5000);
     shutdownDaemon(window.daemon());
 }
 

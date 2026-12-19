@@ -28,7 +28,8 @@ bool applyNotify(AgentStatus& status, protocol::AgentState state, const QString&
 // The user typed or pasted into the pane: acknowledges `done`.
 bool applyUserInput(AgentStatus& status);
 
-// Focus moved to this pane from a different one: acknowledges `done`.
+// Focus moved to this pane from a different one, or a client reports the
+// user in front of it (pane.acknowledge): acknowledges `done`.
 bool applyFocusArrived(AgentStatus& status);
 
 // An OSC 7501 program status report, what agents send by themselves (root

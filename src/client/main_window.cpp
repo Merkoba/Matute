@@ -878,6 +878,7 @@ void MainWindow::storePaneMeta(const QJsonObject& meta, bool live)
 
     if (live && info.agentState != previous) {
         notifyAgentChange(pane, previous);
+        acknowledgeSeenAgent();
     }
 }
 
@@ -965,6 +966,21 @@ void MainWindow::withdrawSeenNotifications()
         if (tabOf(pane) == 0 || paneVisible(pane)) {
             m_notifier->withdraw(pane);
         }
+    }
+}
+
+void MainWindow::acknowledgeSeenAgent()
+{
+    // A preview has no daemon, and its staged states are there to be shown.
+    if (m_preview || m_daemon->state() != DaemonClient::State::Attached || !isActiveWindow() || isMinimized()) {
+        return;
+    }
+
+    const protocol::TabLayout* active = findTab(m_layout.activeTab);
+    const auto found = active == nullptr ? m_panes.end() : m_panes.find(active->focusedPane);
+
+    if (found != m_panes.end() && found->second.agentState == protocol::AgentState::Done) {
+        m_daemon->request(method::kPaneAcknowledge, paneParams(found->first));
     }
 }
 
@@ -2712,6 +2728,7 @@ bool MainWindow::event(QEvent* event)
     // Coming back to the window: what is on screen now has been seen.
     if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
         withdrawSeenNotifications();
+        acknowledgeSeenAgent();
     }
 
     // Bound keys must not be eaten by any Qt shortcut first.
@@ -2948,6 +2965,7 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     m_area->applyLayout(layout);
     paneInfoChanged();
     withdrawSeenNotifications();
+    acknowledgeSeenAgent();
 
     // Follow the daemon's focus, unless the user is typing somewhere else
     // (renaming a tab, a dialog).

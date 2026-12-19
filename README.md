@@ -1025,8 +1025,11 @@ ring when it needs your input (and an amber line on top of that pane when the
 tab is split), a green ring when it is done. With `tabs.icons = false` the
 same states get a slot of their own: a spinner, a pulsing amber dot and a
 green check. A tab shows the most urgent state of its panes; hover the icon
-for the agent's message. The green ring stays until you look at the pane
-(switch to it from elsewhere) or type into it. When a pane needs input or finishes while
+for the agent's message. The green ring stays until you are on the pane:
+an agent that finishes in the pane you are on, with Matute's window active,
+shows no ring at all; one that finishes elsewhere (another tab, the other
+side of a split, or while you are in another window) keeps it until you go
+there or come back. When a pane needs input or finishes while
 you can't see it (another tab, or the window isn't focused), a desktop
 notification appears; clicking it raises Matute and selects that pane (if
 the compositor allows raising; otherwise the pane is selected for when you
