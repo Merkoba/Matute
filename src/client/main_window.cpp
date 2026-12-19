@@ -765,11 +765,13 @@ void MainWindow::runCustomButton(int index, bool middle)
     const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
 
     // A middle click runs the button's middle command, if it has one.
-    if (middle && !definition.middle) {
+    const std::optional<config::ButtonCommand> chosen = middle ? definition.middle : definition.click();
+
+    if (!chosen) {
         return;
     }
 
-    const config::ButtonCommand button = middle ? *definition.middle : definition.click();
+    const config::ButtonCommand& button = *chosen;
 
     switch (button.kind) {
     case config::ButtonDefinition::Kind::Action:

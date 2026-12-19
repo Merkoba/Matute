@@ -523,10 +523,10 @@ void ButtonsWindow::setPressEnter(bool enter)
         return;
     }
 
-    if (m_editMiddle) {
-        button->middle->enter = enter;
-    } else {
+    if (!m_editMiddle) {
         button->enter = enter;
+    } else if (button->middle) {
+        button->middle->enter = enter;
     }
 
     m_message.clear();
@@ -734,7 +734,15 @@ void ButtonsWindow::refresh()
         m_none->setChecked(!command);
         m_run->setChecked(run);
         m_matute->setChecked(command && !run);
-        m_kindPages->setCurrentIndex(!command ? 2 : (run ? 0 : 1));
+
+        // Pages: 0 = shell run, 1 = Matute action, 2 = none.
+        int page = 2;
+
+        if (command) {
+            page = run ? 0 : 1;
+        }
+
+        m_kindPages->setCurrentIndex(page);
 
         if (run) {
             setFieldText(m_shell, command->command);
