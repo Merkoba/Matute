@@ -1169,8 +1169,15 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
         });
     }
 
-    if (tab->has_value()) {
-        return m_session.movePaneToTab(*pane, **tab).transform(done);
+    if (const std::optional<std::uint64_t> destination = *tab; destination) {
+        return m_session.movePaneToTab(*pane, *destination).transform(done);
+    }
+
+    // The one destination left (checked above); the lookup keeps that plain.
+    const std::optional<std::uint64_t> beside = *target;
+
+    if (!beside) {
+        return std::unexpected(invalidParams(QStringLiteral("one of 'target', 'tab' or 'new_tab' is needed")));
     }
 
     static constexpr std::array<std::pair<QLatin1StringView, Session::PanePlace>, 5> kPlaces = {{
@@ -1182,13 +1189,13 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
     }};
 
     const QString place = params.value(QLatin1String("place")).toString();
-    const auto found = std::ranges::find(kPlaces, place, &std::pair<QLatin1StringView, Session::PanePlace>::first);
+    const auto* found = std::ranges::find(kPlaces, place, &std::pair<QLatin1StringView, Session::PanePlace>::first);
 
     if (found == kPlaces.end()) {
         return std::unexpected(invalidParams(QStringLiteral("'place' must be \"left\", \"right\", \"up\", \"down\" or \"swap\"")));
     }
 
-    return m_session.movePane(*pane, **target, found->second).transform(done);
+    return m_session.movePane(*pane, *beside, found->second).transform(done);
 }
 
 Server::Result Server::handlePaneSplit(const QJsonObject& params)

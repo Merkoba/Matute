@@ -307,7 +307,7 @@ std::optional<TerminalArea::DropZone> TerminalArea::dropZoneAt(protocol::PaneId 
             {1 - y, DropPlace::Down},
         }};
 
-        const auto nearest = std::ranges::min_element(edges, {}, &std::pair<qreal, DropPlace>::first);
+        const auto* nearest = std::ranges::min_element(edges, {}, &std::pair<qreal, DropPlace>::first);
         DropZone zone{.target = pane, .place = DropPlace::Swap, .area = area};
 
         if (nearest->first >= kDockBand) {

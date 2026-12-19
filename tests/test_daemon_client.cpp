@@ -270,6 +270,7 @@ private Q_SLOTS:
     void oscNotificationsAndAttach();
     void closingABusyPaneAsks();
     void findInScrollback();
+    void commandMarksAndCopies();
     void commandPaletteRunsActions();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
@@ -2652,6 +2653,80 @@ void TestDaemonClient::closingABusyPaneAsks()
 // The main menu by keyboard (Down, Enter runs New Tab), the About card
 // (Enter presses its focused Close), then Quit and Kill All Sessions: the
 // daemon goes away, the window closes and no new daemon is started.
+// Previous / Next Command mark the commands the shell marked (OSC 133), Copy
+// Command and Copy Command Output copy the marked one's (the last one's
+// without a mark), and a note says what happened.
+void TestDaemonClient::commandMarksAndCopies()
+{
+    using matute::client::Action;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
+
+    // Nothing marked by the shell yet: a note, no mark.
+    view->runAction(Action::PreviousCommand);
+    QTRY_VERIFY_WITH_TIMEOUT(view->noteText().startsWith(QStringLiteral("No commands here")), 5000);
+    QVERIFY(!view->markedCommand().has_value());
+
+    // The test shell answers each line with "got:<line>", so the marks in a
+    // line reach the terminal: two commands, each with a line of output.
+    const auto send = [&window, view](const QString& line) {
+        window.daemon().request(QStringLiteral("pane.send_text"), {{QStringLiteral("pane"), static_cast<qint64>(view->pane())}, {QStringLiteral("text"), line + QLatin1Char('\r')}});
+    };
+
+    const QString prompt = QStringLiteral("\x1b]133;A\x07$ \x1b]133;B\x07%1\x1b]133;C\x07");
+    send(prompt.arg(QStringLiteral("first")));
+    send(QStringLiteral("alpha"));
+    send(QStringLiteral("\x1b]133;D\x07") + prompt.arg(QStringLiteral("second")));
+    send(QStringLiteral("beta"));
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:beta")), 10000);
+
+    // Without a mark: the last command.
+    QGuiApplication::clipboard()->clear();
+    view->runAction(Action::CopyCommand);
+    QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(), QStringLiteral("second"), 5000);
+    QCOMPARE(view->noteText(), QStringLiteral("Copied command"));
+
+    // Previous Command marks the last one, then the one before it.
+    view->runAction(Action::PreviousCommand);
+    QTRY_VERIFY_WITH_TIMEOUT(view->markedCommand().has_value(), 5000);
+    const std::uint32_t second = view->markedCommand().value_or(0);
+    view->runAction(Action::PreviousCommand);
+    QTRY_VERIFY_WITH_TIMEOUT(view->markedCommand().value_or(second) < second, 5000);
+    const std::uint32_t first = view->markedCommand().value_or(0);
+
+    // The copies follow the mark.
+    view->runAction(Action::CopyCommand);
+    QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(), QStringLiteral("first"), 5000);
+    view->runAction(Action::CopyCommandOutput);
+    QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::clipboard()->text().contains(QStringLiteral("got:alpha")), 5000);
+    QVERIFY(!QGuiApplication::clipboard()->text().contains(QStringLiteral("got:beta")));
+    QVERIFY(view->noteText().startsWith(QStringLiteral("Copied output")));
+
+    // No command before the first: a note, the mark stays.
+    view->runAction(Action::PreviousCommand);
+    QTRY_COMPARE_WITH_TIMEOUT(view->noteText(), QStringLiteral("No earlier command"), 5000);
+    QCOMPARE(view->markedCommand(), std::optional<std::uint32_t>{first});
+
+    // Next Command goes forward, and past the last one the mark is gone.
+    view->runAction(Action::NextCommand);
+    QTRY_COMPARE_WITH_TIMEOUT(view->markedCommand(), std::optional<std::uint32_t>{second}, 5000);
+    view->runAction(Action::NextCommand);
+    QTRY_VERIFY_WITH_TIMEOUT(!view->markedCommand().has_value(), 5000);
+
+    // Typing drops a mark.
+    view->runAction(Action::PreviousCommand);
+    QTRY_VERIFY_WITH_TIMEOUT(view->markedCommand().has_value(), 5000);
+    QTest::keyClick(view, Qt::Key_X);
+    QVERIFY(!view->markedCommand().has_value());
+    shutdownDaemon(window.daemon());
+}
+
 void TestDaemonClient::findInScrollback()
 {
     matute::client::MainWindow window;

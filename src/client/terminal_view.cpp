@@ -1502,6 +1502,13 @@ void TerminalView::jumpToPrompt(bool backward)
         return;
     }
 
+    // A full-screen program (an editor, Claude Code) owns its screen: there
+    // are no shell commands on it to go to.
+    if (m_model.modes().altScreen) {
+        showNote(QStringLiteral("Commands are the shell\u2019s: not available in a full-screen program"));
+        return;
+    }
+
     QJsonObject params{
         {QStringLiteral("pane"), static_cast<qint64>(m_pane)},
         {QStringLiteral("direction"), backward ? QStringLiteral("previous") : QStringLiteral("next")},
@@ -1546,7 +1553,7 @@ void TerminalView::jumpToPrompt(bool backward)
         const qint64 row = found.toInteger() - moved;
         const qint64 top = m_model.viewTop();
 
-        if (row >= static_cast<qint64>(m_model.historyRows())) {
+        if (std::cmp_greater_equal(row, m_model.historyRows())) {
             returnToBottom();
         } else if (row >= 0 && (row < top || row >= top + m_model.rows())) {
             // Out of view: its prompt becomes the top row.
@@ -1562,6 +1569,13 @@ void TerminalView::jumpToPrompt(bool backward)
 void TerminalView::copyCommandText(bool output)
 {
     if (m_pane == 0) {
+        return;
+    }
+
+    // A full-screen program (an editor, Claude Code) owns its screen: there
+    // are no shell commands on it to go to.
+    if (m_model.modes().altScreen) {
+        showNote(QStringLiteral("Commands are the shell\u2019s: not available in a full-screen program"));
         return;
     }
 
