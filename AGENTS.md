@@ -1,6 +1,8 @@
 # Agent Guidelines
 
-**Read `CODEBASE_MAP.txt` first; keep it updated.** It says where every file, protocol method, command, keybinding and flow lives. Update it in the same commit as any change that adds, removes, renames or moves one of those.
+**Read `CODEBASE_MAP.txt` first; keep it updated.** It is a routing table: which file owns what, and where every protocol method, command, action and cross-process flow lives. Update it in the same commit as any change that adds, removes, renames or moves a file, RPC method, CLI command, action or cross-process flow.
+
+Keep the map small. One or two lines per file saying what it owns; no function or member lists, no descriptions of behaviour, no constants or timings. A change inside a file (a new function, a new option, a tweak) does not touch the map. Explanations of why something is done belong in a comment next to the code.
 
 ## Project Rules
 

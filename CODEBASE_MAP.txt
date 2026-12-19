@@ -1,1175 +1,385 @@
 MATUTE CODEBASE MAP
 ===================
-Read this first. Keep it accurate: update it in the same commit as any change
-that adds/removes/renames/moves a file, RPC method, command, keybinding or flow.
+Read this first. It is a routing table, not documentation: it says which file owns what and how a
+request crosses the processes. It does not list functions or describe behaviour; read the header
+(or grep) for that, and docs/ for design.
+
+Keeping it up to date: change it in the same commit that adds, removes, renames or moves a file, an
+RPC method, a CLI command, an action or a cross-process flow. Nothing else belongs here. One or two
+lines per file; a "why" goes in a comment next to the code, not in this file.
 
 OVERVIEW
 --------
 Four binaries talking JSON-RPC over one Unix socket (length-prefixed frames):
-  matuted   (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
-                          QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
-  matute    (src/client)  Qt Widgets GUI; attaches, renders, sends input. Frameless window: sidebar (tabs) + split terminals.
-  matutectl (src/ctl)     CLI for humans and scripts; blocking calls, no event loop.
-  matute-web (src/web)    The web client (docs/web.md): HTTP + WebSocket on 127.0.0.1, one mirror connection to the
-                          daemon per browser. Started by the daemon (web.enabled). Page: resources/web/.
-Shared: src/protocol (framing, JSON-RPC, layout tree), src/common (fds, logging, paths),
-        src/config (user settings: schema, config.toml checking, reference; GUI + matutectl).
-Screen clients: one GUI (takeover) + any number of mirrors (session.attach {"mirror"}, session.watch).
-Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp -> session.cpp -> pane.cpp.
+  matuted    (src/daemon)  headless; owns PTYs, shells, libghostty-vt state, layout, agent state.
+                           QtCore + QtNetwork only. Single-threaded, one QCoreApplication loop.
+  matute     (src/client)  Qt Widgets GUI; attaches, renders, sends input. Frameless window: title bar,
+                           sidebar (tabs), split terminals.
+  matutectl  (src/ctl)     CLI for humans and scripts; blocking calls, no event loop.
+  matute-web (src/web)     The web client: HTTP + WebSocket on 127.0.0.1, one mirror connection to the
+                           daemon per browser. Started by the daemon (web.enabled). Page: resources/web/.
+Shared libraries: src/protocol (framing, JSON-RPC, layout tree, screen wire types), src/common (fds,
+logging, paths), src/config (user settings; used by the GUI, matutectl and matute-web).
+Screen clients: one GUI (a second one takes over) + any number of mirrors (session.attach {"mirror"}).
+Start reading: docs/architecture.md, docs/protocol.md, then src/daemon/main.cpp -> server.cpp ->
+session.cpp -> pane.cpp.
 
 FILE INDEX
 ----------
 Root
-  CMakeLists.txt        Project (VERSION 2.1.0 = app version), options MATUTE_SANITIZE/BUILD_TESTS/BUILD_GUI/BUILD_WEB (off: no src/web, test_web, fuzz_web or Qt WebSockets)/BUILD_FUZZERS/WERROR,
-                        matute_target_defaults(target [NO_SANITIZE]) (warnings, -Werror unless MATUTE_WERROR=OFF, ASan/UBSan),
-                        -O1 for fuzz builds, version.h (configure_file), build_info target,
-                        systemd unit install (always lib/systemd/user, not LIBDIR: multiarch). src/client/CMakeLists.txt: icon resources, hicolor PNG rendering, desktop install.
-  cmake/version.h.in    -> build/<cfg>/generated/version.h (MATUTE_VERSION, MATUTE_BUILD_WEB 0/1) at configure time; include this for the version.
-  cmake/fetch_archive.cmake  matute_fetch_archive(): download + SHA256 check + unpack into build/_deps (reused across
-                        configures). Fallback for non-Nix builds: libghostty-vt tarballs when MATUTE_GHOSTTY_SRC is unset,
-                        toml++ 3.5.1 when no system toml++ >= 3.5.1 (src/config/CMakeLists.txt).
-  cmake/build_info.cmake  Generates build/<cfg>/generated/build_info.h (MATUTE_BUILD_COMMIT) every build; changes with
-                        each commit/dirty flip, so only the files that show the commit include it (daemon/ctl main, About).
-  flake.nix / flake.lock  Package preFixup: MATUTE_WRAPPER_ENV = what wrapQtAppsHook prefixes (stripped from panes'
-                        environments by stripWrapperEnvironment, src/daemon/pane.cpp). Inputs: nixpkgs, ghostty-vt-src + ghostty-vt-deps (libghostty-vt 1.0.2 tarballs);
-                        toml++ 3.5.1 (pkgs.tomlplusplus overridden: nixpkgs has 3.4.0, see comment) headers in the
-                        devShell and the package. devShell disables fortify
-                        hardening (the cc wrapper would add -O2 to Debug builds). Package uses MATUTE_GHOSTTY_CPU=baseline.
-                        Systems: x86_64-linux, aarch64-linux (perSystem / forAllSystems).
-                        Outputs: packages.default (wrapQtAppsHook), apps.default (GUI), apps.dev (./run.sh), devShells.default,
-                        overlays.default (pkgs.matute).
-  run.sh                Dev entry point (enters nix develop itself); see CLI section.
-  tools/gen_nerd_font_names.py  Regenerates src/config/nerd_font_glyphs.inc from the bundled Symbols Nerd Font (needs fontTools;
-                        run after updating the font).
-  check.sh              Full check the user runs occasionally: run.sh --test + --lint-all (+ --fuzz [SECS]).
-  .clang-tidy           Lint config (+ tests/.clang-tidy overrides); disabled checks listed with reasons.
-  AGENTS.md             Rules for agents: conventions, naming, spacing, comments.
-  README.md             What/install (Nix, NixOS, Arch, from source)/build/run/env/license.
-  CHANGELOG.md          What each version brought, newest first (add to the top section with every user-visible change).
-  LICENSE LICENSING.md THIRD_PARTY.md   GPLv3 text; dual-license explanation; dependency licenses.
-  prompt.txt            Original project brief (not committed).
-
-docs/
-  architecture.md       Design: processes, daemon loop, model, VtTerminal API usage, update flow, GUI plan, corrections to the brief.
-  protocol.md           Wire protocol: framing, JSON-RPC, every method/notification, screen update format, agent status (OSC 7501, matutectl notify).
-  web.md                The web client: using it (web.enabled, matutectl web, tailscale serve), what the page does, and how
-                        matute-web works (HTTP, token, mirror relay, method filter, backpressure).
-
-dist/
-  matuted.service.in    Optional systemd user unit (configured with the install bindir).
-  com.merkoba.Matute.desktop  Desktop entry (app id = QGuiApplication::desktopFileName); installed to share/applications.
-  arch/PKGBUILD         Arch matute-git package: pinned, checksummed libghostty-vt/toml++/Zig sources (offline build),
-                        MATUTE_WERROR=OFF, MATUTE_GHOSTTY_CPU=baseline. Versions/checksums mirror flake.nix + CMake.
+  CMakeLists.txt        Project + app version, MATUTE_* build options, matute_target_defaults (warnings,
+                        sanitizers), systemd unit install.
+  cmake/                version.h.in (-> generated version.h), build_info.cmake (-> build_info.h, the
+                        commit), fetch_archive.cmake (pinned downloads for non-Nix builds).
+  flake.nix             Package, devShell, pinned libghostty-vt / toml++ / qrcodegen sources.
+  run.sh                Dev entry point (enters nix develop, own dev daemon); see CLI COMMANDS.
+  check.sh              The full check the user runs: tests + lint (+ fuzz).
+  tools/gen_nerd_font_names.py  Regenerates src/config/nerd_font_glyphs.inc after a font update.
+  .clang-tidy           Lint config (tests/.clang-tidy overrides).
+  AGENTS.md README.md CHANGELOG.md LICENSE LICENSING.md THIRD_PARTY.md
+  docs/                 architecture.md (design), protocol.md (every method, wire formats, OSC 7501),
+                        web.md (the web client).
+  dist/                 systemd user unit, desktop entry, arch/PKGBUILD (versions mirror flake.nix).
+  img/                  README screenshots.
 
 resources/
-  licenses/*.txt        Full third-party license texts for About (:/licenses/): lgpl-3.0, libghostty-vt, highway-bsd-3-clause,
-                        simdutf-mit, uucode, unicode-3.0, wuffs-mit, translate-c-mit, tomlplusplus-mit, qrcodegen-mit, jetbrains-mono-ofl,
-                        inter-ofl, symbols-nerd-font (MIT + icon set list) with apache-2.0; gpl-3.0.txt is an
-                        alias of LICENSE.
-                        Copied verbatim from the pinned sources (lgpl-3.0 is the FSF text).
-  web/                  The web client, compiled into matute-web as :/web/ (list in src/web/CMakeLists.txt, paths in
-                        src/web/assets.cpp): index.html (tabs, info line + tools, terminal, key row, text field, gate card),
-                        app.css (dark/light tokens from client/theme.cpp, @font-face for /fonts/*), icon.svg,
-                        app.js (connection + web.auth, request/notify, checkConnection (web.ping) / dropConnection,
-                        gate, setLayout -> panes as tabs (renderTabs keeps each pane's element; tab icon: iconsFrom (web.ready
-                        "icons"), badgeOf/badgeKey/symbolFor/colorFor/automaticColor = client/tab_badge.cpp per pane; the tab's icon first), selectPane ->
-                        session.watch (none while hidden), applyUpdate/buildRow/applyStyle (rows as DOM, exact-width
-                        runs, isPlain), followCursor/resumeFollowing (state.follow: off while the cursor is scrolled out of view), layoutGrid (fit or chosen font, whole-device-pixel cells), history
-                        (pane.read_rows pages, history_dropped shifts; scrollPast: wheel / touch past an edge -> pane.input.mouse wheel (mouse_tracking; cellAt, "cells") / arrow keys (alt_screen + alt_scroll) / history open and close; updateTouchMode: .term.fits -> touch-action while nothing scrolls), sendKey/sendText, key row, Ctrl, keydown/paste
-                        on the terminal, theme, visualViewport).
-  fonts/*.ttf           Bundled fonts (also served to the web page as :/web-fonts/, src/web/CMakeLists.txt) (:/fonts/, list in src/client/CMakeLists.txt + src/client/fonts.cpp): JetBrains Mono 2.304
-                        (Regular/Bold/Italic/BoldItalic), Inter 4.1 (Regular/Medium/SemiBold), Symbols Nerd Font Mono 3.5.1.
-  icons/*.svg           Line icons (24 grid, 1.5 stroke, black, tinted at runtime): plus, x, chevron-down/left/right, check,
-                        chevron-up, go-back, filter, search, split-right, split-down.
-                        Compiled in as :/icons/ (src/client/CMakeLists.txt qt_add_resources).
-  icons/app-icon.png    Application icon, 1024 px source (README logo). Scaled to the hicolor PNGs at build time; the
-                        256 px render is compiled in as :/app/app-icon.png (window icon; Icon::AppIcon, drawn in the
-                        sidebar's main menu button, the About card and the empty-terminal state).
+  licenses/             Third-party license texts shown in About.
+  web/                  The web page (index.html, app.css, app.js, icon.svg), compiled into matute-web.
+  fonts/                Bundled fonts (JetBrains Mono, Inter, Symbols Nerd Font Mono); GUI and web page.
+  icons/                Line icons (SVG, tinted at runtime) + app-icon.png.
 
-third_party/qrcodegen/
-  CMakeLists.txt        QR Code generator 1.8.0 (Project Nayuki, MIT): MATUTE_QRCODEGEN_SRC or the pinned tarball
-                        (matute_fetch_archive), cpp/qrcodegen.cpp as the static target qrcodegen::qrcodegen (SYSTEM include,
-                        no warning flags). Only src/ctl/qr_code.cpp uses it.
-
-third_party/ghostty/
-  CMakeLists.txt        Downloads the pinned tarballs if MATUTE_GHOSTTY_SRC is unset (matute_fetch_archive), checks
-                        Zig is 0.17.x, copies the source to the build tree, runs `zig build [--system MATUTE_GHOSTTY_DEPS]`,
-                        imports libghostty-vt.a as ghostty::vt (SYSTEM includes, GHOSTTY_STATIC). ReleaseSafe for Debug.
+third_party/
+  ghostty/CMakeLists.txt    Builds libghostty-vt with Zig, imports it as ghostty::vt.
+  qrcodegen/CMakeLists.txt  QR Code generator as a static target; only src/ctl/qr_code.cpp uses it.
 
 src/common/   (library matute_common)
-  unique_fd.h/.cpp      UniqueFd (RAII fd, move-only), Pipe, makePipe(), setNonBlocking().
-  sys_error.h           SysError {what, errno}: error type for std::expected on syscalls.
-  peer_credentials.h/.cpp  peerCredentials(fd) -> {pid, uid} via SO_PEERCRED (daemon uid check, GUI daemon pid).
-  web_token.h/.cpp      The web client's access token: webTokenPath() (sessionFilePath()'s dir + /web-token),
-                        readWebToken/createWebToken (20 chars of a 31-letter alphabet, QRandomGenerator::system, 0600)/
-                        ensureWebToken, webTokenMatches (case/dashes/spaces ignored, constant time). matute-web + matutectl web.
-  logging.h/.cpp        Categories lcDaemon/lcIpc/lcUi/lcAgent/lcPty/lcWeb (matute.*), installLogging() (MATUTE_LOG, forces stderr).
-  runtime_paths.h/.cpp  runtimeDir(), clientSocketPath(), daemonSocketPath(), lockFilePath(), sessionFilePath() (MATUTE_STATE_DIR >
-                        an explicit MATUTE_RUNTIME_DIR > $XDG_STATE_HOME/matute), ensureRuntimeDir() (0700, owner check).
+  unique_fd             UniqueFd (RAII fd), Pipe, setNonBlocking.
+  sys_error.h           SysError: the std::expected error type for syscalls.
+  peer_credentials      SO_PEERCRED: pid + uid of a socket's peer.
+  web_token             The web client's access token: file, creation, constant-time matching.
+  logging               Log categories (matute.*), MATUTE_LOG.
+  runtime_paths         Socket, lock, session file and runtime dir paths.
 
-src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found uncached + version-checked; linked by matute_ctl, so GUI + matutectl)
-  settings.h/.cpp       config::Settings: every user setting with its default (member initializers, the only defaults);
-                        kBackgroundAnimations (background.animation values), Rgba (0xAARRGGBB), parseColor ("#rrggbb"/"#rrggbbaa"), formatColor; layouts (vector of
-                        LayoutDefinition, file order; not in kSpecs); keyBindings (map Action -> keys the file sets, not in
-                        kSpecs) + keysFor(action) (own list or the default); colorTheme (colors.theme); tabSymbols ([tabs.symbols]:
-                        lowercased word/name -> icon text, not in kSpecs); tabColors ([tabs.colors]: lowercased word/name -> kTabColors name, not in kSpecs).
-                        webEnabled/webPort/webReadOnly ([web]: the web client, docs/web.md).
-  color_themes.h/.cpp   ColorTheme {name, title, group (picker submenu; empty = default, top level), foreground, background,
-                        cursor, selection, palette}; kColorThemeCount + kColorThemeNames (colors.theme choices, derived from
-                        the table); kInterfaceThemes (interface.theme), kCursorShapes (cursor.shape) and kScrollbarModes (terminal.scrollbar) live in settings.h; kThemes data, group by group (Soft Dark, Vivid Dark, Light = published schemes; Colors,
-                        Pastel = Matute's own, one per hue, generated in OKLCH; Retro; High Contrast); colorThemes,
-                        findColorTheme, applyColorTheme(theme, settings, keep).
-  keybindings.h/.cpp    Action enum (client uses it as client::Action), kActionCount, kMaxKeysPerAction, tabNumber;
-                        kActions catalogue ActionSpec {action, name "new-tab", label, defaultKey "ctrl+shift+t", doc} in
-                        reference order; actionSpecs/actionSpec/findAction; parseKey (modifiers + one key, aliases, "++",
-                        typo suggestions) / formatKey (file syntax) / displayKey + displayKeyCaps ("PgDn"); defaultKeys;
-                        unsuitableKey (keys the terminal needs); withNeededShift (Ctrl+? -> Ctrl+Shift+?);
-                        formatKeysValue/formatKeyBinding (TOML).
-  buttons.h/.cpp        The user's own buttons (interface.buttons): ButtonDefinition {icon (a [tabs.symbols] value as written),
-                        Kind = ButtonKind Action/Layout/Run, command (action name / layout id / shell line), middle (optional ButtonCommand {kind, command, enter}: what a middle click runs, `middle = { ... }`), click(), enter (run: press Enter after it; false is
-                        written as `enter = false`)}; default = Go Back, New Tab, Command Palette, Split Down, Split Right (settings.h Settings::buttons); kMaxButtons, kMaxButtonCommand,
-                        buttonKindKey ("action"/"layout"/"run"), formatButtons (the TOML list, one inline table per line),
-                        buttonCompletionAt (cursor in an open icon or action string of a button; insideButtonsList) -> ButtonCompletion.
-  tab_symbols.h/.cpp    Tab icon symbols: NerdFontGlyph table (nerd_font_glyphs.inc, generated from the bundled font by
-                        tools/gen_nerd_font_names.py, sorted by name) + nerdFontGlyph (name, "nf-" prefix, bare name via kBareNameSets)
-                        / nerdFontHas / nerdFontGlyphName (code point -> first name; the icon picker); kWords built-in word -> glyph name (builtinTabSymbolWords, builtinTabSymbol: resolved once, a
-                        missing glyph drops the word); tabSymbolText (the value's icon text or nullopt, no suggestion search: the icon picker, per search), parseTabSymbol ([tabs.symbols] value: one char / name / code point;
-                        TabSymbolError with suggestion: closestGlyphName, closestMatch's rules over every glyph name without allocating (length + character-set prefilter, boundedDistance)); tabSymbolWords (letter runs, lowercased); tabSymbolCompletionAt (cursor in
-                        an open value of a tabs.symbols.<name> key: [tabs.symbols], [tabs] symbols.x, or dotted; or of layouts.<id>.icon) + tabSymbolCandidates
-                        (prefix match, shorter first, only the first `limit` sorted; the settings editor's completion).
-  layouts.h/.cpp        Tab layouts (LayoutDefinition::subtabs: other layouts by id opened as the tab's subtabs, kMaxLayoutSubtabs; config_file checkLayoutSubtabs + finish: unknown / own name / too many = Warning, ignored; formatLayout writes them): ShapeNode (Pane/SideBySide/Stacked, name, size %), parseShape (ShapeParser: recursive
-                        descent, "|" "/" "()" ":N", one operator per group, limits kMaxLayoutPanes/kMaxShapeDepth/
-                        kMaxShapeLength/kMaxLayoutText (within the daemon's template bounds), ShapeError {offset, length, message}), shapeRatios, shapePanes, LayoutPane
-                        {command (lines joined with "\n"), cwd, exec, hold}, LayoutDefinition {id, shapeText, shape, name, color (protocol::kTabColors; config_file layoutColor: unknown -> warning, ignored), icon ([tabs.symbols] value as written; config_file layoutIcon: unresolvable -> warning, ignored), cwd, focus, panes}, expandHome.
-  layout_edit.h/.cpp    Editing layouts without their text (the Layouts window): ShapePath (child indexes from the root),
-                        shapeNodeAt, shapePanePaths, formatShape (ShapeNode -> canonical shape text), splitShapePane (sibling in a
-                        group of that kind, else a group of two in place), removeShapePane (a group of one collapses; fitSizes
-                        rescales), setShapeSizes (whole percents summing to 100), uniquePaneName, normalizedLayout (only what the
-                        file would mean: pane details of shape panes, exec with a command, hold with exec, focus on a pane),
-                        formatLayout (LayoutDefinition -> its [layouts.<id>] + [.panes] TOML; tomlKey quotes non-bare keys).
-  schema.h/.cpp         tomlString (a TOML basic string literal); SettingSpec {table, key, Field (member pointer variant = type; Buttons = interface.buttons), minimum/maximum, choices (strings), Apply Live/NewPanes/
-                        Restart (describeApply),
-                        doc, name()}; kSpecs table (reference order); settingSpecs, settingTables, findSetting, describeType,
-                        formatValue (TOML literal) / formatAssignment (the full-name line `table.key = value`), editDistance (OSA) + closestMatch (typo suggestions),
-                        buildReference(user, overridden) -> Reference {text, entries (line ranges -> spec, or action for
-                        [keybindings]), entryAt}: settings as full-name lines (no [table] headers), then [keybindings] (every action + default, "Yours:" for the user's) and
-                        ending with the commented [layouts.<name>] documentation and example.
-  config_file.h/.cpp    The only toml++ user (header-only, TOML_EXCEPTIONS 0). Severity Error/Warning/Hint, Diagnostic {line,
-                        column, length (UTF-16), message, replacement (quick fix)}; parseSettings -> ParseResult {settings,
-                        diagnostics, present}: Checker (unknown tables/keys with suggestions, wrong table, top-level keys
-                        (settingOutsideTable: full name as the fix), misplacedSetting (a full name below a [section] header:
-                        settings tables, [keybindings], layouts and their panes, [tabs.symbols], [tabs.colors]), checkTabSymbols (tabs.symbols
-                        table via checkTable; values through parseTabSymbol, bad ones = symbolWarning + suggestion, ignored), checkTabColors
-                        (tabs.colors table; values through layoutColor, unknown = Warning + closest color, ignored),
-                        checkButtons/checkButton/checkCommandKey/checkButtonMiddle/checkButtonAction (interface.buttons; a middle that can't work is dropped, its button stays: wrong types = errors; no icon, unknown action,
-                        no or several commands = Warning, button ignored; a layout that doesn't exist is reported in finish via m_buttonLayouts),
-                        types, ranges, choices (unknown value = Warning, ignored; closest-match fix), colors, palette, same-as-default hints (against
-                        m_baseline: defaults + the file's colors.theme, applied first by applyTheme; "Same as the theme's"); checkLayouts/checkLayout/checkShape (shape
-                        errors mapped into the string)/checkLayoutPanes (layoutCommand: string or list; layoutFlag: exec, hold)/unknownLayoutKey; checkKeyBindings -> unknownAction (fix),
-                        checkActionKeys (string/list/"", parse errors, unsuitable keys, missing Shift warning + fix,
-                        duplicates, same-as-default hint; a bad key keeps the default), checkKeyConflicts (a key on two
-                        actions: error, dropped from the file's action)), Lines (code point -> UTF-16 columns);
-                        configDirectory/configFilePath ($MATUTE_CONFIG_DIR or XDG config + /matute/config.toml),
-                        readConfigText (missing = empty, 1 MiB cap), writeConfigText (QSaveFile, mkpath, through symlinks),
-                        newFileTemplate, insertSetting -> Insertion {text, position, inserted} (a full-name line `table.key = value`
-                        at the top level: insertTopLevelLine, after the last top-level value (lastTopLevelLine), else above the
-                        first header and its comment, else at the end; a table the file writes as [table] gets the key under
-                        its header, after its last value; sub-tables skipped, existing key = jump; insertAssignment does the
-                        work), insertKeyBinding (an action with its default keys under [keybindings], a section started at the
-                        end); isHeaderLine/collectHeaderLines (also setLayouts);
-                        setSetting (existing value replaced in place, else insertSetting; background switcher, color theme menu);
-                        unsetSetting (the setting's own lines removed so it follows its default again; fails inside an inline table; the Buttons window saving the default buttons);
-                        setLayouts(text, layouts) (the Layouts window's Save): the file cut into sections per table header
-                        (collectHeaderLines, comments right above a header belong to it), each layout owning its tables'
-                        sections; unchanged layouts keep their text, changed/new ones are formatLayout, all placed where the
-                        first one was (or at the end); refuses files with errors and layouts written as inline tables or
-                        dotted keys; the result is re-parsed and must give exactly these layouts and the same other settings.
+src/config/   (library matute_config: QtCore + toml++)
+  settings              config::Settings: every user setting and its default (the only place defaults live).
+  schema                kSpecs: the table of settings (type, range, choices, doc); the generated reference.
+  config_file           The only toml++ user. Parses and checks config.toml (diagnostics with quick
+                        fixes), reads/writes the file, edits it in place (setSetting, unsetSetting,
+                        insertSetting, setLayouts).
+  keybindings           Action enum + kActions (name, label, default key, doc); key parsing/formatting.
+  color_themes          The terminal color themes (colors.theme), by group.
+  buttons               The user's title bar buttons (interface.buttons).
+  tab_symbols           Tab icons: Nerd Font glyph names, built-in words, [tabs.symbols] values.
+  nerd_font_glyphs.inc  Generated glyph table (tools/gen_nerd_font_names.py).
+  layouts               Tab layouts: the shape syntax parser, LayoutDefinition.
+  layout_edit           Editing layouts as data and writing them back as TOML (the Layouts window).
 
 src/protocol/ (library matute_protocol)
-  frame.h/.cpp          FrameKind, kMaxFrameSize (16 MiB), encodeFrame(), FrameDecoder (incremental, bounded, sticky errors).
-  rpc.h/.cpp            JSON-RPC: Request/Notification/Response/RpcError/ErrorCode, parseMessage(), encodeRequest/Notification/Result/Error.
-  params.h/.cpp         Validated param readers: requireInt/optionalInt/requireId/optionalId/requireString/optionalString/optionalBool.
-  messages.h/.cpp       kProtocolVersion, method:: name constants (incl. kSessionConfigure, kSessionWatch, kPaneMove, kPanePromptRow, kPaneCommandText), kMaxAgentName/kMaxAgentMessage (agent.notify), AgentState (+agentStateName/agentStateFromString/urgency), PaneMeta (+RemoteLocation remote, program: foreground process unless the shell).
-  layout.h/.cpp         LayoutNode (n-ary split tree; leaf splitFrom: closing gives the share back to the split's origin), TabLayout (+ color, icon, collapsed: its group is folded in the sidebar, parent: the tab it is a subtab of; groups = a tab + the subtabs right after it, one level; layoutFromJson drops a parent that isn't the group before the tab),
-                        groupOf/groupRange/moveTabAmongSiblings (templates over any tab type with id + parent: the daemon's Tab, TabLayout; tab.move's sibling index),
-                        kTabColors/isTabColor (tab color names; unknown in JSON -> automatic), isTabIcon (one visible character, private use ok; else automatic), Layout, toJson/layoutFromJson, splitPane/removePane/normalize/
-                        setRatios/resetRatios (defaultRatios: template shares, 0 = added pane (1/n on reset), kept across split/close; else equal)/
-                        swapPanes (two panes trade places, in one tree or two; pane.move swap)/containsPane/panesInOrder/withinLimits (kMaxLayoutDepth/kMaxSplitChildren/kMaxLayoutTabs: parser
-                        bounds the daemon must stay inside) (pure, unit-tested); LayoutTemplate (tab.create "layout":
-                        split tree without ids, pane cwd/command ("\n" = lines)/exec/hold/focus) + toJson/layoutTemplateFromJson (TemplateLimits: tab.create's by default, kSavedTabLimits for the session file; kMaxTemplatePanes,
-                        kMaxTemplateDepth, kMaxTemplateText, one focus).
-  screen.h/.cpp         Wire types for screens and input: Rgb, Style (styleflag::), Run/Line, Cursor, Modes, ScreenColors,
-                        ScreenUpdate, RowsPage, TerminalTheme, KeyInput (mods::), TextInput, MouseInput, FocusInput,
-                        ReadRowsRequest, SelectionRequest (optional history_dropped), SearchMatch/SearchResult (pane.search; kMaxSearchText,
-                        kMaxSearchMatches), CellRequest + Hyperlink {uri, spans} (pane.hyperlink; kMaxHyperlinkUri, kMaxHyperlinkRows); toJson/fromJson with bounds checks; grid limits kMaxGrid*;
-                        ScreenUpdate::toBinary/fromBinary (kind 0x02 payload, BinaryWriter/BinaryReader, Latin-1 runs).
+  frame                 Frame encoding, incremental bounded decoder.
+  rpc                   JSON-RPC messages: parse and encode.
+  params                Validated parameter readers.
+  messages              kProtocolVersion, method name constants, AgentState, PaneMeta.
+  layout                The split tree, tabs and subtab groups, layout JSON, LayoutTemplate (tab.create
+                        "layout", the session file); pure tree operations and their limits.
+  screen                Wire types for screens and input (JSON + the binary screen update), with bounds.
 
 src/daemon/   (library matute_daemon + executable matuted)
-  main.cpp              Arg parsing (--detach/--version), runtime dir, instance lock, SignalPipe, Session, SessionStore (none with
-                        MATUTE_SESSION_RESTORE=0), Server, WebBridge (Server::webAccessChanged -> configure),
-                        reapChildren() (WebBridge::handleChildExit first, else Session::handleChildExit).
-  web_bridge.h/.cpp     WebBridge: runs matute-web as a child while web_enabled (posix_spawn, --port N --with-parent),
-                        findProgram (next to matuted, ../web/ in the build tree, $PATH), configure (start/stop/restart
-                        on a port change), handleChildExit (restart with backoff, kMaxRestarts, kStableMs).
-  lifecycle.h/.cpp      detach() (double fork, setsid, close fds, readiness pipe), reportReady(), acquireInstanceLock() (flock).
-  signal_pipe.h/.cpp    SignalPipe: self-pipe for SIGCHLD/TERM/INT/HUP -> childStateChanged/terminationRequested; ignores SIGPIPE.
-  pty.h/.cpp            PtyProcess::spawn (forkpty+execve, async-signal-safe child), resize (TIOCSWINSZ), foregroundProcessGroup,
-                        signalGroup; loginShell(), resolveShell(configured) ($MATUTE_SHELL > setting via $PATH > login shell),
-                        processName(), processWorkingDirectory().
-  vt_terminal.h/.cpp    VtTerminal: the ONLY libghostty-vt user. create() (options + callbacks + scrollback lines), write, resize, title, rawPwd,
-                        encodeKey (kKeyCodeNames: W3C code -> GhosttyKey), encodeMouse, paste (PasteSource), encodeFocus,
-                        plainText/selectionText (formatter; shifted by rows dropped since the client's history_dropped), setTheme (OPT_COLOR_*), collectDamage + buildUpdate
-                        (render state -> ScreenDamage -> protocol::ScreenUpdate), readRows (grid refs, scrollback pages),
-                        historyDropped counter (tracked grid ref on the active area's top row; rows pruned from a full scrollback);
-                        setDefaultCursorStyle (OPT_DEFAULT_CURSOR_STYLE, cursor.shape); search (ghostty_search one-shot -> SearchResult,
-                        oldest first); hyperlinkAt + Impl::hyperlinkUri (OSC 8 target of a cell and the cells sharing it, across wraps);
-                        historyText (last rows as VT text, SGR only; empty on the alternate screen) / restoreHistory (replay + reverse-video
-                        note, PTY writes dropped) / free sanitizeHistory (decoded as UTF-8 first; text, tabs, line ends and SGR only) for the saved scrollback.
-                        Internals: StyleTable (per-message style dedup), RowBuilder (cells -> runs, blank compaction).
-                        VtCallbacks, ProgramStatusReport (OSC 7501; Kind permission/question/auth).
-                        OSC 133 marks (the library keeps them per row and cell): promptRow (nearest command's prompt row above/below, or from the end; never the prompt waiting for input; Impl::promptMark,
-                        promptAtOrAbove, promptBelow), commandText (CommandPart Command: Impl::typedCommand = the input cells, right prompt
-                        cut, or lastCommandLine from OSC 133 C for the last command; Output: Impl::commandOutput = ghostty_terminal_select_output;
-                        kMaxCommandText).
-  pane.h/.cpp           Pane (QObject): PaneSpawnOptions (shell, scrollbackLines from the GUI; command = "shell -c", a layout's exec pane, m_runsCommand; hold = stays after the command ended until Enter, m_held, hasExited); PtyProcess + VtTerminal, non-blocking read loop (256 KiB budget), input buffer + write
-                        notifier, handleKey/Text/Paste/Mouse/Focus (client input -> encoders -> PTY), typeCommand (layout
-                        command lines + Enter), command()/holds() (what restarts an exec pane on restore), runningProgram()
-                        + checkProgram (m_programTimer: kProgramCheckMs after output, metaChanged when the program or the /proc directory changed), meta()/title()/
-                        currentDirectory()/foregroundCommand(), agent acks, handleChildExit(); decodeOsc7Path(), decodeOsc7Remote()
-                        (PaneMeta.remote when OSC 7 names another host).
-  agent_state.h/.cpp    AgentStatus + pure transitions: applyNotify (matutectl notify)/UserInput/FocusArrived/ProgramStatus (OSC 7501, what agents send by themselves;
-                        a blocked report without a message gets its kind's word, blockedKindText)/PromptStart (working/needs_input -> idle),
-                        sanitizeAgentText.
-  session.h/.cpp        Session: tabs -> LayoutNode -> panes; Tab::parent (subtabs; groups kept contiguous); Tab::collapsed + setTabCollapsed (a folded group, on the tab heading it), promoteTab (a subtab heads its group); TabSpec + createTab's `subtabs` (a group opened at once: same directory, all or nothing, the tab stays active; tab.create "subtabs" via server.cpp tabSpecFromJson, protocol::kMaxTabSubtabs); createTab (optional LayoutTemplate via buildTemplate: spawns
-                        depth-first, rolls back on failure, normalize; name -> customName, color, icon; parent -> a subtab after the group's last tab)/setTabParent (into a group with its own subtabs, or 0 = out, after the group)/moveTab (protocol::moveTabAmongSiblings)/movePaneToNewTab(pane, subtab)/detachPane (a tab that goes: first subtab heads the group, inheriting name/color/icon; active tab stays in the group)/splitPane/closePane/movePane (PanePlace Left/Right/Up/Down/Swap beside a target pane of any tab; trial copy against withinLimits)/movePaneToTab/movePaneToNewTab (detachPane: out of its tab's tree, pane alive; acknowledgeMovedFocus)/closeTab/renameTab/setTabColor/setTabIcon/moveTab/activateTab/
-                        focusPane/acknowledgePane (pane.acknowledge: done seen by a client)/setRatios/layout(), setTheme (client colors, also applied to new panes; false if unchanged), setShell/
-                        setScrollbackLines (new panes), setCursorStyle (every pane, now and later); owns panes (retired
-                        panes destroyed next loop turn). addTab (shared by createTab and restore), snapshot()/snapshotNode
-                        (tabs -> SavedSession: names, colors, icons, trees + ratios, pane cwd, exec command/hold, focus), restore(SavedSession)
-                        (tabs appended, saved active tab if the session was empty; with a HistoryLoader each new pane first
-                        replays its saved text), paneExited (a process ended by itself).
-  session_store.h/.cpp  The session file (saved tabs): SavedTab {name, color (unknown -> automatic), icon (not isTabIcon -> automatic), LayoutTemplate, history (file name per pane), collapsed (the group it heads is folded), subtab (of the nearest tab before it that isn't one; parseSession: a subtab whose tab was skipped stands in for it)}, SavedSession {tabs, activeTab, skippedTabs},
-                        SavedHistory {text, note} + HistoryLoader, historyFileName / isHistoryFileName ("pane-<id>.vt"), kSavedHistoryRows;
-                        setHistoryEnabled (session.restore-scrollback; off = files removed), historyDirectory (<state>/scrollback, 0700),
-                        writeHistory(HistoryScope) (panes with output since their last file: m_unsaved; every kHistoryIntervalMs and at
-                        finish; a session write only writes panes without a file yet, m_onDisk), writePaneHistory (also from onPaneExited:
-                        a pane's last text as its process ends), pruneHistory (after a session write: files of panes that are gone or
-                        that this daemon never wrote; not on pane removal, so shells dying just before a shutdown keep theirs),
-                        loadHistory, removeHistory (after a restore: the files carry the old pane ids),
-                        kSessionFileVersion (independent of the protocol version), serializeSession/parseSession (indented JSON;
-                        protocol::kSavedTabLimits, broken tabs skipped). SessionStore (QObject): setEnabled (session.restore from
-                        the GUI; off = file untouched), scheduleWrite (layoutChanged/paneMetaChanged, 1 s) / onPaneExited (3 s,
-                        m_paneExited) -> write (QSaveFile, 0600, skipped when unchanged), restoreOnce (first attach of a daemon,
-                        never after its own first write; unusable or partly restored file -> keepAside ".bad"), finish (shutdown:
-                        last write before the panes are killed, skipped when a pane just exited).
-  client_connection.h/.cpp  ClientConnection: one socket, FrameDecoder, request/notification signals, sendBinary (kind 0x02),
-                        backpressure (4 MiB/1 MiB).
-  screen_flusher.h/.cpp ScreenFlusher: screen.update to every attached client. Per pane (PaneState): touched + render hold
-                        (1 s safety) + the last snapshot's ScreenDamage (collected once per flush); per client and pane
-                        (ClientPane): the damage still owed (ScreenDamage::merge) + unsent + seq + last sent Header.
-                        addClient(client, binary, Follow::ActiveTab | Watched)/removeClient/watch(client, panes);
-                        16 ms QTimer stopped while idle (first change flushes at once); a GUI is sent the active tab
-                        (updateVisibility -> full snapshot), a mirror what it watches; colorsChanged (new theme: full
-                        snapshot of the panes clients see at once); a congested client is skipped (resumes on drained)
-                        without holding the others; a mirror gets at most one update per pane per kMirrorIntervalMs;
-                        binary or JSON per client.
-  server.h/.cpp         Server: QLocalServer (SO_PEERCRED check, chmod 0600), checkSocket (every kSocketCheckMs: socket file gone or
-                        another daemon's + no connection -> shutdown; Replaced -> SessionStore::abandon, closeSocket doesn't unlink),
-                        handler table, SessionSettings +
-                        parseSessionSettings/applySessionSettings (attach + session.configure; restore_session -> SessionStore::setEnabled,
-                        restore_scrollback -> setHistoryEnabled, cursor_shape -> Session::setCursorStyle; true = redraw the visible panes),
-                        handleSearch (pane.search -> VtTerminal::search), handleHyperlink (pane.hyperlink -> VtTerminal::hyperlinkAt),
-                        handlePaneMove (pane.move -> Session::movePane/movePaneToTab/movePaneToNewTab), handlePromptRow (pane.prompt_row -> VtTerminal::promptRow), handleCommandText (pane.command_text -> VtTerminal::commandText),
-                        handleAttach -> SessionStore::restoreOnce (before the create_tab_if_empty tab), input notification handlers
-                        (registerInputHandlers, inputTarget: the GUI and mirrors only), GUI slot m_attached (takeover) +
-                        m_mirrors (attachMirror, isMirror, handleWatch = session.watch -> ScreenFlusher::watch; pane.resize
-                        refused), syncReceivers/attachResult (one sent-layout/meta cache for all attached clients),
-                        web_enabled/web_port -> webAccessChanged signal, web_read_only -> m_webReadOnly (inputTarget refuses mirrors; attachMirror "read_only"), hello's "mirrors",
-                        layout/meta/bell/notification notifications to all (notifyAttached), clipboard to the GUI only, shutdown (SessionStore::finish, SIGHUP -> 1 s -> SIGKILL).
+  main.cpp              Startup: args, runtime dir, instance lock, wiring, child reaping.
+  lifecycle             Detaching (double fork), readiness pipe, instance lock.
+  signal_pipe           Self-pipe for SIGCHLD/TERM/INT/HUP.
+  pty                   forkpty + exec, resize, foreground process, shell resolution.
+  vt_terminal           VtTerminal: the ONLY libghostty-vt user. Terminal state, input encoding, screen
+                        snapshots and damage, scrollback rows, search, OSC 8 links, OSC 133 commands,
+                        OSC 7501 status reports, saved history text.
+  pane                  Pane: one PTY + VtTerminal; read/write loops, input handling, metadata.
+  agent_state           Agent status and its pure transitions (notify, OSC 7501, input, focus, prompt).
+  session               Session: tabs, subtab groups, split trees, panes; every layout operation;
+                        snapshot and restore.
+  session_store         The session file and the saved scrollback files: format, autosave, restore.
+  client_connection     One client socket: decoding, sending, backpressure.
+  screen_flusher        screen.update scheduling per client and pane (GUI: active tab; mirror: watched).
+  server                Server: the socket, the handler table (registerHandlers), session settings,
+                        attach/takeover/mirrors, notifications, shutdown.
+  web_bridge            Runs matute-web as a child while the web client is on.
 
-src/client/   (library matute_client + executable matute)
-  main.cpp              QApplication setup (org/app names, desktop file name, window icon, style sheet, TipGuard), MATUTE_CONFIG_DIR
-                        -> QSettings path, startupSettings (interface.scale -> QT_SCALE_FACTOR around the QApplication
-                        constructor, then restored; theme::setInterfaceScale; interface.theme -> theme::setInterfaceTheme before
-                        any widget), MainWindow (start() loads config.toml).
-  render_icons.cpp      Build tool matute_render_icons (not installed): app-icon.png -> build/<cfg>/hicolor/NxN/apps PNGs.
-  icons.h/.cpp          Icon enum, iconPixmap (QSvgRenderer or scaled PNG for AppIcon, tinted via SourceIn,
-                        QPixmapCache), paintIcon (device-pixel
-                        snapped, uses the paint engine's device DPR).
-  controls.h/.cpp       Painted primitives: HoverFader (eased 0..1 hover), mix(), paintShadow/paintCard, IconButton
-                        (tooltip "Name  Shortcut" + optional hint line, middleClicked, setTint: icon in a theme color, setGlyph: a symbol
-                        font character or a letter instead of the line icon), TipAbove (watched widgets' tooltips centered above them, own
-                        QLabel styled by theme::toolTipStyle; for the bottom-of-window switcher), TipGuard (app event
-                        filter, main.cpp: every Qt::ToolTip window input-transparent, kept clear below the cursor or
-                        flipped above it at the window's bottom, so Wayland tips don't land on the pointer), TextButton
-                        (Flat/Normal/Destructive/Primary, focus ring; faded while disabled), ColorPicker (row of tab color swatches, Automatic first;
-                        colorPicked; click / Left / Right; swatch tooltips; the Layouts window's Tab color), CheckBox (painted box + label,
-                        accent fill + check while checked).
-  title_bar.h/.cpp      TitleBar (top of the window, interface.titlebar): AppHeader menu button, ActionButtons
-                        right of it (actions(); refreshShortcuts covers both), centered info
-                        (TitleInfo via makeTitleInfo(PaneInfo, index, count) from MainWindow::updateTitle -> setInfo:
-                        title, location ~/dir or host:/dir, hidden when mentionsPath in the title, "2/3" pill, agent
-                        status dot + agentSummary; cut status -> pill -> location (ElideLeft) -> title, tooltip with
-                        everything when cut (event QEvent::ToolTip on m_infoRect); title muted when inactive),
-                        WindowButton minimize / maximize-restore / close (danger hover); empty area drag ->
-                        startSystemMove, double-click -> toggle maximize; window event filter (WindowStateChange icon,
-                        ActivationChange repaint).
-  main_window.h/.cpp    MainWindow: frameless; TitleBar over Splitter(sidebar | TerminalArea) + WindowFrame grips;
-                        updateTitleBar (interface.titlebar, kept in fullscreen; sidebar header otherwise),
-                        menuButton() (title bar's or sidebar's AppHeader, the main menu's anchor), newTabButton() (title bar's or
-                        sidebar's ActionButtons New Tab, the layout picker's anchor; both ActionButtons connected in one loop,
-                        Go Back dimming set on both); runAction (window-level
-                        actions: tab.create/pane.split/pane.close/tab.activate cycleTab, ToggleSidebar); TabList requests ->
-                        activateTab/closeTab/tab.rename/tab.move/splitPane; m_panes (PaneInfo per pane, from pane.meta);
-                        pane.bell -> TabList::flashBell(tabOf(pane)) (+ markBell on inactive tabs when tabs.bell = "sticky", ignored on "off"); closeTab (tab.close_info -> confirmation; askWhenIdle
-                        false for middle-click: no running -> closes at once), closeTabs (one tab.close_info per tab ->
-                        one "Close N tabs?" confirmation -> tab.close each), closePane
-                        (last pane -> closeTab with tabs.confirm-close; pane.info fg_is_shell false -> confirmation); createConfirmation,
-                        showOverlay (one at a time, grips on top), overlay(); openNewTab (layout picker or NewTab)/newTabWithLayout
-                        (ctl::tabCreateParams, layouts/recent; the picker ends with "Edit Layouts…"); saveTabAsLayout (palette "Save Tab as Layout…": ctl::layoutFromTab of the active tab -> LayoutsWindow::addDraftLayout); goBack/attentionTarget/updateGoBackButtons (m_attentionSince, m_attentionOffered: panes in needs_input/done come before the visit order, each once); markPaneDrop/clearPaneDrop (a pane header dragged: TerminalArea::dropZoneAt or TabList::paneDropAt -> the pane.move params + the marks; TerminalArea::paneDropped sends pane.move); openLayouts (one LayoutsWindow,
-                        WA_DeleteOnClose; its settingsRequested -> openSettings), layoutsWindow(); openMainMenu (PopupMenu below the header, or
-                        top-left with the sidebar hidden; header double-click passes through; Minimize/Maximize/Close Window only when interface.titlebar = false; no hooks items: removed in 2.0),
-                        popupAtMenuButton (m_menu at the main menu's anchor); openColorThemeMenu (the default theme, then a
-                        submenu per ColorTheme::group, current ✓ and preselected inside its group, disabled note when
-                        [colors] keys override it; items' highlight -> previewColorTheme (unsaved: theme::setSettings +
-                        applySettings + configureSession); m_colorThemeMenu: PopupMenu::highlightCleared or closed without
-                        itemChosen -> previewColorTheme({})) -> setColorTheme;
-                        configureSession(previous theme) (session.configure, then TerminalArea::refetchHistory if the colors changed);
-                        openPaneContextMenu (right-click pane menu: Copy/Paste/Copy Command/Copy Command Output/Split/Zoom/Close), openDividerMenu (right-click divider menu in m_paneMenu: Reset/Reset All/Left|Top, Half, Right|Bottom; findSplit), showAbout, confirmQuitAll
-                        (daemon.shutdown {kill_sessions} -> DaemonClient::stop -> close); openCommandPalette (PaletteItems: every
-                        action but itself -> runActionInFocus (the focused view's runAction or runAction), "Go to Tab: …", "New Tab: <layout>", "Save Tab as Layout…",
-                        "Run: <command>" per run button, "Buttons…", About; recent rows first: kRecentCommandsKey + rememberCommand
-                        (itemRun; the last kMaxRecentCommands labels); again = close) + commandPalette();
-                        updateCustomButtons (interface.buttons -> both ActionButtons::setButtons; applyUserSettings), runCustomButton(index, middle)
-                        (the click's command, or with middle the button's middle command if any: action -> runActionInFocus, new-tab -> openNewTab, layout -> newTabWithLayout,
-                        run -> TerminalView::runCommand(command, enter)), openButtons /
-                        buttonsWindow() (one ButtonsWindow, WA_DeleteOnClose; main menu "Buttons…", palette); runAction Find -> focused view's openFind; connection cards:
-                        onStateChanged -> updateConnectionCard -> createConnectionCard(state, detail) (Disconnected: Reconnect,
-                        retries continue; TakenOver: Reattach Here; Incompatible: Restart Daemon… -> confirmRestartDaemon ->
-                        DaemonClient::restartDaemon, error card on failure); last terminals stay behind the card;
-                        keyPressEvent/event
-                        (bindings when no terminal has focus); QSettings window/size, window/maximized, sidebar/width,
-                        sidebar/visible; statusText per DaemonClient state; title from pane.meta (updateTitle); OSC 52
-                        pane.clipboard -> QClipboard; preview(layout, panes) for screenshots (no daemon);
-                        storePaneMeta (agent fields; live changes -> notifyAgentChange) -> paneInfoChanged (TabList +
-                        TerminalArea attention); paneInfo(); notifications: setNotifier/notifier, paneVisible,
-                        notifyAgentChange, notifyFromPane (OSC 9/777, not from_agent; also flashes/marks tab bell on inactive tabs per tabs.bell), withdrawSeenNotifications (layout,
-                        ActivationChange), paneInFront (the active tab's focused pane, window active, attached, not a preview), storePaneMeta keeps a live done arriving there as idle + pane.acknowledge (no green flash), acknowledgeSeenAgent (a done found there on layout / ActivationChange -> pane.acknowledge), onNotificationActivated (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus);
-                        settings: m_settings (SettingsStore), applyUserSettings
-                        (theme::setSettings -> TerminalArea::applySettings -> session.configure), updateSettingsBanner,
-                        openSettings(line, column) (one SettingsWindow, WA_DeleteOnClose), eventFilter (banner position);
-                        setBackgroundAnimation / setColorTheme -> writeSetting (config::setSetting on the file text ->
-                        SettingsStore::save);
-                        desktopNotifications setting gates notifyAgentChange/notifyFromPane (+ notifications.done / needs-input for
-                        agent changes, notifications.programs for OSC 9/777); free matutectlPath() (sibling as invoked, build tree,
-                        $PATH). matute_client links matute_ctl.
-  sidebar.h/.cpp        AppHeader (app icon + wordmark, setWordmarkVisible/fullWidth: icon only when hidden; paintMark: icon pops on hover / menu open (m_open), wiggles once on enter (m_wiggle), tilted while open; click -> menuRequested, drag ->
-                        startSystemMove, double-click -> toggle maximize); Sidebar (header row m_headerRow = AppHeader + actions() ActionButtons + empty drag area
-                        (eventFilter: drag -> startSystemMove, double-click -> maximize); setHeaderVisible: off while the title bar has
-                        the menu and the buttons, the filter row then gets the top padding; on: minimum width fits the row's icons;
-                        fitHeaderRow on the row's resize shows the wordmark only when the full row fits), filter field
-                        (filterField: textChanged -> TabList::setFilter, Up/Down -> moveHighlight, focus out -> clearHighlight, Enter -> finishFilter(true), Escape clears or
-                        finishFilter(false), filterResetRequested -> clear) + filter button (Icon::Filter -> showFilterMenu: filterMenu() PopupMenu of kFilterChoices below the button, an item types ">mode" into it, Clear Filter), tab list, BackgroundSwitcher at the bottom);
-                        backgroundSwitcher().
-  tab_badge.h/.cpp      TabBadge {text, symbol, color}: tabBadgeKey (custom name, else the focused pane's cwd's last segment,
-                        "~" / "/"), tabBadge (the tab's own icon (TabLayout::icon) first; automatic name: PaneInfo::program's symbol; then the key's: [tabs.symbols]
-                        whole key, home/root, [tabs.symbols] words, built-in words (config/tab_symbols.h); glyphs the bundled
-                        font can't draw (QRawFont, drawable) are skipped; else first letter/digit; color: the tab's, else
-                        colorFor ([tabs.colors] whole key, then words), else automaticTabColor = FNV-1a of the key, never the program);
-                        iconBadge (an icon text as it shows: letter uppercased, or a drawable glyph; the icon picker).
-  buttons_window.h/.cpp ButtonsWindow (top-level; main menu / palette "Buttons…"): interface.buttons without writing it. Side list
-                        (icon + what it does; New, Move Up/Down, Remove), editor (TabIconField -> openIconPicker; "A shell command"
-                        field + "Press Enter after typing it" CheckBox (setPressEnter) / "Click" | "Middle click" (setEditingMiddle: which command the controls edit; edited(); "Nothing" = clearMiddle) / "A Matute command": search field + list of every action and "New Tab: <layout>", fillCommands), bar
-                        (status = problem() or the last save's error, Restore Defaults (restoreDefaults: Settings{}.buttons, unsaved), Revert, Save Ctrl+S: config::setSetting on the store's text, or config::unsetSetting when the buttons are the defaults (not written, so they follow later defaults) ->
-                        SettingsStore::save); addButton/removeButton/moveButton/setIcon/setCommand/save/revert; unsaved changes
-                        confirm on close; onFileReloaded reloads unless edits are pending.
-  icon_picker.h/.cpp    IconPicker (search QLineEdit + IconGrid of glyph cells (kColumns x kVisibleRows, wheel scrolls rows) + name
-                        (typing is searched kSearchDelayMs after the last key: m_rebuildTimer; flush() / items() / currentIndex() / value() / the arrow and Enter keys search at once)
-                        label; empty: builtinItems = built-in words' glyphs; typed: parseTabSymbol's exact value, then
-                        tabSymbolCandidates; Up/Down a row, Left/Right an item on an empty field, Enter / double-click -> chosen;
-                        value() = highlighted cell's [tabs.symbols] value; setValue takes a value or a glyph (shown by name));
-                        createIconPickerDialog (Overlay: Cancel / Automatic (left out with automatic = false: a button's icon) -> done("") / Choose -> done(value), Enter presses
-                        Choose, disabled without a highlight); TabIconField (square button: icon on a tint of the tab color, or the
-                        slashed ring of automatic, red-edged when the font can't show it; tooltip names the value; click -> the owner
-                        opens the picker; the Layouts window).
-  tab_list.h/.cpp       TabList: subtabs (m_matching = tabs the filter keeps = visibleTabs(); m_visible = rows via buildRows: non-subtabs + the subtabs of the groups groupFolded leaves open (TabLayout::collapsed; with tabs.auto-collapse every group but m_activeGroup, the active tab's), or the matches while filtering; folding by hand: foldRect/foldButtonRect (chevron left of the x, shown with it; tooltip) -> collapseRequested, settingsChanged rebuilds the rows; folded group row: painted active while one of its tabs is (rowOf), foldedSubtabs "+N" pill, rowUrgentPane/rowHasBell roll-up,
-                        foldedRowTarget = where a click on it goes (the tab whose agent waits or is done, else one with a bell, else groupTarget/m_lastInGroup: the one used last), withFolded = what its x closes (closeSelectedRequested); rowRectAt indents subtab rows (kSubtabIndent), paintGroupRails draws a line down that indent in groupColor (the tab's icon color; muted with tabs.icons off; none while filtering); paintBadge: a subtab without a color wears its parent's; drag among siblings: dragRange, m_foldAll folds every group while a non-subtab is dragged, endDrag;
-                        menu: New Subtab -> subtabRequested, Collapse Group / Expand Group -> collapseRequested, Move Out of Group / Make Subtab Of submenu -> parentRequested, Promote to Parent -> promoteRequested). Painted rows (state slot: paintAgentState of mostUrgentPane -> spinner/pulsing dot/check,
-                        else sticky bell icon when marked; with tabs.icons on no slot: paintStateRing around badgeRect ->
-                        dash running along the rounded border / breathing amber ring / green ring / still amber ring for a bell; tooltip agentSummary / "Bell"; m_stateTimer runs via updateAnimation only while working/needs_input
-                        and shown + exposed (window Expose event filter), freezeAnimations/isAnimating; name + pane-count pill (hidden with tabs.pane-count off; on by default), cwd via displayDirectory (shortenHome per interface.shorten-home, home itself always in full; also title bar location + pane headers) elided left, x on
-                        hover/active, active fill + accent bar, hover fade, sticky bell tint + bell flash; markBell/clearBells/hasBell), click -> activateRequested,
-                        x -> closeRequested (closeSelectedRequested when the row is in a 2+ selection), middle ->
-                        quickCloseRequested, double-click or startRename -> inline QLineEdit rename (Enter/Escape/focus-out; renameFinished),
-                        filter (setFilter/applyFilter -> m_visible slots; matchesFilter: every word in name, pane titles,
-                        cwds; a leading ">mode" word: tabMatchesMode, see "Tab filter" below; "No matching tabs"; drag off while filtered; m_highlighted: first match, moveHighlight/clearHighlight/highlightedTab,
-                        hover fill + accent outline), selection (Shift+click selectRange from
-                        m_anchor/active, Ctrl+click toggleSelected, accent wash + outline, selectedTabs/clearSelection;
-                        plain click or new filter clears it; focusForSelection: 2+ selected -> list takes focus, keyPressEvent
-                        Delete -> closeSelectedRequested, Escape -> clear + focus terminal), visibleTabs,
-                        paneDropAt/setPaneDrop/paneDrop (PaneDrop Tab | NewTab: where a dragged pane header would drop, outlined row or dashed "New tab" slot),
-                        double-click below the last row -> newTabRequested (MainWindow -> NewTab; contentHeight = rowsHeight + kTailSpace, so an overflowing list keeps empty space at its end),
-                        drag -> moveRequested (local reorder first), right-click -> PopupMenu (Rename/Color submenu (colorItems: Automatic + kTabColors swatches, current checked; the selection
-                        if the tab is in one) -> colorRequested/Icon… -> iconRequested (selection or tab, the tab's icon)/Split/Close Tab or Close N Tabs), paintBadge (tabs.icons: tab_badge.h icon at the
-                        row's start, replacing the state slot; textOffset moves the text and the rename editor),
-                        wheel scrolling + overlay scroll indicator, ensureVisible(active). PaneInfo {title, cwd, remoteHost, remoteCwd, program, agentState,
-                        agentName, agentMessage}.
-  action_buttons.h/.cpp ActionButtons: the settings' interface.buttons as 28px IconButtons with glyphs (none built in; default Go Back, New Tab,
-                        Command Palette, Split Down, Split Right): setButtons(definitions) / definitions() / buttons(), starts with
-                        theme::settings().buttons; clicked(index) / middleClicked(index) -> MainWindow::runCustomButton(index, middle);
-                        refreshButtons (tooltip = action label + shortcut + hint incl. "Middle-click: <its middle command>", "New Tab: <layout>" or buttonCommandLabel(run); go-back
-                        buttons: setGoBackEnabled/goBackEnabled (dimmed with a single tab or a filter showing no other tab),
-                        setGoBackAttention/goBackAttention (amber + another hint while Go Back leads to a waiting agent)); refreshShortcuts;
-                        newTabButton() (first new-tab button or null: the layout picker's anchor). One set in the TitleBar, one in the
-                        Sidebar's header row (shown only with interface.titlebar = false).
-  find_bar.h/.cpp       FindBar: the find bar of one pane (field, "3 of 17" count / "No results" / setProblem, previous / next / close
-                        IconButtons); textChanged, stepRequested(backward), closeRequested; Enter = previous (up), Shift+Enter / Down = next,
-                        Escape closes (eventFilter on the field). TerminalView does the searching.
-  command_palette.h/.cpp  PaletteItem {label, detail, run}, filterPaletteItems (every word in the label; label prefix, then word
-                        prefix, then the rest; in each group the `recent` labels first, by last use), CommandPalette (recent labels
-                        in, itemRun(label) out: MainWindow keeps them in QSettings palette/recent) (covers the window, card near the top: QLineEdit + painted rows, Up/Down/
-                        PageUp/PageDown/Enter/Escape, hover + click, wheel; dismiss() -> finished() before the row runs; deletes itself).
-  web_access.h/.cpp     The Web Access card (main menu, command palette; hidden when MATUTE_BUILD_WEB=OFF): WebAccess
-                        {enabled, port, token, tokenError, address, tailscale, problem}, WebAccessActions {turnOn, turnOff,
-                        share, checkAgain}, createWebAccessDialog (off: Turn On; on the tailnet: QrView + address + token +
-                        Copy Link + Turn Off; only served here: Put on Tailscale (Check Again without Tailscale) + Turn
-                        Off; problem = Tailscale's words, in any state), createWebAccessBusyDialog, QrView (ctl::QrMatrix
-                        in whole device pixels). Tailscale without blocking (runTailscale: QProcess + timeout):
-                        findTailnetAddress (status -> ctl::servedAddress, 2 s), putOnTailnet (status, then
-                        ctl::serveStartArguments unless there / root taken), takeOffTailnet (status -> removeForwards,
-                        ctl::serveStopArguments each). MainWindow::showWebAccess(problem, animate) (ensureWebToken,
-                        writeSetting web.enabled for Turn On), turnWebAccessOff (setting, then takeOffTailnet behind the
-                        busy card), putWebAccessOnTailnet.
-  about.h/.cpp          thirdPartyComponents() (name, version, license, :/licenses texts; keep in sync with THIRD_PARTY.md),
-                        createAboutDialog (app icon, version + commit, copyright, dual license, Licenses rows with View),
-                        createLicenseViewer (QPlainTextEdit, Back/Close), licenseText().
-  shortcuts.h/.cpp      createShortcutsDialog: Keyboard Shortcuts card from key_bindings helpSections() (two columns
-                        of sections, bound shortcuts + mouse gestures only, KeyCaps painted keycaps, list in a QScrollArea capped to the window height).
-  overlay.h/.cpp        Overlay: in-app modal (dim bg.overlay + centered OverlayCard, fade in), title (+ title())/message/app icon/extra content,
-                        Button {label, kind, run, cancel, accept}; focus trap (Tab cycles buttons), Escape/outside click =
-                        cancel, Enter = focused button (cancel first), Ctrl+Enter = accept; dismiss(); deletes itself.
-  popup_menu.h/.cpp     PopupMenu (Qt::Popup, translucent): MenuItem {label, shortcut, run, enabled, swatch (color dot
-                        before the label), checked (check mark on the right), destructive, separator}; card + shadow, fade + 4px slide, hover/arrow keys/Enter/Escape, runs the action
-                        after closing; setDoubleClickZone -> doubleClickedThrough (header double-click while open); setCurrentItem
-                        (index, subIndex: preselect after popup); submenus: MenuItem::submenu opens a second card in the same
-                        window (setItems sizes it for the largest; subCardRect; pointerAt + m_subTimer delayed switch, closeSubmenuSoon: closes after the pointer rests off the rows or leaves;
-                        Right/Enter in, Left out; openSubmenu()); setHighlight -> MenuItem::highlight callback or
-                        highlightCleared (no such item highlighted, pointer left); itemChosen() (closing for a choice, for
-                        closed() handlers).
-  splitter.h/.cpp       Splitter (QSplitter, Kind Plain = sidebar edge 1px line / Panes = double line kPaneDividerWidth side by
-                        side, 0px stacked while panes.headers (its GrabStrip lies along the top edge of the headers below: kHeaderDividerGrabAbove/Below), else double too; setSplitOrientation /
-                        refreshDividers (TerminalArea::applySettings) keep the width in step): DividerHandles
-                        (kBorder) + an invisible GrabStrip per handle (kDividerGrab / kPaneDividerGrab wide, forwards mouse
-                        events to the handle) so nested lines meet; setRatios/ratios kept on resize
-                        (public applyRatios: no-op while the child count differs), updated on splitterMoved; dragFinished on handle release; handleDoubleClicked(index), handleMenuRequested(index, pos) on a right press
-                        (MainWindow: sidebar divider -> default width); handleAbove(widget)
-                        (divider on top of a pane); forwardMouseEvent(handle, event) (also used by PaneHeader for the right-click menu).
-  window_frame.h/.cpp   WindowFrame: 8 invisible ResizeGrips (edges/corners, kResizeMargin) -> startSystemResize; hidden when
-                        maximized/fullscreen; raiseGrips().
-  pane_frame.h/.cpp     PaneFrame (splitter leaf: PaneHeader over a TerminalView, closeRequested(pane)); PaneHeader (painted
-                        kPaneHeaderHeight bar: title + shortened cwd, setFocused brightens, press -> view focus with
-                        MouseFocusReason, drag past the drag distance -> dragMoved / dragDropped / dragCancelled (Escape via an app
-                        event filter, a right press, app deactivation; dragging()) -> PaneFrame::moveDragged/moveDropped/moveCancelled,
-                        double-click -> doubleClicked -> PaneFrame::zoomRequested(pane) -> TerminalArea::toggleZoomOf, right press
-                        forwarded to the divider above (its menu; Splitter::handleAbove), IconButton X -> closeClicked).
-  terminal_area.h/.cpp  TerminalArea: applySettings (updateBackground + every view); QStackedWidget page per tab, each a tree of Splitters with PaneFrame leaves; applyLayout
-                        reconciles by id (buildNode, ensureFrame, m_expected children, parking widget, removeStale), applies
-                        ratios that differ (re-applied once leaving children are parked), setCurrentWidget(active), updatePaneDecorations (split tabs + panes.headers: headers shown with
-                        setPaneLabels text, dim unfocused panes, setAttentionPanes -> attention line on needs_input panes);
-                        frameFor/viewFor; closeRequested (header x) -> MainWindow::closePane; resetSplit (divider
-                        double-click -> protocol::resetRatios -> setRatios + ratiosChanged); resetAllSplits (collectSplits of the active tab),
-                        setDividerShare(node, index, first) (divider menu shares -> ratiosChanged); dividerMenuRequested (Splitter::handleMenuRequested); toggleZoom/zoomedPane/updateZoom (m_zoomed per tab,
-                        m_zoomHidden; zoomChanged; the zoomed pane keeps its header); toggleZoomOf(pane) (header double-click;
-                        m_pendingZoom until applyLayout sees the pane focused); moveDivider (keyboard divider moves -> ratiosChanged);
-                        dropZoneAt (DropZone {target, DropPlace, area}: a dragged pane over another's edge band kDockBand = that half, else swap) /
-                        showDropZone / shownDropZone (DropIndicator overlay); paneDragged / paneDropped / paneDragCancelled (from PaneFrame);
-                        applyUpdate routes by pane; resendSizes; neighbor(Direction) (geometric focus moves); hasRoomToSplit
-                        (both halves keep the view's minimum + header); EmptyState;
-                        signals actionRequested, focusRequested (click), ratiosChanged (divider drag or reset).
-                        updateBackground: one BackgroundView under the stack (resizeEvent keeps it full size,
-                        hidden behind a status text) while background.animation is on; background() accessor.
-  background_switcher.h/.cpp  BackgroundSwitcher (bottom of the sidebar): ‹ [swatch Name] ›, IconButtons step presets
-                        (wrapping, from "off" to the first/last), PresetButton opens a PopupMenu upward (Off + presets,
-                        current ✓); animationRequested -> MainWindow::setBackgroundAnimation; refresh(); kSwatches colors;
-                        tips() (TipAbove on the three buttons), previousButton().
-  background_view.h/.cpp  BackgroundView (QOpenGLWidget): animated background presets (kPresets: plasma, drift, ink,
-                        stars, kaleido, horizon, aurora, rain, mist, mandala, acid; GLSL 1.20/ES 1.00 fragment shaders over kPresetPrelude:
-                        hue, hash, noise, fbm, hueShift, turn; uStep scales the feedback presets' per-frame warp/fade by step length), feedback between two half-resolution
-                        FBOs (RGBA16F on desktop GL 3+), display pass (brightness, dither); 30 fps timer while visible
-                        (updateRunning), tick skips steps and slows to a kPausedPollMs poll while the window isn't exposed
-                        (or unfocused, with pause-unfocused); a resize recreates the FBOs at bufferSize() with the latest
-                        frame blitted in (createBuffers); applySettings (animation, speed, brightness),
-                        advance(frames) (screenshots); falls back to the plain background if GL fails.
-  terminal_view.h/.cpp  TerminalView (QWidget): applySettings (new renderer: font, padding; repaint, blink, resize),
-                        runCommand(command, pressEnter) (a button's shell command: each line as pane.input.text, Enter as a pane.input.key
-                        press + release; pressEnter false leaves the last line at the prompt),
-                        setDimmed (panes.unfocused-dim overlay), setAttention (paintAttention: 2px
-                        kStateAttention line on top, not dimmed), clickedToFocus (MouseFocusReason only),
-                        actionRequested (window-level bindings); ScreenModel + TerminalRenderer, backing QImage at device resolution, dirty-row
-                        repaint, cursor overlay + blink, debounced pane.resize (grid + device cell size; never from a hidden view, showEvent resends), DPR changes;
-                        keyPress/Release (bindings first, then pane.input.key), IME (inputMethodEvent/Query, preedit overlay,
-                        commit -> pane.input.text), focus -> pane.input.focus, paste, returnToBottom on input;
-                        mouse: Ctrl+hover/click on URLs (urlAtCell -> underline + PointingHandCursor -> urlActivated -> QDesktopServices::openUrl),
-                        reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion; a left press clears a Shift selection), else selection
-                        (click count, Alt = rectangle, drag autoscroll, PRIMARY on release + CLIPBOARD with terminal.copy-on-select), middle-click paste, right-click -> contextMenuRequested, wheel ->
-                        history (scrollView, fetchHistory: pane.read_rows pages of kHistoryPage; a page asked for before ScreenModel::historyEpoch changed is dropped and asked for again; refetchHistory after a color change) or arrows (alt screen + 1007);
-                        scrollbar (terminal.scrollbar -> readScrollbarMode: Overlay / Always / Off): scrollbarThumb (geometry; thin overlay, wide when hovered, dragged or Always), paintScrollIndicator (overlay opacity = m_scrollIndicator: pokeScrollIndicator / hideScrollIndicator / m_scrollHold, kept while hovered),
-                        overScrollbar (the right kScrollbarWidth strip; overlay: only with history, not on the alt screen, not with Shift) -> setScrollbarHovered, mousePress -> beginScrollbarDrag (thumb grab, or track press = jump) -> dragScrollbar -> scrollView, endScrollbarDrag (release, or a move without the button: a lost release);
-                        Always: scrollbarGutter kept free right of the grid -> fitGrid (what pane.resize sends; find bar and note move left of it);
-                        find: openFind/closeFind/findBar (FindBar child, top right; placeFindBar), runSearch(jump) -> pane.search ->
-                        applySearchResult (m_matches + m_matchesDropped, m_currentMatch: last match at or above the view's bottom, or kept by
-                        position on a refresh), stepMatch/showMatch (scrolls it to the middle), matchRow (history_dropped shift), paintMatches,
-                        m_searchTimer (kSearchTypingMs after a key, kSearchRefreshMs after output; m_searchSerial drops stale replies),
-                        showSearchResult (screenshots); keys from the find field: bindings only, never terminal input;
-                        OSC 8 links: requestHyperlink(cell) -> pane.hyperlink (once per cell, m_linkCell) -> m_hoveredUrl with
-                        m_hoveredIsLink + tooltip of the target; dropHoveredLink (pointer off it, or a screen update: asked again);
-                        isOpenableLink (http, https, mailto, local file);
-                        copySelection -> pane.selection_text -> clipboard(s); jumpToPrompt (Previous/Next Command: pane.prompt_row from m_markedCommand, else the end -> the mark (markedCommandRow, paintCommandMark),
-                        scrollView when out of view; returnToBottom drops the mark), copyCommandText (Copy Command / Copy Command Output: pane.command_text for the marked
-                        command, else the last), showNote (corner label for a moment: what was copied / nothing found); drag-and-drop (acceptDrop: copy only, never a move;
-                        dragEnter/dragMove/dropEvent -> dropPasteText -> paste).
-  url_detect.h/.cpp     urlAtCell(ScreenModel, ScreenPoint) -> DetectedUrl {url, spans} across soft-wrapped rows,
-                        trimming trailing sentence punctuation and unmatched closing brackets.
-  fonts.h/.cpp          bundledFonts() (family + :/fonts faces), loadBundledFonts() (once per process, addApplicationFontFromData;
-                        a family the system already has is skipped; called by theme::terminalFont()/uiFont()).
-  drop_text.h/.cpp      shellQuote (Konsole-style single quotes, only when needed; backslash escapes when the path has a '), dropPasteText (QMimeData -> pasted
-                        text: quoted local paths / URLs each followed by a space, else the plain text).
-  terminal_renderer.h/.cpp  TerminalRenderer + CellMetrics (integer device-pixel cells; cellHeight x font.line-height; bold / italic
-                        faces off with font.bold / font.italic = false): fillDefaultBackground
-                        (theme::terminalBackgroundAlpha, Source composition), paintRow (backgrounds, QRawFont glyph
-                        runs for ASCII, per-cell drawText otherwise, underline kinds/strike/overline), paintCursor,
-                        paintSelection, renderScreen (screenshots/tests). Font converted to pixel size at screen DPI.
-  box_drawing.h/.cpp    paintBoxCharacter: U+2500-U+259F, braille U+2800-U+28FF (paintBraille), sextants U+1FB00-U+1FB3B (paintSextant) and Powerline separators U+E0B0-U+E0BF (paintPowerline) drawn as shapes (kBoxLines weight table, arcs, dashes, diagonals,
-                        blocks/eighths/quadrants/shades) so lines join across cells and rows.
-  screen_model.h/.cpp   ScreenModel: viewport rows (StyledRun), cursor/modes/colors, history cache by absolute row
-                        (storeHistory: a page read before or after the last update is renumbered by the rows dropped in between; historyEpoch: bumped whenever the cache is thrown away; missingHistory, clearHistory, trim, shiftHistory on history_dropped), view position (viewTop/scrollBy/scrollToBottom), ModelDamage,
-                        cellText, selection (Selection/SelectionMode, selectionRange with word/line expansion, selectedColumns).
-  key_map.h/.cpp        translateKey (QKeyEvent -> protocol::KeyInput): kEvdevCodes (nativeScanCode - 8 -> W3C code),
-                        codeForQtKey fallback (keypad, US shifted symbols), unshiftedCodepoint heuristic (letter -> lowercase,
-                        else kUsLayout), modifier + side bits, consumed Shift, C0 stripped; isModifierKey (lone modifiers keep the scrolled-back view).
-  key_bindings.h/.cpp   Live binding table (KeyBinding {action, keys}) built from config::Settings::keysFor; setKeyBindings
-                        (MainWindow::applyUserSettings); actionForKey (Enter/Backtab normalized; non-Latin keys also matched by
-                        their US position, key_map usLayoutCodepoint); actionLabel, keysFor, shortcutText (first key, empty if
-                        unbound); helpSections() (HelpRow keys = alternatives of keycaps; groups only while at defaults).
-  screenshots.h/.cpp    sampleScreen() canned update (default colors from settings); renderScreenshots(dir): terminal-{1,1.25,1.5,2}x.png, -unfocused-1x,
-                        -selection-1x, terminal-theme-<name>-1x (every color theme, with a selection), controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
-                        canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
-                        state, frozen animations), titlebar-{agents,narrow,remote}-2x, sidebar-header{,-wide}-2x (title bar off: icon only / with wordmark), card-{disconnected,taken-over,incompatible}-1x,
-                        window-find-1x + find-bar-2x, window-scrollbar-{1,2}x (terminal.scrollbar = "always", fillViews with history rows), palette-1x + palette-filter-2x, titlebar-buttons-2x (the user's buttons), buttons-window-1x + buttons-window-command-{1,2}x + buttons-window-middle-1x (ButtonsWindow; buttons-window-2x is the README's img/buttons.png), the light interface (renderWindowScreenshots(dir, true):
-                        window-light-1x, sidebar-light-2x, menu-main-light-2x, palette-light-1x, dialog-close-tab-light-1x),
-                        menu-main-2x, menu-color-theme-2x (a submenu open), 
-                        dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
-                        dialog-about-{1,2}x, dialog-shortcuts-{1,2}x, dialog-license-1x, dialog-close-tab-{1,2}x,
-                        sidebar-rename-bell-1x, menu-tab-2x, menu-tab-color-2x (Color submenu open), dialog-tab-icon-{1,2}x + dialog-tab-icon-empty-{1,2}x (createIconPickerDialog), menu-pane-2x, menu-divider-2x, dialog-close-group-2x (createGroupCloseDialog), sidebar-subtabs-2x (an open group, its active subtab, a collapsed one with "+1" and a working agent) + menu-subtab-2x (a subtab's menu), window-pane-drag-1x (a pane drag's drop zone + the sidebar's "New tab" slot), sidebar-selection-2x, sidebar-filter-2x, sidebar-filter-empty-1x, menu-new-tab-2x, layouts-window-{1,2}x + layouts-window-empty-1x (LayoutsWindow on a sample file), sidebar-background-switcher-2x, tooltip-above-2x, menu-background-2x, window-no-sidebar-1x,
-                        window-background-<preset>-1x (not on the offscreen platform: no GL), window-empty-1x, settings-{file,problems,reference,completion}-1x
-                        (sample file under a temp HOME, so the path label reads ~/.config/matute/config.toml),
-                        window-settings-banner-1x; grabWidget(widget, scale).
-  daemon_client.h/.cpp  DaemonClient: QLocalSocket + FrameDecoder, hello -> session.attach (theme), request()/notify(),
-                        notification signals (screenUpdate, layoutChanged, paneMeta, paneBell, paneClipboard,
-                        paneNotification), autostart
-                        `matuted --detach` (daemonPath(): $MATUTE_DAEMON, sibling, ../daemon, $PATH), 1 s retry, takeover/
-                        incompatible states (hello mismatch, attach refused, unreadable layout -> setIncompatible),
-                        stop() (no more retries, after Quit and Kill All), reconnect() (retry now / reattach),
-                        daemonPid() (SO_PEERCRED), restartDaemon() (SIGTERM an incompatible matuted, checkOldDaemonGone
-                        polling, then start).
-  notifier.h/.cpp       Notifier (one desktop notification per pane: show/withdraw/shownPanes, activated(pane, token);
-                        send/close virtual, handleActivationToken/ActionInvoked/Closed), DbusNotifier
-                        (org.freedesktop.Notifications via QtDBus, async Notify/CloseNotification (hint suppress-sound with
-                        notifications.sound = false), GetCapabilities
-                        body-markup -> escape, desktop-entry hint, app_icon = theme name if installed else
-                        cached copy of :/app/app-icon.png in CacheLocation).
-  theme.h/.cpp          All UI tokens: colors (k* are theme::Token: a role that reads as the QRgb of the current InterfaceTheme, from
-                        kDarkPalette / kLightPalette in theme.cpp; setInterfaceTheme before any widget, resolveInterfaceTheme
-                        ("dark" / "light" / "auto" via QStyleHints::colorScheme); kOnAccent = text on accent fills), radii, motion (kHoverMs/kFadeMs/kMenuSlide), shadow, sidebar/tab/
-                        divider geometry, type sizes; settings()/setSettings() (the user's config::Settings: terminal
-                        font, colors, padding, dim, ...); interfaceScale()/setInterfaceScale() (startup zoom; terminal
-                        font divided by it); fontZoom()/setFontZoom() + terminalFontSize() (session font zoom, kMin/kMaxFontSize); terminalFont() (font.family, bundled JetBrains Mono, monospace, Symbols Nerd Font Mono; empty family -> monospace), uiFont() (Inter); symbolFont() (Symbols Nerd Font Mono); tabColor(name) (kTabColors shade per interface theme); these load the bundled fonts (fonts.h), applicationStyleSheet() (tooltips, scroll
-                        bars), toolTipStyle(), backgroundAnimated()/terminalBackgroundAlpha() (background.*),
-                        terminalTheme() + sessionSettings() (theme, shell, scrollback_lines, restore_session = session.restore,
-                        restore_scrollback, cursor_shape) for attach/configure.
-  settings_store.h/.cpp SettingsStore: config.toml load (errors -> rejected, previous settings kept), save (refuses errors),
-                        QFileSystemWatcher on dir + file, 150 ms reload debounce; settingsChanged, fileReloaded;
-                        lastResult/rejected/readError/text.
-  settings_window.h/.cpp  SettingsWindow (top-level, main menu / Action::Settings): QTabBar My Settings | Reference; CodeEditor + problem
-                        list (hidden until the bar's Problems (N) toggle or a refused Save: setProblemsShown,
-                        updateProblemsToggle), settingsCompletion (the editor's CompletionProvider: glyphCompletions = Nerd Font names with
-                        their glyphs for a [tabs.symbols] value, a layout's or a button's icon; actionCompletions = action names for a button's action) + bar (find field, status, fix "Use “x”" Ctrl+., Reload from Disk, Open in Editor, Revert, Save
-                        Ctrl+S: errors refuse, warnings need a second Save); revalidate (300 ms after typing); Reference
-                        (generated, read-only, find field, Copy to My Settings Ctrl+Enter -> config::insertSetting / insertKeyBinding (referenceEntryAtCursor), value
-                        selected); startSearch (Ctrl+F: the shown tab's field, prefilled from a one-line selection) +
-                        findInShownTab(FindStep) -> CodeEditor::findText; setUpSearchField (Escape: back to the editor, selection cleared);
-                        onFileReloaded (unmodified -> reload, unsaved -> ask); closeEvent (discard confirmation overlay).
-                        SettingsBanner: card over the terminal area's top-right (messageFor: read error / errors / ignored
-                        lines), Open Settings -> MainWindow::openSettings at the first problem.
-  layouts_window.h/.cpp  LayoutsWindow (top-level; main menu "Layouts…" / Action::Layouts / the New Tab picker's "Edit Layouts…"):
-                        tab layouts edited without writing them. Side panel: QListWidget of layouts + New / Duplicate / Move Up /
-                        Move Down / Remove (addLayout, addDraftLayout (a layout made elsewhere, MainWindow::saveTabAsLayout), duplicateLayout, moveLayout, removeLayout); editor page: id, tab name,
-                        tab icon (TabIconField square before the tab name -> openIconPicker: createIconPickerDialog over the window), cwd fields, tab color (ColorPicker), ShapeDiagram, Split Right / Split Down / Remove Pane (splitPane, removePane via editShape:
-                        the change runs on a copy and must re-parse within the shape limits), shape text field (both ways;
-                        a broken text keeps the last shape drawn), shape message, selected pane: name (renamePane; a refused
-                        name stays in the field as a draft), command (QPlainTextEdit, one per line, commandFromText), cwd,
-                        CheckBoxes exec / hold / focus (setPaneDetails names an unnamed pane first: nameSelectedPane); notice
-                        page (no layouts, or blockedReason: file errors / layouts setLayouts can't rewrite); bar: status,
-                        Open Settings (settingsRequested), Revert, Save (Ctrl+S; config::setLayouts on the store's text ->
-                        SettingsStore::save). refresh() shows the model and only writes fields that differ; problem()
-                        (empty/repeated ids, shape errors) disables Save; onFileReloaded (taken when nothing is unsaved);
-                        closeEvent (discard confirmation overlay). ShapeDiagram: the shape as pane boxes (place: shapeRatios,
-                        kDiagramGap gaps = dividers), name / command / cwd / exec·hold / "focus" per pane, click ->
-                        paneClicked, gap drag -> sizesChanged (two neighbors trade share), gap double-click -> sizesReset;
-                        paneRect / dividerCenter for tests.
-  code_editor.h/.cpp    CodeEditor (QPlainTextEdit): line gutter with problem dots, current line, diagnostics as wavy/dotted
-                        underlines (ExtraSelections) + tooltips, range/diagnosticAt/goTo; toggleComment (Ctrl+/ in
-                        keyPressEvent, Shift allowed; editable only); line commands via lineCommandKey (selectedLines):
-                        deleteLines, moveLines, duplicateLines, copyLines (whole lines on the clipboard, marked with
-                        kWholeLinesFormat so insertFromMimeData pastes them above the cursor's line); mouseMoveEvent (auto-scroll ticks replayed at the last real pointer position: QCursor::pos() is another window's on Wayland); findText(FindStep FromSelection/Next/Previous; wrapping, cursor kept on no match); TomlHighlighter (comments, headers,
-                        keys, strings, numbers; multi-line strings + array depth in the block state). Completion:
-                        setCompletionProvider (CompletionProvider -> Completion {start, CompletionItem {label, insert}}),
-                        CompletionList (child card, no focus; moveHighlight, click accepts, wheel), scheduleCompletion (typing, erasing and
-                        cursor moves: one refresh kCompletionDelayMs after the last key) / flushCompletion (list keys, completionItems/Index), refreshCompletion
-                        (after typing / Backspace / Delete, Ctrl+Space = explicitly; cursor moves refilter or close),
-                        acceptCompletion (replaces [start, cursor), closes the string), ShortcutOverride keeps Escape/Enter/
-                        Tab/Up/Down while open; completionItems/completionIndex (tests).
+src/client/   (library matute_client + executable matute; links matute_ctl)
+  main.cpp              QApplication setup, startup settings (scale, interface theme).
+  main_window           MainWindow: owns everything; runAction, every request to the daemon, menus,
+                        overlays and cards, notifications, applying settings.
+  daemon_client         DaemonClient: socket, hello + attach, requests, notification signals, daemon
+                        autostart, reconnect, incompatible/takeover states.
+  theme                 All UI tokens (colors per interface theme, sizes, fonts) + the current Settings.
+  settings_store        Loads, watches and saves config.toml for the GUI.
+  title_bar             TitleBar: menu button, the user's buttons, centered tab info, window buttons.
+  sidebar               Sidebar: header row (title bar off), tab filter field, tab list, switcher.
+  tab_list              TabList: painted tab rows, subtab groups and folding, agent state, filter,
+                        selection, drag, rename, context menu.
+  tab_badge             The icon and color a tab shows.
+  action_buttons        ActionButtons: interface.buttons as icon buttons (title bar and sidebar header).
+  terminal_area         TerminalArea: a page per tab, splitter trees built from the layout, zoom,
+                        divider moves, pane drop zones, the shared background.
+  pane_frame            PaneFrame + PaneHeader (title bar of a pane in a split tab; drag to move).
+  splitter              Splitter: dividers and their grab strips, ratios.
+  terminal_view         TerminalView: one pane. Painting, keys and IME, mouse, selection, scrollback
+                        fetching, scrollbar, find, links, command marks, drops.
+  terminal_renderer     Cell metrics and row painting.
+  box_drawing           Box, block, braille, sextant and Powerline characters drawn as shapes.
+  screen_model          ScreenModel: viewport rows, history cache, view position, selection.
+  key_map               QKeyEvent -> protocol::KeyInput.
+  key_bindings          The live binding table (actionForKey) and the shortcuts card's rows.
+  url_detect            Plain-text URL under a cell.
+  drop_text             Shell-quoted text for dropped files.
+  find_bar              The find bar's widgets (TerminalView does the searching).
+  command_palette       CommandPalette + the filter order of its rows.
+  popup_menu            PopupMenu: every menu, with submenus.
+  overlay               Overlay: the in-app modal card.
+  controls              Painted primitives: IconButton, TextButton, CheckBox, ColorPicker, tooltips.
+  icons                 Icon enum, tinted pixmaps.
+  fonts                 Bundled font loading.
+  settings_window       SettingsWindow (My Settings | Reference) + SettingsBanner.
+  code_editor           CodeEditor: TOML highlighting, diagnostics, completion, line commands, find.
+  layouts_window        LayoutsWindow + ShapeDiagram.
+  buttons_window        ButtonsWindow (editor for interface.buttons).
+  icon_picker           IconPicker, its dialog, TabIconField.
+  background_view       BackgroundView: the animated GLSL backgrounds.
+  background_switcher   The preset switcher at the bottom of the sidebar.
+  web_access            The Web Access card; Tailscale calls without blocking.
+  about                 About card, license list (keep in sync with THIRD_PARTY.md), license viewer.
+  shortcuts             Keyboard Shortcuts card.
+  notifier              Notifier + DbusNotifier (desktop notifications).
+  window_frame          Resize grips of the frameless window.
+  screenshots           ./run.sh --screenshots: every rendered PNG and its canned data.
+  render_icons.cpp      Build tool: app-icon.png -> hicolor PNGs.
 
 src/web/      (library matute_web + executable matute-web; QtCore + QtNetwork + QtWebSockets)
-  main.cpp              Arg parsing (--port, --with-parent, --version), ensureWebToken, WebServer::listen, prints the address.
-  http_request.h/.cpp   RequestHead {method, path (no query), headers (lowercase names)}, headLength, parseRequestHead
-                        (HTTP/1.x request line + headers; kMaxHeadBytes, kMaxHeaders; printable ASCII only),
-                        isWebSocketUpgrade, sameOrigin (Origin's host == Host or X-Forwarded-Host).
-  assets.h/.cpp         findAsset(path) -> Asset {body, contentType, cacheable}: the fixed table of served paths
-                        (/, /app.css, /app.js, /icon.svg, /fonts/*.ttf) -> Qt resources.
-  web_server.h/.cpp     WebServer: QTcpServer on 127.0.0.1; onReadable peeks the head (request timer), answers files
-                        (respond: security headers, Connection: close) or hands a same-origin /ws upgrade to the
-                        QWebSocketServer (handleConnection); onWebSocket -> WebSession. kMaxConnections/kMaxSessions.
-  web_session.h/.cpp    tabIconsJson (web.ready "icons": tabs.icons, home, home/root/no-letter symbols, built-in words,
-                        [tabs.symbols] as "mine", [tabs.colors] as "colors"; config.toml read at each Ready). WebSession: one browser. AwaitingToken -> (Denying) -> Greeting -> Attaching -> Ready; its own
-                        QLocalSocket to the daemon as a mirror; relayToDaemon (requestAllowed/notificationAllowed: of pane.input.mouse only wheel presses, kWheelButtons;
-                        else -32601 / dropped; web.ping answered here), pump/handleDaemonFrame (raw JSON relay),
-                        onDaemonGone (reads what is left, then closes or denies), backpressure
-                        (kBackpressureHigh/Low: stops reading the daemon socket), keepalive (WebSocket ping every
-                        kPingIntervalMs, dropped after kSilenceLimitMs or when the token changed), handshake timeout, deny (web.denied), close.
+  main.cpp              Args, token, listen.
+  http_request          HTTP request head parser, upgrade and origin checks.
+  assets                The fixed table of served paths.
+  web_server            WebServer: TCP on 127.0.0.1, files, WebSocket upgrade.
+  web_session           WebSession: one browser. Token check, mirror connection to the daemon, the
+                        method filter, relay with backpressure.
 
 src/ctl/      (library matute_ctl + executable matutectl)
   main.cpp              Subcommand dispatch.
-  commands.h/.cpp       runList/runDump/runNotify (agent/message clipped to the daemon limits; --claude-hook, what hooks left from before 2.0 run: a silent no-op)/runNewTab (--layout NAME
-                        from config.toml)/
-                        runSendText/runShutdown, runConfig (check/default/
-                        path), runWeb (address + token from config.toml's web.port and common/web_token; the tailnet
-                        address from web_address; --qr, --url, --new-token; --on / --off: writeWebEnabled (config::setSetting)
-                        + tellDaemonAboutWeb (session.configure web_enabled/web_port/web_read_only, so no window is needed), --tailscale:
-                        startServing, --off (turnWebOff): stopServing; refused when MATUTE_BUILD_WEB=OFF), printUsage.
-  qr_code.h/.cpp        The ONLY QR library user: QrMatrix {size, modules, dark(x, y)}, encodeQr (level M; the library's
-                        exception -> std::expected), renderQr (half blocks, black on white ANSI, kQuietZone).
-  web_address.h/.cpp    Everything Matute knows about Tailscale (matutectl + the Web Access card). Pure: ServeForward
-                        {host, port, path, https}, serveForwards (parses `tailscale serve status --json`: the handlers
-                        that proxy to 127.0.0.1:port), servedAddress (the first one's address), serveRootTaken (443 "/"
-                        leads elsewhere), serveStatusArguments / serveStartArguments (`serve --bg PORT`) /
-                        serveStopArguments (`serve --https=N [--set-path=P] off`), tailscaleCommandLine,
-                        tailscaleFailure, serveRootTakenMessage, kServeChangeTimeoutMs / kServeStatusTimeoutMs.
-                        tailscaleProgram ($MATUTE_TAILSCALE, else $PATH). Blocking (matutectl): tailnetAddress,
-                        startServing, stopServing. pageAddress (validates --url).
-  layout_template.h/.cpp  Shared by matutectl and the GUI: layoutTemplate (config::LayoutDefinition -> protocol::LayoutTemplate;
-                        joinDirectory, ~ expanded; static_asserts: config limits fit the template bounds), layoutFromTab (protocol::TabLayout + TabPane {name, cwd} per pane -> LayoutDefinition:
-                        shape with whole-percent sizes, panes named after their programs, directories with ~, focus; no id, no commands), tabCreateParams (layout + name + color + icon resolved by parseTabSymbol; subtabs get the layout's cwd joined with theirs), findLayout.
-  rpc_client.h/.cpp     RpcClient: blocking connect + hello + call() with a shared deadline.
+  commands              One run* function per subcommand.
+  rpc_client            RpcClient: blocking connect, hello, call.
+  layout_template       config layout <-> protocol template / tab.create params (shared with the GUI).
+  qr_code               The ONLY QR library user.
+  web_address           Everything about Tailscale (shared with the GUI's Web Access card).
 
 tests/
-  CMakeLists.txt        matute_add_test() (adds -Wno-null-dereference: tests deref lookups directly); tests run with ASan/UBSan/LSan env and DBUS_SESSION_BUS_ADDRESS pointing
-                        nowhere (no real desktop notifications from tests).
-  lsan.supp             LeakSanitizer suppressions (system libraries only; Qt Wayland xkb compose/keymap leak at exit, fontconfig config pattern after an application font).
-  test_frame.cpp        Framing: round trip, byte-by-byte, limits, sticky errors.
-  test_rpc.cpp          JSON-RPC parsing/encoding, malformed input, param readers.
-  (test_config layoutSubtabs: parsing, warnings, tabCreateParams "subtabs", TOML round trip; layoutSubtabsStartInTheGroupDirectory: subtab cwd; test_settings_window layoutsWindowSubtabs; test_integration subtabs: tab.create "subtabs"; test_daemon_client subtabsInTheSidebar: the group close card)
-  test_layout.cpp       Subtabs (jsonTabParent: round trip, bad parents dropped, "collapsed" only on a tab that isn't a subtab; moveTabAmongSiblingsKeepsGroups); split tree ops (incl. before = left/up), normalization, ratios (closing gives the share back to splitFrom), swapTradesPlaces (swapPanes in one tree and across two), reset ratios (default_ratios, kept across added/closed panes and merges), JSON validation, tab color + icon JSON (unknown / not isTabIcon -> automatic), LayoutTemplate round trip + rejects.
-  test_screen.cpp       Screen/input wire types: round trips (JSON and binary), run cells/clusters, rejection of malformed
-                        updates, binary truncation/trailing bytes/allocation bounds; searchResultRoundTrip, hyperlinkRoundTrip (+ rejects).
-  test_session_store.cpp  Session file format: subtabs (the flag, a subtab standing in for a skipped tab, "collapsed" only on a tab that isn't one), round trip (emoji names, exec panes), tabs beyond the tab.create template limits,
-                        broken tabs skipped (active index follows), unusable files and newer versions rejected, historyNames
-                        (pane-<id>.vt only, never a path; names round-trip, foreign ones dropped).
-  test_agent_state.cpp  Agent state transitions, matutectl notify, OSC 7501 (mapping, blocked kind as the message, after a notify), prompt start, sanitizing.
-  test_config.cpp       unsetRemovesTheSetting (unsetSetting: own lines removed, blank lines, [table] key, inline table refused); customButtons (interface.buttons: kinds, formatButtons, setSetting, warnings + errors, buttonCompletionAt);
-                        Settings: colors, color themes (matute = defaults, every theme: unique name, a choice, contrast, consecutive groups; file keys win, theme's hint, typo fix), suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
-                        table headers (toml++ >= 3.5.1 regression), reference
-                        (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases (full-name lines, their place above the first section), settingBelowASection, path + read/write; keybindings
-                        (actionCatalogue, keyParsing, keyBindingsApply, keyBindingDiagnostics incl. conflicts/swaps, insertKeyBindingUsesDefault); shapes
-                        (parse, errors with offsets, limits, ratios; tabSymbols: glyph names, built-in words, values, [tabs.symbols] + [tabs.colors] diagnostics, layout icon completion, nerdFontGlyphName); the deepest shape makes a valid template, hence matute_ctl), layouts (file order,
-                        fields, diagnostics + fixes, too-long strings), layout editing (shapeFormatsBack, shapeEdits: split / remove /
-                        sizes / names, layoutFormatsAsToml + normalizedLayout, layoutFromTabKeepsTheTab (ctl::layoutFromTab: shape, names, directories, focus, too many panes), setLayoutsKeepsTheRest: unchanged text kept, changed /
-                        removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
-                        strings, inline / dotted layouts and broken input refused).
-  test_settings_window.cpp  ButtonsWindow (buttonsWindowEdits: add, pick a command, move, save, revert, the defaults saved by unsetting, button completion in the editor),
-                        SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves, tabSymbolNamesComplete)
-                        (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
-                        comments, Ctrl+F per tab, template for
-                        a missing file, outside change reload vs unsaved edits, problem list closed until asked); MainWindow
-                        applies settings + banner; switcher tooltips above the buttons; title bar follows
-                        interface.titlebar (kept in fullscreen); LayoutsWindow (layoutsWindowIcon: picker search/keys/Automatic -> icon saved; edit + save keeps the rest of the file,
-                        diagram clicks / gap drag / double-click / split limits, pane details + naming + focus, list buttons +
-                        name problems, blocked files + outside changes, opened from MainWindow).
-  test_vt_terminal.cpp  VtTerminal text, scrollback, callbacks (title/pwd/bell/OSC 777/DSR/OSC 7501, XTWINOPS + mode 2048 size reports), focus, resize; OSC 7 decoding;
-                        snapshots/damage, styles + theme, blanks, wide/clusters, cursor/modes, readRows, selectionText
-                        (+ selectionFollowsDroppedRows: shift, clip, fully dropped); defaultCursorStyle (setting vs a program's DECSCUSR),
-                        searchFindsMatches (case, order, across a wrap), promptsAndCommandText (OSC 133: promptRow both ways and from the end, never the waiting prompt, commandText last / by row / unmarked / alternate screen), hyperlinkAtCell (spans across a wrap, none beside it),
-                        sanitizesHistory (only text + SGR survive), historyRoundTrip (saved text + note in a new terminal, no replies).
-  test_qr.cpp           matutectl web: encodeQr (size, finder patterns, too long), renderQr (lines, quiet zone, colors),
-                        servedAddress (Tailscale's JSON, other ports/paths/hosts, junk), serveForwardsAndCommands
-                        (serveForwards, serveRootTaken, the serve arguments, tailscaleFailure), pageAddress.
-  test_web.cpp          matute-web: requestHeads (parser, malformed list, bounds), upgradesAndOrigins, tokens (shape, 0600,
-                        matching, renew, damaged file), methodFilter, tabIcons (tabIconsJson incl. [tabs.colors]; web.ready icons from a test config.toml), assets (every font the CSS names; no other paths),
-                        servesFilesAndRefusesTheRest (in-process WebServer over a raw socket: 200/404/405/400/431/403),
-                        wrongTokenIsDenied (delay, close), relaysBetweenBrowserAndDaemon (QWebSocket -> WebServer -> real
-                        matuted: web.ready, session.watch, typing, read_rows, refused methods, new token, daemon exit).
-  test_integration.cpp  Real matuted + matutectl + TestClient: paneMetaNamesTheRunningProgram (pane.meta program), paneMetaTellsTheDirectory (first pane.meta of a silent new pane, cd without OSC 7), new-tab, send-text, GUI input/read_rows/selection_text
-                        (attached-only input), mirrorsAttachBesideTheGui (mirror attach + session.watch, both type and get
-                        updates, no detach, mirror can't resize, watch nothing, second GUI takes over the first only), screen.update (attach snapshot + theme, resize, incremental, session.configure theme -> full update, burst rate limit,
-                        render hold, tab visibility), dump, notify, leftoverClaudeHookDoesNothing (notify --claude-hook: no-op; install-hooks gone), programStatusDrivesTheAgentState (OSC 7501 blocked + kind, idle),
-                        sessionRestore (own daemon restarted twice: named tab, split,
-                        cwd, focus and active tab come back, no duplicate on reattach, MATUTE_SESSION_RESTORE=0 leaves the file alone), subtabs (new-tab --subtab-of, tab.move among siblings, tab.set_parent, tab.set_collapsed, tab.promote, pane.move subtab, the tab heading a group closing), newTabFromLayout (new-tab --layout: tree,
-                        ratios, name, focus, cwd, commands), selectionTextFollowsDroppedRows (2000-line scrollback flooded
-                        with seq: stale numbering still copies the same row, clipped/empty when dropped), shell exit, second daemon,
-                        shutdown.
-                        readOnlyMirrors (web_read_only: a mirror's text/keys/paste dropped, read_rows kept, the
-                        window still types, a change hangs up on mirrors, attach result read_only),
-                        webClientOnAndOff (matutectl web --on/--tailscale/--off against a stand-in tailscale:
-                        setting, listening port, only its own forward; a window's web_enabled outlives the window).
-  test_client_render.cpp  ScreenModel (full/partial/damage, history cache, scrolling, reflow, dropped-row shift, char/word/line/rectangle
-                        selection) and TerminalRenderer
-                        (bundled fonts available + used by terminalFont/uiFont + PUA glyph, whole-pixel metrics, no seams in box drawing/blocks at 1/1.25/1.5x, Powerline separators fill their cell + braille dot pitch even across cells + sextants seamless + missing font.family falls back to JetBrains Mono, valid sample screen),
-                        shellQuoting + dropPastesQuotedPaths (drop_text), tabBadges (keys, letters/symbols, colors, every built-in glyph drawn by the bundled font, [tabs.symbols] order + letters +
-                        undrawable skipped, running program vs custom name, the tab's own icon first, [tabs.colors] order), colorPicker.
-  test_key_map.cpp      evdev/Qt-key -> W3C codes, isModifierKey, unshifted heuristic, translateKey (Ctrl, Shift, right modifiers), bindings (+ tabNumber, Enter/Backtab), configuredBindings (several/none, US-position fallback, AZERTY letters), helpCoversEveryAction.
-  test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
-                        fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
-                        MainWindow typing (keys + IME commit, dropped files as quoted paths, copy-only drops) until the shell echoes it; paste binding, wheel into fetched
-                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom, scrollbar track press + thumb drag, terminal.scrollbar always / off -> fitGrid + sentGrid; foldingGroupsByHand (chevron, folded row click, ToggleGroup, a new subtab unfolds, promoteRequested, tabs.auto-collapse on); subtabsInTheSidebar (with tabs.auto-collapse: folded and open groups, groupTarget, tab vs subtab keys, moves, closing a group and the tab heading one); tabsFromTheSidebar
-                        (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
-                        goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay); goBackFollowsFilter (GoBack + Next/Previous Tab skip tabs the filter hides, filter kept, no match = stays, Go Back button dimmed and its clicks kept from the title bar); goBackPrefersAttention (needs_input before done, longest-waiting first, each once, filter cleared, amber button);
-                        paneDragMoves (header drag: dock on an edge, swap in the middle, Escape, new tab below the rows, onto another tab's row); commandMarksAndCopies (Previous/Next Command mark, Copy Command / Output follow it, notes, typing drops the mark);
-                        splitsFocusAndRatios (split right/down, view reuse, dimming, focus moves, click focus, ratios
-                        round trip, close pane collapses); middleClickSplitsUp (middle-click split up, shares back on close); splitRefusedWithoutRoom (refused split, sidebar width kept); zoomAndDividerKeys (keyboard divider move, zoom on/off + title pill, focus move ends zoom); tabKeysAndFontZoom (Alt+N, move tab, close tab, font zoom); renameTabAndRebindKeys (Ctrl+Shift+R with hidden sidebar / filter, saved [keybindings] apply live + tooltips); paneHeaders (only while split, label, press focuses, x closes, resize cursor, header drag moves the divider); paneHeaderZoom (double-click zooms / unzooms, also an unfocused pane; panes.headers off -> visible dividers); dividerMenu (right press on a divider / header opens it, places, Reset, Reset All, none on the top header), 0px divider ignores the mouse, panes.headers off -> hidden + double line);
-                        sidebarDoubleClicks (below the rows -> new tab, also in the tail of an overflowing list, divider -> default width);
-                        tabFilter (filter + Enter/click reset with tabs.sticky-filter off, Up/Down highlight + Enter, sticky filter kept through click + Enter); tabFilterModes (">working"/">done"/">tasks"/... by agent state, prefix, live updates, the picked tab kept while active); tabFilterBellAndMenu (">bell", filter button menu); tabSelectionAndClose (Shift+click range,
-                        multi-close confirm, filter drops the selection, x / middle-click idle close); openNamedTabs helper; newTabPicker (no layouts = single pane, picker, last choice
-                        preselected); agentBadgesAndAttention (agent.notify -> animation, attention
-                        line only when split, done still, focus acknowledges done, hidden window stops animation);
-                        focusedDoneIsAcknowledged (done on the focused pane of the active window -> idle by itself; kept on the other pane of a split and behind another window, until focus / activation);
-                        stickyTabBell (tabs.bell sticky/flash/off, inactive bell sticks until clicked, live clear);
-                        desktopNotifications (FakeNotifier: visible pane silent, background done/needs_input notify,
-                        leaving withdraws, click selects tab + pane, inactive window, activation withdraws); notifierBookkeeping
-                        (failed Notify leaves nothing shown; close() reporting back synchronously);
-                        oscNotificationsAndAttach (OSC 777 from a background pane, dropped once an agent reports from the pane, attach-time
-                        states don't notify); findInScrollback (find bound to Ctrl+Shift+F in the settings, typing searches, Enter / Shift+Enter step and wrap,
-                        No results, Escape); customButtonsRunCommands (interface.buttons in both button sets, action + run clicks, palette "Run:" row, Buttons…);
-                        commandPaletteRunsActions (recent rows first, filterPaletteItems order, title bar button, Ctrl+Shift+P once bound, filter + Enter, pane
-                        actions, toggle); closingABusyPaneAsks (fg program -> confirmation, Escape,
-                        confirm); colorThemeMenuPreviews (submenu by keyboard, highlight previews without a key press or a save, group row /
-                        Leave / Escape revert, Leave closes the submenu after the delay); colorThemeMenuSaves (Enter saves, reopens inside the group, the file's colors stay); mainMenuAboutAndQuitAll (menu by keyboard, About Enter, Ctrl+Shift+? shortcuts card + Escape, quit all: daemon gone, no
-                        restart); disconnectedAndTakenOverCards (shutdown -> card -> auto reattach; second client ->
-                        Reattach Here); incompatibleCard (FakeDaemon: Restart Daemon… -> confirm/Cancel, error card);
-                        reattachRestoresEverything (close the window, daemon + shells survive, new window: same layout,
-                        ratios, focus, screen); restartsARealOldDaemon (opt-in, MATUTE_TEST_OLD_DAEMON=<older matuted>); FakeDaemon helper;
-                        test shell: `sleep` line runs sleep 60 under set -m.
-                        (test_integration also: sessionConfigure params, configCommands = matutectl config path/check/default.)
-  bench_screen.cpp      Benchmark (not in ctest; ./run.sh --bench): full-frame build/encode/decode, read_rows, cat 100 MB.
-  test_client.h/.cpp    TestClient: blocking framed JSON-RPC client for integration tests (call/notify/waitForNotification).
-  fuzz/CMakeLists.txt   libFuzzer targets (clang only): fuzz_protocol, fuzz_vt, fuzz_config.
-  fuzz/fuzz_protocol.cpp  Frame decoder + parseMessage + param/layout validators + every screen.h decoder (JSON and binary,
-                        binary round trip must re-decode; SearchResult re-encodes to the same matches).
-  fuzz/fuzz_vt.cpp      Arbitrary bytes through VtTerminal (with resize mid-stream), snapshot -> update that must pass
-                        ScreenUpdate::fromJson, readRows, selectionText, search + hyperlinkAt (results must fit the wire format),
-                        sanitizeHistory (idempotent), historyText.
-  fuzz/fuzz_config.cpp  parseSettings on arbitrary text (diagnostics inside the text); insertSetting (then unsetSetting) of every spec into
-                        files without errors must still parse.
-  fuzz/fuzz_web.cpp     headLength + parseRequestHead on arbitrary bytes (limits must hold), then isWebSocketUpgrade,
-                        sameOrigin, findAsset on what parses.
-  fuzz/corpus/protocol/, fuzz/corpus/vt/, fuzz/corpus/json/, fuzz/corpus/config/, fuzz/corpus/web/   Seed corpora.
+  CMakeLists.txt        matute_add_test, test environment (sanitizers, no D-Bus, own config dir).
+  test_frame, test_rpc, test_layout, test_screen     src/protocol.
+  test_config           src/config (+ ctl/layout_template).
+  test_agent_state, test_vt_terminal, test_session_store   src/daemon units.
+  test_integration      Real matuted + matutectl + TestClient: the protocol end to end.
+  test_client_render    ScreenModel, TerminalRenderer, tab badges, drop text.
+  test_key_map          Key translation and bindings.
+  test_settings_window  SettingsStore and the Settings, Layouts and Buttons windows.
+  test_daemon_client    The GUI against a real matuted (and a FakeDaemon): everything in MainWindow.
+  test_qr               QR encoding and the Tailscale helpers.
+  test_web              matute-web: parser, token, method filter, a real relay.
+  test_client.h/.cpp    TestClient: blocking JSON-RPC client for tests.
+  bench_screen.cpp      Benchmark (./run.sh --bench; not in ctest).
+  fuzz/                 libFuzzer targets fuzz_protocol, fuzz_vt, fuzz_config, fuzz_web + corpus/.
+  lsan.supp             LeakSanitizer suppressions (system libraries only).
 
-PROTOCOL / RPC METHODS (routes)
--------------------------------
-Daemon handlers: src/daemon/server.cpp, Server::registerHandlers() (lambda or handleX). Names: src/protocol/messages.h.
-Direction: C=gui client, T=matutectl, W=matute-web (a mirror; relays a browser), D=daemon.
-  hello               C/T/W->D  Server::handleHello (result "mirrors": true)   (C: client/daemon_client.cpp onConnected / T: ctl/rpc_client.cpp RpcClient::connect / W: web_session.cpp)
-  session.attach      C->D    Server::handleAttach (theme, shell, scrollback_lines, restore_session, restore_scrollback, cursor_shape,
-                              web_enabled, web_port, web_read_only, screen_encoding) -> applySessionSettings,
-                              ScreenFlusher::addClient(Follow::ActiveTab)
-                              (C: DaemonClient::onConnected, asks for binary)
-  session.attach      W->D    {"mirror": true} -> Server::attachMirror -> ScreenFlusher::addClient(Follow::Watched)   (W: WebSession::handleDaemonFrame)
-  session.watch       W->D    Server::handleWatch -> ScreenFlusher::watch (mirrors only)   (browser: app.js watch())
-  session.configure   C/T->D  registerHandlers lambda -> applySessionSettings (the same settings fields as session.attach)
-                              (C: MainWindow::applyUserSettings after a settings change)
-  session.list        T->D    Server::handleList                  (T: commands.cpp runList)
-  daemon.shutdown     C/T->D  registerHandlers lambda -> Server::shutdown   (T: runShutdown / C: MainWindow::confirmQuitAll)
-  tab.create          C/T->D  Server::handleTabCreate -> Session::createTab (T: runNewTab / C: MainWindow::runAction NewTab,
-                              MainWindow::newTabWithLayout with "layout" + "name" + "color" + "icon")
-  tab.close           C->D    lambda -> Session::closeTab               (C: MainWindow::closeTab, after confirmation)
-  tab.close_info      C->D    Server::handleTabCloseInfo                (C: MainWindow::closeTab, confirmation text)
-  tab.rename          C->D    lambda -> Session::renameTab              (C: TabList::renameRequested -> MainWindow)
-  tab.set_color       C->D    lambda -> Session::setTabColor            (C: TabList::colorRequested -> MainWindow)
-  tab.set_icon        C->D    lambda -> Session::setTabIcon             (C: TabList::iconRequested -> MainWindow: createIconPickerDialog -> parseTabSymbol -> per tab)
-  tab.move            C->D    lambda -> Session::moveTab                (C: TabList::moveRequested -> MainWindow; index among siblings)
-  tab.create "subtabs"        a layout's subtabs: ctl::tabCreateParams(layout, layouts) (MainWindow::newTabWithLayout, matutectl new-tab --layout) -> Server::handleTabCreate -> Session::createTab(..., subtabs)
-  tab.set_parent      C->D    lambda -> Session::setTabParent           (C: TabList::parentRequested -> MainWindow)
-  tab.set_collapsed   C->D    lambda -> Session::setTabCollapsed        (C: TabList::collapseRequested -> MainWindow; MainWindow::toggleGroup)
-  tab.promote         C->D    lambda -> Session::promoteTab             (C: TabList::promoteRequested -> MainWindow)
-  tab.activate        C->D    lambda -> Session::activateTab            (C: MainWindow::activateTab, cycleTab)
-  pane.split          C->D    Server::handlePaneSplit -> Session::splitPane   (C: MainWindow::splitPane)
-  pane.close          C->D    lambda -> Session::closePane              (C: MainWindow::closePane)
-  pane.move           C->D    Server::handlePaneMove -> Session::movePane / movePaneToTab / movePaneToNewTab   (C: MainWindow::markPaneDrop on TerminalArea::paneDropped; pane menu "Move to New Subtab": new_tab + subtab)
-  pane.focus          C->D    lambda -> Session::focusPane              (C: TerminalArea::focusRequested, MainWindow::moveFocus)
-  pane.acknowledge    C->D    lambda -> Session::acknowledgePane (done -> idle)   (C: MainWindow::storePaneMeta for a done arriving at paneInFront, acknowledgeSeenAgent)
-  pane.info           C->D    Server::handlePaneInfo                    (C: MainWindow::closePane, fg_is_shell/fg_comm)
-  pane.resize         C->D    Server::handlePaneResize -> Pane::resize  (C: TerminalView::sendResize)
-  split.set_ratios    C->D    Server::handleSetRatios -> Session::setRatios   (C: TerminalArea::ratiosChanged -> MainWindow)
-  pane.dump           T->D    Server::handleDump -> VtTerminal::plainText   (T: runDump)
-  pane.send_text      T->D    Server::handleSendText -> Pane::sendInput     (T: runSendText)
-  agent.notify        T->D    Server::handleAgentNotify -> Pane::reportAgentState (T: runNotify)
-  pane.read_rows      C->D    Server::handleReadRows -> VtTerminal::readRows        (C: TerminalView::fetchHistory)
-  pane.selection_text C->D    Server::handleSelectionText -> VtTerminal::selectionText   (C: TerminalView::copySelection)
-  pane.search         C->D    Server::handleSearch -> VtTerminal::search                (C: TerminalView::runSearch, the find bar)
-  pane.hyperlink      C->D    Server::handleHyperlink -> VtTerminal::hyperlinkAt        (C: TerminalView::requestHyperlink, Ctrl+hover)
-  pane.prompt_row     C->D    Server::handlePromptRow -> VtTerminal::promptRow          (C: TerminalView::jumpToPrompt)
-  pane.command_text   C->D    Server::handleCommandText -> VtTerminal::commandText      (C: TerminalView::copyCommandText)
-Input notifications C->D (attached client only), Server::registerInputHandlers -> inputTarget -> Pane:
-  pane.input.key      Pane::handleKey -> VtTerminal::encodeKey
-  pane.input.text     Pane::handleText (IME commit, raw UTF-8, never bracketed)
-  pane.input.paste    Pane::handlePaste -> VtTerminal::paste (bracketed under 2004)
-  pane.input.mouse    Pane::handleMouse ("cells": cell position -> the pane's pixels) -> VtTerminal::encodeMouse   (W: wheel presses only)
-  pane.input.focus    Pane::handleFocus -> VtTerminal::encodeFocus
-Notifications D->C (attached client only), sent from Server ctor connections / sendLayoutIfChanged / sendPaneMetaIfChanged:
-  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard, session.detached
-  (C: DaemonClient::handleNotification -> signals -> MainWindow);
-  screen.update (ScreenFlusher::send, see KEY FLOWS): JSON notification, or a kind 0x02 frame for binary clients
+PROTOCOL / RPC METHODS
+----------------------
+Handlers: src/daemon/server.cpp Server::registerHandlers (a lambda or handleX). Names:
+src/protocol/messages.h. Details: docs/protocol.md.
+Callers: C = GUI, T = matutectl, W = matute-web (a mirror relaying a browser).
+  hello               C/T/W  Server::handleHello                  DaemonClient::onConnected, RpcClient::connect, WebSession
+  session.attach      C      Server::handleAttach -> applySessionSettings   DaemonClient::onConnected
+  session.attach      W      {"mirror"} -> Server::attachMirror   WebSession::handleDaemonFrame
+  session.watch       W      Server::handleWatch                  app.js selectPane
+  session.configure   C/T    lambda -> applySessionSettings       MainWindow::applyUserSettings, matutectl web
+  session.list        T      Server::handleList                   runList
+  daemon.shutdown     C/T    lambda -> Server::shutdown           MainWindow::confirmQuitAll, runShutdown
+  tab.create          C/T    Server::handleTabCreate -> Session::createTab   MainWindow (NewTab, newTabWithLayout, newSubtab), runNewTab
+  tab.close           C      lambda -> Session::closeTab          MainWindow::closeTab
+  tab.close_info      C      Server::handleTabCloseInfo           MainWindow::closeTab
+  tab.rename          C      lambda -> Session::renameTab         TabList::renameRequested
+  tab.set_color       C      lambda -> Session::setTabColor       TabList::colorRequested
+  tab.set_icon        C      lambda -> Session::setTabIcon        TabList::iconRequested
+  tab.move            C      lambda -> Session::moveTab           TabList::moveRequested, MainWindow::moveActiveTab
+  tab.set_parent      C      lambda -> Session::setTabParent      TabList::parentRequested
+  tab.set_collapsed   C      lambda -> Session::setTabCollapsed   TabList::collapseRequested, MainWindow::toggleGroup
+  tab.promote         C      lambda -> Session::promoteTab        TabList::promoteRequested
+  tab.activate        C      lambda -> Session::activateTab       MainWindow::activateTab
+  pane.split          C      Server::handlePaneSplit -> Session::splitPane   MainWindow::splitPane
+  pane.close          C      lambda -> Session::closePane         MainWindow::closePane
+  pane.move           C      Server::handlePaneMove -> Session::movePane*    MainWindow (pane header drop, pane menu)
+  pane.focus          C      lambda -> Session::focusPane         TerminalArea::focusRequested, MainWindow::moveFocus
+  pane.acknowledge    C      lambda -> Session::acknowledgePane   MainWindow::storePaneMeta, acknowledgeSeenAgent
+  pane.info           C      Server::handlePaneInfo               MainWindow::closePane
+  pane.resize         C      Server::handlePaneResize             TerminalView::sendResize
+  split.set_ratios    C      Server::handleSetRatios -> Session::setRatios   TerminalArea::ratiosChanged
+  pane.read_rows      C/W    Server::handleReadRows               TerminalView::fetchHistory
+  pane.selection_text C      Server::handleSelectionText          TerminalView::copySelection
+  pane.search         C      Server::handleSearch                 TerminalView::runSearch
+  pane.hyperlink      C      Server::handleHyperlink              TerminalView::requestHyperlink
+  pane.prompt_row     C      Server::handlePromptRow              TerminalView::jumpToPrompt
+  pane.command_text   C      Server::handleCommandText            TerminalView::copyCommandText
+  pane.dump           T      Server::handleDump                   runDump
+  pane.send_text      T      Server::handleSendText               runSendText
+  agent.notify        T      Server::handleAgentNotify            runNotify
+Input notifications C/W -> D (Server::registerInputHandlers -> inputTarget -> Pane::handle*):
+  pane.input.key, pane.input.text, pane.input.paste, pane.input.mouse, pane.input.focus
+Notifications D -> clients (DaemonClient::handleNotification -> signals -> MainWindow):
+  layout.changed, pane.meta, pane.bell, pane.notification, pane.clipboard (GUI only), session.detached,
+  screen.update (ScreenFlusher; JSON, or a binary frame for clients that asked)
+What a browser may send: src/web/web_session.cpp kAllowedRequests / kAllowedNotifications.
 
 CLI COMMANDS
 ------------
-matutectl (src/ctl/main.cpp -> commands.cpp):
-  list [--json]               runList
-  dump <pane> [--scrollback]  runDump
-  notify --state S [--agent A] [--message M]   runNotify (silent, exit 0 always, 200 ms budget)
-  notify ... --claude-hook                     runNotify: nothing (kept so hooks left in a settings.json from before 2.0 stay harmless)
-  new-tab [--layout NAME] [--subtab-of TAB]   runNewTab (tab.create "parent"); list marks "[subtab of N]"
-  send-text <pane> <text>     runSendText (escapes \n \r \t \e \\)
-  shutdown                    runShutdown
+matutectl (src/ctl/main.cpp -> commands.cpp run*):
+  list [--json]                                  runList
+  dump <pane> [--scrollback]                     runDump
+  notify --state S [--agent A] [--message M]     runNotify (--claude-hook: a kept no-op)
+  new-tab [--layout NAME] [--subtab-of TAB]      runNewTab
+  send-text <pane> <text>                        runSendText
+  shutdown                                       runShutdown
+  config check [PATH] | default | path           runConfig
+  web [--on [--tailscale] | --off] [--new-token] [--qr] [--url ADDRESS]   runWeb
   version / help
-  config check [PATH] | default | path            runConfig -> config::parseSettings / buildReference / configFilePath
-  web [--on [--tailscale] | --off] [--new-token] [--qr] [--url ADDRESS]   runWeb (tailnet + local address, token, QR code;
-                                                  --on/--off: setting + session.configure, --tailscale/--off: tailscale serve)
 matuted (src/daemon/main.cpp): --detach, --version, --help
-matute-web (src/web/main.cpp): --port N (0 = any, printed), --with-parent (PR_SET_PDEATHSIG), --version, --help
-run.sh options: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --build --test [NAME] --screenshots --lint (changed since main) --lint-all --fuzz [SECS]
-  --bench
-  build(), stop_daemon() (matutectl shutdown, then SIGTERM to a matuted serving the dev runtime dir, e.g. an older
-  protocol), ensure_daemon() (also run before the GUI so the GUI never spawns the daemon with the devShell env), warn_stale_daemon() (dev daemon binary rebuilt since it started),
-  gui_binary() helpers; one case branch per action.
+matute-web (src/web/main.cpp): --port N, --with-parent, --version, --help
+run.sh: (default GUI) --release --fresh --gdb --gdb-daemon --daemon --ctl ARGS --build --test [NAME]
+  --screenshots --lint --lint-all --fuzz [SECS] --bench
 
 KEYBINDINGS AND UI ACTIONS
 --------------------------
-Actions, names and defaults: src/config/keybindings.cpp kActions; user keys: [keybindings] (config_file.cpp checkKeyBindings);
-live table: src/client/key_bindings.cpp setKeyBindings, refreshed with the settings (Sidebar::refreshShortcuts,
-AppHeader/PaneHeader::refreshShortcut for tooltips). Keys below are the defaults; checked first in TerminalView::keyPressEvent
-(actionForKey): Copy/Paste run in TerminalView::runAction, everything else -> TerminalView::actionRequested ->
-TerminalArea::actionRequested -> MainWindow::runAction. With no terminal focused, MainWindow::keyPressEvent does the same.
-TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys (no Qt shortcut takes them first).
-  Ctrl+Shift+C     Copy          TerminalView::copySelection -> pane.selection_text -> CLIPBOARD
-  Ctrl+Shift+V     Paste         TerminalView::pasteText -> pane.input.paste
-  Shift+PgUp/PgDn  ScrollPageUp/Down   TerminalView::runAction -> scrollView(rows - 1) (+ fetchHistory)
-  (unbound)        ScrollToTop/Bottom   TerminalView::runAction -> scrollView(-historyRows) / returnToBottom
-  (unbound)        PreviousCommand/NextCommand   TerminalView::runAction -> jumpToPrompt -> pane.prompt_row (OSC 133 prompts)
-  (unbound)        CopyCommand/CopyCommandOutput   TerminalView::runAction -> copyCommandText -> pane.command_text -> CLIPBOARD (also the pane menu)
-  (unbound)        Find          TerminalView::openFind (FindBar) -> runSearch -> pane.search; from elsewhere in the window
-                                 MainWindow::runAction -> the focused pane's view
-  (unbound)        CommandPalette   MainWindow::openCommandPalette -> CommandPalette (also the main menu "Command Palette…"
-                                 and the title bar's ActionButtons Command Palette button)
-  Ctrl+Shift+T     NewTab        MainWindow::runAction -> tab.create {cwd_from_pane} (always a single pane); the ActionButtons
-                                 New Tab button goes through MainWindow::openNewTab (layout picker when layouts exist)
-  (unbound)        CloseTab      MainWindow::closeTab(activeTab) (asks like the tab's x button)
-  (unbound)        RenameTab     MainWindow::renameActiveTab (clears a hiding filter, shows a hidden sidebar until
-                                 TabList::renameFinished) -> TabList::startRename -> renameRequested -> tab.rename
-  (unbound)        SplitLeft/SplitUp   MainWindow::splitPane(before = true), like middle-clicking the split buttons
-  Ctrl+Shift+W     ClosePane     MainWindow::closePane -> (confirm) pane.close, or closeTab for the last pane
-  (unbound)        SplitRight/SplitDown   MainWindow::runAction -> pane.split; also ActionButtons split buttons (middle click:
-                                         split left/up, MainWindow::splitPane before = true)
-  (unbound)        FocusLeft/Right/Up/Down   MainWindow::moveFocus (ends a zoom first) -> TerminalArea::neighbor -> pane.focus
-  (unbound)        ResizeLeft/Right/Up/Down   TerminalArea::moveDivider (nearest split on that axis, 4 cols / 2 rows)
-                                 -> ratiosChanged -> split.set_ratios
-  (unbound)        ToggleZoom    TerminalArea::toggleZoom (client-only: hides the sibling branches up to the root;
-                                 updateZoom ends it on focus change / single pane) -> zoomChanged -> MainWindow::updateTitle
-                                 (TitleInfo::zoomed); a single-pane tab flashes its row; also a pane header double-click
-                                 (TerminalArea::toggleZoomOf)
-  (unbound)        PreviousTab/NextTab   MainWindow::cycleTab -> tab.activate (wraps; row to row via TabList::rowStepTarget: shown subtabs are stops, a collapsed group is one, landing on groupTarget; while filtering: nearest tab TabList::visibleTabs shows, subtabs included)
-  (unbound)        GoBack        MainWindow::goBack -> pane.focus(attentionTarget: a pane in needs_input, else done, not yet offered; button amber) else activateTab(goBackTarget: next in m_recentTabs that TabList::visibleTabs shows, wraps; filtered-out tabs skipped; 0 = nowhere, button dimmed via TabList::visibleTabsChanged); also the ActionButtons Go Back
-                                 button. trackRecentTabs (applyLayout) keeps the order; a tab moves to the front only
-                                 after staying active kTabVisitDelay (1 s, m_visitTimer), so repeats walk further back
-  (unbound)        MoveTabUp/Down   MainWindow::moveActiveTab -> tab.move (no wrap; among siblings)
-  (unbound)        NewSubtab        MainWindow::newSubtab -> tab.create {parent}
-  (unbound)        Previous/NextSubtab  MainWindow::cycleSubtab (the active tab's group, wraps)
-  (unbound)        ToggleGroup      MainWindow::toggleGroup -> tab.set_collapsed (the active tab's group; nothing with tabs.auto-collapse)
-  (unbound)        GoToTab1..8, GoToLastTab   tabNumber() -> MainWindow::goToTab -> activateTab (counts the tabs that aren't subtabs; groupTarget)
-  (unbound)        FontBigger/Smaller/Reset   MainWindow::zoomFont -> theme::setFontZoom (session-only points on
-                                 font.size, theme::terminalFontSize) -> TerminalArea::applySettings
-  (unbound)        ToggleSidebar MainWindow::setSidebarVisible
-  (unbound)        ToggleFullScreen   MainWindow::runAction -> windowState ^ WindowFullScreen (also in the main menu)
-  (unbound)        MainMenu      MainWindow::openMainMenu (also the sidebar header click)
-  (unbound)        ColorTheme    MainWindow::openColorThemeMenu (also the main menu "Color Theme…"; "color-theme")
-  (unbound)        Layouts       MainWindow::openLayouts -> LayoutsWindow (also the main menu "Layouts…" and the New Tab
-                                 picker's "Edit Layouts…"; "layouts")
-  (unbound)        Settings      MainWindow::openSettings -> SettingsWindow (also the main menu "Settings…")
-  (unbound)        Shortcuts     MainWindow::showShortcuts -> shortcuts.cpp createShortcutsDialog (also the main menu
-                                 "Keyboard Shortcuts"); rows from key_bindings.cpp helpSections() (test_key_map checks
-                                 every action is listed once)
-  (layouts window) Ctrl+S save, Ctrl+W close (QShortcuts in LayoutsWindow's constructor).
-  (settings window) Ctrl+S save, Ctrl+. apply fix, Ctrl+Enter copy setting (Reference), Ctrl+F find in the shown tab,
-                   Ctrl+PgUp/PgDn tabs, Ctrl+W close (QShortcuts in SettingsWindow's constructor); Ctrl+/ toggle
-                   comments (CodeEditor::keyPressEvent); Ctrl+Shift+K delete lines, Alt+Up/Down move lines,
-                   Alt+Shift+Up/Down duplicate lines, Ctrl+C / Ctrl+X / Shift+Delete with no selection copy/cut
-                   the whole line (CodeEditor::lineCommandKey); F3 / Shift+F3 next/previous match (Shift+Enter in a find field
-                   too); Escape in a find field -> back to its editor, caret at the match
-  (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
-                   Shift overrides program mouse tracking; wheel scrolls history; the scrollbar on the right edge: drag the thumb, press the track to jump.
-  (drop)           files/URLs/text dropped on a pane: TerminalView::dropEvent -> dropPasteText (drop_text.cpp; shell-quoted
-                   paths, as Konsole does, so Claude Code attaches dropped images) -> pasteText -> pane.input.paste.
-  (mouse)          pane header (split tabs): press focuses the pane, x -> MainWindow::closePane; a drag past the drag distance
-                   moves the pane: PaneHeader::dragMoved -> ... -> MainWindow::markPaneDrop (drop zone / tab row / "New tab" slot
-                   marked), dragDropped -> pane.move, Escape / right press -> clearPaneDrop; the divider above is dragged by its
-                   GrabStrip along the header's top edge (resize cursor);
-                   double-click: PaneHeader::doubleClicked -> PaneFrame::zoomRequested -> TerminalArea::toggleZoomOf
-                   (zooms the pane / ends its zoom; a zoomed pane keeps its header).
-  (mouse)          click a pane: TerminalView::clickedToFocus -> TerminalArea::focusRequested -> pane.focus;
-                   drag a split divider: Splitter::dragFinished -> TerminalArea::ratiosChanged -> split.set_ratios;
-                   double-click it:
-                   Splitter::handleDoubleClicked -> TerminalArea::resetSplit -> split.set_ratios;
-                   right-click it (DividerHandle::mousePressEvent; GrabStrip and PaneHeader forward the press):
-                   Splitter::handleMenuRequested -> TerminalArea::dividerMenuRequested -> MainWindow::openDividerMenu
-                   -> resetSplit / resetAllSplits / setDividerShare -> split.set_ratios.
-  (mouse)          tab row: click activate (clears selection, and the filter with tabs.sticky-filter off), double-click rename, x close (asks if something
-                   runs, always with tabs.confirm-close; the whole selection if the row is in one), middle-click close (asks only if something runs), drag reorder,
-                   right-click menu, Shift+click range select, Ctrl+click toggle select (2+ selected: Delete closes
-                   them after one confirmation, Escape clears);
-                   double-click the empty space below the rows = new tab (TabList::newTabRequested).
-  (palette)        Save Tab as Layout… -> MainWindow::saveTabAsLayout (no shortcut)
-  (mouse)          sidebar header row (title bar off): menu button click = main menu; menu button or empty part drag = move window,
-                   double-click = maximize; window edges resize;
-                   sidebar edge drag = sidebar width (180-420; at least the header row's icons with the title bar off), double-click = default width (232).
+Catalogue (names, labels, default keys): src/config/keybindings.cpp kActions. User keys: [keybindings],
+checked in config_file.cpp. Live table: src/client/key_bindings.cpp (actionForKey).
+Dispatch: TerminalView::keyPressEvent -> actionForKey -> TerminalView::runAction for the actions of one
+pane, else actionRequested -> TerminalArea -> MainWindow::runAction. With no terminal focused,
+MainWindow::keyPressEvent does the same. Buttons, menus and the palette go through
+MainWindow::runActionInFocus.
+Bound by default: Copy (Ctrl+Shift+C), Paste (Ctrl+Shift+V), NewTab (Ctrl+Shift+T), ClosePane
+(Ctrl+Shift+W), ScrollPageUp/Down (Shift+PgUp/PgDn). Every other action is unbound.
+  Handled in TerminalView::runAction:
+    Copy, Paste, ScrollPageUp/Down, ScrollToTop/Bottom, PreviousCommand/NextCommand,
+    CopyCommand/CopyCommandOutput, Find
+  Handled in MainWindow::runAction:
+    Tabs      NewTab, CloseTab, RenameTab, PreviousTab/NextTab, GoBack, MoveTabUp/Down, GoToTab1..8,
+              GoToLastTab, NewSubtab, Previous/NextSubtab, ToggleGroup
+    Panes     SplitRight/Down/Left/Up, ClosePane, FocusLeft/Right/Up/Down, ResizeLeft/Right/Up/Down,
+              ToggleZoom (client only: TerminalArea)
+    Window    FontBigger/Smaller/Reset, ToggleSidebar, ToggleFullScreen, MainMenu, CommandPalette,
+              ColorTheme, Layouts, Settings, Shortcuts
+Keys of the Settings, Layouts and Buttons windows: QShortcuts in their constructors; editor keys in
+CodeEditor::keyPressEvent.
+Mouse: terminal (TerminalView mouse*Event), tab rows (TabList), pane headers (PaneHeader), dividers
+(Splitter), drops (TerminalView::dropEvent -> drop_text.cpp).
+Adding an action: Action enum + kActions (keybindings.h/.cpp), its case in runAction, a row in
+key_bindings.cpp helpSections (test_key_map checks every action is listed once).
 
 KEY FLOWS
 ---------
-PTY output -> terminal state:
-  QSocketNotifier(Read) -> pane.cpp Pane::onReadable -> Pane::readAvailable (budget) -> VtTerminal::write
-  -> callbacks (VtTerminal::Impl::on*) -> Pane signals -> Session signals -> Server notifications.
-  -> Session::paneOutput -> ScreenFlusher::paneTouched -> schedule (idle: flush now + start 16 ms timer)
-  -> flush: VtTerminal::collectDamage (unless held) -> send (not congested): VtTerminal::buildUpdate -> screen.update.
-  Attach/tab switch: ScreenFlusher::setClient/updateVisibility -> requireFull -> full snapshot.
-Input from the GUI: pane.input.* notification -> Server::registerInputHandlers lambda -> <Input>::fromJson -> inputTarget
-  -> Pane::handle* -> VtTerminal::encode*/paste -> Pane::sendInput -> Pane::onWritable.
-Input from ctl: commands.cpp runSendText -> pane.send_text -> Server::handleSendText -> Pane::sendInput
-  -> Pane::onWritable (write notifier enabled while buffer non-empty).
-New tab: commands.cpp runNewTab -> tab.create -> Server::handleTabCreate -> Session::createTab -> Session::spawnPane
-  -> Pane::spawn -> PtyProcess::spawn (forkpty) -> layoutChanged -> Server::sendLayoutIfChanged
-  (layout.changed, then a first pane.meta for each pane not in m_sentMeta yet).
-Shell exit: SIGCHLD -> signal_pipe.cpp onSignal (pipe write) -> SignalPipe::drain -> childStateChanged
-  -> main.cpp reapChildren (waitpid loop) -> Session::handleChildExit -> Pane::handleChildExit -> Pane::exited
-  -> Session::removePane (layout collapse, tab removal) -> retire() -> layout.changed.
-Agent status: the program's OSC 7501 -> VtTerminal::Impl::onProgramStatus -> Pane callbacks.programStatus -> agent_state.cpp applyProgramStatus
-  (or a script's matutectl notify -> agent.notify -> Server::handleAgentNotify -> Pane::reportAgentState -> applyNotify)
-  -> Pane::metaChanged -> Server::sendPaneMetaIfChanged -> pane.meta
-  -> DaemonClient::paneMeta -> MainWindow::storePaneMeta -> paneInfoChanged -> TabList::setPaneInfo (mostUrgentPane ->
-  paintAgentState, updateAnimation) + TerminalArea::setAttentionPanes -> TerminalView::setAttention;
-  -> MainWindow::storePaneMeta (done arriving at paneInFront: kept idle) / acknowledgeSeenAgent (found there later) -> pane.acknowledge -> Session::acknowledgePane -> Pane::acknowledgeFocus -> idle;
-  -> MainWindow::notifyAgentChange (entered needs_input/done and !paneVisible) -> Notifier::show -> DbusNotifier::send
-  (Notify); click: ActivationToken + ActionInvoked -> Notifier::activated -> MainWindow::onNotificationActivated
-  (XDG_ACTIVATION_TOKEN, activateWindow, pane.focus).
-OSC 9/777: VtTerminal desktopNotification -> Pane -> Session::paneNotification -> Server pane.notification {from_agent: the pane's agent state isn't none}
-  -> DaemonClient::paneNotification -> MainWindow::notifyFromPane (dropped if from_agent or visible) -> Notifier::show.
-Daemon start: main.cpp run -> detach() (if --detach) -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
-Screen to pixels: binary frame -> DaemonClient::onReadyRead (ScreenUpdate::fromBinary) [or JSON: handleNotification] -> screenUpdate
-  -> TerminalView::applyUpdate -> ScreenModel::apply (ModelDamage) -> dirty rows -> paintEvent -> renderDirtyRows
-  (TerminalRenderer::paintRow into the QImage) -> blit -> paintCursor.
-Find: Find action (palette / bound key) -> TerminalView::openFind -> FindBar::textChanged -> m_searchTimer (120 ms) -> runSearch -> pane.search
-  -> Server::handleSearch -> VtTerminal::search (ghostty_search run over the whole screen) -> SearchResult
-  -> TerminalView::applySearchResult (matches, current match) -> showMatch (scrollView if out of sight) -> paintMatches.
-  New output under an open bar -> applyUpdate starts the timer (400 ms) -> the same search, current match kept.
-OSC 8 link: Ctrl+hover -> TerminalView::updateHoveredUrl -> requestHyperlink -> pane.hyperlink -> Server::handleHyperlink
-  -> VtTerminal::hyperlinkAt -> Hyperlink {uri, spans} -> m_hoveredUrl (underline, tooltip) -> Ctrl+click -> urlActivated
-  -> QDesktopServices::openUrl.
-Custom buttons: config interface.buttons -> parseSettings (checkButtons) -> MainWindow::applyUserSettings -> updateCustomButtons ->
-  ActionButtons::setButtons (title bar + sidebar header); click -> clicked(index) -> MainWindow::runCustomButton ->
-  runActionInFocus | newTabWithLayout | TerminalView::runCommand (pane.input.text, then pane.input.key Enter unless enter = false). Editing: main menu / palette "Buttons…" ->
-  openButtons -> ButtonsWindow -> Save -> config::setSetting (the default buttons: config::unsetSetting) -> SettingsStore::save -> the Settings flow.
-Command palette: title bar button / main menu / bound key -> MainWindow::openCommandPalette -> CommandPalette (filterPaletteItems on every key,
-  QSettings palette/recent first; a row run -> itemRun -> rememberCommand)
-  -> Enter / click -> dismiss (finished -> focusTerminal) -> the row's run.
-Scrollback: wheel / scrollbar drag (dragScrollbar) -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
-  -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
-Copy: selection (ScreenModel, absolute coords) -> copySelection (+ history_dropped) -> pane.selection_text -> VtTerminal::selectionText
-  (shifted by rows dropped meanwhile) -> QClipboard.
-Resize: TerminalView::resizeEvent/showEvent/DPR change -> scheduleResize (0 ms) -> sendResize (skipped while hidden: a
-  hidden tab's page keeps a stale size) -> pane.resize -> full update back.
-Attach / reattach: window closed -> socket closed -> daemon frees the attach slot, panes keep running at their size.
-  New window: DaemonClient::onConnected -> hello -> session.attach -> attached(layout, panes) -> MainWindow (m_panes,
-  applyLayout -> TabList + TerminalArea::applyLayout rebuild pages/splits/views, ratios, focus) -> resendSizes ->
-  pane.resize -> full screen.update per visible pane.
-GUI start: main.cpp -> MainWindow::start -> DaemonClient::start -> connect (fail: startDaemon `matuted --detach` -> connect)
-  -> hello -> session.attach {theme} -> attached(layout, panes) -> MainWindow; lost connection -> Disconnected -> 1 s retry.
-  hello -32001 / attach error / bad layout -> DaemonClient::setIncompatible (no retry) -> MainWindow incompatible card
-  -> Restart Daemon… -> confirmation -> restartDaemon (SIGTERM the old matuted, poll until gone, start) -> attach.
-Lost daemon: DaemonClient::onDisconnected -> Disconnected -> MainWindow::updateConnectionCard ("Daemon disconnected",
-  Reconnect = DaemonClient::reconnect) -> 1 s retries (autostart) -> Attached -> card dismissed, full screen updates.
-Takeover: second GUI session.attach -> session.detached {takeover} -> TakenOver card -> Reattach Here -> reconnect.
-  (Mirrors are not taken over and take nothing over.)
-Web client: config web.enabled -> theme::sessionSettings (web_enabled, web_port) -> session.attach/configure ->
-  Server::applySessionSettings -> webAccessChanged -> WebBridge::configure -> posix_spawn matute-web --port N --with-parent.
-  Read only: config web.read_only -> web_read_only (theme::sessionSettings, matutectl tellDaemonAboutWeb) ->
-  Server::applySessionSettings (m_webReadOnly; a change closes the mirrors) -> Server::inputTarget drops every
-  pane.input.* of a mirror; attachMirror result "read_only" -> web.ready -> app.js setReadOnly (hides #controls, shows
-  #read-only, notify() drops pane.input.*, scrollPast only opens the history).
-  Switch: Web Access card Turn On/Off (MainWindow::showWebAccess / turnWebAccessOff -> writeSetting web.enabled -> the
-  path above) or `matutectl web --on|--off` (writeWebEnabled + tellDaemonAboutWeb -> session.configure, no window needed).
-  Tailnet: Put on Tailscale / --tailscale -> putOnTailnet / ctl::startServing (`tailscale serve --bg PORT`); Turn Off /
-  --off -> takeOffTailnet / ctl::stopServing (only the forwards to web.port).
-  Browser GET / -> WebServer::onReadable (peek, parseRequestHead) -> serve -> assets.cpp findAsset. GET /ws (Upgrade, same
-  Origin) -> QWebSocketServer::handleConnection -> WebServer::onWebSocket -> WebSession. Browser "web.auth" {token} ->
-  WebSession::authenticate (readWebToken, webTokenMatches; wrong: web.denied after kDenyDelayMs) -> connectToDaemon ->
-  hello ("mirrors" required) -> session.attach {mirror} -> "web.ready" {layout, panes}. Then relayToDaemon (requestAllowed /
-  notificationAllowed) and pump/handleDaemonFrame (raw relay, paused above kBackpressureHigh). Page: app.js selectPane ->
-  session.watch {panes: [id]} -> Server::handleWatch -> full screen.update -> applyUpdate.
-Session save: Session::layoutChanged / paneMetaChanged -> SessionStore::scheduleWrite (1 s; pane exit: onPaneExited, 3 s)
-  -> write: Session::snapshot -> serializeSession -> QSaveFile sessionFilePath() (only if the bytes changed).
-Saved history: Session::paneOutput -> SessionStore m_unsaved; every 30 s, in finish(), when a pane's process ends
-  (onPaneExited) and, for panes without a file yet, with a session write:
-  writeHistory / writePaneHistory -> VtTerminal::historyText (last 2000 rows, VT text) -> <state>/scrollback/pane-<id>.vt (0600);
-  a session write then prunes the files of panes that are gone (pruneHistory);
-  restore: SessionStore::restoreOnce -> Session::restore(saved, loadHistory) -> VtTerminal::restoreHistory
-  (sanitizeHistory, dropRestoreNotes for the lines of earlier restores, then the "Restored history, saved …" line) -> removeHistory (old ids).
-Session restore: new daemon, first session.attach with restore_session (config session.restore, theme::sessionSettings)
-  -> Server::applySessionSettings -> SessionStore::setEnabled -> Server::handleAttach -> SessionStore::restoreOnce
-  -> parseSession -> Session::restore -> addTab per saved tab (buildTemplate: new shells in the saved directories).
-Orphaned daemon: Server::checkSocket (5 s timer): socketFile() Missing/Replaced and m_connections == 0 -> Server::shutdown.
-Shutdown: daemon.shutdown or SIGTERM/INT/HUP -> Server::shutdown -> SessionStore::finish (last write) -> session.detached -> SIGHUP all -> (all exited | 1 s) -> SIGKILL -> finished -> quit.
-Keystroke: TerminalView::keyPressEvent -> actionForKey (binding? runAction) -> sendKey -> translateKey -> pane.input.key
-  -> (daemon) Pane::handleKey -> VtTerminal::encodeKey -> PTY. IME: inputMethodEvent -> preedit drawn / commit -> pane.input.text.
-Closing a tab with subtabs: MainWindow::closeTab (x, menu, middle click, CloseTab, last pane) -> subtabsOf -> closeTabWithSubtabs (tab.close_info per tab) -> createGroupCloseDialog: Close Group (subtabs, then the tab) / Close Only This Tab; always asked. closeTabs (a selection) always confirms when one of its tabs has subtabs.
-Layout subtabs: [layouts.x] subtabs = ["a", "b"]; Layouts window: m_subtabs field (subtabsFromText) + Add Subtab (m_subtabMenu, subtabChoices/addSubtab), problem() checks them, id rename / removeLayout follow through.
-Subtabs: New Subtab (tab menu / Action::NewSubtab) -> MainWindow::newSubtab -> tab.create {parent} -> Session::createTab; layout.changed carries each tab's "parent";
-  TabList::buildRows shows the subtabs of the groups that aren't folded (groupFolded); folded row click -> groupTarget -> activateRequested; menu -> parentRequested -> tab.set_parent.
-Folding a group: chevron (TabList::foldRect) / menu / Action::ToggleGroup -> collapseRequested -> tab.set_collapsed -> Session::setTabCollapsed (Tab::collapsed on the tab heading the group; cleared when a tab joins: addTab, setTabParent, movePaneToNewTab; passed on by detachPane's heir and promoteTab; saved as SavedTab::collapsed, set again at the end of Session::restore) -> layout.changed "collapsed" -> TabList::groupFolded. tabs.auto-collapse (Settings::tabAutoCollapse, off by default): the active tab's group is the open one instead, no chevron.
-Promoting a subtab: menu Promote to Parent -> promoteRequested -> tab.promote -> Session::promoteTab (swaps it with the head, re-points the group, color/icon inherited when empty).
-Tab list: layout.changed -> MainWindow::applyLayout -> TabList::setSessionLayout (+ setPaneInfo from pane.meta);
-  row click -> TabList::activateRequested -> MainWindow::activateTab -> tab.activate (already active: focus terminal);
-  rename -> renameRequested -> tab.rename; menu Color -> colorRequested -> tab.set_color; menu Icon… -> iconRequested -> MainWindow
-  icon picker overlay -> tab.set_icon (the glyph itself; Automatic sends ""); drag -> moveRequested -> tab.move; x/menu -> closeRequested -> closeTab;
-  middle -> quickCloseRequested -> closeTab(tab, false); x/menu on a selection -> closeSelectedRequested -> closeTabs.
-Tab filter: Sidebar filter field -> TabList::setFilter -> applyFilter (m_visible); Up/Down -> moveHighlight (m_highlighted,
-  wraps; starts on the first match, or from the active tab without a filter); Enter -> finishFilter(true) -> highlighted tab (else first match)
-  activated; row click activates too. Both end in TabList::resetFilterAfterPick: filterResetRequested -> field cleared only
-  with tabs.sticky-filter off (on by default: the filter stays until Escape / Clear Filter).
-  applyFilter ends with visibleTabsChanged (MainWindow: Go Back dimming); GoBack and Previous/NextTab walk only the tabs shown.
-  Modes: a first word ">name" (kFilterModes in tab_list.cpp: working, done, tasks, input, idle, agents, split, remote, bell;
-  filterModeFor matches a prefix) -> applyFilter keeps tabs by tabMatchesMode (any pane's agent state / pane count /
-  remoteHost) or m_bells (bell), reapplied on every setPaneInfo and bellsChanged; m_kept: the active tab, once shown,
-  keeps its row when it stops matching (a clicked ">done" tab is acknowledged), until another tab is active
-  (setSessionLayout) or the filter changes (setFilter); the filter button beside the field ->
-  Sidebar::showFilterMenu (labels + modes in kFilterChoices, sidebar.cpp).
-Split: title bar (or sidebar) ActionButtons (middle click: left/up) / pane or tab menu / Split* action -> MainWindow::splitPane (logs to matute.ui;
-  TerminalArea::hasRoomToSplit false -> refused, tab row flashBell) -> pane.split (right/down/left/up) -> Session::splitPane
-  -> protocol::splitPane (before: new pane first) (new pane
-  focused) -> layout.changed -> MainWindow::applyLayout -> TerminalArea::applyLayout (buildNode: views reused by pane id,
-  splitters by node id) -> new view sends pane.resize -> full screen.update.
-New tab (GUI): Ctrl+Shift+T / empty state -> MainWindow::runAction(NewTab) -> tab.create {cwd_from_pane}.
-New Tab button: ActionButtons::newTabClicked -> MainWindow::openNewTab -> no layouts: runAction(NewTab); else PopupMenu below
-  MainWindow::newTabButton (title bar's or sidebar's; Single Pane, line, layouts by layouts/recent; setCurrentItem = last choice) ->
-  newTabWithLayout -> ctl::tabCreateParams + cwd_from_pane -> tab.create {layout, name, color, icon (parseTabSymbol of the layout's icon)} -> Session::createTab ->
-  buildTemplate (spawnPane per pane, Pane::typeCommand or exec = spawned with the command; split defaultRatios = template ratios) -> normalize -> layoutChanged. matutectl new-tab --layout: same params.
-Close tab: x / middle-click / context menu / Ctrl+Shift+W on the last pane -> MainWindow::closeTab -> tab.close_info
-  -> (middle-click, or x / menu with tabs.confirm-close false, with nothing running: tab.close at once) -> createConfirmation ("Close tab “name”?", "N panes · running: a, b") -> showOverlay -> Close Tab -> tab.close
-  -> Session::closeTab (SIGHUP) -> layout.changed.
-Main menu: header click / Action::MainMenu -> MainWindow::openMainMenu -> PopupMenu items -> runAction / showWebAccess / showAbout /
-  showMinimized / maximize / close (detach) / confirmQuitAll -> daemon.shutdown -> Server::shutdown (SIGHUP, 1 s, SIGKILL).
-Close pane: Ctrl+Shift+W / pane header x (PaneHeader::closeClicked -> TerminalArea::closeRequested) -> MainWindow::closePane -> pane.info -> fg_is_shell ? pane.close : confirmation -> pane.close.
-  A shell exiting on its own never asks (Session::removePane on SIGCHLD).
-
-Settings: MainWindow::start -> SettingsStore::load -> config::readConfigText -> parseSettings (toml++ + schema checks)
-  -> errors: rejected (keep previous/defaults) | ok: settingsChanged -> MainWindow::applyUserSettings -> theme::setSettings
-  -> TerminalArea::applySettings -> TerminalView::applySettings (renderer rebuilt, resize if the grid changed) and
-  session.configure -> Server::applySessionSettings -> Session::setTheme/setShell/setScrollbackLines;
-  fileReloaded -> MainWindow::updateSettingsBanner. Outside edits: QFileSystemWatcher -> 150 ms -> load().
-  Settings window: main menu / Action::Settings -> openSettings -> SettingsWindow (text -> revalidate -> diagnostics/problems/status; Save ->
-  SettingsStore::save (QSaveFile) -> apply; Reference -> buildReference; Copy -> insertSetting with the edited text's parsed values).
-Layouts window: main menu "Layouts…" / Action::Layouts / picker "Edit Layouts…" -> MainWindow::openLayouts -> LayoutsWindow
-  (loadFromStore: parseSettings of the store's text; a dry-run setLayouts says whether the file can be rewritten) -> edits
-  change m_layouts (LayoutDefinition list) through config/layout_edit.h -> refresh; Save -> config::setLayouts(store text,
-  m_layouts) -> SettingsStore::save -> the Settings flow (theme::settings().layouts: New Tab picker, matutectl reads the file).
-Color theme: main menu "Color Theme…" / Action::ColorTheme -> MainWindow::openColorThemeMenu (group submenus); theme highlighted
-  -> previewColorTheme (not saved; on a group row, pointer off the menu, Escape / click away -> back to the saved settings); choice -> setColorTheme -> writeSetting (colors.theme) ->
-  SettingsStore::save -> parseSettings applies the theme under the file's own [colors] keys -> the Settings flow.
-  New colors: session.configure -> Session::setTheme (changed) -> ScreenFlusher::colorsChanged -> full screen.update of the
-  visible panes; the GUI then drops its cached scrollback (TerminalView::refetchHistory).
+Only flows that cross processes or several classes; arrows are calls, signals or messages.
+PTY output: QSocketNotifier -> Pane::onReadable -> VtTerminal::write -> VtCallbacks -> Pane signals
+  -> Session signals -> Server notifications; and Session::paneOutput -> ScreenFlusher::paneTouched ->
+  flush (16 ms) -> VtTerminal::collectDamage -> buildUpdate -> screen.update.
+Screen to pixels: screen.update -> DaemonClient::screenUpdate -> TerminalView::applyUpdate ->
+  ScreenModel::apply -> dirty rows -> paintEvent -> TerminalRenderer::paintRow.
+Keystroke: TerminalView::keyPressEvent -> actionForKey (a binding: runAction) | translateKey ->
+  pane.input.key -> Server::inputTarget -> Pane::handleKey -> VtTerminal::encodeKey -> PTY.
+  IME commit and button commands: pane.input.text. Paste and drops: pane.input.paste.
+Resize: TerminalView::resizeEvent -> scheduleResize -> sendResize -> pane.resize -> full screen.update.
+Scrollback: TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows ->
+  ScreenModel::storeHistory.
+Copy: ScreenModel selection -> TerminalView::copySelection -> pane.selection_text ->
+  VtTerminal::selectionText -> QClipboard.
+Find: FindBar::textChanged -> TerminalView::runSearch -> pane.search -> VtTerminal::search ->
+  TerminalView::applySearchResult.
+Layout changes (new tab, split, close, move, subtabs, folding): MainWindow -> tab.* / pane.* ->
+  Session -> layoutChanged -> Server::sendLayoutIfChanged -> layout.changed -> MainWindow::applyLayout
+  -> TabList::setSessionLayout + TerminalArea::applyLayout (views reused by pane id).
+New tab from a layout: MainWindow::newTabWithLayout / matutectl new-tab --layout -> ctl::tabCreateParams
+  -> tab.create {layout, subtabs} -> Session::createTab -> buildTemplate.
+Shell exit: SIGCHLD -> SignalPipe -> main.cpp reapChildren -> Session::handleChildExit ->
+  Pane::handleChildExit -> Session::removePane -> layout.changed.
+Agent status: the program's OSC 7501 -> VtTerminal -> Pane -> agent_state.cpp applyProgramStatus
+  (or matutectl notify -> agent.notify -> Server::handleAgentNotify -> applyNotify) -> Pane::metaChanged
+  -> Server::sendPaneMetaIfChanged -> pane.meta -> MainWindow::storePaneMeta -> TabList + TerminalArea
+  (attention) and notifyAgentChange -> Notifier. A done seen in the focused pane: pane.acknowledge.
+OSC 9/777: VtTerminal -> Pane -> Session::paneNotification -> pane.notification ->
+  MainWindow::notifyFromPane -> Notifier.
+GUI start: main.cpp -> MainWindow::start -> SettingsStore::load, DaemonClient::start -> connect (fail:
+  `matuted --detach`, retry) -> hello -> session.attach -> attached(layout, panes) -> applyLayout ->
+  pane.resize per visible pane. Mismatch: DaemonClient::setIncompatible -> card -> restartDaemon.
+Lost daemon / takeover: DaemonClient state -> MainWindow::updateConnectionCard; session.detached
+  {takeover} -> TakenOver card -> reconnect.
+Daemon start: main.cpp -> detach -> ensureRuntimeDir -> acquireInstanceLock -> Server::listen -> reportReady.
+Shutdown: daemon.shutdown or a signal -> Server::shutdown -> SessionStore::finish -> session.detached ->
+  SIGHUP to every pane -> grace period -> SIGKILL -> quit.
+Settings: config.toml -> SettingsStore::load -> config::parseSettings -> settingsChanged ->
+  MainWindow::applyUserSettings -> theme::setSettings + TerminalArea::applySettings +
+  session.configure (theme::sessionSettings) -> Server::applySessionSettings. Every editor (Settings,
+  Layouts, Buttons windows, color theme menu, background switcher) edits the file's text through
+  config_file.h and saves with SettingsStore::save, which lands in this flow.
+Session save and restore: Session::layoutChanged / paneMetaChanged -> SessionStore::scheduleWrite ->
+  Session::snapshot -> session.json; saved scrollback: VtTerminal::historyText -> pane-<id>.vt.
+  Restore: a new daemon's first session.attach -> SessionStore::restoreOnce -> Session::restore.
+Web client: web.enabled -> session.attach/configure -> Server::webAccessChanged -> WebBridge ->
+  matute-web. Browser -> WebServer (files, /ws upgrade) -> WebSession: web.auth {token} -> hello ->
+  session.attach {mirror} -> web.ready, then a filtered relay both ways. app.js selectPane ->
+  session.watch -> screen.update. Tailscale: web_access.cpp / matutectl web -> ctl/web_address.
 
 WHERE TO CHANGE THINGS
 ----------------------
   App version              CMakeLists.txt project(VERSION ...)
-  About license list       src/client/about.cpp thirdPartyComponents + resources/licenses/ + THIRD_PARTY.md
-  QR library version       third_party/qrcodegen/CMakeLists.txt + flake.nix qrcodegenSrc + dist/arch/PKGBUILD + about.cpp
   Protocol version         src/protocol/messages.h kProtocolVersion
-  Scrollback default       src/config/settings.h (GUI) + src/daemon/vt_terminal.h kDefaultScrollbackLines (before attach)
-  PTY read budget          src/daemon/pane.h Pane::kReadBudget
-  Backpressure limits      src/daemon/client_connection.h kBackpressureHigh/Low (browsers: src/web/web_session.h)
-  Web client's allowed methods   src/web/web_session.cpp kAllowedRequests / kAllowedNotifications / kWheelButtons (+ docs/protocol.md §5.6)
-  Web page files / served paths  resources/web/ + src/web/CMakeLists.txt + src/web/assets.cpp kEntries
-  Web limits (sessions, head size, timeouts)   src/web/web_server.h, src/web/http_request.h, src/web/web_session.h
-  Web port default         src/config/settings.h webPort (+ src/web/main.cpp kDefaultPort)
-  Max frame size           src/protocol/frame.h kMaxFrameSize
-  Shutdown grace period    src/daemon/server.cpp kKillGraceMs
-  Flush interval / render-hold timeout   src/daemon/screen_flusher.h kFlushIntervalMs / kRenderHoldTimeoutMs
-  Pane environment         src/daemon/pane.cpp shellEnvironment()
-  Agent state mapping      src/daemon/agent_state.cpp applyProgramStatus (OSC 7501), applyNotify
-  Interface colors         src/client/theme.cpp kDarkPalette / kLightPalette (one entry per theme::Token, theme.h order)
-  Saved history size       src/daemon/session_store.h kSavedHistoryRows; interval: session_store.cpp kHistoryIntervalMs
-  Links Matute will open   src/client/terminal_view.cpp isOpenableLink
-  Search limits            src/protocol/screen.h kMaxSearchText / kMaxSearchMatches
-  Theme tokens             src/client/theme.h (agent indicators: kSpinnerTurnMs, kAttentionPulseMs, kAttentionLineWidth)
-  User settings / defaults src/config/settings.h config::Settings + src/config/schema.cpp kSpecs (+ the code that reads it)
-  Terminal palette default src/config/settings.h Settings::palette (= the "matute" theme in src/config/color_themes.cpp)
-  Color themes             src/config/color_themes.cpp kThemes (+ kColorThemeCount in color_themes.h); a new group needs nothing else
-  Icons                    resources/icons/*.svg (+ Icon enum in src/client/icons.h, list in src/client/CMakeLists.txt)
-  Bundled fonts            resources/fonts/*.ttf + list in src/client/CMakeLists.txt + src/client/fonts.cpp (+ license text,
-                           about.cpp thirdPartyComponents, THIRD_PARTY.md)
-  Application icon         resources/icons/app-icon.png (hicolor sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
-  Layout TOML output       src/config/layout_edit.cpp formatLayout / formatShape (what the Layouts window writes)
+  A new RPC method         messages.h name + Server::registerHandlers + docs/protocol.md + the table above
+  A new setting            src/config/settings.h + schema.cpp kSpecs + the code that reads it
+  A new action             see KEYBINDINGS AND UI ACTIONS
   Keybinding defaults      src/config/keybindings.cpp kActions
-  Selection word characters  src/client/screen_model.cpp isWordCharacter
-  Scrollback page size     src/client/terminal_view.cpp kHistoryPage
-  Unshifted-key heuristic  src/client/key_map.cpp unshiftedCodepoint / kUsLayout
-  libghostty-vt version    flake.nix inputs + third_party/ghostty/CMakeLists.txt GHOSTTY_VT_VERSION/_SHA256 + dist/arch/PKGBUILD
-  toml++ / Zig versions    flake.nix + src/config/CMakeLists.txt (toml fallback URL/hash) + dist/arch/PKGBUILD
+  Color themes             src/config/color_themes.cpp kThemes (+ kColorThemeCount)
+  Terminal palette default src/config/settings.h Settings::palette (= the "matute" theme)
+  Interface colors         src/client/theme.cpp kDarkPalette / kLightPalette (one entry per theme::Token)
+  Other UI tokens          src/client/theme.h
+  Icons                    resources/icons/ + Icon enum (icons.h) + list in src/client/CMakeLists.txt
+  Bundled fonts            resources/fonts/ + src/client/CMakeLists.txt + fonts.cpp + license text + about.cpp + THIRD_PARTY.md
+  Application icon         resources/icons/app-icon.png (sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
+  About license list       src/client/about.cpp thirdPartyComponents + resources/licenses/ + THIRD_PARTY.md
+  Layout TOML output       src/config/layout_edit.cpp formatLayout / formatShape
+  Pane environment         src/daemon/pane.cpp shellEnvironment
+  Agent state mapping      src/daemon/agent_state.cpp
+  Scrollback default       src/config/settings.h + src/daemon/vt_terminal.h kDefaultScrollbackLines
+  Limits and timings       constants next to their code: frame.h (frame size), screen.h (grid, search,
+                           links), layout.h (tree, template), pane.h (read budget), client_connection.h
+                           (backpressure), screen_flusher.h (flush, render hold), server.cpp (kill
+                           grace), session_store.h (saved history)
+  Web client               allowed methods: web_session.cpp (+ docs/protocol.md); served files:
+                           resources/web/ + src/web/CMakeLists.txt + assets.cpp; limits: web_server.h,
+                           http_request.h, web_session.h; default port: settings.h + src/web/main.cpp
+  Screenshots              src/client/screenshots.cpp
+  Dependency versions      libghostty-vt: flake.nix + third_party/ghostty/CMakeLists.txt + dist/arch/PKGBUILD;
+                           toml++ / Zig: flake.nix + src/config/CMakeLists.txt + PKGBUILD;
+                           qrcodegen: third_party/qrcodegen/CMakeLists.txt + flake.nix + PKGBUILD + about.cpp
 
 ENV VARS AND PATHS
 ------------------
-  MATUTE_RUNTIME_DIR   socket/lock dir override (run.sh: $XDG_RUNTIME_DIR/matute-dev)   common/runtime_paths.cpp
-  MATUTE_STATE_DIR     directory of session.json, the saved tabs (run.sh: build/state)  common/runtime_paths.cpp sessionFilePath
-  MATUTE_SESSION_RESTORE  "0": the daemon never reads or writes session.json (test_daemon_client)  daemon/main.cpp
-  MATUTE_SOCKET        set in panes; clients use it unless MATUTE_RUNTIME_DIR is set    pane.cpp, runtime_paths.cpp
-  MATUTE_PANE_ID       set in panes; matutectl notify target                            pane.cpp, commands.cpp
-  MATUTE_LOG           debug log category filter                                        common/logging.cpp
-  MATUTE_LOG_FILE      detached daemon's stderr (run.sh: build/matuted.log)            daemon/lifecycle.cpp
-  MATUTE_SHELL         shell override (tests)                                           daemon/pty.cpp loginShell
-  MATUTE_DAEMON        matuted binary the GUI autostarts                                client/daemon_client.cpp daemonPath
-  MATUTE_TAILSCALE     tailscale program for the web client's switch (tests; empty = none) ctl/web_address.cpp tailscaleProgram
-  MATUTE_TEST_OLD_DAEMON  test_daemon_client: an older matuted for restartsARealOldDaemon (skipped if unset)
-  MATUTE_CONFIG_DIR    GUI QSettings directory and <dir>/matute/config.toml (run.sh: build/config unless already set;
-                       tests: build dir)
-                       client/main.cpp configureSettings, config/config_file.cpp configDirectory
-  MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell, read by third_party/ghostty/CMakeLists.txt
-                       (unset: the tarballs are downloaded into build/_deps)
-  MATUTE_DEV_OUTER_ENV run.sh only: build/outer-env, the env saved before `nix develop`; the dev daemon
-                       starts with it so panes don't inherit the devShell        run.sh with_outer_env
-                       (started inside the devShell already: build/outer-env-derived, the current env
-                       minus what `nix print-dev-env` says the devShell sets)    run.sh derive_outer_env
-  Socket   <runtime>/matuted.sock (0600)      Lock  <runtime>/matuted.lock (flock)
-  Session file  $XDG_STATE_HOME/matute/session.json (~/.local/state; 0600), or session.json in MATUTE_STATE_DIR, or in an
-           explicit MATUTE_RUNTIME_DIR; "session.json.bad" = a copy of one that could not be (fully) restored
-  Saved history  scrollback/pane-<id>.vt next to the session file (directory 0700, files 0600; session.restore-scrollback)
-  Settings ~/.config/matute/config.toml (only what the user changed; reference generated, never written there)
-  Build dirs  build/debug, build/release, build/fuzz; dev log build/matuted.log
-  QSettings keys  (org Merkoba, app Matute)  window/size, window/maximized, sidebar/width, sidebar/visible,
-                  layouts/recent (picker order; ":single" = Single Pane),
-                  palette/recent (the command palette's last rows run, by label)
-                  client/main_window.cpp
+  MATUTE_RUNTIME_DIR      socket/lock dir override (run.sh: $XDG_RUNTIME_DIR/matute-dev)   common/runtime_paths.cpp
+  MATUTE_STATE_DIR        directory of session.json (run.sh: build/state)                  common/runtime_paths.cpp
+  MATUTE_CONFIG_DIR       QSettings dir and <dir>/matute/config.toml (run.sh: build/config) client/main.cpp, config/config_file.cpp
+  MATUTE_SESSION_RESTORE  "0": the daemon never reads or writes session.json               daemon/main.cpp
+  MATUTE_SOCKET           set in panes; clients use it unless MATUTE_RUNTIME_DIR is set    daemon/pane.cpp, runtime_paths.cpp
+  MATUTE_PANE_ID          set in panes; matutectl notify's target                          daemon/pane.cpp, ctl/commands.cpp
+  MATUTE_LOG              debug log category filter                                        common/logging.cpp
+  MATUTE_LOG_FILE         detached daemon's stderr (run.sh: build/matuted.log)             daemon/lifecycle.cpp
+  MATUTE_SHELL            shell override (tests)                                           daemon/pty.cpp
+  MATUTE_DAEMON           matuted binary the GUI autostarts                                client/daemon_client.cpp
+  MATUTE_TAILSCALE        tailscale program (tests; empty = none)                          ctl/web_address.cpp
+  MATUTE_WRAPPER_ENV      set by the Nix wrapper; what the daemon strips from panes        flake.nix, daemon/pane.cpp
+  MATUTE_TEST_OLD_DAEMON  an older matuted for test_daemon_client's restart test
+  MATUTE_GHOSTTY_SRC / MATUTE_GHOSTTY_DEPS   set by the devShell                           third_party/ghostty/CMakeLists.txt
+  MATUTE_DEV_OUTER_ENV    run.sh only: the env saved before `nix develop`, for the dev daemon
+  Socket         <runtime>/matuted.sock (0600); lock <runtime>/matuted.lock
+  Session file   $XDG_STATE_HOME/matute/session.json (".bad" = a copy that could not be restored)
+  Saved history  scrollback/pane-<id>.vt next to the session file
+  Web token      web-token next to the session file
+  Settings       ~/.config/matute/config.toml (only what the user changed)
+  QSettings      (org Merkoba, app Matute) window/*, sidebar/*, layouts/recent, palette/recent   client/main_window.cpp
+  Build dirs     build/debug, build/release, build/fuzz; dev log build/matuted.log
