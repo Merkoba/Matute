@@ -929,7 +929,10 @@ void CodeEditor::closeCompletion()
 
 void CodeEditor::acceptCompletion(int index)
 {
-    const std::vector<CompletionItem> items = completionItems();
+    // The list as shown (not completionItems(): a pending refresh would
+    // change the rows under a click made on this one).
+    m_completionTimer->stop();
+    const std::vector<CompletionItem> items = m_completion->isVisible() ? m_completion->items() : std::vector<CompletionItem>{};
 
     if (index < 0 || std::cmp_greater_equal(index, items.size())) {
         return;

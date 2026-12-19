@@ -857,6 +857,11 @@ void TestConfig::customButtons()
     QVERIFY(replaced);
     QVERIFY(replaced->endsWith(QStringLiteral("[layouts.dev]\nshape = \"a | b\"\n")));
     QCOMPARE(parseSettings(*replaced).settings.buttons, changed.buttons);
+    // (That file has no layouts, so the layout button stays out of it.)
+    std::erase_if(changed.buttons, [](const ButtonDefinition& button) {
+        return button.kind == Kind::Layout;
+    });
+
     const auto added = setSetting(QStringLiteral("font.size = 13\n"), *spec, changed);
     QVERIFY(added);
     QCOMPARE(parseSettings(*added).settings.buttons, changed.buttons);

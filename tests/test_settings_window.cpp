@@ -846,6 +846,13 @@ void TestSettingsWindow::titleBarFollowsTheSetting()
     // sidebar never gets narrower than the row's icons.
     {
         Sidebar sidebar;
+
+        // With the two buttons the window gives it by default (the splits).
+        sidebar.actions().setCustomButtons({
+            CustomButton{.glyph = QStringLiteral("A"), .symbol = false, .name = QStringLiteral("Split Down"), .shortcut = {}, .hint = {}},
+            CustomButton{.glyph = QStringLiteral("B"), .symbol = false, .name = QStringLiteral("Split Right"), .shortcut = {}, .hint = {}},
+        });
+
         sidebar.setHeaderVisible(true);
         sidebar.resize(theme::kSidebarWidth, 600);
         sidebar.show();
