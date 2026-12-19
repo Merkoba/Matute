@@ -1552,7 +1552,7 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     const qreal textLeft = area.left() + textOffset();
     const qreal buttonsLeft = fold.isNull() ? area.right() - kCloseSize : fold.left() + 6;
     const qreal textRight = showClose ? buttonsLeft - 10 : area.right() - 10;
-    const QFont titleFont = theme::uiFont(theme::kUiTextPx, active || bell ? QFont::Medium : QFont::Normal);
+    const QFont titleFont = theme::uiFont(theme::kUiTextPx, bell ? QFont::Medium : QFont::Normal);
     const QFont smallFont = theme::uiFont(theme::kUiSmallPx);
     const QFontMetricsF titleMetrics(titleFont);
     const QFontMetricsF smallMetrics(smallFont);

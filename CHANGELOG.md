@@ -3,6 +3,14 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.2.0 (unreleased)
+
+### Changed
+
+- **The selected tab's title is no longer bold**: it has the same weight as
+  the other tabs, and the accent bar and highlighted row mark it. A tab with
+  an unseen bell still gets the heavier title.
+
 ## 2.1.0 (unreleased)
 
 ### Added
