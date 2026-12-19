@@ -116,7 +116,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         webEnabled/webPort/webReadOnly ([web]: the web client, docs/web.md).
   color_themes.h/.cpp   ColorTheme {name, title, group (picker submenu; empty = default, top level), foreground, background,
                         cursor, selection, palette}; kColorThemeCount + kColorThemeNames (colors.theme choices, derived from
-                        the table); kInterfaceThemes (interface.theme) and kCursorShapes (cursor.shape) live in settings.h; kThemes data, group by group (Soft Dark, Vivid Dark, Light = published schemes; Colors,
+                        the table); kInterfaceThemes (interface.theme), kCursorShapes (cursor.shape) and kScrollbarModes (terminal.scrollbar) live in settings.h; kThemes data, group by group (Soft Dark, Vivid Dark, Light = published schemes; Colors,
                         Pastel = Matute's own, one per hue, generated in OKLCH; Retro; High Contrast); colorThemes,
                         findColorTheme, applyColorTheme(theme, settings, keep).
   keybindings.h/.cpp    Action enum (client uses it as client::Action), kActionCount, kMaxKeysPerAction, tabNumber;
@@ -511,7 +511,10 @@ src/client/   (library matute_client + executable matute)
                         mouse: Ctrl+hover/click on URLs (urlAtCell -> underline + PointingHandCursor -> urlActivated -> QDesktopServices::openUrl),
                         reportsMouse (tracking && !Shift) -> pane.input.mouse (motion per mouseMotion; a left press clears a Shift selection), else selection
                         (click count, Alt = rectangle, drag autoscroll, PRIMARY on release + CLIPBOARD with terminal.copy-on-select), middle-click paste, right-click -> contextMenuRequested, wheel ->
-                        history (scrollView, overlay scroll indicator, fetchHistory: pane.read_rows pages of kHistoryPage; a page asked for before ScreenModel::historyEpoch changed is dropped and asked for again; refetchHistory after a color change) or arrows (alt screen + 1007);
+                        history (scrollView, fetchHistory: pane.read_rows pages of kHistoryPage; a page asked for before ScreenModel::historyEpoch changed is dropped and asked for again; refetchHistory after a color change) or arrows (alt screen + 1007);
+                        scrollbar (terminal.scrollbar -> readScrollbarMode: Overlay / Always / Off): scrollbarThumb (geometry; thin overlay, wide when hovered, dragged or Always), paintScrollIndicator (overlay opacity = m_scrollIndicator: pokeScrollIndicator / hideScrollIndicator / m_scrollHold, kept while hovered),
+                        overScrollbar (the right kScrollbarWidth strip; overlay: only with history, not on the alt screen, not with Shift) -> setScrollbarHovered, mousePress -> beginScrollbarDrag (thumb grab, or track press = jump) -> dragScrollbar -> scrollView, endScrollbarDrag (release, or a move without the button: a lost release);
+                        Always: scrollbarGutter kept free right of the grid -> fitGrid (what pane.resize sends; find bar and note move left of it);
                         find: openFind/closeFind/findBar (FindBar child, top right; placeFindBar), runSearch(jump) -> pane.search ->
                         applySearchResult (m_matches + m_matchesDropped, m_currentMatch: last match at or above the view's bottom, or kept by
                         position on a refresh), stepMatch/showMatch (scrolls it to the middle), matchRow (history_dropped shift), paintMatches,
@@ -551,7 +554,7 @@ src/client/   (library matute_client + executable matute)
                         -selection-1x, terminal-theme-<name>-1x (every color theme, with a selection), controls-{1,2}x (ControlsSheet); renderWindowScreenshots (MainWindow::preview with a
                         canned layout, fillViews): window-1x, sidebar-2x, window-agents-1x + sidebar-agents-2x (every
                         state, frozen animations), titlebar-{agents,narrow,remote}-2x, sidebar-header{,-wide}-2x (title bar off: icon only / with wordmark), card-{disconnected,taken-over,incompatible}-1x,
-                        window-find-1x + find-bar-2x, palette-1x + palette-filter-2x, titlebar-buttons-2x (the user's buttons), buttons-window-1x + buttons-window-command-{1,2}x + buttons-window-middle-1x (ButtonsWindow; buttons-window-2x is the README's img/buttons.png), the light interface (renderWindowScreenshots(dir, true):
+                        window-find-1x + find-bar-2x, window-scrollbar-{1,2}x (terminal.scrollbar = "always", fillViews with history rows), palette-1x + palette-filter-2x, titlebar-buttons-2x (the user's buttons), buttons-window-1x + buttons-window-command-{1,2}x + buttons-window-middle-1x (ButtonsWindow; buttons-window-2x is the README's img/buttons.png), the light interface (renderWindowScreenshots(dir, true):
                         window-light-1x, sidebar-light-2x, menu-main-light-2x, palette-light-1x, dialog-close-tab-light-1x),
                         menu-main-2x, menu-color-theme-2x (a submenu open), 
                         dialog-web-access-{1,2}x + dialog-web-access-{local,problem,no-tailscale,off}-2x,
@@ -736,7 +739,7 @@ tests/
   test_daemon_client.cpp  GUI vs a real matuted: DaemonClient autostart, attach, first full update, requests, reconnect;
                         fake in-process daemon: version mismatch / refused attach -> Incompatible, restart refuses non-matuted;
                         MainWindow typing (keys + IME commit, dropped files as quoted paths, copy-only drops) until the shell echoes it; paste binding, wheel into fetched
-                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom; subtabsInTheSidebar (folded and open groups, groupTarget, tab vs subtab keys, moves, closing a group and the tab heading one); tabsFromTheSidebar
+                        scrollback, double-click word + copy binding -> clipboard, typing returns to bottom, scrollbar track press + thumb drag, terminal.scrollbar always / off -> fitGrid + sentGrid; subtabsInTheSidebar (folded and open groups, groupTarget, tab vs subtab keys, moves, closing a group and the tab heading one); tabsFromTheSidebar
                         (new tab action/binding, cycling, rename signal + inline editor, reorder, row click, x closes);
                         goBackWalksRecentTabs (GoBack by last visit, quick passes keep their place, the visit delay); goBackFollowsFilter (GoBack + Next/Previous Tab skip tabs the filter hides, filter kept, no match = stays, Go Back button dimmed and its clicks kept from the title bar); goBackPrefersAttention (needs_input before done, longest-waiting first, each once, filter cleared, amber button);
                         paneDragMoves (header drag: dock on an edge, swap in the middle, Escape, new tab below the rows, onto another tab's row); commandMarksAndCopies (Previous/Next Command mark, Copy Command / Output follow it, notes, typing drops the mark);
@@ -915,7 +918,7 @@ TerminalView::event and MainWindow::event accept ShortcutOverride for bound keys
                    the whole line (CodeEditor::lineCommandKey); F3 / Shift+F3 next/previous match (Shift+Enter in a find field
                    too); Escape in a find field -> back to its editor, caret at the match
   (mouse)          left drag/double/triple click select (Alt: rectangle), release -> PRIMARY; middle click pastes PRIMARY;
-                   Shift overrides program mouse tracking; wheel scrolls history.
+                   Shift overrides program mouse tracking; wheel scrolls history; the scrollbar on the right edge: drag the thumb, press the track to jump.
   (drop)           files/URLs/text dropped on a pane: TerminalView::dropEvent -> dropPasteText (drop_text.cpp; shell-quoted
                    paths, as Konsole does, so Claude Code attaches dropped images) -> pasteText -> pane.input.paste.
   (mouse)          pane header (split tabs): press focuses the pane, x -> MainWindow::closePane; a drag past the drag distance
@@ -986,7 +989,7 @@ Custom buttons: config interface.buttons -> parseSettings (checkButtons) -> Main
 Command palette: title bar button / main menu / bound key -> MainWindow::openCommandPalette -> CommandPalette (filterPaletteItems on every key,
   QSettings palette/recent first; a row run -> itemRun -> rememberCommand)
   -> Enter / click -> dismiss (finished -> focusTerminal) -> the row's run.
-Scrollback: wheel -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
+Scrollback: wheel / scrollbar drag (dragScrollbar) -> TerminalView::scrollView -> ScreenModel::scrollBy -> fetchHistory -> pane.read_rows -> RowsPage
   -> ScreenModel::storeHistory -> repaint (rows not yet fetched paint blank).
 Copy: selection (ScreenModel, absolute coords) -> copySelection (+ history_dropped) -> pane.selection_text -> VtTerminal::selectionText
   (shifted by rows dropped meanwhile) -> QClipboard.

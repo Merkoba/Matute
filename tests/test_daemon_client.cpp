@@ -654,6 +654,41 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     QTest::keyClick(view, Qt::Key_A);
     QVERIFY(model.following());
 
+    // The scrollbar: a press at the top of its track jumps to the oldest
+    // row, dragging the thumb to the bottom is the live output again. Sent
+    // as events: the drag needs its moves delivered while the button is down.
+    const auto sendMouse = [view](QEvent::Type type, QPointF position, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, position, view->mapToGlobal(position), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &event);
+    };
+
+    const qreal barX = view->width() - 4.0;
+    QVERIFY(view->scrollbarThumb().has_value());
+    sendMouse(QEvent::MouseButtonPress, QPointF(barX, 4), Qt::LeftButton, Qt::LeftButton);
+    QVERIFY(!model.following());
+    QCOMPARE(model.viewTop(), 0U);
+    sendMouse(QEvent::MouseMove, QPointF(barX, view->height() / 2.0), Qt::NoButton, Qt::LeftButton);
+    QVERIFY(model.viewTop() > 0U);
+    QVERIFY(!model.following());
+    sendMouse(QEvent::MouseMove, QPointF(barX, view->height() + 50.0), Qt::NoButton, Qt::LeftButton);
+    QVERIFY(model.following());
+    sendMouse(QEvent::MouseButtonRelease, QPointF(barX, view->height() - 4.0), Qt::LeftButton, Qt::NoButton);
+
+    // terminal.scrollbar = "always" keeps a strip for the bar: the grid gets
+    // narrower, and wide again without it. "off" has no bar at all.
+    const QSize overlayGrid = view->fitGrid();
+    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.scrollbar = \"always\"\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(view->fitGrid().width() < overlayGrid.width(), 5000);
+    QCOMPARE(view->fitGrid().height(), overlayGrid.height());
+    QTRY_COMPARE_WITH_TIMEOUT(view->sentGrid(), view->fitGrid(), 5000);
+    QVERIFY(view->scrollbarThumb().has_value());
+    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.scrollbar = \"off\"\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(!view->scrollbarThumb().has_value(), 5000);
+    QCOMPARE(view->fitGrid(), overlayGrid);
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(view->scrollbarThumb().has_value(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(view->sentGrid(), overlayGrid, 5000);
+
     // Over a mouse-tracking program Shift selects, and a plain click (the
     // program's) still clears that selection. QTest's double click is the
     // event alone, so each gets its release (the view takes a double click

@@ -162,6 +162,16 @@ constexpr std::array kSpecs = {
         .doc = "Copy selected text to the clipboard as soon as you release the mouse button, "
                "in addition to the primary (middle-click) selection."_L1,
     },
+    SettingSpec{
+        .table = "terminal"_L1,
+        .key = "scrollbar"_L1,
+        .field = &Settings::scrollbar,
+        .choices = kScrollbarModes,
+        .doc = "The scrollbar of a pane's history. \"overlay\": a thin bar over the right edge that shows while you "
+               "scroll and gets wider under the pointer, where you can drag it or click above or below it to jump. "
+               "\"always\": a bar that is always there, in a strip of its own next to the text (the pane loses a "
+               "column or two). \"off\": none; the wheel and the keys still scroll."_L1,
+    },
     // [session]
     SettingSpec{
         .table = "session"_L1,

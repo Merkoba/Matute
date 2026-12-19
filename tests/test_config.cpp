@@ -1277,6 +1277,7 @@ void TestConfig::validValuesApply()
         "scrollback-lines = 50000\n"
         "shell = \"fish\"\n"
         "copy-on-select = true\n"
+        "scrollbar = \"always\"\n"
         "\n"
         "[session]\n"
         "restore = false\n"
@@ -1321,6 +1322,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.scrollbackLines, 50000);
     QCOMPARE(result.settings.shell, QStringLiteral("fish"));
     QCOMPARE(result.settings.copyOnSelect, true);
+    QCOMPARE(result.settings.scrollbar, QStringLiteral("always"));
+    QCOMPARE(Settings{}.scrollbar, QStringLiteral("overlay"));
     QCOMPARE(result.settings.restoreSession, false);
     QCOMPARE(Settings{}.restoreSession, true);
     QCOMPARE(result.settings.background, Rgba{0xFF000000});
@@ -1591,6 +1594,10 @@ void TestConfig::choicesAreChecked()
     QCOMPARE(sepia.count(Severity::Warning), 2);
     QCOMPARE(sepia.settings.interfaceTheme, Settings{}.interfaceTheme);
     QCOMPARE(sepia.settings.cursorShape, Settings{}.cursorShape);
+    const ParseResult classic = parseSettings(QStringLiteral("[terminal]\nscrollbar = \"classic\"\n"));
+    QCOMPARE(classic.count(Severity::Warning), 1);
+    QCOMPARE(classic.settings.scrollbar, Settings{}.scrollbar);
+    QCOMPARE(parseSettings(QStringLiteral("[terminal]\nscrollbar = \"off\"\n")).settings.scrollbar, QStringLiteral("off"));
     QVERIFY(parseSettings(QStringLiteral("[font]\nline-height = 3\n")).hasErrors());
     QVERIFY(parseSettings(QStringLiteral("[font]\nline-height = 0.5\n")).hasErrors());
 }

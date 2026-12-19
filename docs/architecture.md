@@ -645,10 +645,23 @@ MainWindow (frameless QWidget)                        main_window.cpp
     menu (Copy, Paste, Split, Zoom, Close).
   - Wheel: scrolls local history (fetching 200-row pages with `read_rows`
     for the visible rows plus a margin; rows not fetched yet paint blank for
-    a moment) and shows a thin overlay scroll indicator on the right edge
-    (resting subtly visible while scrolled back, fading out at the bottom). On
-    the alternate screen with mode 1007 on, wheel becomes arrow keys (sent as
-    key events). Typing, pasting or an IME commit returns to the live output.
+    a moment) and shows the scrollbar. On the alternate screen with mode
+    1007 on, wheel becomes arrow keys (sent as key events). Typing, pasting
+    or an IME commit returns to the live output.
+  - Scrollbar (`terminal.scrollbar`), painted by the view on its right
+    edge, never a child widget. `overlay` (default): a thin thumb over the
+    last cells, shown while scrolling, resting subtly visible while scrolled
+    back and fading out at the bottom; under the pointer it gets wider and
+    stays. A left press in that 12 px strip drags the thumb, or on the track
+    brings the thumb's middle there and drags on (`dragScrollbar` →
+    `scrollView`, the same path as the wheel). The strip takes the press
+    before selection and before a mouse-tracking program, but only while
+    there is history, never on the alternate screen, and not with Shift
+    held. `always`: the same thumb, always visible, in a strip kept free
+    right of the grid (`scrollbarGutter`; `fitGrid` is what `pane.resize`
+    sends, so the pane is a column or two narrower). The strip is reserved
+    whether or not there is history: a bar that came and went would resize
+    the PTY each time. `off`: nothing painted, nothing grabbed.
   - Alt+drag makes a rectangular selection. Qt 6 delivers a double click as
     press, release, press, double-click, release; clicks are counted on the
     presses.

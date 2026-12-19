@@ -70,6 +70,7 @@ struct Settings {
     int scrollbackLines = 10000;
     QString shell;
     bool copyOnSelect = false;
+    QString scrollbar = QStringLiteral("overlay");
 
     // [session]
     bool restoreSession = true;
@@ -176,6 +177,15 @@ inline constexpr std::array kCursorShapes = {
     QLatin1StringView("block"),
     QLatin1StringView("bar"),
     QLatin1StringView("underline"),
+};
+
+// The terminal.scrollbar values: where a pane's scrollbar is ("overlay": over
+// the text's right edge, shown while scrolling; "always": in a strip of its
+// own next to the text).
+inline constexpr std::array kScrollbarModes = {
+    QLatin1StringView("overlay"),
+    QLatin1StringView("always"),
+    QLatin1StringView("off"),
 };
 
 // The tabs.bell values: how a terminal bell shows up on a tab in the sidebar.

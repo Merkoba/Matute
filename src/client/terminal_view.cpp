@@ -50,10 +50,23 @@ constexpr int kHistoryPage = 200;
 // One wheel notch in QWheelEvent::angleDelta units.
 constexpr int kWheelStep = 120;
 
-// Scrollback indicator: width, hold before fading, resting opacity while scrolled up.
+// The scrollbar: the strip on the right edge that takes the mouse (and that
+// "always" keeps free of text), the thumb's width there and its distance
+// from the edges, and the least height it shrinks to.
+constexpr int kScrollbarWidth = 12;
+constexpr int kScrollbarThumbWidth = 8;
+constexpr int kScrollbarMargin = 2;
+constexpr qreal kScrollbarMinThumb = 24.0;
+
+// The overlay scrollbar away from the pointer: its width, the hold before it
+// fades and its resting opacity while scrolled up.
 constexpr int kScrollIndicatorWidth = 4;
 constexpr int kScrollIndicatorHoldMs = 800;
 constexpr qreal kScrollRestingOpacity = 0.55;
+
+// How strong the thumb's color is, and under the pointer or dragged.
+constexpr float kScrollbarThumbOpacity = 0.45F;
+constexpr float kScrollbarActiveOpacity = 0.70F;
 
 // Find: how long after a key the search runs, and how often it runs again
 // while the pane keeps printing under an open find bar.
@@ -159,6 +172,7 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
         }
     });
 
+    readScrollbarMode();
     setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
@@ -196,6 +210,11 @@ TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
     });
 
     connect(m_scrollHold, &QTimer::timeout, this, [this] {
+        // Under the pointer it stays; leaving starts the hold again.
+        if (m_scrollbarHovered || m_scrollbarGrab) {
+            return;
+        }
+
         m_scrollIndicator->stop();
         m_scrollIndicator->setStartValue(m_scrollIndicator->currentValue());
         m_scrollIndicator->setEndValue(m_model.following() ? 0.0 : kScrollRestingOpacity);
@@ -220,6 +239,8 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_fetching = false;
     m_fetchAgain = false;
     m_pressedUrl.reset();
+    m_scrollbarGrab.reset();
+    m_scrollbarHovered = false;
     clearHoveredUrl();
     closeFind();
     m_scrollHold->stop();
@@ -246,6 +267,14 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
     // reflow), fade out any resting scroll indicator so it doesn't stick.
     if (!wasFollowing && m_model.following()) {
         hideScrollIndicator();
+    }
+
+    // The pointer may rest on the overlay scrollbar while the screen under it
+    // changes to one it doesn't serve (a full-screen program started, the
+    // history was cleared): it lets go rather than stay shown until the
+    // pointer moves.
+    if (m_scrollbarHovered && !m_scrollbarGrab && m_scrollbarMode == ScrollbarMode::Overlay && (m_model.historyRows() == 0 || m_model.modes().altScreen)) {
+        setScrollbarHovered(false);
     }
 
     if (m_hoveredUrl && underMouse()) {
@@ -298,13 +327,46 @@ void TerminalView::applySettings()
 {
     m_renderer = TerminalRenderer(theme::terminalFont());
     m_renderer.setDevicePixelRatio(devicePixelRatio());
+    readScrollbarMode();
 
     // A translucent background (animation behind) needs what's below painted first.
     setAttribute(Qt::WA_OpaquePaintEvent, theme::terminalBackgroundAlpha() >= 1.0);
     markAllDirty();
     updateBlink();
     scheduleResize();
+    placeFindBar();
     update();
+}
+
+void TerminalView::readScrollbarMode()
+{
+    const QString& mode = theme::settings().scrollbar;
+
+    if (mode == QLatin1String("always")) {
+        m_scrollbarMode = ScrollbarMode::Always;
+    } else if (mode == QLatin1String("off")) {
+        m_scrollbarMode = ScrollbarMode::Off;
+    } else {
+        m_scrollbarMode = ScrollbarMode::Overlay;
+    }
+
+    // A grab or a hover of the bar as it was doesn't carry over; the overlay
+    // it kept shown fades as after a scroll.
+    if (m_scrollbarHovered || m_scrollbarGrab) {
+        m_scrollbarGrab.reset();
+        m_scrollbarHovered = false;
+        m_scrollHold->start();
+    }
+}
+
+int TerminalView::scrollbarGutter() const
+{
+    return m_scrollbarMode == ScrollbarMode::Always ? kScrollbarWidth : 0;
+}
+
+QSize TerminalView::fitGrid() const
+{
+    return m_renderer.metrics().gridSize(size() - QSize(scrollbarGutter(), 0));
 }
 
 void TerminalView::refetchHistory()
@@ -330,7 +392,7 @@ void TerminalView::sendResize(bool force)
     }
 
     const CellMetrics& metrics = m_renderer.metrics();
-    const QSize grid = metrics.gridSize(size());
+    const QSize grid = fitGrid();
     const QSize cell(metrics.cellWidth, metrics.cellHeight);
 
     if (!force && grid == m_sentGrid && cell == m_sentCell) {
@@ -432,6 +494,7 @@ void TerminalView::focusOutEvent(QFocusEvent* event)
 void TerminalView::leaveEvent(QEvent* event)
 {
     clearHoveredUrl();
+    setScrollbarHovered(false);
     QWidget::leaveEvent(event);
 }
 
@@ -772,8 +835,23 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
 {
     setFocus(Qt::MouseFocusReason);
 
+    // While the scrollbar is dragged the other buttons do nothing: a menu or
+    // a paste in the middle of a drag would take the release away.
+    if (m_scrollbarGrab && event->button() != Qt::LeftButton) {
+        return;
+    }
+
     if (event->button() == Qt::LeftButton) {
         m_leftDown = true;
+
+        // A new press starts over: a grab whose release never arrived is gone.
+        m_scrollbarGrab.reset();
+
+        // The scrollbar comes before the text and the program under it.
+        if (overScrollbar(event->position(), event->modifiers())) {
+            beginScrollbarDrag(event->position().y());
+            return;
+        }
 
         // Ctrl+click on a URL opens it on release without selecting or forwarding
         // the press to a mouse-tracking app.
@@ -851,6 +929,26 @@ void TerminalView::handleSelectionPress(const QMouseEvent& event)
 
 void TerminalView::mouseMoveEvent(QMouseEvent* event)
 {
+    if (m_scrollbarGrab && event->buttons().testFlag(Qt::LeftButton)) {
+        dragScrollbar(event->position().y());
+        return;
+    }
+
+    // A grab without the button: its release never arrived (the window lost
+    // the pointer in the middle of the drag). Moves must not go on scrolling.
+    if (m_scrollbarGrab) {
+        endScrollbarDrag(event->position(), event->modifiers());
+    }
+
+    // Only a free pointer hovers the scrollbar: a selection dragged over it
+    // goes on.
+    setScrollbarHovered(event->buttons() == Qt::NoButton && overScrollbar(event->position(), event->modifiers()));
+
+    if (m_scrollbarHovered) {
+        clearHoveredUrl();
+        return;
+    }
+
     updateHoveredUrl(event->position(), event->modifiers());
 
     if (m_pressedUrl) {
@@ -887,6 +985,11 @@ void TerminalView::mouseReleaseEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
         m_leftDown = false;
+
+        if (m_scrollbarGrab) {
+            endScrollbarDrag(event->position(), event->modifiers());
+            return;
+        }
 
         if (m_pressedUrl) {
             const QString url = *m_pressedUrl;
@@ -1008,6 +1111,10 @@ void TerminalView::pokeScrollIndicator()
 
 void TerminalView::hideScrollIndicator()
 {
+    if (m_scrollbarHovered || m_scrollbarGrab) {
+        return;
+    }
+
     m_scrollHold->stop();
     const qreal current = m_scrollIndicator->currentValue().toReal();
 
@@ -1021,6 +1128,126 @@ void TerminalView::hideScrollIndicator()
     m_scrollIndicator->setEndValue(0.0);
     m_scrollIndicator->setDuration(theme::kFadeMs);
     m_scrollIndicator->start();
+}
+
+std::optional<QRectF> TerminalView::scrollbarThumb() const
+{
+    const std::uint32_t history = m_model.historyRows();
+    const qreal track = static_cast<qreal>(height()) - (2.0 * kScrollbarMargin);
+
+    if (m_scrollbarMode == ScrollbarMode::Off || history == 0 || track <= 0) {
+        return std::nullopt;
+    }
+
+    const qreal total = static_cast<qreal>(history) + m_model.rows();
+
+    // Never smaller than the least height, but never more than the track
+    // (std::clamp would need the track to be that tall).
+    const qreal thumbHeight = std::min(std::max(track * (static_cast<qreal>(m_model.rows()) / total), kScrollbarMinThumb), track);
+
+    // The overlay is thin until the pointer comes to it.
+    const bool wide = m_scrollbarMode == ScrollbarMode::Always || m_scrollbarHovered || m_scrollbarGrab.has_value();
+    const qreal thumbWidth = wide ? kScrollbarThumbWidth : kScrollIndicatorWidth;
+
+    const qreal progress = static_cast<qreal>(m_model.viewTop()) / history;
+    const qreal top = kScrollbarMargin + ((track - thumbHeight) * progress);
+    return QRectF(width() - thumbWidth - kScrollbarMargin, top, thumbWidth, thumbHeight);
+}
+
+bool TerminalView::overScrollbar(QPointF position, Qt::KeyboardModifiers modifiers) const
+{
+    if (position.x() < width() - kScrollbarWidth) {
+        return false;
+    }
+
+    switch (m_scrollbarMode) {
+    case ScrollbarMode::Off:
+        return false;
+    case ScrollbarMode::Always:
+        // Its own strip: nothing else is there to click.
+        return true;
+    case ScrollbarMode::Overlay:
+        return m_model.historyRows() > 0 && !m_model.modes().altScreen && !modifiers.testFlag(Qt::ShiftModifier);
+    }
+
+    return false;
+}
+
+void TerminalView::setScrollbarHovered(bool hovered)
+{
+    if (hovered == m_scrollbarHovered) {
+        return;
+    }
+
+    m_scrollbarHovered = hovered;
+
+    if (hovered) {
+        // Shown in full; the hold's timeout leaves it alone while hovered.
+        pokeScrollIndicator();
+    } else if (!m_scrollbarGrab) {
+        m_scrollHold->start();
+    }
+
+    update();
+}
+
+void TerminalView::beginScrollbarDrag(qreal y)
+{
+    const auto thumb = scrollbarThumb();
+    clearHoveredUrl();
+
+    // Nothing to scroll (the "always" strip of a pane without history): the
+    // press is still the scrollbar's until its release, so the moves in
+    // between don't reach the program as a drag it never saw begin.
+    if (!thumb) {
+        m_scrollbarGrab = 0.0;
+        return;
+    }
+
+    if (y >= thumb->top() && y <= thumb->bottom()) {
+        m_scrollbarGrab = y - thumb->top();
+    } else {
+        // On the track: the thumb's middle jumps to the pointer and the drag
+        // goes on from there.
+        m_scrollbarGrab = thumb->height() / 2.0;
+        dragScrollbar(y);
+    }
+
+    pokeScrollIndicator();
+    update();
+}
+
+void TerminalView::dragScrollbar(qreal y)
+{
+    const auto thumb = scrollbarThumb();
+
+    if (!thumb || !m_scrollbarGrab) {
+        return;
+    }
+
+    // How far the thumb's top can travel; none when the thumb fills the track.
+    const qreal travel = static_cast<qreal>(height()) - (2.0 * kScrollbarMargin) - thumb->height();
+
+    if (travel <= 0) {
+        return;
+    }
+
+    const qreal progress = std::clamp((y - *m_scrollbarGrab - kScrollbarMargin) / travel, 0.0, 1.0);
+    const auto target = static_cast<std::int64_t>(std::llround(progress * m_model.historyRows()));
+    scrollView(static_cast<int>(target - std::int64_t{m_model.viewTop()}));
+}
+
+void TerminalView::endScrollbarDrag(QPointF position, Qt::KeyboardModifiers modifiers)
+{
+    m_scrollbarGrab.reset();
+    m_scrollbarHovered = overScrollbar(position, modifiers);
+
+    // Let go away from the bar: the overlay fades as after a scroll.
+    if (!m_scrollbarHovered) {
+        m_scrollHold->start();
+    }
+
+    update();
 }
 
 void TerminalView::updateHoveredUrl(QPointF position, Qt::KeyboardModifiers modifiers)
@@ -1217,7 +1444,7 @@ FindBar* TerminalView::findBar() const
 void TerminalView::placeFindBar()
 {
     if (m_findBar != nullptr) {
-        m_findBar->move(std::max(kFindBarMargin, width() - m_findBar->width() - kFindBarMargin), kFindBarMargin);
+        m_findBar->move(std::max(kFindBarMargin, width() - scrollbarGutter() - m_findBar->width() - kFindBarMargin), kFindBarMargin);
     }
 }
 
@@ -1522,7 +1749,7 @@ void TerminalView::showNote(const QString& text)
     const int top = m_findBar != nullptr && m_findBar->isVisible() ? m_findBar->geometry().bottom() + kFindBarMargin : kFindBarMargin;
     m_note->setText(text);
     m_note->adjustSize();
-    m_note->move(std::max(kFindBarMargin, width() - m_note->width() - kFindBarMargin), top);
+    m_note->move(std::max(kFindBarMargin, width() - scrollbarGutter() - m_note->width() - kFindBarMargin), top);
     m_note->show();
     m_note->raise();
     m_noteTimer->start();
@@ -1841,34 +2068,23 @@ void TerminalView::paintMatches(QPainter& painter) const
 
 void TerminalView::paintScrollIndicator(QPainter& painter) const
 {
-    const std::uint32_t history = m_model.historyRows();
-    const qreal opacity = m_scrollIndicator->currentValue().toReal();
+    // In its own strip the bar is always there; the overlay fades in and out.
+    const qreal opacity = m_scrollbarMode == ScrollbarMode::Always ? 1.0 : m_scrollIndicator->currentValue().toReal();
+    const auto thumb = scrollbarThumb();
 
-    if (history == 0 || opacity <= 0) {
+    if (!thumb || opacity <= 0) {
         return;
     }
 
-    const qreal track = std::max(0.0, static_cast<qreal>(height()) - 4.0);
-
-    if (track <= 0) {
-        return;
-    }
-
-    const qreal total = static_cast<qreal>(history) + m_model.rows();
-
-    // At least 24 px, but never more than the track (std::clamp would need
-    // the track to be that tall).
-    const qreal thumbHeight = std::min(std::max(track * (static_cast<qreal>(m_model.rows()) / total), 24.0), track);
-
-    const qreal progress = static_cast<qreal>(m_model.viewTop()) / history;
-    const qreal top = 2.0 + ((track - thumbHeight) * progress);
-    QColor thumb = theme::color(theme::kTextMuted);
-    thumb.setAlphaF(static_cast<float>(0.45 * opacity));
+    const bool active = m_scrollbarHovered || m_scrollbarGrab.has_value();
+    QColor color = theme::color(theme::kTextMuted);
+    color.setAlphaF((active ? kScrollbarActiveOpacity : kScrollbarThumbOpacity) * static_cast<float>(opacity));
+    const qreal radius = thumb->width() / 2.0;
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(thumb);
-    painter.drawRoundedRect(QRectF(width() - kScrollIndicatorWidth - 2, top, kScrollIndicatorWidth, thumbHeight), 2, 2);
+    painter.setBrush(color);
+    painter.drawRoundedRect(*thumb, radius, radius);
     painter.restore();
 }
 

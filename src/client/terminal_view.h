@@ -41,6 +41,10 @@ class FindBar;
 // (pane.search), the view highlights the matches and scrolls to them.
 // Ctrl+hover underlines a link: a URL in the text, or one a program attached
 // to the text with OSC 8 (asked from the daemon, pane.hyperlink).
+// The scrollbar on the right edge (terminal.scrollbar) is painted here too:
+// dragging its thumb scrolls, a press above or below it jumps there. As an
+// overlay it lies over the last cells and fades away at the live output;
+// "always" keeps a strip for it next to the grid.
 class TerminalView : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TerminalView)
@@ -114,6 +118,14 @@ public:
 
     // The grid last sent with pane.resize (empty until the first one).
     [[nodiscard]] QSize sentGrid() const { return m_sentGrid; }
+
+    // The grid that fits the view now: its size without the scrollbar's
+    // strip (terminal.scrollbar = "always").
+    [[nodiscard]] QSize fitGrid() const;
+
+    // The scrollbar's thumb in widget coordinates; nullopt when there is no
+    // history to scroll through or the scrollbar is off.
+    [[nodiscard]] std::optional<QRectF> scrollbarThumb() const;
 
 Q_SIGNALS:
     // A bound key for a window-level action (new tab, splits, ...); the
@@ -211,8 +223,38 @@ private:
 
     // Shows the scrollback indicator, then fades to resting opacity (or 0 at
     // bottom); hideScrollIndicator fades it out immediately when back at live.
+    // Neither fades it while the pointer is on the scrollbar.
     void pokeScrollIndicator();
     void hideScrollIndicator();
+
+    // Reads terminal.scrollbar into m_scrollbarMode.
+    void readScrollbarMode();
+
+    // Width of the strip kept free for the scrollbar right of the grid
+    // (0 unless terminal.scrollbar = "always").
+    [[nodiscard]] int scrollbarGutter() const;
+
+    // A point on the scrollbar, where a left press scrolls instead of
+    // selecting or going to the program. The overlay takes it only while
+    // there is history to scroll, not on the alternate screen (full-screen
+    // programs keep their last column) and not with Shift held.
+    [[nodiscard]] bool overScrollbar(QPointF position, Qt::KeyboardModifiers modifiers) const;
+
+    // The pointer came onto or left the scrollbar: the overlay shows up wide
+    // and stays, or goes back to fading.
+    void setScrollbarHovered(bool hovered);
+
+    // A left press on the scrollbar at height y: grabs the thumb where it was
+    // pressed, or brings its middle there first (a press on the track).
+    void beginScrollbarDrag(qreal y);
+
+    // Scrolls so the grabbed thumb follows the pointer at height y.
+    void dragScrollbar(qreal y);
+
+    // The drag is over (the button's release, or a move that shows the
+    // release went elsewhere): the bar stays hovered if the pointer is still
+    // on it, else the overlay goes back to fading.
+    void endScrollbarDrag(QPointF position, Qt::KeyboardModifiers modifiers);
 
     void sendKey(const QKeyEvent& event, protocol::KeyAction action);
     void sendFocus(bool focused);
@@ -325,9 +367,25 @@ private:
     std::optional<QString> m_pressedUrl;
     QPointF m_pressedUrlPosition;
 
-    // Thin overlay scrollback thumb on the right edge.
+    // The overlay scrollbar's opacity (0 at the live output, resting while
+    // scrolled back, 1 while scrolling or under the pointer) and the hold
+    // before it fades.
     QVariantAnimation* m_scrollIndicator;
     QTimer* m_scrollHold;
+
+    // terminal.scrollbar, read when the settings are applied.
+    enum class ScrollbarMode {
+        Off,
+        Overlay,
+        Always,
+    };
+
+    ScrollbarMode m_scrollbarMode = ScrollbarMode::Overlay;
+
+    // The pointer is on the scrollbar; and while its thumb is dragged, how
+    // far below the thumb's top the pointer holds it.
+    bool m_scrollbarHovered = false;
+    std::optional<qreal> m_scrollbarGrab;
 
     // Find: the bar (created on first use, hidden while closed), the matches
     // of its text with the history_dropped they were numbered with, and the

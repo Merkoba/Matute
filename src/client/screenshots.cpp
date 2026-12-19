@@ -259,8 +259,9 @@ QJsonObject sampleMeta(protocol::PaneId pane, const QString& title, const QStrin
     };
 }
 
-// Fills every visible view with the sample screen at its own grid size.
-void fillViews(MainWindow& window, const protocol::Layout& layout)
+// Fills every visible view with the sample screen at its own grid size, as if
+// it had `historyRows` rows of scrollback above it.
+void fillViews(MainWindow& window, const protocol::Layout& layout, std::uint32_t historyRows = 0)
 {
     QCoreApplication::processEvents();
 
@@ -272,8 +273,9 @@ void fillViews(MainWindow& window, const protocol::Layout& layout)
                 continue;
             }
 
-            protocol::ScreenUpdate update = sampleScreen(view->metrics().gridSize(view->size()));
+            protocol::ScreenUpdate update = sampleScreen(view->fitGrid());
             update.pane = pane;
+            update.historyRows = historyRows;
             view->applyUpdate(update);
         }
     }
@@ -393,6 +395,23 @@ int renderWindowScreenshots(const QString& dir, bool light)
         failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-find-1x.png"));
         failures += saveImage(grabWidget(*view->findBar(), 2.0), dir + QStringLiteral("/find-bar-2x.png"));
         view->closeFind();
+    }
+
+    // terminal.scrollbar = "always": every pane with its bar in a strip of
+    // its own, a few screens of history above the live output.
+    {
+        // A copy on purpose: theme::settings() is the global this replaces below.
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
+        config::Settings withScrollbar = previous;
+        withScrollbar.scrollbar = QStringLiteral("always");
+        theme::setSettings(withScrollbar);
+        window.terminalArea().applySettings();
+        fillViews(window, layout, 120);
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-scrollbar-1x.png"));
+        failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/window-scrollbar-2x.png"));
+        theme::setSettings(previous);
+        window.terminalArea().applySettings();
+        fillViews(window, layout);
     }
 
     // The command palette, unfiltered and narrowed to the split actions.
