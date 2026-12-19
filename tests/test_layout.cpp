@@ -650,6 +650,7 @@ void TestLayout::moveTabAmongSiblingsKeepsGroups()
 {
     const auto order = [](const std::vector<TabLayout>& tabs) {
         std::vector<TabId> ids;
+        ids.reserve(tabs.size());
 
         for (const TabLayout& tab : tabs) {
             ids.push_back(tab.id);

@@ -589,6 +589,53 @@ void TestDaemonClient::typingReachesShell()
     shutdownDaemon(other);
 }
 
+namespace {
+
+// Checks the scrollbar of a view that has scrollback and follows the live
+// output, then the terminal.scrollbar modes; leaves the settings empty and the
+// view following again. Callers check QTest::currentTestFailed() afterwards.
+void verifyScrollbar(matute::client::MainWindow& window, matute::client::TerminalView* view)
+{
+    const auto& model = view->model();
+
+    // The scrollbar: a press at the top of its track jumps to the oldest
+    // row, dragging the thumb to the bottom is the live output again. Sent
+    // as events: the drag needs its moves delivered while the button is down.
+    const auto sendMouse = [view](QEvent::Type type, QPointF position, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, position, view->mapToGlobal(position), button, buttons, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &event);
+    };
+
+    const qreal barX = view->width() - 4.0;
+    QVERIFY(view->scrollbarThumb().has_value());
+    sendMouse(QEvent::MouseButtonPress, QPointF(barX, 4), Qt::LeftButton, Qt::LeftButton);
+    QVERIFY(!model.following());
+    QCOMPARE(model.viewTop(), 0U);
+    sendMouse(QEvent::MouseMove, QPointF(barX, view->height() / 2.0), Qt::NoButton, Qt::LeftButton);
+    QVERIFY(model.viewTop() > 0U);
+    QVERIFY(!model.following());
+    sendMouse(QEvent::MouseMove, QPointF(barX, view->height() + 50.0), Qt::NoButton, Qt::LeftButton);
+    QVERIFY(model.following());
+    sendMouse(QEvent::MouseButtonRelease, QPointF(barX, view->height() - 4.0), Qt::LeftButton, Qt::NoButton);
+
+    // terminal.scrollbar = "always" keeps a strip for the bar: the grid gets
+    // narrower, and wide again without it. "off" has no bar at all.
+    const QSize overlayGrid = view->fitGrid();
+    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.scrollbar = \"always\"\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(view->fitGrid().width() < overlayGrid.width(), 5000);
+    QCOMPARE(view->fitGrid().height(), overlayGrid.height());
+    QTRY_COMPARE_WITH_TIMEOUT(view->sentGrid(), view->fitGrid(), 5000);
+    QVERIFY(view->scrollbarThumb().has_value());
+    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.scrollbar = \"off\"\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(!view->scrollbarThumb().has_value(), 5000);
+    QCOMPARE(view->fitGrid(), overlayGrid);
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(view->scrollbarThumb().has_value(), 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(view->sentGrid(), overlayGrid, 5000);
+}
+
+} // namespace
+
 void TestDaemonClient::scrollbackSelectionAndClipboard()
 {
     matute::client::MainWindow window;
@@ -654,40 +701,12 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     QTest::keyClick(view, Qt::Key_A);
     QVERIFY(model.following());
 
-    // The scrollbar: a press at the top of its track jumps to the oldest
-    // row, dragging the thumb to the bottom is the live output again. Sent
-    // as events: the drag needs its moves delivered while the button is down.
-    const auto sendMouse = [view](QEvent::Type type, QPointF position, Qt::MouseButton button, Qt::MouseButtons buttons) {
-        QMouseEvent event(type, position, view->mapToGlobal(position), button, buttons, Qt::NoModifier);
-        QCoreApplication::sendEvent(view, &event);
-    };
+    // The scrollbar's track and thumb, and the terminal.scrollbar modes.
+    verifyScrollbar(window, view);
 
-    const qreal barX = view->width() - 4.0;
-    QVERIFY(view->scrollbarThumb().has_value());
-    sendMouse(QEvent::MouseButtonPress, QPointF(barX, 4), Qt::LeftButton, Qt::LeftButton);
-    QVERIFY(!model.following());
-    QCOMPARE(model.viewTop(), 0U);
-    sendMouse(QEvent::MouseMove, QPointF(barX, view->height() / 2.0), Qt::NoButton, Qt::LeftButton);
-    QVERIFY(model.viewTop() > 0U);
-    QVERIFY(!model.following());
-    sendMouse(QEvent::MouseMove, QPointF(barX, view->height() + 50.0), Qt::NoButton, Qt::LeftButton);
-    QVERIFY(model.following());
-    sendMouse(QEvent::MouseButtonRelease, QPointF(barX, view->height() - 4.0), Qt::LeftButton, Qt::NoButton);
-
-    // terminal.scrollbar = "always" keeps a strip for the bar: the grid gets
-    // narrower, and wide again without it. "off" has no bar at all.
-    const QSize overlayGrid = view->fitGrid();
-    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.scrollbar = \"always\"\n")));
-    QTRY_VERIFY_WITH_TIMEOUT(view->fitGrid().width() < overlayGrid.width(), 5000);
-    QCOMPARE(view->fitGrid().height(), overlayGrid.height());
-    QTRY_COMPARE_WITH_TIMEOUT(view->sentGrid(), view->fitGrid(), 5000);
-    QVERIFY(view->scrollbarThumb().has_value());
-    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.scrollbar = \"off\"\n")));
-    QTRY_VERIFY_WITH_TIMEOUT(!view->scrollbarThumb().has_value(), 5000);
-    QCOMPARE(view->fitGrid(), overlayGrid);
-    QVERIFY(window.settingsStore().save(QString()));
-    QTRY_VERIFY_WITH_TIMEOUT(view->scrollbarThumb().has_value(), 5000);
-    QTRY_COMPARE_WITH_TIMEOUT(view->sentGrid(), overlayGrid, 5000);
+    if (QTest::currentTestFailed()) {
+        return;
+    }
 
     // Over a mouse-tracking program Shift selects, and a plain click (the
     // program's) still clears that selection. QTest's double click is the
@@ -1693,136 +1712,167 @@ void TestDaemonClient::dividerMenu()
     shutdownDaemon(window.daemon());
 }
 
-// Double-clicking the empty space below the tab rows opens a tab;
-// double-clicking the sidebar divider restores the default width.
-// Subtabs: the sidebar shows them only under the active tab's group; a
-// collapsed group's row leads back to where the group was left, and the tab
-// keys step from group to group while the subtab keys stay inside one.
-void TestDaemonClient::subtabsInTheSidebar()
+namespace {
+
+// The tabs of subtabsInTheSidebar: tab A, its two subtabs, and tab B alone.
+struct SubtabGroup {
+    matute::protocol::TabId a = 0;
+    matute::protocol::TabId a1 = 0;
+    matute::protocol::TabId a2 = 0;
+    matute::protocol::TabId b = 0;
+};
+
+// The steps of subtabsInTheSidebar, in the order they run: each starts from
+// what the one before left. Callers check QTest::currentTestFailed() after each.
+
+// Opens the group's tabs in a window that has one tab (A), leaving B active.
+void openSubtabGroup(matute::client::MainWindow& window, SubtabGroup& group)
 {
     using matute::client::Action;
     using matute::protocol::TabId;
-
-    matute::client::MainWindow window;
-    window.resize(900, 600);
-    window.show();
-    window.start();
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
-    matute::client::TabList& tabs = window.tabList();
 
     // Tab A with two subtabs, then tab B alone.
-    const TabId a = layout.activeTab;
+    group.a = layout.activeTab;
     window.runAction(Action::NewSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
-    const TabId a1 = layout.tabs.at(1).id;
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
-    QCOMPARE(layout.tabs.at(1).parent, a);
+    group.a1 = layout.tabs.at(1).id;
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+    QCOMPARE(layout.tabs.at(1).parent, group.a);
 
     // From a subtab, a new subtab is its parent's.
     window.runAction(Action::NewSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
-    const TabId a2 = layout.tabs.at(2).id;
-    QCOMPARE(layout.tabs.at(2).parent, a);
+    group.a2 = layout.tabs.at(2).id;
+    QCOMPARE(layout.tabs.at(2).parent, group.a);
     window.runAction(Action::NewTab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{4}, 10000);
-    const TabId b = layout.tabs.at(3).id;
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    group.b = layout.tabs.at(3).id;
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
     QCOMPARE(layout.tabs.at(3).parent, TabId{0});
+}
+
+// Checks the folded and open group's rows, then the subtab and tab keys.
+// Leaves A's first subtab active.
+void verifySubtabRowsAndKeys(matute::client::MainWindow& window, const SubtabGroup& group)
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
 
     // B is active: A's group is collapsed to one row, its subtabs still
     // count as shown (Go Back and the filter reach them).
-    QVERIFY(tabs.rowRect(a1).isNull());
-    QVERIFY(tabs.rowRect(a2).isNull());
-    QCOMPARE(tabs.rowRect(b).top() - tabs.rowRect(a).top(), tabs.rowRect(a).height() + 2);
-    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{a, a1, a2, b}));
+    QVERIFY(tabs.rowRect(group.a1).isNull());
+    QVERIFY(tabs.rowRect(group.a2).isNull());
+    QCOMPARE(tabs.rowRect(group.b).top() - tabs.rowRect(group.a).top(), tabs.rowRect(group.a).height() + 2);
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{group.a, group.a1, group.a2, group.b}));
 
     // Its row goes back to the subtab used last, and the group opens: the
     // subtabs are indented rows under it.
-    QCOMPARE(tabs.groupTarget(a), a2);
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a2, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(!tabs.rowRect(a1).isNull(), 5000);
-    QVERIFY(tabs.rowRect(a1).left() > tabs.rowRect(a).left());
-    QCOMPARE(tabs.rowRect(a1).right(), tabs.rowRect(a).right());
-    QVERIFY(tabs.rowRect(b).top() > tabs.rowRect(a2).top());
+    QCOMPARE(tabs.groupTarget(group.a), group.a2);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.rowRect(group.a1).isNull(), 5000);
+    QVERIFY(tabs.rowRect(group.a1).left() > tabs.rowRect(group.a).left());
+    QCOMPARE(tabs.rowRect(group.a1).right(), tabs.rowRect(group.a).right());
+    QVERIFY(tabs.rowRect(group.b).top() > tabs.rowRect(group.a2).top());
 
     // In the open group the first row is the tab itself.
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a, 5000);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
 
     // The subtab keys wrap around inside the group.
     window.runAction(Action::PreviousSubtab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a2, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a2, 5000);
     window.runAction(Action::NextSubtab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
     window.runAction(Action::NextSubtab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
 
     // The tab keys step over the rest of the group, and come back to where
     // it was left; so does Go to Tab 1.
     window.runAction(Action::NextTab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
     window.runAction(Action::NextSubtab);
     QTest::qWait(200);
-    QCOMPARE(layout.activeTab, b);
+    QCOMPARE(layout.activeTab, group.b);
     window.runAction(Action::NextTab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
     window.runAction(Action::GoToLastTab);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
     window.runAction(Action::GoToTab1);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+}
+
+// Checks moving tabs in and with a group, the filter, a folded subtab's bell,
+// and a subtab leaving and joining the group. Leaves B first and active.
+void verifySubtabMovesAndBell(matute::client::MainWindow& window, const SubtabGroup& group)
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
 
     // Moving a subtab stays inside the group; moving the tab heading it
     // takes the group along.
     window.runAction(Action::MoveTabDown);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.at(2).id, a1, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.at(2).id, group.a1, 5000);
     window.runAction(Action::MoveTabDown);
     QTest::qWait(200);
-    QCOMPARE(layout.tabs.at(2).id, a1);
-    QCOMPARE(layout.tabs.at(3).id, b);
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a, 5000);
+    QCOMPARE(layout.tabs.at(2).id, group.a1);
+    QCOMPARE(layout.tabs.at(3).id, group.b);
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
     window.runAction(Action::MoveTabDown);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().id, b, 5000);
-    QCOMPARE(layout.tabs.at(1).id, a);
-    QCOMPARE(layout.tabs.at(2).id, a2);
-    QCOMPARE(layout.tabs.at(3).id, a1);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.front().id, group.b, 5000);
+    QCOMPARE(layout.tabs.at(1).id, group.a);
+    QCOMPARE(layout.tabs.at(2).id, group.a2);
+    QCOMPARE(layout.tabs.at(3).id, group.a1);
 
     // A filter lists subtabs like any tab.
     window.runAction(Action::GoToTab1);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
-    QVERIFY(tabs.rowRect(a2).isNull());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
+    QVERIFY(tabs.rowRect(group.a2).isNull());
     tabs.setFilter(QStringLiteral(">"));
-    QVERIFY(!tabs.rowRect(a2).isNull());
+    QVERIFY(!tabs.rowRect(group.a2).isNull());
     tabs.setFilter({});
-    QVERIFY(tabs.rowRect(a2).isNull());
+    QVERIFY(tabs.rowRect(group.a2).isNull());
 
     // A bell in a folded subtab shows on the group's row, and a click on
     // the row goes to that subtab rather than the tab used last.
-    QCOMPARE(tabs.groupTarget(a), a);
-    tabs.markBell(a1);
-    QVERIFY(tabs.hasBell(a1));
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(a).center());
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, a1, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(!tabs.hasBell(a1), 5000);
+    QCOMPARE(tabs.groupTarget(group.a), group.a);
+    tabs.markBell(group.a1);
+    QVERIFY(tabs.hasBell(group.a1));
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.rowRect(group.a).center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tabs.hasBell(group.a1), 5000);
     window.runAction(Action::GoToTab1);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.b, 5000);
 
     // A subtab leaves the group (placed after it) and joins it again.
-    Q_EMIT tabs.parentRequested(a1, 0);
+    Q_EMIT tabs.parentRequested(group.a1, 0);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, TabId{0}, 5000);
-    QCOMPARE(layout.tabs.back().id, a1);
-    QVERIFY(!tabs.rowRect(a1).isNull());
-    Q_EMIT tabs.parentRequested(a1, a);
-    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, a, 5000);
-    QVERIFY(tabs.rowRect(a1).isNull());
+    QCOMPARE(layout.tabs.back().id, group.a1);
+    QVERIFY(!tabs.rowRect(group.a1).isNull());
+    Q_EMIT tabs.parentRequested(group.a1, group.a);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.back().parent, group.a, 5000);
+    QVERIFY(tabs.rowRect(group.a1).isNull());
+}
+
+// Checks the card that asks what to close when a tab has subtabs.
+void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGroup& group)
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
 
     // Closing a tab that has subtabs always asks what to close, whatever
     // tabs.confirm-close says and though nothing runs: here from the "x"
     // of the collapsed group's row. Cancel keeps everything.
-    QTest::mouseMove(&tabs, tabs.rowRect(a).center());
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(a).center());
+    QTest::mouseMove(&tabs, tabs.rowRect(group.a).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(group.a).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QVERIFY(window.overlay()->button(QStringLiteral("Close Group")) != nullptr);
     QVERIFY(window.overlay()->button(QStringLiteral("Close Only This Tab")) != nullptr);
@@ -1831,11 +1881,11 @@ void TestDaemonClient::subtabsInTheSidebar()
     QCOMPARE(layout.tabs.size(), std::size_t{4});
 
     // A middle click asks too; Close Group closes the tab and its subtabs.
-    QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(a).center());
+    QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(group.a).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Group")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
-    QCOMPARE(layout.tabs.front().id, b);
+    QCOMPARE(layout.tabs.front().id, group.b);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
 
     // Close Only This Tab: the first subtab of the tab heading the group
@@ -1853,8 +1903,8 @@ void TestDaemonClient::subtabsInTheSidebar()
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
     QVERIFY(window.overlay() == nullptr);
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, b2, 5000);
-    QTest::mouseMove(&tabs, tabs.rowRect(b).center());
-    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(b).center());
+    QTest::mouseMove(&tabs, tabs.rowRect(group.b).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(group.b).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Only This Tab")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
@@ -1863,9 +1913,50 @@ void TestDaemonClient::subtabsInTheSidebar()
     QCOMPARE(layout.tabs.at(1).id, b2);
     QCOMPARE(layout.tabs.at(1).parent, b1);
     QCOMPARE(layout.activeTab, b2);
+}
+
+} // namespace
+
+// Subtabs: the sidebar shows them only under the active tab's group; a
+// collapsed group's row leads back to where the group was left, and the tab
+// keys step from group to group while the subtab keys stay inside one.
+void TestDaemonClient::subtabsInTheSidebar()
+{
+    matute::client::MainWindow window;
+    window.resize(900, 600);
+    window.show();
+    window.start();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && window.currentLayout().tabs.size() == 1, 15000);
+    SubtabGroup group;
+    openSubtabGroup(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    verifySubtabRowsAndKeys(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    verifySubtabMovesAndBell(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    verifySubtabGroupClose(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
     shutdownDaemon(window.daemon());
 }
 
+// Double-clicking the empty space below the tab rows opens a tab;
+// double-clicking the sidebar divider restores the default width.
 void TestDaemonClient::sidebarDoubleClicks()
 {
     matute::client::MainWindow window;

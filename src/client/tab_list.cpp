@@ -1604,9 +1604,9 @@ void TabList::mouseMoveEvent(QMouseEvent* event)
     const QPoint position = event->position().toPoint();
 
     if (m_pressedTab && !m_dragging && m_filter.isEmpty() && std::abs(position.y() - m_pressPosition.y()) >= QApplication::startDragDistance()) {
+        const int pressed = indexOf(*m_pressedTab);
         m_dragging = true;
         setHovered(0);
-        const int pressed = indexOf(*m_pressedTab);
 
         // A tab that isn't a subtab moves with its group, among the others:
         // every group folds, so each row is one of them.

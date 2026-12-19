@@ -1357,7 +1357,7 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.notificationSound, false);
     QCOMPARE(result.settings.interfaceTheme, QStringLiteral("light"));
     QCOMPARE(Settings{}.interfaceTheme, QStringLiteral("dark"));
-    QCOMPARE(result.present.size(), std::size_t{30});
+    QCOMPARE(result.present.size(), std::size_t{31});
 
     // Schema order, not file order.
     QVERIFY(std::ranges::is_sorted(result.present));
