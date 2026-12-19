@@ -213,6 +213,12 @@ void TestConfig::unsetRemovesTheSetting()
     // that doesn't parse is left alone.
     QVERIFY(!unsetSetting(QStringLiteral("background = { animation = \"drift\", speed = 2 }\n"), *animation).has_value());
     QVERIFY(!unsetSetting(QStringLiteral("[background\n"), *animation).has_value());
+
+    // A list written as [[sections]] has no line of its own to take out or
+    // to rewrite: neither touches the file.
+    const QString sections = QStringLiteral("[[interface.buttons]]\nicon = \"md-rocket\"\naction = \"new-tab\"\n\n[[interface.buttons]]\nicon = \"md-cog\"\naction = \"settings\"\n");
+    QVERIFY(!unsetSetting(sections, *buttons).has_value());
+    QVERIFY(!setSetting(sections, *buttons, Settings{}).has_value());
 }
 
 void TestConfig::shapeParses()

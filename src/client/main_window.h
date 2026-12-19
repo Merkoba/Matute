@@ -302,7 +302,7 @@ private:
     void toggleGroup();
 
     // Action::NewSubtab, the tab menu's New Subtab: a subtab in `tab`'s
-    // group, in the focused pane's directory.
+    // group, in the directory of `tab`'s focused pane.
     void newSubtab(protocol::TabId tab);
 
     // Action::GoBack: first to a pane asking for attention (attentionTarget),

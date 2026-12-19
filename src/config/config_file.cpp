@@ -1818,6 +1818,27 @@ std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action a
     return insertAssignment(text, QStringLiteral("keybindings"), spec.name, formatKeyBinding(action, defaultKeys(action)), true);
 }
 
+namespace {
+
+// Whether the value starting at offset `valueBegin` on `line` is the value
+// of a `key = value` written there. A list written as [[table.key]]
+// sections is not: toml++ gives it the span from its first header to its
+// last, which has neither its key in front nor its last section's lines
+// inside, so replacing or removing that span would leave those lines behind.
+bool followsItsKey(const QString& text, const Lines& lines, int line, qsizetype valueBegin)
+{
+    const qsizetype lineBegin = lines.offset(line, 1);
+    return QStringView(text).mid(lineBegin, valueBegin - lineBegin).contains(QLatin1Char('='));
+}
+
+// What setSetting and unsetSetting say about a value that fails followsItsKey.
+QString sectionsMessage(const SettingSpec& spec)
+{
+    return QStringLiteral("%1.%2 is written as [[%1.%2]] sections, so it can't be changed here. Edit it in Settings.").arg(spec.table, spec.key);
+}
+
+} // namespace
+
 std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
 {
     const QByteArray utf8 = text.toUtf8();
@@ -1847,6 +1868,11 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
     const int lastLine = static_cast<int>(where.end.line);
     const qsizetype begin = lines.offset(firstLine, lines.column(firstLine, static_cast<int>(where.begin.column)));
     const qsizetype end = lines.offset(lastLine, lines.column(lastLine, static_cast<int>(where.end.column)));
+
+    if (!followsItsKey(text, lines, firstLine, begin)) {
+        return std::unexpected(sectionsMessage(spec));
+    }
+
     QString out = text;
     out.replace(begin, end - begin, formatValue(spec, settings));
     return out;
@@ -1878,6 +1904,10 @@ std::expected<QString, QString> unsetSetting(const QString& text, const SettingS
     const qsizetype valueEnd = lines.offset(lastLine, lines.column(lastLine, static_cast<int>(where.end.column)));
     const qsizetype begin = lines.offset(firstLine, 1);
     qsizetype end = lines.lineEnd(lastLine);
+
+    if (!followsItsKey(text, lines, firstLine, valueBegin)) {
+        return std::unexpected(sectionsMessage(spec));
+    }
 
     // Only a value with its lines to itself can go: nothing but its key
     // before it, nothing but a comment after it. Inside an inline table

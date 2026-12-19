@@ -1697,16 +1697,18 @@ void MainWindow::toggleGroup()
 
 void MainWindow::newSubtab(protocol::TabId tab)
 {
-    if (tab == 0) {
+    const protocol::TabLayout* under = findTab(tab);
+
+    if (under == nullptr) {
         return;
     }
 
-    const protocol::PaneId pane = m_area->focusedPane();
-    QJsonObject params{{QStringLiteral("parent"), static_cast<qint64>(tab)}};
-
-    if (pane != 0) {
-        params.insert(QStringLiteral("cwd_from_pane"), static_cast<qint64>(pane));
-    }
+    // The directory of the tab it goes under: from another tab's menu that
+    // isn't the pane the user is on (the daemon's default).
+    const QJsonObject params{
+        {QStringLiteral("parent"), static_cast<qint64>(tab)},
+        {QStringLiteral("cwd_from_pane"), static_cast<qint64>(under->focusedPane)},
+    };
 
     m_daemon->request(method::kTabCreate, params);
 }
