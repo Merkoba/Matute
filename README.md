@@ -348,7 +348,9 @@ from the thousands in the icon picker, choose its command from a searchable
 list or type a shell command, and say what the middle click does. Nothing in
 the row is fixed: Go Back, New Tab, Command Palette and the two splits are
 just the buttons Matute starts with, so you can move them, swap their icons
-or drop the ones you never click. **Restore Defaults** brings them back.
+or drop the ones you never click. **Restore Defaults** brings them back, and
+saving them takes the setting out of the file again, so you keep getting
+Matute's default buttons if a later version changes them.
 
 It is one setting in the file, if you prefer to write it (the settings
 editor completes icon and action names as you type):

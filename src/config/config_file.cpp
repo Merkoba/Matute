@@ -1852,6 +1852,60 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
     return out;
 }
 
+std::expected<QString, QString> unsetSetting(const QString& text, const SettingSpec& spec)
+{
+    const QByteArray utf8 = text.toUtf8();
+    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+
+    if (!parsed) {
+        return std::unexpected(QStringLiteral("Fix the syntax error in the settings file first."));
+    }
+
+    const toml::table* table = parsed.table().get_as<toml::table>(spec.table.toString().toStdString());
+    const toml::node* existing = table != nullptr ? table->get(spec.key.toString().toStdString()) : nullptr;
+
+    if (existing == nullptr) {
+        return text;
+    }
+
+    // The value's span (toml++ ends are one past the last character). TOML
+    // starts a value on its key's line, so the assignment is these lines.
+    const Lines lines(text);
+    const toml::source_region& where = existing->source();
+    const int firstLine = static_cast<int>(where.begin.line);
+    const int lastLine = static_cast<int>(where.end.line);
+    const qsizetype valueBegin = lines.offset(firstLine, lines.column(firstLine, static_cast<int>(where.begin.column)));
+    const qsizetype valueEnd = lines.offset(lastLine, lines.column(lastLine, static_cast<int>(where.end.column)));
+    const qsizetype begin = lines.offset(firstLine, 1);
+    qsizetype end = lines.lineEnd(lastLine);
+
+    // Only a value with its lines to itself can go: nothing but its key
+    // before it, nothing but a comment after it. Inside an inline table
+    // there is a brace before and a comma or brace after.
+    const QStringView before = QStringView(text).mid(begin, valueBegin - begin);
+    const QStringView after = QStringView(text).mid(valueEnd, end - valueEnd).trimmed();
+
+    if (before.contains(QLatin1Char('{')) || (!after.isEmpty() && !after.startsWith(QLatin1Char('#')))) {
+        return std::unexpected(
+            QStringLiteral("%1.%2 is written inside an inline table, so it can't be removed here. Edit it in Settings.")
+                .arg(spec.table, spec.key)
+        );
+    }
+
+    // Blank lines on both sides would be left as two in a row: the one
+    // below goes too.
+    const bool blankAbove = firstLine == 1 || lines.text(firstLine - 1).trimmed().isEmpty();
+    const bool blankBelow = lastLine < lines.count() && lines.text(lastLine + 1).trimmed().isEmpty();
+
+    if (blankAbove && blankBelow) {
+        end = lines.lineEnd(lastLine + 1);
+    }
+
+    QString out = text;
+    out.remove(begin, end - begin);
+    return out;
+}
+
 namespace {
 
 void dropTrailingBlankLines(QStringList& lines)

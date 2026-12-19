@@ -178,6 +178,7 @@ src/config/   (library matute_config; QtCore + toml++ >= 3.5.1 headers, found un
                         work), insertKeyBinding (an action with its default keys under [keybindings], a section started at the
                         end); isHeaderLine/collectHeaderLines (also setLayouts);
                         setSetting (existing value replaced in place, else insertSetting; background switcher, color theme menu);
+                        unsetSetting (the setting's own lines removed so it follows its default again; fails inside an inline table; the Buttons window saving the default buttons);
                         setLayouts(text, layouts) (the Layouts window's Save): the file cut into sections per table header
                         (collectHeaderLines, comments right above a header belong to it), each layout owning its tables'
                         sections; unchanged layouts keep their text, changed/new ones are formatLayout, all placed where the
@@ -379,7 +380,7 @@ src/client/   (library matute_client + executable matute)
   buttons_window.h/.cpp ButtonsWindow (top-level; main menu / palette "Buttons…"): interface.buttons without writing it. Side list
                         (icon + what it does; New, Move Up/Down, Remove), editor (TabIconField -> openIconPicker; "A shell command"
                         field + "Press Enter after typing it" CheckBox (setPressEnter) / "Click" | "Middle click" (setEditingMiddle: which command the controls edit; edited(); "Nothing" = clearMiddle) / "A Matute command": search field + list of every action and "New Tab: <layout>", fillCommands), bar
-                        (status = problem() or the last save's error, Restore Defaults (restoreDefaults: Settings{}.buttons, unsaved), Revert, Save Ctrl+S: config::setSetting on the store's text ->
+                        (status = problem() or the last save's error, Restore Defaults (restoreDefaults: Settings{}.buttons, unsaved), Revert, Save Ctrl+S: config::setSetting on the store's text, or config::unsetSetting when the buttons are the defaults (not written, so they follow later defaults) ->
                         SettingsStore::save); addButton/removeButton/moveButton/setIcon/setCommand/save/revert; unsaved changes
                         confirm on close; onFileReloaded reloads unless edits are pending.
   icon_picker.h/.cpp    IconPicker (search QLineEdit + IconGrid of glyph cells (kColumns x kVisibleRows, wheel scrolls rows) + name
@@ -685,7 +686,7 @@ tests/
                         broken tabs skipped (active index follows), unusable files and newer versions rejected, historyNames
                         (pane-<id>.vt only, never a path; names round-trip, foreign ones dropped).
   test_agent_state.cpp  Agent state transitions, matutectl notify, OSC 7501 (mapping, blocked kind as the message, after a notify), prompt start, sanitizing.
-  test_config.cpp       customButtons (interface.buttons: kinds, formatButtons, setSetting, warnings + errors, buttonCompletionAt);
+  test_config.cpp       unsetRemovesTheSetting (unsetSetting: own lines removed, blank lines, [table] key, inline table refused); customButtons (interface.buttons: kinds, formatButtons, setSetting, warnings + errors, buttonCompletionAt);
                         Settings: colors, color themes (matute = defaults, every theme: unique name, a choice, contrast, consecutive groups; file keys win, theme's hint, typo fix), suggestions, every diagnostic kind (positions, UTF-16 columns, fixes), keyless
                         table headers (toml++ >= 3.5.1 regression), reference
                         (valid, = defaults, wrapped, entries incl. keybindings, user values), insertSetting cases (full-name lines, their place above the first section), settingBelowASection, path + read/write; keybindings
@@ -695,7 +696,7 @@ tests/
                         sizes / names, layoutFormatsAsToml + normalizedLayout, layoutFromTabKeepsTheTab (ctl::layoutFromTab: shape, names, directories, focus, too many panes), setLayoutsKeepsTheRest: unchanged text kept, changed /
                         removed / reordered / renamed / added, setLayoutsHandlesOddFiles: scattered sections, header lookalikes in
                         strings, inline / dotted layouts and broken input refused).
-  test_settings_window.cpp  ButtonsWindow (buttonsWindowEdits: add, pick a command, move, save, revert, button completion in the editor),
+  test_settings_window.cpp  ButtonsWindow (buttonsWindowEdits: add, pick a command, move, save, revert, the defaults saved by unsetting, button completion in the editor),
                         SettingsStore (apply, reject keeps previous, warnings apply, outside changes) and SettingsWindow (incl. dragSelectionIgnoresMadeUpMoves, tabSymbolNamesComplete)
                         (save refuses errors, warnings need a second Save, fixes + undo, copy from the reference, Ctrl+/
                         comments, Ctrl+F per tab, template for
@@ -985,7 +986,7 @@ OSC 8 link: Ctrl+hover -> TerminalView::updateHoveredUrl -> requestHyperlink -> 
 Custom buttons: config interface.buttons -> parseSettings (checkButtons) -> MainWindow::applyUserSettings -> updateCustomButtons ->
   ActionButtons::setButtons (title bar + sidebar header); click -> clicked(index) -> MainWindow::runCustomButton ->
   runActionInFocus | newTabWithLayout | TerminalView::runCommand (pane.input.text, then pane.input.key Enter unless enter = false). Editing: main menu / palette "Buttons…" ->
-  openButtons -> ButtonsWindow -> Save -> config::setSetting -> SettingsStore::save -> the Settings flow.
+  openButtons -> ButtonsWindow -> Save -> config::setSetting (the default buttons: config::unsetSetting) -> SettingsStore::save -> the Settings flow.
 Command palette: title bar button / main menu / bound key -> MainWindow::openCommandPalette -> CommandPalette (filterPaletteItems on every key,
   QSettings palette/recent first; a row run -> itemRun -> rememberCommand)
   -> Enter / click -> dismiss (finished -> focusTerminal) -> the row's run.

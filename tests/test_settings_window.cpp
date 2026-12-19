@@ -430,12 +430,16 @@ void TestSettingsWindow::buttonsWindowEdits()
     QVERIFY(store.save(QStringLiteral("font.size = 13\ninterface.buttons = []\n")));
     QVERIFY(window.buttons().empty());
 
-    // Restore Defaults brings the default buttons back, saved like any edit.
+    // Restore Defaults brings the default buttons back. Saved, they aren't
+    // written down: the setting leaves the file, so the row follows the
+    // defaults of later versions.
     window.restoreDefaults();
     QCOMPARE(window.buttons(), config::Settings().buttons);
     QVERIFY(window.hasUnsavedChanges());
     QVERIFY(window.save());
+    QVERIFY(!window.hasUnsavedChanges());
     QCOMPARE(store.settings().buttons, config::Settings().buttons);
+    QCOMPARE(read(), QStringLiteral("font.size = 13\n"));
 
     // The settings editor completes a button's icon and action.
     SettingsWindow settings(store);

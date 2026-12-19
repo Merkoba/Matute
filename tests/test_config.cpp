@@ -67,6 +67,7 @@ private Q_SLOTS:
     void insertWithoutTrailingNewline();
     void insertRefusesBrokenOrInlineTables();
     void setReplacesOrInserts();
+    void unsetRemovesTheSetting();
 
     // Layouts.
     void shapeParses();
@@ -171,6 +172,42 @@ void TestConfig::setReplacesOrInserts()
 
     // A file that doesn't parse is left alone.
     QVERIFY(!setSetting(QStringLiteral("[background\n"), *spec, settings).has_value());
+}
+
+void TestConfig::unsetRemovesTheSetting()
+{
+    const SettingSpec* buttons = findSetting(u"interface", u"buttons");
+    const SettingSpec* animation = findSetting(u"background", u"animation");
+    QVERIFY(buttons != nullptr && animation != nullptr);
+
+    // A value over several lines goes with all of them; one of the blank
+    // lines around it too, the rest stays.
+    const QString list = QStringLiteral("interface.buttons = [\n    { icon = \"md-rocket\", action = \"new-tab\" },  # mine\n]  # done\n");
+    const auto removed = unsetSetting(QStringLiteral("# mine\nfont.size = 13\n\n") + list + QStringLiteral("\n[layouts.dev]\nshape = \"a | b\"\n"), *buttons);
+    QVERIFY(removed.has_value());
+    QCOMPARE(*removed, QStringLiteral("# mine\nfont.size = 13\n\n[layouts.dev]\nshape = \"a | b\"\n"));
+    QCOMPARE(parseSettings(*removed).settings.buttons, Settings{}.buttons);
+
+    // Between other settings, at the end without a newline, and alone.
+    const auto between = unsetSetting(QStringLiteral("font.size = 13\n") + list + QStringLiteral("cursor.blink = false\n"), *buttons);
+    QCOMPARE(between.value_or(QString()), QStringLiteral("font.size = 13\ncursor.blink = false\n"));
+    const auto last = unsetSetting(QStringLiteral("font.size = 13\ninterface.buttons = []"), *buttons);
+    QCOMPARE(last.value_or(QString()), QStringLiteral("font.size = 13\n"));
+    const auto alone = unsetSetting(list, *buttons);
+    QVERIFY(alone.has_value() && alone->isEmpty());
+
+    // Under its [table] header only the key's line goes.
+    const auto section = unsetSetting(QStringLiteral("[background]\nanimation = \"drift\"  # nice\nspeed = 2\n"), *animation);
+    QCOMPARE(section.value_or(QString()), QStringLiteral("[background]\nspeed = 2\n"));
+
+    // A file that doesn't set it comes back as it is.
+    const auto missing = unsetSetting(QStringLiteral("font.size = 13\n"), *buttons);
+    QCOMPARE(missing.value_or(QString()), QStringLiteral("font.size = 13\n"));
+
+    // Inside an inline table the line isn't the setting's alone; a file
+    // that doesn't parse is left alone.
+    QVERIFY(!unsetSetting(QStringLiteral("background = { animation = \"drift\", speed = 2 }\n"), *animation).has_value());
+    QVERIFY(!unsetSetting(QStringLiteral("[background\n"), *animation).has_value());
 }
 
 void TestConfig::shapeParses()

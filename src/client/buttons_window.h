@@ -32,8 +32,10 @@ class TextButton;
 // or without Enter after it. "Click" / "Middle click" choose which of the
 // button's two commands those controls edit; the middle click may run nothing.
 // Nothing is written until Save (Ctrl+S), which sets interface.buttons in
-// the settings file (config::setSetting) and applies it; Revert goes back
-// to the file's buttons, Restore Defaults to the ones Matute starts with.
+// the settings file (config::setSetting) and applies it; the default buttons
+// are saved by taking the setting out of the file (config::unsetSetting), so
+// they follow the defaults of later versions. Revert goes back to the file's
+// buttons, Restore Defaults to the ones Matute starts with.
 class ButtonsWindow : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(ButtonsWindow)

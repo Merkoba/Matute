@@ -794,7 +794,10 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   `pane.input.text`, then Enter as a `pane.input.key` press and release,
   since the daemon drops control characters from text; `enter = false`
   leaves the last line at the prompt). The Buttons window (`buttons_window.h`, main menu and
-  palette) edits the list and saves it with `config::setSetting`.
+  palette) edits the list and saves it with `config::setSetting`. The
+  default buttons are not written: saving them takes `interface.buttons` out
+  of the file (`config::unsetSetting`), so the row follows the defaults of
+  later versions.
 - About lists the third-party components (`about.cpp`, in sync with
   `THIRD_PARTY.md`) and shows their full license texts, compiled in from
   `resources/licenses/`.

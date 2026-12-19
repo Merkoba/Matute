@@ -113,6 +113,14 @@ std::expected<Insertion, QString> insertKeyBinding(const QString& text, Action a
 // the GUI (the sidebar's background switcher). Fails like insertSetting.
 std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings);
 
+// The user's text without a setting, so it goes back to following its
+// default (the Buttons window saving the default buttons): the lines of its
+// `key = value` are removed, with one of the blank lines that would be left
+// doubled; the rest stays, and a text that doesn't set it comes back as it
+// is. Fails (with a message for the user) when the text doesn't parse or the
+// value doesn't stand on lines of its own (inside an inline table).
+std::expected<QString, QString> unsetSetting(const QString& text, const SettingSpec& spec);
+
 // The user's text with its tab layouts replaced by layouts, in that order
 // (the Layouts window). A layout the file already has unchanged keeps its text
 // as written, comments included; a changed or new one is written fresh

@@ -620,7 +620,19 @@ bool ButtonsWindow::save()
     config::Settings settings = m_store.settings();
     settings.buttons = m_buttons;
     const QString base = m_store.text().isEmpty() ? config::newFileTemplate() : m_store.text();
-    const auto text = config::setSetting(base, *spec, settings);
+    std::expected<QString, QString> text = std::unexpected(QString());
+
+    // The default buttons aren't written down: the setting is taken out of
+    // the file instead, so the row keeps following Matute's defaults when a
+    // later version changes them. A file that can't lose the line (an inline
+    // table) gets the list like any other.
+    if (m_buttons == config::Settings().buttons) {
+        text = config::unsetSetting(m_store.text(), *spec);
+    }
+
+    if (!text) {
+        text = config::setSetting(base, *spec, settings);
+    }
 
     if (!text) {
         m_message = text.error();
@@ -628,10 +640,14 @@ bool ButtonsWindow::save()
         return false;
     }
 
-    if (const auto saved = m_store.save(*text); !saved) {
-        m_message = saved.error();
-        refresh();
-        return false;
+    // Nothing to write when the file already reads that way (the defaults
+    // with no file yet: none is made for them).
+    if (*text != m_store.text()) {
+        if (const auto saved = m_store.save(*text); !saved) {
+            m_message = saved.error();
+            refresh();
+            return false;
+        }
     }
 
     // What the file now reads as (the same buttons, unless it was laid out
