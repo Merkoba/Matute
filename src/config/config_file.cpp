@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QStringDecoder>
 
 #include <algorithm>
 #include <cmath>
@@ -1582,7 +1583,18 @@ std::expected<QString, QString> readConfigText(const QString& path)
         return std::unexpected(QStringLiteral("can't read %1: %2").arg(path, file.errorString()));
     }
 
-    return QString::fromUtf8(file.read(kMaxFileSize));
+    // TOML is UTF-8. Bytes that aren't would read as U+FFFD, parse, and be
+    // written back as that by the next edit from the GUI, changing the file
+    // where the user can't see it: an error instead, which the store
+    // reports and won't save over.
+    QStringDecoder decoder(QStringDecoder::Utf8);
+    QString text = decoder(file.read(kMaxFileSize));
+
+    if (decoder.hasError()) {
+        return std::unexpected(QStringLiteral("%1 isn't valid UTF-8 text").arg(path));
+    }
+
+    return text;
 }
 
 std::expected<void, QString> writeConfigText(const QString& path, const QString& text)

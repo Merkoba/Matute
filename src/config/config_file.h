@@ -74,7 +74,8 @@ QString configDirectory();
 // configDirectory()/config.toml
 QString configFilePath();
 
-// The file's text; a missing file reads as empty.
+// The file's text; a missing file reads as empty. Fails for a file that is
+// too large, can't be read, or isn't valid UTF-8.
 std::expected<QString, QString> readConfigText(const QString& path);
 
 // Writes atomically (temporary file + rename), creating the directory.

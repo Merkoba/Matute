@@ -21,6 +21,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
@@ -169,6 +170,19 @@ void TestSettingsWindow::storeKeepsUnreadableFile()
     // switcher, the color theme menu, Web Access).
     QVERIFY(!store.save(config::newFileTemplate() + QStringLiteral("font.size = 12\n")));
     QCOMPARE(QFileInfo(m_path).size(), big.toUtf8().size());
+
+    // Not UTF-8 (a Latin-1 "é"): unreadable too, rather than read with
+    // U+FFFD in its place and written back that way.
+    QFile latin1(m_path);
+    QVERIFY(latin1.open(QIODevice::WriteOnly));
+    latin1.write("font.family = \"Caf\xe9\"\n");
+    latin1.close();
+    store.load();
+    QVERIFY(!store.readError().isEmpty());
+    QVERIFY(!store.save(QStringLiteral("font.size = 12\n")));
+    QVERIFY(latin1.open(QIODevice::ReadOnly));
+    QCOMPARE(latin1.readAll(), QByteArray("font.family = \"Caf\xe9\"\n"));
+    latin1.close();
 
     // Readable again: saving works.
     write(QStringLiteral("font.size = 14\n"));

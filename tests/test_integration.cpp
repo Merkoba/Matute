@@ -156,6 +156,7 @@ private Q_SLOTS:
     void guiInputReachesShell();
     void mirrorsAttachBesideTheGui();
     void readOnlyMirrors();
+    void mirrorMouseIsWheelOnly();
     void screenUpdates();
     void sessionConfigure();
     void webClientOnAndOff();
@@ -710,6 +711,68 @@ void TestIntegration::readOnlyMirrors()
     type(back, QStringLiteral("let-in"));
     QVERIFY(waitForDump(1, QStringLiteral("got:let-in")));
     back.disconnect();
+    gui.disconnect();
+}
+
+// A mirror scrolls; it doesn't click in a program or report focus. The
+// daemon holds it to that itself, not only matute-web (docs/web.md).
+void TestIntegration::mirrorMouseIsWheelOnly()
+{
+    using namespace matute::protocol;
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+    const QString out = m_dir.filePath(QStringLiteral("mouse-out"));
+
+    // Raw and silent, with mouse reports (SGR) and focus reports on; what
+    // the pane is sent lands in `out`.
+    const QString command = QStringLiteral("stty raw -echo; printf '\\033[?1000h\\033[?1006h\\033[?1004harmed'; exec cat > '%1'").arg(out);
+
+    const QJsonObject layout{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("command"), command},
+        {QStringLiteral("exec"), true},
+    };
+
+    const auto created = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), layout}});
+    QVERIFY(created.has_value());
+    const qint64 tab = created->toObject().value(QLatin1String("tab")).toInteger();
+    const auto pane = static_cast<PaneId>(created->toObject().value(QLatin1String("pane")).toInteger());
+    QVERIFY(waitForDump(static_cast<qint64>(pane), QStringLiteral("armed")));
+
+    TestClient mirror;
+    QVERIFY(mirror.connect(socketPath(), QStringLiteral("web")));
+    QVERIFY(mirror.call(QStringLiteral("session.attach"), {{QStringLiteral("mirror"), true}}).has_value());
+
+    MouseInput click;
+    click.pane = pane;
+    click.button = MouseButton::Left;
+    click.x = 1;
+    click.y = 1;
+    click.cells = true;
+    MouseInput wheel = click;
+    wheel.button = MouseButton::WheelUp;
+
+    // In order on one connection: the click and the focus report are
+    // handled (and dropped) before the wheel, which gets through.
+    mirror.notify(QStringLiteral("pane.input.mouse"), click.toJson());
+    mirror.notify(QStringLiteral("pane.input.focus"), FocusInput{pane, true}.toJson());
+    mirror.notify(QStringLiteral("pane.input.mouse"), wheel.toJson());
+
+    const auto received = [&out] {
+        QFile file(out);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+
+    QTRY_VERIFY_WITH_TIMEOUT(received().contains("\x1b[<64;"), 10000);
+    QVERIFY2(!received().contains("\x1b[<0;"), received().toPercentEncoding().constData());
+    QVERIFY2(!received().contains("\x1b[I"), received().toPercentEncoding().constData());
+
+    // The window's focus report does arrive: the pane does take them.
+    gui.notify(QStringLiteral("pane.input.focus"), FocusInput{pane, true}.toJson());
+    QTRY_VERIFY_WITH_TIMEOUT(received().contains("\x1b[I"), 10000);
+    mirror.disconnect();
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
     gui.disconnect();
 }
 

@@ -361,9 +361,11 @@ the tab's custom name.
 
 All input methods are **notifications** (no response, no round trip per
 keystroke). Errors (e.g. unknown pane) are logged and dropped. Input is
-taken from the GUI and from mirrors, and from nobody else. `pane.resize` is
-the GUI's: a mirror gets `-32601`, as for every request that isn't a
-mirror's (§4).
+taken from the GUI and from mirrors, and from nobody else. Of a mirror's,
+`pane.input.mouse` is taken only as a `press` of a wheel button and
+`pane.input.focus` not at all (the same rule as `matute-web`'s, §5.6, held
+by the daemon too). `pane.resize` is the GUI's: a mirror gets `-32601`, as
+for every request that isn't a mirror's (§4).
 
 | Method              | Params |
 |---------------------|--------|

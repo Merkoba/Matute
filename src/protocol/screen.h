@@ -342,6 +342,10 @@ struct MouseInput {
     static std::expected<MouseInput, QString> fromJson(const QJsonObject& json);
 };
 
+// True for a wheel step (a press of a wheel button): the only mouse input
+// a mirror (the web client) may send. Clicks, drags and motion are not.
+[[nodiscard]] bool isWheelStep(const MouseInput& mouse);
+
 // pane.input.focus notification.
 struct FocusInput {
     PaneId pane = 0;

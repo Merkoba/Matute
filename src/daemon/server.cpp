@@ -743,6 +743,10 @@ void Server::registerInputHandlers()
 
         if (!mouse) {
             invalid(method::kPaneInputMouse, mouse.error());
+        } else if (isMirror(c) && !protocol::isWheelStep(*mouse)) {
+            // Held here as well as in matute-web (docs/web.md): a mirror
+            // scrolls, it doesn't click or drag in a program.
+            qCDebug(lcIpc) << "mirror" << c.id() << "sent mouse input other than the wheel";
         } else if (Pane* pane = inputTarget(c, mouse->pane)) {
             pane->handleMouse(*mouse);
         }
@@ -753,6 +757,10 @@ void Server::registerInputHandlers()
 
         if (!focus) {
             invalid(method::kPaneInputFocus, focus.error());
+        } else if (isMirror(c)) {
+            // The page doesn't send it: focus reports are the window's,
+            // which knows which pane has the keyboard.
+            qCDebug(lcIpc) << "mirror" << c.id() << "sent a focus report";
         } else if (Pane* pane = inputTarget(c, focus->pane)) {
             pane->handleFocus(focus->focused);
         }

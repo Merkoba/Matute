@@ -1749,4 +1749,22 @@ std::expected<Hyperlink, QString> Hyperlink::fromJson(const QJsonObject& json)
     return out;
 }
 
+bool isWheelStep(const MouseInput& mouse)
+{
+    switch (mouse.button) {
+    case MouseButton::WheelUp:
+    case MouseButton::WheelDown:
+    case MouseButton::WheelLeft:
+    case MouseButton::WheelRight:
+        return mouse.action == MouseAction::Press;
+    case MouseButton::None:
+    case MouseButton::Left:
+    case MouseButton::Middle:
+    case MouseButton::Right:
+        break;
+    }
+
+    return false;
+}
+
 } // namespace matute::protocol

@@ -121,7 +121,8 @@ both can type.
 
 What it can't do, on purpose: open, close, split or resize panes, change
 settings, or shut the daemon down. Of the mouse only the wheel is forwarded
-(no clicks, no pointer motion), and OSC 52 clipboard writes aren't.
+(no clicks, no pointer motion; `matute-web` and the daemon both hold to
+that), and OSC 52 clipboard writes aren't.
 
 ## How it works
 

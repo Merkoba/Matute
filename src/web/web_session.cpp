@@ -55,14 +55,6 @@ constexpr std::array kAllowedNotifications = {
     method::kPaneInputPaste,
 };
 
-// The buttons a pane.input.mouse from a browser may carry.
-constexpr std::array kWheelButtons = {
-    protocol::MouseButton::WheelUp,
-    protocol::MouseButton::WheelDown,
-    protocol::MouseButton::WheelLeft,
-    protocol::MouseButton::WheelRight,
-};
-
 // A glyph by name as text; empty if the font has no such glyph.
 QString glyphText(QStringView name)
 {
@@ -121,12 +113,7 @@ bool notificationAllowed(QStringView name, const QJsonObject& params)
     // clicking in it is not what the page is for.
     if (name == method::kPaneInputMouse) {
         const auto mouse = protocol::MouseInput::fromJson(params);
-
-        if (!mouse || mouse->action != protocol::MouseAction::Press) {
-            return false;
-        }
-
-        return std::ranges::contains(kWheelButtons, mouse->button);
+        return mouse && protocol::isWheelStep(*mouse);
     }
 
     return std::ranges::any_of(kAllowedNotifications, [name](QLatin1StringView allowed) {
