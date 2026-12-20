@@ -187,7 +187,8 @@ written.
   twice, and never after this daemon wrote the file itself. The parser
   trusts nothing: a tab that doesn't parse is skipped, and a file that is
   unusable or only partly restored is copied to `session.json.bad` before
-  the next write replaces it.
+  the next write replaces it (moved there if it can't even be read). If
+  neither works, the daemon never writes the file in its lifetime.
 
 ### 2.3 PTY and child process (`pty.h`)
 

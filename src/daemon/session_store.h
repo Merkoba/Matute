@@ -176,9 +176,10 @@ private:
     // The loader Session::restore() reads the saved files with.
     [[nodiscard]] std::optional<SavedHistory> loadHistory(const QString& name) const;
 
-    // Copies an unreadable file next to itself (".bad") before the next
-    // write replaces it.
-    void keepAside() const;
+    // Copies an unusable file next to itself (".bad") before the next write
+    // replaces it, or moves it there if it can't be read. When neither
+    // works, abandons the file: it is never written in this daemon's life.
+    void keepAside();
 
     Session& m_session;
     QString m_path;

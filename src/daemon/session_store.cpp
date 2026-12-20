@@ -351,11 +351,14 @@ bool SessionStore::writePaneHistory(protocol::PaneId id)
         return false;
     }
 
-    const QString directory = historyDirectory();
-    QDir().mkpath(directory);
-
     // Terminal text can hold anything typed or printed: the user's eyes only.
-    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    // Made with its mode rather than chmod-ed after, and chmod-ed still for
+    // a directory an earlier version made.
+    const QString directory = historyDirectory();
+    constexpr auto kOwnerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    QDir().mkdir(directory, kOwnerOnly);
+    QFile::setPermissions(directory, kOwnerOnly);
 
     if (!writePrivateFile(directory + QLatin1Char('/') + historyFileName(id), text)) {
         qCWarning(lcDaemon) << "cannot write the history of pane" << id << "in" << directory;
@@ -416,8 +419,11 @@ void SessionStore::restoreOnce()
         return;
     }
 
+    // Unreadable (permissions, a directory in its place): the next write
+    // would replace it unseen, so it is set aside like a broken one.
     if (!file.open(QIODevice::ReadOnly)) {
         qCWarning(lcDaemon) << "cannot read the session file" << m_path << file.errorString();
+        keepAside();
         return;
     }
 
@@ -562,14 +568,25 @@ void SessionStore::write()
     }
 }
 
-void SessionStore::keepAside() const
+void SessionStore::keepAside()
 {
     const QString aside = m_path + QStringLiteral(".bad");
     QFile::remove(aside);
 
     if (QFile::copy(m_path, aside)) {
         qCWarning(lcDaemon) << "kept a copy of the session file as" << aside;
+        return;
     }
+
+    // A file that can't be read can't be copied, but it can be moved.
+    if (QFile::rename(m_path, aside)) {
+        qCWarning(lcDaemon) << "moved the session file to" << aside;
+        return;
+    }
+
+    // No copy, so the file must outlive this daemon as it is: never written.
+    qCCritical(lcDaemon) << "cannot set the session file" << m_path << "aside: not saving the session until the daemon restarts";
+    abandon();
 }
 
 } // namespace matute::daemon

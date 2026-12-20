@@ -61,7 +61,7 @@ constexpr std::array kResetSignals = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE,
 
 // Runs in the forked child. Only async-signal-safe calls: chdir, sigaction,
 // sigprocmask, execve, write, _exit.
-[[noreturn]] void execChild(const char* program, char* const* argv, char* const* envp, const char* cwd, const char* fallbackCwd)
+[[noreturn]] void execChild(const char* program, char* const* argv, char* const* envp, const char* cwd, const char* fallbackCwd, const char* homeCwd)
 {
     struct sigaction action {};
     action.sa_handler = SIG_DFL;
@@ -75,7 +75,7 @@ constexpr std::array kResetSignals = {SIGCHLD, SIGTERM, SIGINT, SIGHUP, SIGPIPE,
     sigemptyset(&empty);
     ::sigprocmask(SIG_SETMASK, &empty, nullptr);
 
-    if (::chdir(cwd) != 0 && ::chdir(fallbackCwd) != 0) {
+    if (::chdir(cwd) != 0 && ::chdir(fallbackCwd) != 0 && ::chdir(homeCwd) != 0) {
         [[maybe_unused]] const int ignored = ::chdir("/");
     }
 
@@ -110,6 +110,7 @@ std::expected<PtyProcess, SysError> PtyProcess::spawn(const SpawnSpec& spec)
     const std::string program = spec.program.toStdString();
     const std::string cwd = spec.workingDirectory.toStdString();
     const std::string home = QDir::homePath().toStdString();
+    const std::string fallback = spec.fallbackDirectory.isEmpty() ? home : spec.fallbackDirectory.toStdString();
 
     struct winsize size {};
     size.ws_col = spec.size.cols;
@@ -125,7 +126,7 @@ std::expected<PtyProcess, SysError> PtyProcess::spawn(const SpawnSpec& spec)
     }
 
     if (pid == 0) {
-        execChild(program.c_str(), argv.data(), envp.data(), cwd.c_str(), home.c_str());
+        execChild(program.c_str(), argv.data(), envp.data(), cwd.c_str(), fallback.c_str(), home.c_str());
     }
 
     UniqueFd master(masterFd);

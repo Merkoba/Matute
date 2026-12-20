@@ -6,7 +6,6 @@
 #include "common/logging.h"
 
 #include <QDir>
-#include <QFileInfo>
 #include <QTimer>
 
 #include <algorithm>
@@ -45,11 +44,12 @@ Session::Session(QString socketPath, QObject* parent)
 
 Session::~Session() = default;
 
-std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory, const QString& command, bool hold)
+std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirectory, const QString& command, bool hold, const QString& fallbackDirectory)
 {
     PaneSpawnOptions options;
     options.id = m_nextId++;
     options.workingDirectory = workingDirectory;
+    options.fallbackDirectory = fallbackDirectory;
     options.socketPath = m_socketPath;
     options.shell = m_shell;
     options.command = command;
@@ -231,18 +231,15 @@ std::expected<protocol::LayoutNode, RpcError> Session::buildTemplate(
 {
     if (node.isPane()) {
         // Relative to the tab's directory; one that doesn't exist falls back
-        // to it rather than to $HOME (the spawn's own fallback).
-        QString directory = node.cwd.isEmpty() ? tabDirectory : QDir(tabDirectory).absoluteFilePath(node.cwd);
-
-        if (!QFileInfo(directory).isDir()) {
-            qCWarning(lcDaemon) << "layout pane directory" << directory << "doesn't exist, using" << tabDirectory;
-            directory = tabDirectory;
-        }
+        // to it rather than to $HOME. Not checked here: the child tries them
+        // in turn, and a stat on a dead network mount (a restored directory)
+        // would hang the daemon.
+        const QString directory = node.cwd.isEmpty() ? tabDirectory : QDir(tabDirectory).absoluteFilePath(node.cwd);
 
         // An exec pane runs its command in place of the shell (with nothing
         // to run it is a plain shell); otherwise the command is typed in.
         const bool exec = node.exec && !node.command.trimmed().isEmpty();
-        auto created = spawnPane(QDir::cleanPath(directory), exec ? node.command : QString(), node.hold);
+        auto created = spawnPane(QDir::cleanPath(directory), exec ? node.command : QString(), node.hold, QDir::cleanPath(tabDirectory));
 
         if (!created) {
             return std::unexpected(created.error());

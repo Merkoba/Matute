@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Merkoba-Commercial
 // Copyright (C) 2026 Merkoba
 
+#include "daemon/session.h"
 #include "daemon/session_store.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace matute::daemon;
@@ -24,6 +26,7 @@ private Q_SLOTS:
     void rejectsUnusableFiles();
     void historyNames();
     void subtabs();
+    void unreadableFileIsSetAside();
 };
 
 static LayoutTemplate pane(const QString& cwd, bool focus = false)
@@ -280,6 +283,44 @@ void TestSessionStore::subtabs()
     QJsonObject brokenSub = broken;
     brokenSub.insert(QStringLiteral("subtab"), true);
     QCOMPARE(flags(withTabs({good, brokenSub, sub})), (std::vector<bool>{false, true}));
+}
+
+// A session file the daemon can't read is moved aside (".bad") instead of
+// being replaced unseen by the next write.
+void TestSessionStore::unreadableFileIsSetAside()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("session.json"));
+    const QByteArray saved = withTabs({QJsonObject{{QStringLiteral("layout"), QJsonObject{}}}});
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(saved), saved.size());
+    file.close();
+    QVERIFY(file.setPermissions(QFileDevice::Permissions()));
+
+    if (QFile probe(path); probe.open(QIODevice::ReadOnly)) {
+        QSKIP("the file stays readable (running as root)");
+    }
+
+    Session session(dir.filePath(QStringLiteral("unused.sock")));
+    SessionStore store(session, path);
+    store.setEnabled(true);
+    store.restoreOnce();
+
+    // Writes the (empty) session now.
+    store.finish();
+
+    QFile aside(path + QStringLiteral(".bad"));
+    QVERIFY(aside.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+    QVERIFY(aside.open(QIODevice::ReadOnly));
+    QCOMPARE(aside.readAll(), saved);
+
+    QFile written(path);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    const auto parsed = parseSession(written.readAll());
+    QVERIFY(parsed.has_value());
+    QVERIFY(parsed->tabs.empty());
 }
 
 QTEST_GUILESS_MAIN(TestSessionStore)

@@ -5,6 +5,10 @@
 
 #include <QStringList>
 
+#include <cstdint>
+#include <cstdio>
+#include <exception>
+
 Q_LOGGING_CATEGORY(lcDaemon, "matute.daemon")
 Q_LOGGING_CATEGORY(lcIpc, "matute.ipc")
 Q_LOGGING_CATEGORY(lcUi, "matute.ui")
@@ -46,6 +50,36 @@ void installLogging()
     }
 
     QLoggingCategory::setFilterRules(rules);
+}
+
+void logUnexpectedException(const char* where) noexcept
+{
+    constexpr std::uint64_t kLoggedInFull = 10;
+    constexpr std::uint64_t kThenEvery = 1000;
+    static std::uint64_t count = 0;
+    count += 1;
+
+    if (count > kLoggedInFull && count % kThenEvery != 0) {
+        return;
+    }
+
+    try {
+        const char* what = "unknown exception";
+
+        // Rethrown to reach its message; the catch around the caller's has it.
+        try {
+            std::rethrow_exception(std::current_exception());
+        } catch (const std::exception& error) {
+            what = error.what();
+        } catch (...) {
+            what = "unknown exception";
+        }
+
+        qCCritical(lcDaemon).nospace() << "unexpected exception in " << where << ": " << what << " (" << count << " so far); carrying on";
+    } catch (...) {
+        // Logging itself failed (out of memory): stderr without allocating.
+        static_cast<void>(std::fputs("matute: unexpected exception (logging it failed too)\n", stderr));
+    }
 }
 
 } // namespace matute

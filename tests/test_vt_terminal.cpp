@@ -9,6 +9,7 @@
 #include <QTest>
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 
 using matute::protocol::ScreenUpdate;
@@ -22,6 +23,7 @@ private Q_SLOTS:
     void writesText();
     void viewportVersusScrollback();
     void titleCallback();
+    void throwingCallbackIsContained();
     void pwdCallback();
     void bellAndNotification();
     void clipboardWritesAreCapped();
@@ -107,6 +109,33 @@ void TestVtTerminal::titleCallback()
     (*vt)->write("\x1b]2;my title\x07");
     QCOMPARE(calls, 1);
     QCOMPARE((*vt)->title(), QStringLiteral("my title"));
+}
+
+// A callback runs under libghostty-vt's (Zig) frames: an exception thrown
+// by the code it reaches must stop at the callback (logged), never unwind
+// into the library (std::terminate). The terminal goes on working.
+void TestVtTerminal::throwingCallbackIsContained()
+{
+    int calls = 0;
+    int bells = 0;
+    VtCallbacks callbacks;
+
+    callbacks.titleChanged = [&calls] {
+        ++calls;
+        throw std::runtime_error("from a title callback");
+    };
+
+    callbacks.bell = [&bells] {
+        ++bells;
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    (*vt)->write("\x1b]2;first\x07" "after\x07\x1b]2;second\x07");
+    QCOMPARE(calls, 2);
+    QCOMPARE(bells, 1);
+    QCOMPARE((*vt)->title(), QStringLiteral("second"));
+    QVERIFY((*vt)->plainText(false).value_or(QString()).contains(QStringLiteral("after")));
 }
 
 void TestVtTerminal::pwdCallback()

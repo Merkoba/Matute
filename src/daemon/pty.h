@@ -32,8 +32,11 @@ struct SpawnSpec {
     // Complete environment as KEY=VALUE entries.
     QStringList environment;
 
-    // Working directory; falls back to $HOME, then "/".
+    // Working directory; falls back to fallbackDirectory (if set), then
+    // $HOME, then "/". The fallbacks are tried in the child, so the daemon
+    // never stats a directory (one on a dead network mount would hang it).
     QString workingDirectory;
+    QString fallbackDirectory;
 
     PtySize size;
 };

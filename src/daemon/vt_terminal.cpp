@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 
@@ -44,6 +45,31 @@ const void* callbackPointer(Fn function)
 {
     return reinterpret_cast<const void*>(function); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
 }
+
+// What libghostty-vt calls is Guarded<&callback>::call. Callbacks run under
+// Zig frames, which an exception must never unwind through (that ends in
+// std::terminate, every shell gone with no word in the log). One thrown by
+// the code a callback reaches (Pane, Session, Server) is logged, and the
+// event it was about is dropped: a value-returning callback answers its
+// type's empty value (no size report, no XTVERSION).
+template <auto Callback>
+struct Guarded;
+
+template <typename Result, typename... Args, Result (*Callback)(Args...)>
+struct Guarded<Callback> {
+    static Result call(Args... args) noexcept
+    {
+        try {
+            return Callback(args...);
+        } catch (...) {
+            matute::logUnexpectedException("a terminal callback");
+        }
+
+        if constexpr (!std::is_void_v<Result>) {
+            return Result{};
+        }
+    }
+};
 
 // W3C KeyboardEvent.code names indexed by GhosttyKey value (the enum is
 // sequential; generated from key/event.h). Index 0 is GHOSTTY_KEY_UNIDENTIFIED.
@@ -1229,19 +1255,19 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         && impl.setOption(GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &maxBytes)
         && impl.setOption(GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &imageLimit)
         && impl.setOption(GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &terminfoName)
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_WRITE_PTY, callbackPointer(&Impl::onWritePty))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_BELL, callbackPointer(&Impl::onBell))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, callbackPointer(&Impl::onTitleChanged))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, callbackPointer(&Impl::onPwdChanged))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_XTVERSION, callbackPointer(&Impl::onXtversion))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_SIZE, callbackPointer(&Impl::onSize))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, callbackPointer(&Impl::onDesktopNotification))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, callbackPointer(&Impl::onClipboardWrite))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_WRITE_PTY, callbackPointer(&Guarded<&Impl::onWritePty>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_BELL, callbackPointer(&Guarded<&Impl::onBell>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, callbackPointer(&Guarded<&Impl::onTitleChanged>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, callbackPointer(&Guarded<&Impl::onPwdChanged>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_XTVERSION, callbackPointer(&Guarded<&Impl::onXtversion>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_SIZE, callbackPointer(&Guarded<&Impl::onSize>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, callbackPointer(&Guarded<&Impl::onDesktopNotification>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, callbackPointer(&Guarded<&Impl::onClipboardWrite>::call))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES, &clipboardLimit)
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, callbackPointer(&Impl::onProgramStatus))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, callbackPointer(&Impl::onSemanticPrompt))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_RENDER_HOLD, callbackPointer(&Impl::onRenderHold))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_RESET, callbackPointer(&Impl::onReset));
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, callbackPointer(&Guarded<&Impl::onProgramStatus>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, callbackPointer(&Guarded<&Impl::onSemanticPrompt>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_RENDER_HOLD, callbackPointer(&Guarded<&Impl::onRenderHold>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_RESET, callbackPointer(&Guarded<&Impl::onReset>::call));
 
     // OSC 52 reads are denied by never installing GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ.
 

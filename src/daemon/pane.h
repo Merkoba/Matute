@@ -33,6 +33,10 @@ using EnvironmentOverrides = std::map<QString, std::optional<QString>>;
 struct PaneSpawnOptions {
     protocol::PaneId id = 0;
     QString workingDirectory;
+
+    // Where the shell starts if workingDirectory is gone (SpawnSpec).
+    QString fallbackDirectory;
+
     QString socketPath;
 
     // The PtySize default (80x24) for every new pane: the GUI sends

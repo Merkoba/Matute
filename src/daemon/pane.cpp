@@ -175,6 +175,7 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
 
     spec.environment = shellEnvironment(options.id, options.socketPath, options.environment);
     spec.workingDirectory = options.workingDirectory.isEmpty() ? QDir::homePath() : options.workingDirectory;
+    spec.fallbackDirectory = options.fallbackDirectory;
     spec.size = options.size;
     auto process = PtyProcess::spawn(spec);
 

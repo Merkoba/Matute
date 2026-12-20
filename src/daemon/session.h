@@ -248,7 +248,13 @@ private:
 
     // A new pane: a shell, or `command` run in its place (a layout's exec
     // pane, which ends with the command, or with `hold` stays until Enter).
-    std::expected<Pane*, protocol::RpcError> spawnPane(const QString& workingDirectory, const QString& command = QString(), bool hold = false);
+    // It starts in fallbackDirectory (empty: $HOME) if workingDirectory is gone.
+    std::expected<Pane*, protocol::RpcError> spawnPane(
+        const QString& workingDirectory,
+        const QString& command = QString(),
+        bool hold = false,
+        const QString& fallbackDirectory = QString()
+    );
 
     // Starts a template's panes depth-first and returns the matching tree
     // (fresh split ids). Started panes are appended to `spawned`; `focus` is

@@ -39,6 +39,29 @@ void printUsage()
     std::println("Environment: MATUTE_RUNTIME_DIR, MATUTE_STATE_DIR, MATUTE_LOG, MATUTE_LOG_FILE (see README).");
 }
 
+// Everything the daemon does after startup runs from an event (a readable
+// socket or PTY, a timer, a queued call), and every event goes through
+// notify(). An exception that gets this far (a bug's std::out_of_range, a
+// failed allocation) would otherwise leave the event loop and end the
+// daemon, and every shell with it. It is logged and the event dropped
+// instead: one broken request or pane beats losing the whole session.
+// (Qt's documented place for this: it doesn't support exceptions thrown
+// through its event loop.)
+class DaemonApplication : public QCoreApplication {
+public:
+    using QCoreApplication::QCoreApplication;
+
+    bool notify(QObject* receiver, QEvent* event) override
+    {
+        try {
+            return QCoreApplication::notify(receiver, event);
+        } catch (...) {
+            logUnexpectedException("an event handler");
+            return false;
+        }
+    }
+};
+
 // Reaps every exited child and hands shell exits to the session (the web
 // bridge's own to the bridge).
 void reapChildren(daemon::Session& session, daemon::WebBridge& bridge)
@@ -121,7 +144,7 @@ int run(int argc, char** argv)
         return 0;
     }
 
-    QCoreApplication app(argc, argv);
+    DaemonApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("matuted"));
     QCoreApplication::setApplicationVersion(QStringLiteral(MATUTE_VERSION));
     auto signalPipe = daemon::SignalPipe::install(&app);
@@ -174,7 +197,8 @@ int run(int argc, char** argv)
 int main(int argc, char** argv)
 {
     // Exceptions are not used for normal errors; this only catches the
-    // unexpected (e.g. std::bad_alloc) so it is reported instead of terminating silently.
+    // unexpected (e.g. std::bad_alloc) so it is reported instead of terminating
+    // silently. After startup, DaemonApplication::notify() catches them first.
     try {
         return run(argc, argv);
     } catch (const std::exception& error) {

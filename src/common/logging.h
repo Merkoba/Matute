@@ -22,4 +22,10 @@ namespace matute {
 // "all" enables every matute category, "none" disables debug output.
 void installLogging();
 
+// Logs the exception being handled (call it only inside a catch block) as
+// a critical message about `where`. Never throws. A handler that throws
+// every time it runs would flood the log: the first few are logged, then
+// one in a thousand.
+void logUnexpectedException(const char* where) noexcept;
+
 } // namespace matute

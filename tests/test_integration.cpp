@@ -161,6 +161,7 @@ private Q_SLOTS:
     void webClientOnAndOff();
     void configCommands();
     void newTabFromLayout();
+    void layoutPaneDirectoryGone();
     void subtabs();
     void selectionTextFollowsDroppedRows();
     void notifyUpdatesState();
@@ -1076,6 +1077,40 @@ void TestIntegration::webClientOnAndOff()
     QVERIFY(again.call(QStringLiteral("session.configure"), off).has_value());
     QTRY_VERIFY_WITH_TIMEOUT(!serving(), 10000);
     again.disconnect();
+}
+
+// A layout pane whose directory is gone starts in the tab's directory. The
+// child falls back on its own: the daemon never stats the path (a dead
+// network mount would hang it, e.g. a restored tab's directory).
+void TestIntegration::layoutPaneDirectoryGone()
+{
+    QProcessEnvironment env;
+    env.insert(QStringLiteral("MATUTE_CONFIG_DIR"), m_dir.filePath(QStringLiteral("gone-config")));
+    const QString path = m_dir.filePath(QStringLiteral("gone-config/matute/config.toml"));
+    const QString work = m_dir.filePath(QStringLiteral("gone-work"));
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QVERIFY(QDir().mkpath(work));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+
+    file.write(QStringLiteral("[layouts.gone]\n"
+                              "shape = \"here | there\"\n"
+                              "cwd = \"%1\"\n"
+                              "\n"
+                              "[layouts.gone.panes]\n"
+                              "there = { cwd = \"missing\", command = \"pwd > ran-in\", exec = true }\n")
+                   .arg(work)
+                   .toUtf8());
+
+    file.close();
+    const Result result = ctl({QStringLiteral("new-tab"), QStringLiteral("--layout"), QStringLiteral("gone")}, env);
+    QCOMPARE(result.exitCode, 0);
+
+    // Written in the tab's directory, not in $HOME.
+    QTRY_VERIFY(QFile::exists(work + QStringLiteral("/ran-in")));
+    QFile ran(work + QStringLiteral("/ran-in"));
+    QVERIFY(ran.open(QIODevice::ReadOnly));
+    QTRY_COMPARE(QString::fromUtf8(ran.readAll()).trimmed(), work);
 }
 
 // `matutectl new-tab --layout` builds the tab from config.toml in one
