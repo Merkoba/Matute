@@ -505,6 +505,9 @@ private:
 
     // Attached at least once (a lost daemon is "disconnected", not "can't start").
     bool m_wasAttached = false;
+
+    // The pid of the daemon the shown layout came from (0: unknown).
+    pid_t m_layoutDaemon = 0;
 };
 
 } // namespace matute::client

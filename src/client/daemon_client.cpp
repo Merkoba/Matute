@@ -20,6 +20,7 @@
 
 #include <cerrno>
 #include <csignal>
+#include <utility>
 
 namespace matute::client {
 
@@ -79,11 +80,26 @@ DaemonClient::DaemonClient(QObject* parent)
     , m_daemonProcess(new QProcess(this))
     , m_retryTimer(new QTimer(this))
     , m_restartTimer(new QTimer(this))
+    , m_attachTimer(new QTimer(this))
 {
     m_retryTimer->setSingleShot(true);
     m_retryTimer->setInterval(kRetryMs);
     m_restartTimer->setInterval(kRestartPollMs);
+    m_attachTimer->setSingleShot(true);
+    m_attachTimer->setInterval(kAttachTimeoutMs);
     connect(m_restartTimer, &QTimer::timeout, this, &DaemonClient::checkOldDaemonGone);
+
+    // The daemon took the connection but never answered: the state (and the
+    // card's text) first, then the abort, whose disconnect schedules the retry.
+    connect(m_attachTimer, &QTimer::timeout, this, [this] {
+        if (m_state != State::Attaching) {
+            return;
+        }
+
+        qCWarning(lcIpc) << "the daemon did not answer within" << kAttachTimeoutMs << "ms";
+        setState(State::Disconnected, QStringLiteral("The Matute daemon accepted the connection but did not answer."));
+        m_socket->abort();
+    });
 
     // Each retry may start the daemon again (it could have crashed).
     connect(m_retryTimer, &QTimer::timeout, this, &DaemonClient::start);
@@ -237,9 +253,27 @@ void DaemonClient::request(QAnyStringView methodName, const QJsonObject& params,
 
 void DaemonClient::notify(QAnyStringView methodName, const QJsonObject& params)
 {
-    if (m_state == State::Attached) {
-        sendFrame(protocol::encodeNotification(methodName, params));
+    if (m_state != State::Attached) {
+        return;
     }
+
+    // A daemon that stopped reading (stopped, hung) while keys, mouse moves
+    // and pastes keep coming.
+    if (m_socket->bytesToWrite() > kMaxQueuedInput) {
+        if (!std::exchange(m_droppingInput, true)) {
+            qCWarning(lcIpc) << "the daemon is not reading its input:" << m_socket->bytesToWrite() << "bytes queued; dropping input";
+        }
+
+        return;
+    }
+
+    m_droppingInput = false;
+    sendFrame(protocol::encodeNotification(methodName, params));
+}
+
+qint64 DaemonClient::queuedBytes() const
+{
+    return m_socket->bytesToWrite();
 }
 
 void DaemonClient::connectNow()
@@ -262,6 +296,11 @@ void DaemonClient::setState(State state, const QString& detail)
     const bool changed = state != m_state || detail != m_detail;
     m_state = state;
     m_detail = detail;
+
+    // Only the wait for hello and session.attach is timed.
+    if (state != State::Attaching) {
+        m_attachTimer->stop();
+    }
 
     if (changed) {
         Q_EMIT stateChanged(state);
@@ -286,6 +325,7 @@ void DaemonClient::startDaemon()
 void DaemonClient::onConnected()
 {
     setState(State::Attaching);
+    m_attachTimer->start();
 
     // Remember who we talk to, so an incompatible daemon can be restarted
     // even if it is too old to tell us its pid.

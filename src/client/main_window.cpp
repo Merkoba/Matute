@@ -386,6 +386,18 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_daemon, &DaemonClient::stateChanged, this, &MainWindow::onStateChanged);
 
     connect(m_daemon, &DaemonClient::attached, this, [this](const protocol::Layout& attachedLayout, const QList<QJsonObject>& panes) {
+        // Another daemon than the one the shown layout came from (restarted,
+        // or a new one after a crash): its ids start over and name other
+        // tabs, panes and splits. Nothing of the old one may be reused for
+        // them (a view and its cached scrollback, a zoom, a split's ratios),
+        // so the old layout goes first. A takeover taken back keeps it all.
+        const pid_t daemonPid = m_daemon->daemonPid();
+
+        if (!m_layout.tabs.empty() && (daemonPid == 0 || daemonPid != m_layoutDaemon)) {
+            applyLayout({});
+        }
+
+        m_layoutDaemon = daemonPid;
         m_panes.clear();
         m_tabs->clearBells();
 
@@ -1251,9 +1263,15 @@ void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<prot
                 return;
             }
 
-            // The subtabs closed meanwhile: a tab like any other.
+            // The subtabs closed meanwhile: a tab like any other. Subtabs
+            // still listed went unanswered (the daemon went away, or this
+            // runs while not connected, where every request fails at once):
+            // starting over would fail the same way, recursing without end.
             if (pending->subtabs.empty()) {
-                closeTab(tab, theme::settings().confirmTabClose);
+                if (subtabsOf(tab).empty()) {
+                    closeTab(tab, theme::settings().confirmTabClose);
+                }
+
                 return;
             }
 

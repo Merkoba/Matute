@@ -62,6 +62,17 @@ public:
     // How long restartDaemon() waits for the old daemon to exit.
     static constexpr int kRestartWaitMs = 5000;
 
+    // How long a connected daemon gets to answer hello and session.attach.
+    // A daemon that took the connection but hangs (stopped, stuck) would
+    // otherwise leave the window on "Connecting…" with no card and no
+    // Reconnect button; past this the connection counts as lost and is retried.
+    static constexpr int kAttachTimeoutMs = 10000;
+
+    // Input (notifications) queued for a daemon that stopped reading beyond
+    // this is dropped instead of growing the socket's buffer without end.
+    // Requests still go out: their callbacks must run.
+    static constexpr qint64 kMaxQueuedInput = qint64{64} * 1024 * 1024;
+
     explicit DaemonClient(QObject* parent = nullptr);
     ~DaemonClient() override;
 
@@ -86,6 +97,9 @@ public:
     [[nodiscard]] pid_t daemonPid() const { return m_daemonPid; }
 
     [[nodiscard]] State state() const { return m_state; }
+
+    // Bytes written but not yet taken by the daemon.
+    [[nodiscard]] qint64 queuedBytes() const;
 
     // Human-readable detail for the current state (errors, versions).
     [[nodiscard]] QString detail() const { return m_detail; }
@@ -145,6 +159,7 @@ private:
     QProcess* m_daemonProcess;
     QTimer* m_retryTimer;
     QTimer* m_restartTimer;
+    QTimer* m_attachTimer;
     protocol::FrameDecoder m_decoder;
     std::map<protocol::RpcId, Callback> m_pending;
     protocol::RpcId m_nextId = 1;
@@ -160,6 +175,9 @@ private:
 
     // stop() was called.
     bool m_stopped = false;
+
+    // Input is being dropped (kMaxQueuedInput); logged once per stretch.
+    bool m_droppingInput = false;
 };
 
 } // namespace matute::client

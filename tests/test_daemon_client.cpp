@@ -38,6 +38,7 @@
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
+#include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProcess>
@@ -51,6 +52,7 @@
 #include <QDropEvent>
 #include <QUrl>
 #include <QMimeData>
+#include <QPointer>
 
 #include <array>
 #include <cmath>
@@ -67,10 +69,6 @@ using matute::client::DaemonClient;
 
 namespace {
 
-// A fake daemon in this process, in its own runtime dir (MATUTE_RUNTIME_DIR
-// points there while it lives): answers hello with a version mismatch, like
-// a daemon from another release, or accepts hello and refuses everything
-// else (session.attach included).
 // Records what MainWindow shows and withdraws instead of talking to D-Bus;
 // click() plays the server's ActivationToken + ActionInvoked signals.
 class FakeNotifier : public matute::client::Notifier {
@@ -137,10 +135,27 @@ private:
     std::uint32_t m_nextId = 1;
 };
 
+// What a FakeDaemon does with the requests it gets.
+enum class FakeMode {
+    // hello fails with a version mismatch, like a daemon from another release.
+    RefuseHello,
+
+    // hello succeeds; everything else (session.attach included) fails.
+    RefuseAttach,
+
+    // Takes the connection and never answers, like a stopped or stuck daemon.
+    Silent,
+
+    // hello succeeds and session.attach gets an empty session; the rest fails.
+    Attach,
+};
+
+// A fake daemon in this process, in its own runtime dir (MATUTE_RUNTIME_DIR
+// points there while it lives), answering as its FakeMode says.
 class FakeDaemon {
 public:
-    explicit FakeDaemon(bool refuseHello)
-        : m_refuseHello(refuseHello)
+    explicit FakeDaemon(FakeMode mode)
+        : m_mode(mode)
         , m_savedRuntime(qgetenv("MATUTE_RUNTIME_DIR"))
     {
         qputenv("MATUTE_RUNTIME_DIR", m_runtime.path().toLocal8Bit());
@@ -157,7 +172,7 @@ public:
                     auto message = matute::protocol::parseMessage((*frame)->payload);
                     const auto* request = message ? std::get_if<matute::protocol::Request>(&*message) : nullptr;
 
-                    if (request != nullptr) {
+                    if (request != nullptr && m_mode != FakeMode::Silent) {
                         peer->write(*matute::protocol::encodeFrame(matute::protocol::FrameKind::Json, reply(*request)));
                     }
                 }
@@ -180,7 +195,7 @@ private:
         using matute::protocol::ErrorCode;
         using matute::protocol::RpcError;
 
-        if (request.method == QLatin1String("hello") && m_refuseHello) {
+        if (request.method == QLatin1String("hello") && m_mode == FakeMode::RefuseHello) {
             const QJsonObject data{{QStringLiteral("protocol_version"), 1}, {QStringLiteral("daemon_version"), QStringLiteral("0.0.9")}};
             return matute::protocol::encodeError(request.id, RpcError::make(ErrorCode::VersionMismatch, QStringLiteral("protocol version mismatch"), data));
         }
@@ -189,10 +204,15 @@ private:
             return matute::protocol::encodeResult(request.id, QJsonObject{});
         }
 
+        if (request.method == QLatin1String("session.attach") && m_mode == FakeMode::Attach) {
+            const QJsonObject layout{{QStringLiteral("tabs"), QJsonArray()}, {QStringLiteral("active_tab"), 0}};
+            return matute::protocol::encodeResult(request.id, QJsonObject{{QStringLiteral("layout"), layout}, {QStringLiteral("panes"), QJsonArray()}});
+        }
+
         return matute::protocol::encodeError(request.id, RpcError::make(ErrorCode::MethodNotFound, QStringLiteral("unknown method")));
     }
 
-    bool m_refuseHello;
+    FakeMode m_mode;
     QByteArray m_savedRuntime;
     QTemporaryDir m_runtime;
     QLocalServer m_server;
@@ -291,6 +311,9 @@ private Q_SLOTS:
     void customButtonsRunCommands();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
+    void silentDaemonTimesOut();
+    void inputQueueIsBounded();
+    void closingAGroupWithoutTheDaemon();
     void incompatibleCard();
     void reattachRestoresEverything();
     void restartsARealOldDaemon();
@@ -430,7 +453,7 @@ void TestDaemonClient::incompatibleDaemon_data()
 void TestDaemonClient::incompatibleDaemon()
 {
     QFETCH(bool, refuseHello);
-    FakeDaemon fake(refuseHello);
+    FakeDaemon fake(refuseHello ? FakeMode::RefuseHello : FakeMode::RefuseAttach);
     QVERIFY(fake.isListening());
     DaemonClient client;
     client.start();
@@ -3635,7 +3658,8 @@ void TestDaemonClient::disconnectedAndTakenOverCards()
     window.resize(900, 500);
     window.show();
     window.start();
-    QVERIFY(waitForFocusedView(window) != nullptr);
+    const QPointer<matute::client::TerminalView> oldView = waitForFocusedView(window);
+    QVERIFY(!oldView.isNull());
 
     window.daemon().request(QStringLiteral("daemon.shutdown"), {});
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr && window.overlay()->button(QStringLiteral("Reconnect")) != nullptr, 10000);
@@ -3644,7 +3668,13 @@ void TestDaemonClient::disconnectedAndTakenOverCards()
     // Retrying starts a new daemon; once attached the card goes away.
     QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 15000);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
-    QVERIFY(waitForFocusedView(window) != nullptr);
+
+    // The new daemon's ids start over, so its first pane has the old one's
+    // id: it still gets a view of its own, not the old pane's (and its
+    // cached scrollback).
+    QTRY_VERIFY_WITH_TIMEOUT(oldView.isNull(), 5000);
+    const QPointer<matute::client::TerminalView> view = waitForFocusedView(window);
+    QVERIFY(!view.isNull());
 
     DaemonClient other;
     other.start();
@@ -3654,7 +3684,91 @@ void TestDaemonClient::disconnectedAndTakenOverCards()
     QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attached, 10000);
     QTRY_COMPARE_WITH_TIMEOUT(other.state(), DaemonClient::State::TakenOver, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+
+    // Taken back from the same daemon: the same views.
+    QVERIFY(!view.isNull());
+    QCOMPARE(waitForFocusedView(window), view.data());
     shutdownDaemon(window.daemon());
+}
+
+// A daemon that takes the connection but never answers hello (stopped,
+// stuck): after kAttachTimeoutMs the window counts it as lost and shows
+// the card that says so, with Reconnect, instead of "Connecting…" forever.
+void TestDaemonClient::silentDaemonTimesOut()
+{
+    FakeDaemon fake(FakeMode::Silent);
+    QVERIFY(fake.isListening());
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.start();
+    QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attaching, 5000);
+    QVERIFY(window.overlay() == nullptr);
+
+    const auto reconnect = [&window] {
+        return window.overlay() != nullptr ? window.overlay()->button(QStringLiteral("Reconnect")) : nullptr;
+    };
+
+    QTRY_VERIFY_WITH_TIMEOUT(reconnect() != nullptr, DaemonClient::kAttachTimeoutMs + 5000);
+    QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("did not answer")));
+}
+
+// Input for a daemon that doesn't read it (here: nothing runs the event loop
+// while it is sent) stops queueing at kMaxQueuedInput instead of growing the
+// socket's buffer without end.
+void TestDaemonClient::inputQueueIsBounded()
+{
+    FakeDaemon fake(FakeMode::Attach);
+    QVERIFY(fake.isListening());
+    DaemonClient client;
+    client.start();
+    QTRY_COMPARE_WITH_TIMEOUT(client.state(), DaemonClient::State::Attached, 5000);
+
+    constexpr qint64 kChunk = qint64{1024} * 1024;
+    const QString text(kChunk, QLatin1Char('x'));
+    const QJsonObject paste{{QStringLiteral("pane"), 999}, {QStringLiteral("text"), text}, {QStringLiteral("bracketed"), true}};
+
+    for (qint64 sent = 0; sent < 2 * DaemonClient::kMaxQueuedInput; sent += kChunk) {
+        client.notify(QStringLiteral("pane.input.paste"), paste);
+    }
+
+    QVERIFY(client.queuedBytes() > DaemonClient::kMaxQueuedInput / 2);
+    QVERIFY(client.queuedBytes() <= DaemonClient::kMaxQueuedInput + (2 * kChunk));
+}
+
+// Closing a tab that has subtabs asks the daemon about every tab of the
+// group first. With no daemon those requests fail at once: nothing may
+// happen (no card, no close), and above all no endless asking again (it
+// recursed until the stack overflowed).
+void TestDaemonClient::closingAGroupWithoutTheDaemon()
+{
+    matute::protocol::TabLayout parent;
+    parent.id = 1;
+    parent.name = QStringLiteral("parent");
+    parent.focusedPane = 1;
+    parent.root.pane = 1;
+    matute::protocol::TabLayout subtab;
+    subtab.id = 2;
+    subtab.name = QStringLiteral("subtab");
+    subtab.focusedPane = 2;
+    subtab.root.pane = 2;
+    subtab.parent = parent.id;
+    matute::protocol::Layout layout;
+    layout.tabs = {parent, subtab};
+    layout.activeTab = parent.id;
+
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.show();
+    window.preview(layout, {});
+    QCOMPARE(window.daemon().state(), DaemonClient::State::Disconnected);
+
+    Q_EMIT window.tabList().closeRequested(parent.id);
+    window.runAction(matute::client::Action::CloseTab);
+    window.runAction(matute::client::Action::ClosePane);
+    QTest::qWait(100);
+    QVERIFY(window.overlay() == nullptr);
+    QCOMPARE(window.currentLayout().tabs.size(), std::size_t{2});
 }
 
 // An incompatible daemon: the card names both versions; Restart Daemon…
@@ -3662,7 +3776,7 @@ void TestDaemonClient::disconnectedAndTakenOverCards()
 // daemon is this test process, not matuted) is reported, then the card is back.
 void TestDaemonClient::incompatibleCard()
 {
-    FakeDaemon fake(true);
+    FakeDaemon fake(FakeMode::RefuseHello);
     QVERIFY(fake.isListening());
     matute::client::MainWindow window;
     window.resize(900, 500);
