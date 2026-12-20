@@ -55,6 +55,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     options.command = command;
     options.hold = hold;
     options.scrollbackLines = m_scrollbackLines;
+    options.environment = m_environment;
     auto created = Pane::spawn(options);
 
     if (!created) {

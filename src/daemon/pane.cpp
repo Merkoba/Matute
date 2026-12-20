@@ -29,10 +29,20 @@ constexpr std::size_t kReadChunk = std::size_t{64} * 1024;
 // How long after output the running program is looked up (checkProgram).
 constexpr int kProgramCheckMs = 400;
 
-// Environment for a new shell: the daemon's own, plus Matute's variables.
-QStringList shellEnvironment(protocol::PaneId id, const QString& socketPath)
+// Environment for a new shell: the daemon's own with the GUI's session
+// variables in place of its, plus Matute's variables.
+QStringList shellEnvironment(protocol::PaneId id, const QString& socketPath, const EnvironmentOverrides& overrides)
 {
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+
+    for (const auto& [name, value] : overrides) {
+        if (value) {
+            environment.insert(name, *value);
+        } else {
+            environment.remove(name);
+        }
+    }
+
     environment.insert(QStringLiteral("MATUTE_SOCKET"), socketPath);
     environment.insert(QStringLiteral("MATUTE_PANE_ID"), QString::number(id));
     environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
@@ -163,7 +173,7 @@ std::expected<std::unique_ptr<Pane>, QString> Pane::spawn(const PaneSpawnOptions
         spec.arguments.append({QStringLiteral("-c"), options.command});
     }
 
-    spec.environment = shellEnvironment(options.id, options.socketPath);
+    spec.environment = shellEnvironment(options.id, options.socketPath, options.environment);
     spec.workingDirectory = options.workingDirectory.isEmpty() ? QDir::homePath() : options.workingDirectory;
     spec.size = options.size;
     auto process = PtyProcess::spawn(spec);

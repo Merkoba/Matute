@@ -172,6 +172,7 @@ private Q_SLOTS:
     void paneMetaNamesTheRunningProgram();
     void paneMetaTellsTheDirectory();
     void pasteThatDoesNotFitIsDroppedWhole();
+    void attachSetsSessionEnvironment();
     void clientThatDoesNotReadIsDropped();
     void requestBurstIsAnsweredInOrder();
     void silentConnectionsAreClosed();
@@ -2221,6 +2222,64 @@ void TestIntegration::programEffectsAreThrottled()
     QCOMPARE(title, QStringLiteral("final"));
     QCOMPARE(clipboard, QStringLiteral("clip-last"));
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    gui.disconnect();
+}
+
+// session.attach's "environment": new panes get the GUI's desktop session
+// variables (a value sets one, null unsets it) instead of the daemon's own;
+// names outside the list are ignored, and {} goes back to the daemon's own.
+void TestIntegration::attachSetsSessionEnvironment()
+{
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+
+    const QJsonObject environment{
+        {QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-test")},
+        {QStringLiteral("DISPLAY"), QJsonValue::Null},
+        {QStringLiteral("HOME"), QStringLiteral("/not-on-the-list")},
+    };
+
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}, {QStringLiteral("environment"), environment}}).has_value());
+
+    // Prints what a new pane got, then stays until its tab is closed.
+    const auto openReporter = [&gui](const QString& marker) -> qint64 {
+        const QJsonObject layout{
+            {QStringLiteral("type"), QStringLiteral("pane")},
+            {QStringLiteral("command"), QStringLiteral("echo \"%1 wl=${WAYLAND_DISPLAY-unset} dp=${DISPLAY-unset} home=$([ \"$HOME\" = /not-on-the-list ] && echo replaced || echo kept)\"; sleep 30").arg(marker)},
+            {QStringLiteral("exec"), true},
+        };
+
+        const auto created = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), layout}});
+        return created ? created->toObject().value(QLatin1String("tab")).toInteger() : 0;
+    };
+
+    const auto paneOf = [this](qint64 tab) -> qint64 {
+        for (const auto& value : listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray()) {
+            if (value.toObject().value(QLatin1String("id")).toInteger() == tab) {
+                return value.toObject().value(QLatin1String("focused_pane")).toInteger();
+            }
+        }
+
+        return 0;
+    };
+
+    const qint64 first = openReporter(QStringLiteral("first"));
+    QVERIFY(first != 0);
+    QVERIFY(waitForDump(paneOf(first), QStringLiteral("first wl=wayland-test dp=unset home=kept")));
+
+    // Back to the daemon's own (the test environment's).
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}, {QStringLiteral("environment"), QJsonObject{}}}).has_value());
+    const qint64 second = openReporter(QStringLiteral("second"));
+    QVERIFY(second != 0);
+    const QString wayland = m_env.value(QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("unset"));
+    const QString display = m_env.value(QStringLiteral("DISPLAY"), QStringLiteral("unset"));
+    QVERIFY(waitForDump(paneOf(second), QStringLiteral("second wl=%1 dp=%2").arg(wayland, display)));
+
+    for (const qint64 tab : {first, second}) {
+        QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    }
+
+    QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
     gui.disconnect();
 }
 

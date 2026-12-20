@@ -7,6 +7,7 @@
 #include <QLatin1StringView>
 #include <QString>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
@@ -18,6 +19,23 @@ namespace matute::protocol {
 // daemon attached and never sent a screen). 3: tab.create layouts.
 // 4: history_dropped in screen updates (a field in the binary header).
 inline constexpr int kProtocolVersion = 5;
+
+// The desktop session's variables, which a GUI sends with session.attach
+// ("environment"). New panes take them from the GUI that attached last
+// instead of the daemon's own environment: the daemon outlives the GUI and
+// may outlive the compositor too, whose display may have a new name by now.
+inline constexpr std::array kSessionEnvironment = {
+    QLatin1StringView("WAYLAND_DISPLAY"),
+    QLatin1StringView("DISPLAY"),
+    QLatin1StringView("XAUTHORITY"),
+    QLatin1StringView("DBUS_SESSION_BUS_ADDRESS"),
+    QLatin1StringView("SSH_AUTH_SOCK"),
+    QLatin1StringView("XDG_SESSION_ID"),
+    QLatin1StringView("XDG_SESSION_TYPE"),
+    QLatin1StringView("XDG_SESSION_DESKTOP"),
+    QLatin1StringView("XDG_CURRENT_DESKTOP"),
+    QLatin1StringView("DESKTOP_SESSION"),
+};
 
 using PaneId = std::uint64_t;
 using TabId = std::uint64_t;

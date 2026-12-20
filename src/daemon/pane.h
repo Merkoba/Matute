@@ -17,6 +17,7 @@ class QProcessEnvironment;
 class QTimer;
 
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -24,6 +25,10 @@ class QTimer;
 class QSocketNotifier;
 
 namespace matute::daemon {
+
+// Variables that replace the daemon's own in a new pane's environment: a
+// value sets one, nullopt unsets it.
+using EnvironmentOverrides = std::map<QString, std::optional<QString>>;
 
 struct PaneSpawnOptions {
     protocol::PaneId id = 0;
@@ -47,6 +52,9 @@ struct PaneSpawnOptions {
     bool hold = false;
 
     std::size_t scrollbackLines = VtTerminal::kDefaultScrollbackLines;
+
+    // The attached GUI's desktop session variables (protocol::kSessionEnvironment).
+    EnvironmentOverrides environment;
 };
 
 // One terminal: a shell on a PTY plus its libghostty-vt state. Reads PTY

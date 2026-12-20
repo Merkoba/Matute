@@ -35,6 +35,22 @@ protocol::RpcError connectionError(const QString& message)
     return protocol::RpcError::make(protocol::ErrorCode::InternalError, message);
 }
 
+// session.attach's "environment": the desktop session's variables as this
+// GUI has them, null for one it doesn't have (the daemon unsets it in new
+// panes rather than keep one from an earlier session).
+QJsonObject sessionEnvironment()
+{
+    const QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    QJsonObject out;
+
+    for (const QLatin1StringView name : protocol::kSessionEnvironment) {
+        const QString key = name.toString();
+        out.insert(key, environment.contains(key) ? QJsonValue(environment.value(key)) : QJsonValue(QJsonValue::Null));
+    }
+
+    return out;
+}
+
 // The command name of a process (/proc/<pid>/comm), empty if it's gone.
 QString processName(pid_t pid)
 {
@@ -303,6 +319,7 @@ void DaemonClient::onConnected()
         QJsonObject attach = theme::sessionSettings();
         attach.insert(QStringLiteral("create_tab_if_empty"), true);
         attach.insert(QStringLiteral("screen_encoding"), QStringLiteral("binary"));
+        attach.insert(QStringLiteral("environment"), sessionEnvironment());
 
         request(method::kSessionAttach, attach, [this](const Reply& attachReply) {
             // The daemon accepted our protocol version but not the attach

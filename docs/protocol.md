@@ -147,6 +147,9 @@ params: {
   "web_enabled": false,            // optional: run matute-web (docs/web.md)...
   "web_port": 7717,                // optional: ...on this port of 127.0.0.1 (1024..65535)
   "web_read_only": false,          // optional: mirrors may look but not send input
+  "environment": {                 // optional: the desktop session's variables for new panes
+    "WAYLAND_DISPLAY": "wayland-1", "DISPLAY": null, ...
+  },
   "create_tab_if_empty": true,
   "screen_encoding": "binary",     // optional: "json" (default) or "binary" (§5.3)
   "mirror": false                  // optional: attach as a mirror instead of the GUI
@@ -183,6 +186,18 @@ shell, ending in a reverse-video line that says they are restored history.
 `false` deletes the files. `cursor_shape` (`cursor.shape`) is the cursor of
 every pane whose program hasn't chosen one with DECSCUSR (and what `CSI 0 q`
 goes back to). Daemons from before 1.8 ignore both.
+
+`environment` holds the GUI's values of the desktop session's variables
+(`protocol::kSessionEnvironment`: `WAYLAND_DISPLAY`, `DISPLAY`,
+`XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `XDG_SESSION_ID`,
+`XDG_SESSION_TYPE`, `XDG_SESSION_DESKTOP`, `XDG_CURRENT_DESKTOP`,
+`DESKTOP_SESSION`), `null` for one it doesn't have. Panes created from then
+on get these instead of the daemon's own, which date from when it started
+and go stale once it outlives a compositor restart (a new display name).
+Each attach that sends it replaces the previous one (`{}` goes back to the
+daemon's own); other names, and values over 4096 characters or with a NUL,
+are ignored. Panes already running keep theirs. Older daemons ignore the
+field.
 
 `web_enabled` and `web_port` (the GUI's `web.enabled` and `web.port`) start,
 stop or move `matute-web`, a child process of the daemon that serves the

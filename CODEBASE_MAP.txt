@@ -345,7 +345,8 @@ WHERE TO CHANGE THINGS
   Application icon         resources/icons/app-icon.png (sizes: MATUTE_ICON_SIZES in src/client/CMakeLists.txt)
   About license list       src/client/about.cpp thirdPartyComponents + resources/licenses/ + THIRD_PARTY.md
   Layout TOML output       src/config/layout_edit.cpp formatLayout / formatShape
-  Pane environment         src/daemon/pane.cpp shellEnvironment
+  Pane environment         src/daemon/pane.cpp shellEnvironment; the GUI's session variables: messages.h
+                           kSessionEnvironment (session.attach "environment")
   Agent state mapping      src/daemon/agent_state.cpp
   Scrollback default       src/config/settings.h + src/daemon/vt_terminal.h kDefaultScrollbackLines
   Limits and timings       constants next to their code: frame.h (frame size), screen.h (grid, search,

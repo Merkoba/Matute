@@ -186,6 +186,9 @@ public:
     void setShell(const QString& shell) { m_shell = shell; }
     void setScrollbackLines(std::size_t lines) { m_scrollbackLines = lines; }
 
+    // The attached GUI's desktop session variables, for panes created from now on.
+    void setEnvironment(EnvironmentOverrides environment) { m_environment = std::move(environment); }
+
     // The cursor shape of panes whose program didn't pick one (cursor.shape),
     // for every pane now and later. False if nothing changes.
     bool setCursorStyle(protocol::CursorStyle style);
@@ -315,6 +318,7 @@ private:
     std::uint64_t m_nextId = 1;
     std::optional<protocol::TerminalTheme> m_theme;
     QString m_shell;
+    EnvironmentOverrides m_environment;
     std::size_t m_scrollbackLines = VtTerminal::kDefaultScrollbackLines;
     protocol::CursorStyle m_cursorStyle = protocol::CursorStyle::Block;
 

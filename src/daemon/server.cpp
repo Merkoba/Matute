@@ -55,6 +55,9 @@ struct SessionSettings {
 
     // Whether mirrors (the web client) may only look.
     std::optional<bool> webReadOnly;
+
+    // The GUI's desktop session variables (sent with session.attach).
+    std::optional<EnvironmentOverrides> environment;
 };
 
 namespace {
@@ -90,6 +93,41 @@ constexpr int kBellSlot = 0;
 constexpr int kNotificationSlot = 1;
 constexpr int kClipboardSlot = 2;
 constexpr int kPrimarySlot = 3;
+
+// session.attach's "environment": the variables of protocol::kSessionEnvironment,
+// a string setting one and null unsetting it. Other names are ignored, and
+// so is a value that can't be one (too long, a NUL): a variable must never
+// keep a GUI from attaching.
+std::expected<std::optional<EnvironmentOverrides>, QString> parseEnvironment(const QJsonObject& params)
+{
+    const QJsonValue value = params.value(QLatin1String("environment"));
+
+    if (value.isUndefined() || value.isNull()) {
+        return std::nullopt;
+    }
+
+    if (!value.isObject()) {
+        return std::unexpected(QStringLiteral("'environment' must be an object"));
+    }
+
+    const QJsonObject variables = value.toObject();
+    EnvironmentOverrides out;
+
+    for (const QLatin1StringView name : protocol::kSessionEnvironment) {
+        const QJsonValue entry = variables.value(name);
+        const QString text = entry.toString();
+
+        if (entry.isNull()) {
+            out.emplace(name.toString(), std::nullopt);
+        } else if (entry.isString() && text.size() <= kMaxShortText && !text.contains(QChar(0))) {
+            out.emplace(name.toString(), text);
+        } else if (!entry.isUndefined()) {
+            qCWarning(lcIpc) << "ignoring the value sent for" << name;
+        }
+    }
+
+    return out;
+}
 
 std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& params)
 {
@@ -164,9 +202,16 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
         }
     }
 
+    auto environment = parseEnvironment(params);
+
+    if (!environment) {
+        return std::unexpected(environment.error());
+    }
+
     out.shell = *shell;
     out.scrollbackLines = *scrollback;
     out.webPort = *webPort;
+    out.environment = std::move(*environment);
     return out;
 }
 
@@ -895,6 +940,10 @@ bool Server::applySessionSettings(const SessionSettings& settings)
 
     if (settings.scrollbackLines) {
         m_session.setScrollbackLines(static_cast<std::size_t>(*settings.scrollbackLines));
+    }
+
+    if (settings.environment) {
+        m_session.setEnvironment(*settings.environment);
     }
 
     if (settings.restoreSession && m_store != nullptr) {
