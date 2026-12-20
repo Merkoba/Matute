@@ -226,13 +226,13 @@ Setup per terminal:
 | What                         | libghostty-vt call                                                       |
 |------------------------------|--------------------------------------------------------------------------|
 | Create                       | `ghostty_terminal_new(nullptr, &t, cols, rows)`                          |
-| Scrollback                   | `OPT_SCROLLBACK_MAX_LINES = 10000` **and** `OPT_SCROLLBACK_MAX_BYTES = SIZE_MAX` (the byte default is only 10,000 bytes, see §8) |
+| Scrollback                   | `OPT_SCROLLBACK_MAX_LINES` (the setting, 10000 by default) **and** `OPT_SCROLLBACK_MAX_BYTES = kMaxScrollbackBytes` (1 GiB per pane; the library's byte default is only 10,000 bytes, see §8) |
 | Replies (DSR, DA, DECRQM…)   | `OPT_WRITE_PTY` → appended to the pane's PTY output buffer               |
 | Title (OSC 0/2)              | `OPT_TITLE_CHANGED`, then `ghostty_terminal_get(DATA_TITLE)`             |
 | Directory (OSC 7)            | `OPT_PWD_CHANGED`, then `DATA_PWD`                                       |
 | Bell                         | `OPT_BELL`                                                               |
 | OSC 9 / OSC 777              | `OPT_DESKTOP_NOTIFICATION`                                               |
-| OSC 52 write                 | `OPT_CLIPBOARD_WRITE`: forward `text/plain` to the client, reply SUCCESS |
+| OSC 52 write                 | `OPT_CLIPBOARD_WRITE`: forward `text/plain` up to `kMaxClipboardBytes` (also `OPT_CLIPBOARD_WRITE_MAX_BYTES`) to the client, reply SUCCESS |
 | OSC 52 read                  | no `OPT_CLIPBOARD_READ` callback installed → reads are denied            |
 | Synchronized output (2026)   | `OPT_RENDER_HOLD`: don't flush that pane while held (1 s safety timeout) |
 | Full reset (RIS)             | `OPT_RESET`: refresh title/cwd                                           |
@@ -261,6 +261,10 @@ Capabilities used:
   bracketed paste (2004) and alternate scroll (1007).
 - **Scrollback reads**: `ghostty_terminal_grid_ref` with
   `GHOSTTY_POINT_TAG_SCREEN`, then `ghostty_grid_ref_cell/row/style/graphemes`.
+  A screen-row lookup walks the page list from the top, so it is done once
+  per row (first and last column) and the row's other cells reuse that ref;
+  OSC 133 prompt scans, which need one lookup per row, stop after
+  `kSearchBudgetMs`.
   The headers say this path is not meant for 60 fps rendering; it is only used
   for on-demand `pane.read_rows` pages (the live viewport always goes through
   the render state). Measured in milestone 2: 17–26 ms per 500-row page with

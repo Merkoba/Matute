@@ -515,7 +515,7 @@ uses the same `Line` shape with `y` as the absolute screen row and its own
 | `pane.meta`         | `PaneMeta = {"pane", "title", "cwd", "remote": {"host", "cwd"} | null, "program": "nvim" | null, "agent": {"state": "none" | "idle" | "working" | "needs_input" | "done", "name": "claude" | null, "message": "..." | null}}` — sent when any field changes, and once for every new pane, right after the `layout.changed` that brings it. `cwd` comes from the shell's OSC 7 when it sends one, else from `/proc` (rechecked with `program`, below, so a `cd` shows after the shell's next output). `cwd` is always local (new tabs and splits start there); `remote` is set when the shell's OSC 7 names another host (inside ssh); `program` is the foreground process's name when it isn't the shell (null at the prompt), looked up shortly after the pane prints something (at most every 400 ms) |
 | `pane.bell`         | `{"pane"}` |
 | `pane.notification` | `{"pane", "title", "body", "from_agent": bool}` (OSC 9 / OSC 777). `from_agent`: the pane's program reports an agent state (anything but `none`), which notifies by itself, so the GUI drops this one |
-| `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write; reads are always denied). To the GUI only, not to mirrors |
+| `pane.clipboard`    | `{"pane", "location": "clipboard" | "primary", "text": "..."}` (OSC 52 write of at most 4 MiB, larger ones are refused; reads are always denied). To the GUI only, not to mirrors |
 | `session.detached`  | `{"reason": "takeover" | "shutdown"}` |
 
 Pane exit is not a separate notification: the pane disappears from the next

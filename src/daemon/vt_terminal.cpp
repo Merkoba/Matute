@@ -502,6 +502,8 @@ struct VtTerminal::Impl {
     }
 
     // OSC 52 (and similar) writes: forward the first text representation.
+    // One past kMaxClipboardBytes is refused before it is copied: OSC 52
+    // carries up to 6 MiB, and the text would go on to the GUI in one frame.
     static void onClipboardWrite(GhosttyTerminal /*terminal*/, void* userdata, const GhosttyClipboardWrite* write)
     {
         Impl& self = from(userdata);
@@ -516,6 +518,11 @@ struct VtTerminal::Impl {
             const auto contents = std::span(write->contents, write->contents_len);
 
             for (const GhosttyClipboardContent& content : contents) {
+                if (content.data.len > kMaxClipboardBytes) {
+                    reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
+                    continue;
+                }
+
                 if (toQString(content.mime).startsWith(QLatin1String("text/"))) {
                     const bool primary = write->location != GHOSTTY_CLIPBOARD_LOCATION_STANDARD;
                     self.callbacks.clipboardWrite(primary, toQString(content.data));
@@ -740,6 +747,42 @@ struct VtTerminal::Impl {
         point.tag = tag;
         point.value.coordinate = GhosttyPointCoordinate{x, y};
         return ghostty_terminal_grid_ref(terminal, point, &out) == GHOSTTY_SUCCESS;
+    }
+
+    // The ref of cell (0, y) on the screen, for cellRef() to step along the
+    // row. A lookup by screen row walks the scrollback's page list from the
+    // top; one per cell over a long scrollback holds the daemon's loop for
+    // seconds, this takes two per row. The library resolves (x, y) as the
+    // row's ref with x set to the column, so cellRef() does the same, once
+    // the row's last column was found on that same row (a page an unfinished
+    // reflow left narrower has no such cells). std::nullopt otherwise: then
+    // cellRef() looks each cell up.
+    [[nodiscard]] std::optional<GhosttyGridRef> rowRef(std::uint32_t y, std::uint16_t width) const
+    {
+        GhosttyGridRef first{};
+        GhosttyGridRef last{};
+
+        if (width == 0 || !gridRef(GHOSTTY_POINT_TAG_SCREEN, 0, y, first) || !gridRef(GHOSTTY_POINT_TAG_SCREEN, width - 1, y, last)) {
+            return std::nullopt;
+        }
+
+        if (first.node != last.node || first.y != last.y || first.x != 0 || last.x != width - 1) {
+            return std::nullopt;
+        }
+
+        return first;
+    }
+
+    // Cell x (below the width rowRef() was given) of screen row y.
+    [[nodiscard]] bool cellRef(const std::optional<GhosttyGridRef>& row, std::uint16_t x, std::uint32_t y, GhosttyGridRef& out) const
+    {
+        if (!row) {
+            return gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, out);
+        }
+
+        out = *row;
+        out.x = x;
+        return true;
     }
 
     template <typename T>
@@ -978,34 +1021,42 @@ struct VtTerminal::Impl {
     }
 
     // True for a cell the shell marked as typed input (OSC 133 B).
-    [[nodiscard]] bool isInputCell(std::uint16_t x, std::uint32_t y) const
+    [[nodiscard]] static bool isInputCell(const GhosttyGridRef& ref)
     {
-        GhosttyGridRef ref{};
         GhosttyCell cell = 0;
         GhosttyCellSemanticContent content = GHOSTTY_CELL_SEMANTIC_OUTPUT;
 
-        return gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) && ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS
+        return ghostty_grid_ref_cell(&ref, &cell) == GHOSTTY_SUCCESS
             && ghostty_cell_get(cell, GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &content) == GHOSTTY_SUCCESS && content == GHOSTTY_CELL_SEMANTIC_INPUT;
     }
 
-    // The last row at or above y where a prompt starts.
+    // The last row at or above y where a prompt starts. Every row read is a
+    // lookup through the scrollback, and without OSC 133 marks no row ever
+    // matches: past kSearchBudgetMs it gives up and says there is none.
     [[nodiscard]] std::optional<std::uint32_t> promptAtOrAbove(std::uint32_t y) const
     {
+        QElapsedTimer clock;
+        clock.start();
+
         for (std::uint32_t row = y;; --row) {
             if (promptMark(row) == GHOSTTY_ROW_SEMANTIC_PROMPT) {
                 return row;
             }
 
-            if (row == 0) {
+            if (row == 0 || clock.elapsed() >= kSearchBudgetMs) {
                 return std::nullopt;
             }
         }
     }
 
-    // The first row below y (and above `total`) where a prompt starts.
+    // The first row below y (and above `total`) where a prompt starts; gives
+    // up as promptAtOrAbove() does.
     [[nodiscard]] std::optional<std::uint32_t> promptBelow(std::uint32_t y, std::uint32_t total) const
     {
-        for (std::uint32_t row = y + 1; row < total; ++row) {
+        QElapsedTimer clock;
+        clock.start();
+
+        for (std::uint32_t row = y + 1; row < total && clock.elapsed() < kSearchBudgetMs; ++row) {
             if (promptMark(row) == GHOSTTY_ROW_SEMANTIC_PROMPT) {
                 return row;
             }
@@ -1025,9 +1076,12 @@ struct VtTerminal::Impl {
         for (std::uint32_t y = prompt; y < end && (y == prompt || promptMark(y) == GHOSTTY_ROW_SEMANTIC_PROMPT_CONTINUATION); ++y) {
             std::optional<std::uint16_t> first;
             std::uint16_t last = 0;
+            const std::optional<GhosttyGridRef> row = rowRef(y, width);
 
             for (std::uint16_t x = 0; x < width; ++x) {
-                if (isInputCell(x, y)) {
+                GhosttyGridRef ref{};
+
+                if (cellRef(row, x, y, ref) && isInputCell(ref)) {
                     first = first.value_or(x);
                     last = x;
                 }
@@ -1088,15 +1142,21 @@ struct VtTerminal::Impl {
     // none (or lies outside the screen).
     [[nodiscard]] QByteArray hyperlinkUri(std::uint16_t x, std::uint32_t y) const
     {
+        GhosttyGridRef ref{};
+        return gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) ? hyperlinkUri(ref) : QByteArray();
+    }
+
+    // The OSC 8 link target of a cell; empty if it has none.
+    [[nodiscard]] static QByteArray hyperlinkUri(const GhosttyGridRef& ref)
+    {
         // Far longer than any real link; one that is longer counts as none.
         constexpr std::size_t kMaxUriBytes = std::size_t{4} * 1024;
 
-        GhosttyGridRef ref{};
         GhosttyCell cell = 0;
         bool linked = false;
 
-        if (!gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) || ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS
-            || ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &linked) != GHOSTTY_SUCCESS || !linked) {
+        if (ghostty_grid_ref_cell(&ref, &cell) != GHOSTTY_SUCCESS || ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &linked) != GHOSTTY_SUCCESS
+            || !linked) {
             return {};
         }
 
@@ -1135,7 +1195,8 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
     std::uint16_t cols,
     std::uint16_t rows,
     VtCallbacks callbacks,
-    std::size_t scrollbackLines
+    std::size_t scrollbackLines,
+    std::size_t scrollbackBytes
 )
 {
     // make_unique can't reach the private constructor.
@@ -1146,13 +1207,16 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         return std::unexpected(QStringLiteral("ghostty_terminal_new failed"));
     }
 
-    // Scrollback in lines. The byte limit defaults to only 10,000 bytes, so lift it.
+    // Scrollback in lines, with a byte ceiling well above what the usual
+    // settings use (the library's own default is only 10,000 bytes); the
+    // first limit reached wins.
     const std::size_t maxLines = scrollbackLines;
-    const std::size_t maxBytes = std::numeric_limits<std::size_t>::max();
+    const std::size_t maxBytes = scrollbackBytes;
 
     // Images (Kitty graphics) are out of scope for v1; 0 disables the protocol.
     const std::uint64_t imageLimit = 0;
 
+    const std::size_t clipboardLimit = kMaxClipboardBytes;
     const QByteArray terminfo = QByteArrayLiteral("xterm-256color");
 
     const GhosttyString terminfoName{
@@ -1173,6 +1237,7 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         && impl.setOption(GHOSTTY_TERMINAL_OPT_SIZE, callbackPointer(&Impl::onSize))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, callbackPointer(&Impl::onDesktopNotification))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, callbackPointer(&Impl::onClipboardWrite))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES, &clipboardLimit)
         && impl.setOption(GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, callbackPointer(&Impl::onProgramStatus))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, callbackPointer(&Impl::onSemanticPrompt))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_RENDER_HOLD, callbackPointer(&Impl::onRenderHold))
@@ -1635,11 +1700,12 @@ protocol::RowsPage VtTerminal::readRows(std::uint32_t from, std::uint16_t count)
         protocol::Line line;
         line.y = static_cast<std::uint32_t>(y);
         RowBuilder builder(line);
+        const std::optional<GhosttyGridRef> rowStart = impl.rowRef(line.y, width);
 
         for (std::uint16_t x = 0; x < width; ++x) {
             GhosttyGridRef ref{};
 
-            if (!impl.gridRef(GHOSTTY_POINT_TAG_SCREEN, x, line.y, ref)) {
+            if (!impl.cellRef(rowStart, x, line.y, ref)) {
                 break;
             }
 
@@ -2232,12 +2298,18 @@ protocol::Hyperlink VtTerminal::hyperlinkAt(protocol::ScreenPoint cell, std::opt
     // The run of cells with this link around column x of a row.
     const auto spanAround = [&impl, &uri, width](std::uint16_t x, std::uint32_t y) {
         protocol::Hyperlink::Span span{y, x, x};
+        const std::optional<GhosttyGridRef> row = impl.rowRef(y, width);
 
-        while (span.firstColumn > 0 && impl.hyperlinkUri(span.firstColumn - 1, y) == uri) {
+        const auto linked = [&](int column) {
+            GhosttyGridRef ref{};
+            return impl.cellRef(row, static_cast<std::uint16_t>(column), y, ref) && Impl::hyperlinkUri(ref) == uri;
+        };
+
+        while (span.firstColumn > 0 && linked(span.firstColumn - 1)) {
             --span.firstColumn;
         }
 
-        while (span.lastColumn + 1 < width && impl.hyperlinkUri(span.lastColumn + 1, y) == uri) {
+        while (span.lastColumn + 1 < width && linked(span.lastColumn + 1)) {
             ++span.lastColumn;
         }
 

@@ -144,7 +144,7 @@ constexpr std::array kSpecs = {
         .minimum = 0,
         .maximum = 1'000'000,
         .apply = Apply::NewPanes,
-        .doc = "Lines of history each pane keeps."_L1,
+        .doc = "Lines of history each pane keeps. A pane never keeps more than 1 GiB of it, which very wide panes reach before a million lines."_L1,
     },
     SettingSpec{
         .table = "terminal"_L1,

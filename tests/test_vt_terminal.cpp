@@ -24,6 +24,7 @@ private Q_SLOTS:
     void titleCallback();
     void pwdCallback();
     void bellAndNotification();
+    void clipboardWritesAreCapped();
     void replyToDeviceStatusReport();
     void sizeReports();
     void focusOnlyWhenEnabled();
@@ -40,6 +41,7 @@ private Q_SLOTS:
     void readRowsFromScrollback();
     void countsRowsDroppedFromFullScrollback();
     void countsUnknownDropsAsEverything();
+    void scrollbackStopsAtTheByteLimit();
     void shrinkKeepsTextAfterSnapshots();
     void selectionText();
     void selectionFollowsDroppedRows();
@@ -146,6 +148,34 @@ void TestVtTerminal::bellAndNotification()
     QCOMPARE(bells, 1);
     QCOMPARE(title, QStringLiteral("Build"));
     QCOMPARE(body, QStringLiteral("finished ok"));
+}
+
+void TestVtTerminal::clipboardWritesAreCapped()
+{
+    int writes = 0;
+    QString copied;
+    VtCallbacks callbacks;
+
+    callbacks.clipboardWrite = [&](bool /*primary*/, const QString& text) {
+        ++writes;
+        copied = text;
+    };
+
+    auto vt = VtTerminal::create(20, 3, std::move(callbacks));
+    QVERIFY(vt.has_value());
+    (*vt)->write("\x1b]52;c;" + QByteArray("copied").toBase64() + "\x07");
+    QCOMPARE(writes, 1);
+    QCOMPARE(copied, QStringLiteral("copied"));
+
+    // One byte past the limit never reaches the GUI (OSC 52 itself takes up to 6 MiB).
+    const QByteArray huge(static_cast<qsizetype>(kMaxClipboardBytes) + 1, 'x');
+    (*vt)->write("\x1b]52;c;" + huge.toBase64() + "\x07");
+    QCOMPARE(writes, 1);
+
+    // The terminal goes on as before.
+    (*vt)->write("\x1b]52;c;" + QByteArray("again").toBase64() + "\x07");
+    QCOMPARE(writes, 2);
+    QCOMPARE(copied, QStringLiteral("again"));
 }
 
 void TestVtTerminal::replyToDeviceStatusReport()
@@ -499,6 +529,19 @@ void TestVtTerminal::readRowsFromScrollback()
     QCOMPARE(page.rows[3].y, 3U);
     QVERIFY(page.styles.at(page.rows[0].runs[0].style).fg.has_value());
 
+    // Read a row at a time (not cell by cell), wide and combined cells
+    // still come out as the live screen shows them.
+    (*vt)->write("a\xe6\x97\xa5\xe6\x9c\xac" "e\xcc\x81");
+    const ScreenUpdate live = snapshot(**vt, damage);
+    const std::uint32_t cursorRow = live.historyRows + live.cursor.y;
+    const auto wide = (*vt)->readRows(cursorRow, 1);
+    QCOMPARE(wide.rows.size(), std::size_t{1});
+    QCOMPARE(wide.rows[0].runs.size(), std::size_t{3});
+    QCOMPARE(wide.rows[0].runs[1].x, 1);
+    QCOMPARE(wide.rows[0].runs[1].width, 2);
+    QCOMPARE(wide.rows[0].runs[1].text, QStringLiteral("日本"));
+    QCOMPARE(wide.rows[0].runs[2].cells().at(0).toString(), QStringLiteral("é"));
+
     // Past the end: only the rows that exist.
     QCOMPARE((*vt)->readRows(page.totalRows - 1, 10).rows.size(), std::size_t{1});
     QVERIFY((*vt)->readRows(page.totalRows, 10).rows.empty());
@@ -575,6 +618,35 @@ void TestVtTerminal::countsUnknownDropsAsEverything()
     }
 
     QVERIFY(pruned);
+}
+
+void TestVtTerminal::scrollbackStopsAtTheByteLimit()
+{
+    // A million lines allowed, but only about one page (~400 KB, some 2,200
+    // rows at 20 columns) of bytes: the byte limit is the one that holds.
+    auto vt = VtTerminal::create(20, 3, {}, 1'000'000, std::size_t{400} * 1024);
+    QVERIFY(vt.has_value());
+
+    for (int i = 0; i < 20000; ++i) {
+        (*vt)->write("line " + QByteArray::number(i) + "\r\n");
+    }
+
+    ScreenDamage damage;
+    const ScreenUpdate update = snapshot(**vt, damage);
+    QVERIFY(update.historyRows > 0);
+    QVERIFY2(update.historyRows < 10000, qPrintable(QString::number(update.historyRows)));
+    QVERIFY(update.historyDropped > 0);
+
+    // The default ceiling leaves the same lines alone.
+    auto roomy = VtTerminal::create(20, 3, {}, 1'000'000);
+    QVERIFY(roomy.has_value());
+
+    for (int i = 0; i < 20000; ++i) {
+        (*roomy)->write("line " + QByteArray::number(i) + "\r\n");
+    }
+
+    ScreenDamage roomyDamage;
+    QVERIFY(snapshot(**roomy, roomyDamage).historyRows >= 19998);
 }
 
 void TestVtTerminal::shrinkKeepsTextAfterSnapshots()

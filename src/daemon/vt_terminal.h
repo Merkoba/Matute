@@ -113,6 +113,11 @@ inline constexpr qsizetype kMaxFormattedText = qsizetype{12} * 1024 * 1024;
 // returns what it found so far, newest first.
 inline constexpr int kSearchBudgetMs = 150;
 
+// Largest clipboard write (decoded bytes) a program can hand to
+// VtCallbacks::clipboardWrite; a larger one is refused. It also bounds what
+// the library buffers for one OSC 5522 write (64 MiB by default, per pane).
+inline constexpr std::size_t kMaxClipboardBytes = std::size_t{4} * 1024 * 1024;
+
 // The single wrapper around libghostty-vt. Nothing else in Matute includes
 // <ghostty/vt.h>. Not copyable or movable: the library holds a pointer to it.
 class VtTerminal {
@@ -120,11 +125,19 @@ public:
     // Until a GUI sends its settings (same as config::Settings::scrollbackLines).
     static constexpr std::size_t kDefaultScrollbackLines = 10000;
 
+    // Most scrollback one terminal keeps, whatever its line limit: the
+    // memory a line takes grows with the width, so a million lines (the
+    // largest setting) of a wide pane would take several GiB. libghostty
+    // keeps it in pages of about 400 KB; 1M lines at 80 columns stay below.
+    static constexpr std::size_t kMaxScrollbackBytes = std::size_t{1024} * 1024 * 1024;
+
+    // scrollbackBytes is only lowered by tests.
     static std::expected<std::unique_ptr<VtTerminal>, QString> create(
         std::uint16_t cols,
         std::uint16_t rows,
         VtCallbacks callbacks,
-        std::size_t scrollbackLines = kDefaultScrollbackLines
+        std::size_t scrollbackLines = kDefaultScrollbackLines,
+        std::size_t scrollbackBytes = kMaxScrollbackBytes
     );
 
     ~VtTerminal();
@@ -249,6 +262,8 @@ public:
     // command run). The prompt the cursor waits at for input is not a
     // command yet and is never returned. historyDropped as in
     // selectionText(). None without such marks, or on the alternate screen.
+    // Each way it reads rows for at most kSearchBudgetMs: a shell that marks
+    // no prompts would make it read the whole scrollback.
     [[nodiscard]] PromptRow promptRow(std::optional<std::uint32_t> from, bool backward, std::optional<std::uint64_t> historyDropped = std::nullopt) const;
 
     // The two texts of a command the shell marked with OSC 133.
@@ -265,6 +280,7 @@ public:
     // last command run (the one before the prompt the cursor waits at).
     // Empty when the shell marks no prompts, the command has no such text, or
     // the alternate screen is up. At most kMaxCommandText long, the end kept.
+    // Prompts are looked for as in promptRow(), with its time limit.
     [[nodiscard]] QString commandText(CommandPart part, std::optional<std::uint32_t> row = std::nullopt, std::optional<std::uint64_t> historyDropped = std::nullopt) const;
 
 private:

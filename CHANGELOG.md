@@ -39,6 +39,19 @@ were written up afterwards from the commit history.
   terminal**: the search stops once it has more than the 5000 newest
   matches (the find bar showed "5000+" anyway) or after 150 ms, instead of
   collecting millions of matches in one go.
+- **Scrolling back through a long scrollback no longer stalls every
+  terminal**: each page of history looked every cell up from the top of
+  the scrollback, which with hundreds of thousands of lines took the daemon
+  seconds per page. It now looks up each row once. Jumping between prompts
+  and copying a command's output in a shell without prompt marks also
+  stop looking after 150 ms instead of reading the whole scrollback.
+- **A program can't make the daemon hold a huge clipboard write**: a
+  clipboard write (OSC 52, OSC 5522) over 4 MiB is refused instead of being
+  buffered (up to 64 MiB per pane) and passed on to the window.
+- **A huge scrollback setting can't take all the memory anymore**: each
+  pane keeps at most 1 GiB of history, whatever `terminal.scrollback-lines`
+  says. A million lines at 80 columns still fit; only very wide panes keep
+  fewer lines than set.
 
 ## 2.1.0 (unreleased)
 
