@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 class QLocalServer;
@@ -50,6 +51,15 @@ public:
 
     // How often the socket file is looked at (see checkSocket()).
     static constexpr int kSocketCheckMs = 5000;
+
+    // Most connections open at once; more are refused.
+    static constexpr int kMaxConnections = 256;
+
+    // Bells, desktop notifications and clipboard writes come from programs,
+    // which can send them in a loop. The first goes out at once; after it,
+    // each pane's are sent at most once per this interval: the last one of
+    // each kind, the ones in between are dropped.
+    static constexpr int kEffectIntervalMs = 100;
 
 Q_SIGNALS:
     // Shutdown finished; the daemon should exit.
@@ -140,6 +150,20 @@ private:
 
     // Notifications to every attached client.
     void notifyAttached(QAnyStringView method, const QJsonObject& params);
+
+    // A program's effect (pane.bell, pane.notification, pane.clipboard),
+    // to every attached client or only to the GUI, held back as
+    // kEffectIntervalMs says. `slot` tells the kinds of one pane apart: a
+    // pending effect is replaced by a newer one of the same pane and slot.
+    struct Effect {
+        QLatin1StringView method;
+        QJsonObject params;
+        bool guiOnly = false;
+    };
+
+    void sendEffect(protocol::PaneId pane, int slot, Effect effect);
+    void deliverEffect(const Effect& effect);
+    void flushEffects();
     void sendLayoutIfChanged();
     void sendPaneMetaIfChanged(protocol::PaneId pane);
 
@@ -174,6 +198,11 @@ private:
 
     ScreenFlusher* m_flusher = nullptr;
     QTimer* m_killTimer = nullptr;
+
+    // Effects held back by sendEffect(), by pane and slot; the timer runs
+    // for kEffectIntervalMs after each effect that went out.
+    std::map<std::pair<protocol::PaneId, int>, Effect> m_pendingEffects;
+    QTimer* m_effectTimer = nullptr;
     bool m_shuttingDown = false;
 
     // The web settings last received (off until a GUI says otherwise).

@@ -5,6 +5,7 @@
 // scripted shell, and drives it through matutectl and a raw protocol client.
 
 #include "version.h"
+#include "common/unique_fd.h"
 #include "protocol/screen.h"
 #include "test_client.h"
 
@@ -31,7 +32,117 @@
 #include <map>
 #include <utility>
 
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace {
+
+// A client on a plain socket, for what TestClient can't do: write without
+// ever reading, or connect and say nothing.
+class RawClient {
+public:
+    // Connects to the daemon's socket; nothing is sent yet.
+    bool connect(const QString& path)
+    {
+        const QByteArray name = path.toLocal8Bit();
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        m_fd.reset(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+
+        if (!m_fd || static_cast<std::size_t>(name.size()) >= sizeof(address.sun_path)) {
+            return false;
+        }
+
+        std::ranges::copy(name, std::begin(address.sun_path));
+
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the sockets API takes a sockaddr*
+        return ::connect(m_fd.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
+    }
+
+    // Sends a request without waiting for its answer.
+    bool request(matute::protocol::RpcId id, const QString& method, const QJsonObject& params)
+    {
+        const auto frame = matute::protocol::encodeFrame(matute::protocol::FrameKind::Json, matute::protocol::encodeRequest(id, method, params));
+        const QByteArray bytes = frame.value_or(QByteArray());
+        QByteArrayView rest = bytes;
+
+        while (!rest.isEmpty()) {
+            const ssize_t sent = ::send(m_fd.get(), rest.data(), static_cast<std::size_t>(rest.size()), MSG_NOSIGNAL);
+
+            if (sent <= 0) {
+                return false;
+            }
+
+            rest = rest.sliced(sent);
+        }
+
+        return frame.has_value();
+    }
+
+    // The next response (notifications skipped), or nullopt after timeoutMs.
+    std::optional<matute::protocol::Response> response(int timeoutMs)
+    {
+        QDeadlineTimer deadline(timeoutMs);
+
+        for (;;) {
+            for (auto frame = m_decoder.next(); frame && *frame; frame = m_decoder.next()) {
+                auto message = matute::protocol::parseMessage((*frame)->payload);
+
+                if (auto* answer = message ? std::get_if<matute::protocol::Response>(&*message) : nullptr) {
+                    return std::move(*answer);
+                }
+            }
+
+            pollfd ready{m_fd.get(), POLLIN, 0};
+
+            if (::poll(&ready, 1, static_cast<int>(deadline.remainingTime())) <= 0) {
+                return std::nullopt;
+            }
+
+            std::array<char, 65536> buffer{};
+            const ssize_t received = ::recv(m_fd.get(), buffer.data(), buffer.size(), 0);
+
+            if (received <= 0) {
+                return std::nullopt;
+            }
+
+            m_decoder.feed(QByteArrayView(buffer.data(), received));
+        }
+    }
+
+    // Bytes received and not read yet.
+    [[nodiscard]] int unread() const
+    {
+        int bytes = 0;
+        return ::ioctl(m_fd.get(), FIONREAD, &bytes) == 0 ? bytes : 0;
+    }
+
+    // Waits up to timeoutMs for the daemon to close the connection, without
+    // reading what it sent.
+    [[nodiscard]] bool hungUp(int timeoutMs) const
+    {
+        pollfd ready{m_fd.get(), POLLRDHUP, 0};
+        return ::poll(&ready, 1, timeoutMs) > 0 && (ready.revents & (POLLRDHUP | POLLHUP | POLLERR)) != 0;
+    }
+
+private:
+    matute::UniqueFd m_fd;
+    matute::protocol::FrameDecoder m_decoder;
+};
+
+QJsonObject helloParams(const QString& kind)
+{
+    return QJsonObject{
+        {QStringLiteral("protocol_version"), matute::protocol::kProtocolVersion},
+        {QStringLiteral("client"), kind},
+    };
+}
+
+} // namespace
 
 class TestIntegration : public QObject {
     Q_OBJECT
@@ -60,6 +171,12 @@ private Q_SLOTS:
     void shellExitClosesTab();
     void paneMetaNamesTheRunningProgram();
     void paneMetaTellsTheDirectory();
+    void pasteThatDoesNotFitIsDroppedWhole();
+    void clientThatDoesNotReadIsDropped();
+    void requestBurstIsAnsweredInOrder();
+    void silentConnectionsAreClosed();
+    void closingMirrorThatDoesNotReadIsDropped();
+    void programEffectsAreThrottled();
     void daemonWithoutSocketExits();
     void secondDaemonExitsQuietly();
     void shutdownStopsDaemon();
@@ -81,6 +198,10 @@ private:
 
     // Polls `dump` until it contains needle or the timeout expires.
     bool waitForDump(qint64 pane, const QString& needle, int timeoutMs = 10000);
+
+    // Opens a tab whose pane printed 9000 lines (about 640 KB of
+    // scrollback) and stays; returns its tab and pane, or 0s.
+    std::pair<qint64, qint64> openBigPane(TestClient& client);
 
     [[nodiscard]] QString socketPath() const;
 
@@ -195,6 +316,24 @@ bool TestIntegration::waitForDump(qint64 pane, const QString& needle, int timeou
 
     qWarning() << "last dump:" << ctl({QStringLiteral("dump"), QString::number(pane)}).out;
     return false;
+}
+
+std::pair<qint64, qint64> TestIntegration::openBigPane(TestClient& client)
+{
+    const QJsonObject layout{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("command"), QStringLiteral("i=0; while [ $i -lt 9000 ]; do echo \"line-$i-0123456789012345678901234567890123456789012345678901234567\"; i=$((i+1)); done; echo big-done; exec sleep 600")},
+        {QStringLiteral("exec"), true},
+    };
+
+    const auto created = client.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), layout}});
+
+    if (!created) {
+        return {0, 0};
+    }
+
+    const qint64 pane = created->toObject().value(QLatin1String("pane")).toInteger();
+    return waitForDump(pane, QStringLiteral("big-done"), 30000) ? std::pair{created->toObject().value(QLatin1String("tab")).toInteger(), pane} : std::pair<qint64, qint64>{0, 0};
 }
 
 void TestIntegration::startsWithoutTabs()
@@ -1826,6 +1965,262 @@ void TestIntegration::paneMetaTellsTheDirectory()
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
     QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), quietTab}}).has_value());
     QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
+    gui.disconnect();
+}
+
+// A paste into a program that doesn't read, once the pane's input buffer
+// is nearly full: none of it is queued, not even the bracketed-paste start
+// marker (libghostty-vt writes a paste in chunks, and keeping the ones that
+// fit could leave the program in paste mode for good). The next paste,
+// once the program reads again, arrives whole.
+void TestIntegration::pasteThatDoesNotFitIsDroppedWhole()
+{
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+    const QString go = m_dir.filePath(QStringLiteral("paste-go"));
+    const QString out = m_dir.filePath(QStringLiteral("paste-out"));
+
+    // Raw and silent, bracketed paste on; reads nothing until `go` exists.
+    const QString command = QStringLiteral("stty raw -echo; printf '\\033[?2004harmed'; while [ ! -e '%1' ]; do sleep 0.05; done; exec cat > '%2'").arg(go, out);
+
+    const QJsonObject layout{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("command"), command},
+        {QStringLiteral("exec"), true},
+    };
+
+    const auto created = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), layout}});
+    QVERIFY(created.has_value());
+    const qint64 tab = created->toObject().value(QLatin1String("tab")).toInteger();
+    const qint64 pane = created->toObject().value(QLatin1String("pane")).toInteger();
+    QVERIFY(waitForDump(pane, QStringLiteral("armed")));
+
+    // 16 MiB of filler: the input buffer's limit, less what the kernel took.
+    constexpr int kFillerChunks = 16;
+    const QString filler(qsizetype{1024} * 1024, QLatin1Char('f'));
+
+    for (int i = 0; i < kFillerChunks; ++i) {
+        QVERIFY(gui.call(QStringLiteral("pane.send_text"), {{QStringLiteral("pane"), pane}, {QStringLiteral("text"), filler}}).has_value());
+    }
+
+    const auto paneId = static_cast<matute::protocol::PaneId>(pane);
+    const QString big(qsizetype{1024} * 1024, QLatin1Char('p'));
+    gui.notify(QStringLiteral("pane.input.paste"), matute::protocol::TextInput{paneId, big}.toJson(true));
+
+    // A request after the notification: answered once the paste was handled.
+    QVERIFY(gui.call(QStringLiteral("session.list"), {}).has_value());
+    QFile goFile(go);
+    QVERIFY(goFile.open(QIODevice::WriteOnly));
+    goFile.close();
+    const qint64 fillerBytes = qint64{kFillerChunks} * filler.size();
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(out).size() >= fillerBytes, 60000);
+    gui.notify(QStringLiteral("pane.input.paste"), matute::protocol::TextInput{paneId, QStringLiteral("tail")}.toJson(true));
+    const QByteArray expectedTail = QByteArrayLiteral("\x1b[200~tail\x1b[201~");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(out).size() >= fillerBytes + expectedTail.size(), 10000);
+
+    QFile received(out);
+    QVERIFY(received.open(QIODevice::ReadOnly));
+    const QByteArray bytes = received.readAll();
+    QCOMPARE(static_cast<qint64>(bytes.size()), fillerBytes + expectedTail.size());
+    QVERIFY(bytes.endsWith(expectedTail));
+    QCOMPARE(static_cast<qint64>(std::ranges::count(bytes, 'f')), fillerBytes);
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    QTRY_COMPARE_WITH_TIMEOUT(listJson().value(QLatin1String("panes")).toArray().size(), 1, 10000);
+    gui.disconnect();
+}
+
+// A client that sends requests and never reads the answers (stopped,
+// hung) is dropped once a lot is queued for it, instead of the daemon
+// growing without end; the others carry on.
+void TestIntegration::clientThatDoesNotReadIsDropped()
+{
+    TestClient ctlClient;
+    QVERIFY(ctlClient.connect(socketPath(), QStringLiteral("ctl")));
+    const auto [tab, pane] = openBigPane(ctlClient);
+    QVERIFY(pane != 0);
+
+    // Each answer is the whole scrollback: 150 of them are far past what
+    // the daemon queues for one client.
+    RawClient stalled;
+    QVERIFY(stalled.connect(socketPath()));
+    QVERIFY(stalled.request(1, QStringLiteral("hello"), helloParams(QStringLiteral("ctl"))));
+    const QJsonObject dump{{QStringLiteral("pane"), pane}, {QStringLiteral("scrollback"), true}};
+
+    for (int i = 0; i < 150; ++i) {
+        QVERIFY(stalled.request(i + 2, QStringLiteral("pane.dump"), dump));
+    }
+
+    QVERIFY(stalled.hungUp(60000));
+    QVERIFY(ctlClient.call(QStringLiteral("session.list"), {}).has_value());
+    QVERIFY(ctlClient.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    ctlClient.disconnect();
+}
+
+// Requests sent all at once are handled over several turns of the daemon's
+// loop (so that one client can't keep it from the others): every one of
+// them is still answered, in order.
+void TestIntegration::requestBurstIsAnsweredInOrder()
+{
+    TestClient ctlClient;
+    QVERIFY(ctlClient.connect(socketPath(), QStringLiteral("ctl")));
+    const auto [tab, pane] = openBigPane(ctlClient);
+    QVERIFY(pane != 0);
+
+    // Each dump reads the whole scrollback: one turn's time is soon up.
+    constexpr int kRequests = 40;
+    RawClient busy;
+    QVERIFY(busy.connect(socketPath()));
+    QVERIFY(busy.request(1, QStringLiteral("hello"), helloParams(QStringLiteral("ctl"))));
+    const QJsonObject dump{{QStringLiteral("pane"), pane}, {QStringLiteral("scrollback"), true}};
+
+    for (int i = 0; i < kRequests; ++i) {
+        QVERIFY(busy.request(i + 2, QStringLiteral("pane.dump"), dump));
+    }
+
+    for (int id = 1; id <= kRequests + 1; ++id) {
+        const auto answer = busy.response(30000);
+        QVERIFY(answer.has_value());
+        QCOMPARE(answer->id, id);
+        QVERIFY(answer->outcome.has_value());
+    }
+
+    QVERIFY(ctlClient.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    ctlClient.disconnect();
+}
+
+// Connections that never say hello are closed after a while, and the
+// daemon takes no more than its limit (Server::kMaxConnections) at once:
+// a script leaking connections can't pile them up.
+void TestIntegration::silentConnectionsAreClosed()
+{
+    constexpr int kMaxConnections = 256;
+    std::vector<RawClient> silent(kMaxConnections + 4);
+
+    for (RawClient& client : silent) {
+        QVERIFY(client.connect(socketPath()));
+    }
+
+    // Past the limit: closed at once.
+    QVERIFY(silent.back().hungUp(3000));
+
+    // The others: when they have said nothing for the hello timeout.
+    for (const RawClient& client : silent) {
+        QVERIFY(client.hungUp(20000));
+    }
+
+    TestClient after;
+    QVERIFY(after.connect(socketPath(), QStringLiteral("ctl")));
+    QVERIFY(after.call(QStringLiteral("session.list"), {}).has_value());
+    after.disconnect();
+}
+
+// A connection the daemon closes after its last messages (here a mirror,
+// hung up on when web.read_only changes) still goes when its peer reads
+// none of what is queued for it.
+void TestIntegration::closingMirrorThatDoesNotReadIsDropped()
+{
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+    const auto [tab, pane] = openBigPane(gui);
+    QVERIFY(pane != 0);
+
+    RawClient mirror;
+    QVERIFY(mirror.connect(socketPath()));
+    QVERIFY(mirror.request(1, QStringLiteral("hello"), helloParams(QStringLiteral("web"))));
+    QVERIFY(mirror.response(5000).has_value());
+    QVERIFY(mirror.request(2, QStringLiteral("session.attach"), {{QStringLiteral("mirror"), true}}));
+    QVERIFY(mirror.response(5000).has_value());
+
+    // Megabytes of rows it doesn't read: far more than the socket holds.
+    const QJsonObject rows{{QStringLiteral("pane"), pane}, {QStringLiteral("from"), 0}, {QStringLiteral("count"), 500}};
+
+    for (int i = 0; i < 40; ++i) {
+        QVERIFY(mirror.request(i + 3, QStringLiteral("pane.read_rows"), rows));
+    }
+
+    QTRY_VERIFY_WITH_TIMEOUT(mirror.unread() > 100000, 30000);
+    QThread::msleep(500);
+    QVERIFY(gui.call(QStringLiteral("session.configure"), {{QStringLiteral("web_read_only"), true}}).has_value());
+    QVERIFY(mirror.hungUp(15000));
+    QVERIFY(gui.call(QStringLiteral("session.configure"), {{QStringLiteral("web_read_only"), false}}).has_value());
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
+    gui.disconnect();
+}
+
+// A program ringing the bell, setting its title and writing the clipboard
+// in a loop: the GUI gets the first at once and the last in the end, and
+// not one message for each.
+void TestIntegration::programEffectsAreThrottled()
+{
+    TestClient gui;
+    QVERIFY(gui.connect(socketPath(), QStringLiteral("gui")));
+    QVERIFY(gui.call(QStringLiteral("session.attach"), {{QStringLiteral("create_tab_if_empty"), false}}).has_value());
+    constexpr int kRounds = 300;
+    QByteArray effects;
+
+    for (int i = 0; i < kRounds; ++i) {
+        const QByteArray clip = "clip-" + QByteArray::number(i);
+        effects += "\a\x1b]2;title-" + QByteArray::number(i) + "\x07\x1b]52;c;" + clip.toBase64() + "\x07";
+    }
+
+    effects += "\x1b]2;final\x07\x1b]52;c;" + QByteArray("clip-last").toBase64() + "\x07";
+    const QString path = m_dir.filePath(QStringLiteral("effects"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(effects);
+    file.close();
+
+    const QJsonObject layout{
+        {QStringLiteral("type"), QStringLiteral("pane")},
+        {QStringLiteral("command"), QStringLiteral("cat '%1'; exec sleep 600").arg(path)},
+        {QStringLiteral("exec"), true},
+    };
+
+    const auto created = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("layout"), layout}});
+    QVERIFY(created.has_value());
+    const qint64 tab = created->toObject().value(QLatin1String("tab")).toInteger();
+    const qint64 pane = created->toObject().value(QLatin1String("pane")).toInteger();
+    gui.receive(3000);
+    int bells = 0;
+    int metas = 0;
+    int clips = 0;
+    int layouts = 0;
+    QString title;
+    QString clipboard;
+
+    for (const auto& notification : gui.pending()) {
+        const QJsonObject& params = notification.params;
+
+        if (notification.method == QLatin1String("layout.changed")) {
+            layouts += 1;
+            continue;
+        }
+
+        if (params.value(QLatin1String("pane")).toInteger() != pane) {
+            continue;
+        }
+
+        if (notification.method == QLatin1String("pane.bell")) {
+            bells += 1;
+        } else if (notification.method == QLatin1String("pane.meta")) {
+            metas += 1;
+            title = params.value(QLatin1String("title")).toString();
+        } else if (notification.method == QLatin1String("pane.clipboard")) {
+            clips += 1;
+            clipboard = params.value(QLatin1String("text")).toString();
+        }
+    }
+
+    const QString counts = QStringLiteral("bells %1, metas %2, clipboard %3, layouts %4").arg(bells).arg(metas).arg(clips).arg(layouts);
+    QVERIFY2(bells >= 1 && bells <= 10, qPrintable(counts));
+    QVERIFY2(metas >= 1 && metas <= 20, qPrintable(counts));
+    QVERIFY2(clips >= 1 && clips <= 10, qPrintable(counts));
+    QVERIFY2(layouts <= 20, qPrintable(counts));
+    QCOMPARE(title, QStringLiteral("final"));
+    QCOMPARE(clipboard, QStringLiteral("clip-last"));
+    QVERIFY(gui.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tab}}).has_value());
     gui.disconnect();
 }
 

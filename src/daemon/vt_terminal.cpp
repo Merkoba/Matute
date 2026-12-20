@@ -8,6 +8,7 @@
 
 #include <ghostty/vt.h>
 
+#include <QElapsedTimer>
 #include <QHash>
 
 #include <algorithm>
@@ -631,39 +632,106 @@ struct VtTerminal::Impl {
         );
     }
 
+    // What format() does with output past its limit.
+    enum class Overflow {
+        // Stops the formatter: no text at all.
+        Fail,
+
+        // Keeps the end, as much as the limit holds.
+        KeepEnd,
+    };
+
+    // Where the formatter's output goes, up to a limit.
+    struct FormatSink {
+        QByteArray out;
+        qsizetype limit = 0;
+        Overflow overflow = Overflow::Fail;
+        bool over = false;
+    };
+
     static bool onWriter(void* userdata, const uint8_t* data, size_t len)
     {
-        static_cast<QByteArray*>(userdata)->append(QByteArrayView(data, static_cast<qsizetype>(len)));
+        auto& sink = *static_cast<FormatSink*>(userdata);
+        sink.out.append(QByteArrayView(data, static_cast<qsizetype>(len)));
+
+        if (sink.out.size() <= sink.limit) {
+            return true;
+        }
+
+        sink.over = true;
+
+        // False stops the formatter (the library takes it as a failed write).
+        if (sink.overflow == Overflow::Fail) {
+            return false;
+        }
+
+        // Only the end is kept: the front goes once it is as long as that,
+        // so the buffer stays within twice the limit at little cost.
+        if (sink.out.size() - sink.limit > sink.limit) {
+            sink.out.remove(0, sink.out.size() - sink.limit);
+        }
+
         return true;
     }
 
-    // Runs the formatter into a byte array.
-    [[nodiscard]] QByteArray format() const
+    // Runs the formatter into a byte array of at most maxBytes; std::nullopt
+    // when the text is longer and `overflow` says to fail. A whole scrollback
+    // can be hundreds of MiB: the limit stops it while it is produced.
+    [[nodiscard]] std::optional<QByteArray> format(
+        qsizetype maxBytes = std::numeric_limits<qsizetype>::max(),
+        Overflow overflow = Overflow::Fail
+    ) const
     {
-        QByteArray out;
+        FormatSink sink{.out = {}, .limit = maxBytes, .overflow = overflow};
         GhosttyWriter writer{};
         writer.write = &Impl::onWriter;
-        writer.userdata = &out;
+        writer.userdata = &sink;
+        const GhosttyResult result = ghostty_formatter_format(formatter, writer);
 
-        if (ghostty_formatter_format(formatter, writer) != GHOSTTY_SUCCESS) {
+        if (sink.over && overflow == Overflow::Fail) {
+            return std::nullopt;
+        }
+
+        if (result != GHOSTTY_SUCCESS) {
             qCWarning(lcDaemon) << "formatter failed";
         }
 
-        return out;
+        if (sink.over) {
+            sink.out.remove(0, sink.out.size() - maxBytes);
+
+            // Not from the middle of a UTF-8 sequence: skip continuation bytes.
+            qsizetype start = 0;
+
+            while (start < sink.out.size() && (static_cast<std::uint8_t>(sink.out.at(start)) & 0xC0U) == 0x80U) {
+                ++start;
+            }
+
+            sink.out.remove(0, start);
+        }
+
+        return std::move(sink.out);
     }
 
     // Formats the given selection (nullptr: everything) as plain text. Soft
-    // wraps are joined, except in a rectangle, where every row is its own line.
-    [[nodiscard]] QString formatSelection(const GhosttySelection* selection) const
+    // wraps are joined, except in a rectangle, where every row is its own
+    // line. maxBytes and overflow as in format().
+    [[nodiscard]] std::optional<QString> formatSelection(
+        const GhosttySelection* selection,
+        qsizetype maxBytes = std::numeric_limits<qsizetype>::max(),
+        Overflow overflow = Overflow::Fail
+    ) const
     {
         const bool unwrap = selection == nullptr || !selection->rectangle;
         const bool restoreUnwrap = true;
         ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
         ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, selection);
-        QString text = QString::fromUtf8(format());
+        const std::optional<QByteArray> bytes = format(maxBytes, overflow);
         ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, nullptr);
         ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &restoreUnwrap);
-        return text;
+
+        return bytes.transform([](const QByteArray& text) {
+            return QString::fromUtf8(text);
+        });
     }
 
     [[nodiscard]] bool gridRef(GhosttyPointTag tag, std::uint16_t x, std::uint32_t y, GhosttyGridRef& out) const
@@ -969,7 +1037,7 @@ struct VtTerminal::Impl {
             const bool wraps = rowWraps(y);
 
             if (first && gridRef(GHOSTTY_POINT_TAG_SCREEN, *first, y, selection.start) && gridRef(GHOSTTY_POINT_TAG_SCREEN, last, y, selection.end)) {
-                QString line = formatSelection(&selection);
+                QString line = formatSelection(&selection).value_or(QString());
 
                 // A right prompt (fish) is drawn after the input started, so
                 // it counts as input too: text that ends at the row's edge
@@ -1005,8 +1073,10 @@ struct VtTerminal::Impl {
                 GhosttyGridRef ref{};
                 GhosttySelection selection{};
 
+                // The end of a long output is kept: commandText() returns
+                // kMaxCommandText UTF-16 units of it, at most 3 bytes each.
                 if (gridRef(GHOSTTY_POINT_TAG_SCREEN, x, y, ref) && ghostty_terminal_select_output(terminal, &ref, &selection) == GHOSTTY_SUCCESS) {
-                    return formatSelection(&selection);
+                    return formatSelection(&selection, kMaxCommandText * 3, Overflow::KeepEnd).value_or(QString());
                 }
             }
         }
@@ -1197,10 +1267,10 @@ QString VtTerminal::rawPwd() const
     return toQString(m_impl->get<GhosttyString>(GHOSTTY_TERMINAL_DATA_PWD, GhosttyString{}));
 }
 
-QString VtTerminal::plainText(bool includeScrollback) const
+std::optional<QString> VtTerminal::plainText(bool includeScrollback) const
 {
     if (includeScrollback) {
-        return m_impl->formatSelection(nullptr);
+        return m_impl->formatSelection(nullptr, kMaxFormattedText);
     }
 
     // Select the viewport: top-left to bottom-right cell.
@@ -1222,10 +1292,10 @@ QString VtTerminal::plainText(bool includeScrollback) const
     if (width == 0 || height == 0
         || ghostty_terminal_grid_ref(m_impl->terminal, topLeft, &selection.start) != GHOSTTY_SUCCESS
         || ghostty_terminal_grid_ref(m_impl->terminal, bottomRight, &selection.end) != GHOSTTY_SUCCESS) {
-        return {};
+        return QString();
     }
 
-    return m_impl->formatSelection(&selection);
+    return m_impl->formatSelection(&selection, kMaxFormattedText);
 }
 
 QByteArray VtTerminal::encodeFocus(bool focused) const
@@ -1620,7 +1690,7 @@ protocol::RowsPage VtTerminal::readRows(std::uint32_t from, std::uint16_t count)
     return page;
 }
 
-QString VtTerminal::selectionText(
+std::optional<QString> VtTerminal::selectionText(
     protocol::ScreenPoint start,
     protocol::ScreenPoint end,
     bool rectangle,
@@ -1630,7 +1700,7 @@ QString VtTerminal::selectionText(
     const std::uint16_t width = cols();
 
     if (width == 0) {
-        return {};
+        return QString();
     }
 
     // A linear selection is read top to bottom whichever way it was dragged.
@@ -1645,13 +1715,13 @@ QString VtTerminal::selectionText(
 
         // The counter only grows: a larger one is a different numbering.
         if (*historyDropped > now) {
-            return {};
+            return QString();
         }
 
         const std::uint64_t moved = now - *historyDropped;
 
         if (std::max(start.y, end.y) < moved) {
-            return {};
+            return QString();
         }
 
         // Only the top of the selection can lie in dropped rows: it then
@@ -1675,10 +1745,10 @@ QString VtTerminal::selectionText(
         && m_impl->gridRef(GHOSTTY_POINT_TAG_SCREEN, std::min<std::uint16_t>(end.x, width - 1), end.y, selection.end);
 
     if (!resolved) {
-        return {};
+        return QString();
     }
 
-    return m_impl->formatSelection(&selection);
+    return m_impl->formatSelection(&selection, kMaxFormattedText);
 }
 
 QByteArray sanitizeHistory(QByteArrayView bytes)
@@ -1893,7 +1963,7 @@ QByteArray VtTerminal::historyText(std::size_t maxRows) const
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EMIT, &vt);
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &none);
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
-    QByteArray text = impl.format();
+    QByteArray text = impl.format().value_or(QByteArray());
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_SELECTION, nullptr);
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &usual);
     ghostty_formatter_set(impl.formatter, GHOSTTY_FORMATTER_OPT_EMIT, &plain);
@@ -2050,9 +2120,42 @@ protocol::SearchResult VtTerminal::search(const QString& text) const
     const GhosttyString value = toGhosttyString(needle);
     std::vector<GhosttySelection> found;
 
-    const bool searched = ghostty_search_set(search, GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &scroll) == GHOSTTY_SUCCESS
-        && ghostty_search_set(search, GHOSTTY_SEARCH_OPT_NEEDLE, &value) == GHOSTTY_SUCCESS
-        && ghostty_search_run(search) == GHOSTTY_SUCCESS;
+    bool searched = ghostty_search_set(search, GHOSTTY_SEARCH_OPT_SELECT_SCROLL, &scroll) == GHOSTTY_SUCCESS
+        && ghostty_search_set(search, GHOSTTY_SEARCH_OPT_NEEDLE, &value) == GHOSTTY_SUCCESS;
+
+    // Step by step rather than ghostty_search_run(), which reads the whole
+    // scrollback at once: a one-letter needle over a long one can take
+    // seconds of this loop and millions of matches. The library finds the
+    // newest matches first (the active area, then the scrollback upwards),
+    // so stopping once there are more than the result carries keeps the
+    // very ones it would keep; the time limit bounds a scrollback with few.
+    QElapsedTimer clock;
+    clock.start();
+
+    while (searched && clock.elapsed() < kSearchBudgetMs) {
+        GhosttySearchStatus status = GHOSTTY_SEARCH_STATUS_COMPLETE;
+        std::size_t total = 0;
+
+        if (ghostty_search_get(search, GHOSTTY_SEARCH_DATA_STATUS, &status) != GHOSTTY_SUCCESS) {
+            searched = false;
+            break;
+        }
+
+        if (status == GHOSTTY_SEARCH_STATUS_COMPLETE) {
+            break;
+        }
+
+        const GhosttyResult step = status == GHOSTTY_SEARCH_STATUS_FEED_REQUIRED ? ghostty_search_feed(search) : ghostty_search_tick(search, nullptr);
+
+        if (step != GHOSTTY_SUCCESS) {
+            searched = false;
+            break;
+        }
+
+        if (ghostty_search_get(search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total) == GHOSTTY_SUCCESS && total > protocol::kMaxSearchMatches) {
+            break;
+        }
+    }
 
     if (searched) {
         // First the count, then the matches themselves (newest first).

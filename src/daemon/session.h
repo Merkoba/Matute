@@ -12,10 +12,13 @@
 #include <QObject>
 #include <QString>
 
+class QTimer;
+
 #include <expected>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -28,6 +31,13 @@ class Session : public QObject {
     Q_OBJECT
 
 public:
+    // A program can change its title, directory or status as fast as it
+    // prints (a title set in a loop). The first change is passed on at once
+    // (paneMetaChanged, and layoutChanged for a tab named after the pane);
+    // after it, the panes that changed again are passed on at most once per
+    // this interval.
+    static constexpr int kMetaIntervalMs = 50;
+
     explicit Session(QString socketPath, QObject* parent = nullptr);
     ~Session() override;
 
@@ -287,6 +297,16 @@ private:
     // inside one of its own signal emissions.
     void retire(std::unique_ptr<Pane> pane);
 
+    // A pane's metadata changed: passed on now, or held back (kMetaIntervalMs).
+    void onPaneMetaChanged(protocol::PaneId pane);
+
+    // Passes on the changes held back since the last ones went out.
+    void flushMeta();
+
+    // True if the pane's title names its tab (focused in a tab without a
+    // custom name).
+    [[nodiscard]] bool namesTab(protocol::PaneId pane);
+
     QString m_socketPath;
     std::vector<Tab> m_tabs;
     std::map<protocol::PaneId, std::unique_ptr<Pane>> m_panes;
@@ -297,6 +317,10 @@ private:
     QString m_shell;
     std::size_t m_scrollbackLines = VtTerminal::kDefaultScrollbackLines;
     protocol::CursorStyle m_cursorStyle = protocol::CursorStyle::Block;
+
+    // Panes whose metadata changed while m_metaTimer ran.
+    std::set<protocol::PaneId> m_metaPending;
+    QTimer* m_metaTimer;
 };
 
 } // namespace matute::daemon

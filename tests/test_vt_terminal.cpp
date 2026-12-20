@@ -50,7 +50,9 @@ private Q_SLOTS:
     void renderHoldCallback();
     void defaultCursorStyle();
     void searchFindsMatches();
+    void searchStopsPastTheLimit();
     void promptsAndCommandText();
+    void hugeTextStopsAtTheLimit();
     void hyperlinkAtCell();
     void sanitizesHistory();
     void historyRoundTrip();
@@ -69,7 +71,7 @@ void TestVtTerminal::writesText()
     auto vt = VtTerminal::create(40, 5, {});
     QVERIFY(vt.has_value());
     (*vt)->write("hello \x1b[1;31mworld\x1b[0m\r\nsecond line");
-    QCOMPARE((*vt)->plainText(false), QStringLiteral("hello world\nsecond line"));
+    QCOMPARE((*vt)->plainText(false).value_or(QString()), QStringLiteral("hello world\nsecond line"));
 }
 
 void TestVtTerminal::viewportVersusScrollback()
@@ -81,10 +83,10 @@ void TestVtTerminal::viewportVersusScrollback()
         (*vt)->write(QByteArray("line ") + QByteArray::number(i) + "\r\n");
     }
 
-    const QString viewport = (*vt)->plainText(false);
+    const QString viewport = (*vt)->plainText(false).value_or(QString());
     QVERIFY(!viewport.contains(QStringLiteral("line 1\n")));
     QVERIFY(viewport.contains(QStringLiteral("line 10")));
-    const QString all = (*vt)->plainText(true);
+    const QString all = (*vt)->plainText(true).value_or(QString());
     QVERIFY(all.startsWith(QStringLiteral("line 1\n")));
     QVERIFY(all.contains(QStringLiteral("line 10")));
 }
@@ -607,13 +609,13 @@ void TestVtTerminal::selectionText()
     const ScreenUpdate update = snapshot(**vt, damage);
     const std::uint32_t top = update.historyRows;
     QVERIFY(update.lines.at(0).wrapped);
-    QCOMPARE((*vt)->selectionText({8, top}, {2, top + 1}, false), QStringLiteral("ijKLM"));
+    QCOMPARE((*vt)->selectionText({8, top}, {2, top + 1}, false).value_or(QString()), QStringLiteral("ijKLM"));
 
     // Dragged backwards: same text.
-    QCOMPARE((*vt)->selectionText({2, top + 1}, {8, top}, false), QStringLiteral("ijKLM"));
-    QCOMPARE((*vt)->selectionText({0, top + 2}, {9, top + 2}, false), QStringLiteral("next"));
-    QCOMPARE((*vt)->selectionText({0, top}, {1, top + 2}, true), QStringLiteral("ab\nKL\nne"));
-    QVERIFY((*vt)->selectionText({0, top + 100}, {1, top + 100}, false).isEmpty());
+    QCOMPARE((*vt)->selectionText({2, top + 1}, {8, top}, false).value_or(QString()), QStringLiteral("ijKLM"));
+    QCOMPARE((*vt)->selectionText({0, top + 2}, {9, top + 2}, false).value_or(QString()), QStringLiteral("next"));
+    QCOMPARE((*vt)->selectionText({0, top}, {1, top + 2}, true).value_or(QString()), QStringLiteral("ab\nKL\nne"));
+    QVERIFY((*vt)->selectionText({0, top + 100}, {1, top + 100}, false).value_or(QString()).isEmpty());
 }
 
 void TestVtTerminal::selectionFollowsDroppedRows()
@@ -642,7 +644,7 @@ void TestVtTerminal::selectionFollowsDroppedRows()
     QVERIFY(before.historyDropped > 0);
     const std::uint32_t row = before.historyRows / 2;
     const QString expected = QStringLiteral("line %1").arg(before.historyDropped + row + 1);
-    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, false, before.historyDropped), expected);
+    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, false, before.historyDropped).value_or(QString()), expected);
 
     // More rows drop before the request arrives: the same text either way.
     const std::uint64_t dropped = before.historyDropped;
@@ -651,17 +653,17 @@ void TestVtTerminal::selectionFollowsDroppedRows()
         writeLines(100);
     }
 
-    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, false, dropped), expected);
-    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, true, dropped), expected);
-    QVERIFY((*vt)->selectionText({0, row}, {19, row}, false) != expected);
+    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, false, dropped).value_or(QString()), expected);
+    QCOMPARE((*vt)->selectionText({0, row}, {19, row}, true, dropped).value_or(QString()), expected);
+    QVERIFY((*vt)->selectionText({0, row}, {19, row}, false).value_or(QString()) != expected);
 
     // A selection that starts in dropped rows keeps the part that is left;
     // one entirely dropped (or a counter from another numbering) gives nothing.
     const std::uint64_t now = snapshot(**vt, damage).historyDropped;
     const auto moved = static_cast<std::uint32_t>(now - dropped);
-    QCOMPARE((*vt)->selectionText({5, 0}, {19, moved}, false, dropped), QStringLiteral("line %1").arg(now + 1));
-    QVERIFY((*vt)->selectionText({0, 0}, {19, moved - 1}, false, dropped).isEmpty());
-    QVERIFY((*vt)->selectionText({0, row}, {19, row}, false, now + 1).isEmpty());
+    QCOMPARE((*vt)->selectionText({5, 0}, {19, moved}, false, dropped).value_or(QString()), QStringLiteral("line %1").arg(now + 1));
+    QVERIFY((*vt)->selectionText({0, 0}, {19, moved - 1}, false, dropped).value_or(QString()).isEmpty());
+    QVERIFY((*vt)->selectionText({0, row}, {19, row}, false, now + 1).value_or(QString()).isEmpty());
 }
 
 matute::protocol::KeyInput TestVtTerminal::key(const char* code, std::uint16_t mods, const char* text, char32_t unshifted)
@@ -829,13 +831,38 @@ void TestVtTerminal::searchFindsMatches()
 
     // The last one starts on one row and ends on the next.
     QCOMPARE(found.matches.at(2), (matute::protocol::SearchMatch{{8, 3}, {3, 4}}));
-    QCOMPARE((*vt)->selectionText(found.matches.at(2).start, found.matches.at(2).end, false), QStringLiteral("NEEDLE"));
+    QCOMPARE((*vt)->selectionText(found.matches.at(2).start, found.matches.at(2).end, false).value_or(QString()), QStringLiteral("NEEDLE"));
 
     QCOMPARE((*vt)->search(QStringLiteral("absent")).total, std::uint32_t{0});
     QVERIFY((*vt)->search(QString()).matches.empty());
 
     // Searching doesn't disturb the screen.
-    QCOMPARE((*vt)->plainText(false).section(QLatin1Char('\n'), -1), QStringLiteral("last"));
+    QCOMPARE((*vt)->plainText(false).value_or(QString()).section(QLatin1Char('\n'), -1), QStringLiteral("last"));
+}
+
+// A needle on every row of a long scrollback: the search stops once it has
+// more matches than a result carries, and those are the newest ones (the
+// library searches from the bottom up), not the oldest.
+void TestVtTerminal::searchStopsPastTheLimit()
+{
+    constexpr int kLines = 20000;
+    auto vt = VtTerminal::create(20, 3, {}, kLines + 100);
+    QVERIFY(vt.has_value());
+    QByteArray text;
+
+    for (int i = 0; i < kLines; ++i) {
+        text += "x" + QByteArray::number(i).rightJustified(5, '0') + "\r\n";
+    }
+
+    (*vt)->write(text + "end");
+    const matute::protocol::SearchResult found = (*vt)->search(QStringLiteral("x"));
+    QVERIFY(found.total > std::uint32_t{matute::protocol::kMaxSearchMatches});
+    QVERIFY(found.total < std::uint32_t{kLines});
+    QCOMPARE(found.matches.size(), std::size_t{matute::protocol::kMaxSearchMatches});
+
+    // Oldest first: the last is the newest row, the first well past row 0.
+    QCOMPARE(found.matches.back().start, (matute::protocol::ScreenPoint{0, kLines - 1}));
+    QCOMPARE(found.matches.front().start, (matute::protocol::ScreenPoint{0, kLines - matute::protocol::kMaxSearchMatches}));
 }
 
 // The shell's OSC 133 marks: where prompts start, and a command's typed
@@ -887,6 +914,44 @@ void TestVtTerminal::promptsAndCommandText()
     (*vt)->write("\x1b[?1049h");
     QVERIFY(!(*vt)->promptRow(5, true).row.has_value());
     QVERIFY((*vt)->commandText(Part::Output).isEmpty());
+}
+
+// A whole scrollback can be far larger than one reply: plainText() and
+// selectionText() give up past kMaxFormattedText instead of building the
+// text first, and a command's output keeps its end.
+void TestVtTerminal::hugeTextStopsAtTheLimit()
+{
+    using Part = VtTerminal::CommandPart;
+
+    // "€" is 3 bytes in one cell: past the limit with fewer cells to keep.
+    constexpr int kColumns = 1000;
+    constexpr int kLines = 4400;
+    auto vt = VtTerminal::create(kColumns, 5, {}, kLines + 100);
+    QVERIFY(vt.has_value());
+    const QByteArray filler = QString(kColumns - 8, QChar(0x20AC)).toUtf8();
+    (*vt)->write("\x1b]133;A\x07$ \x1b]133;B\x07" "big\x1b]133;C\x07\r\n");
+
+    for (int i = 0; i < kLines; ++i) {
+        (*vt)->write(filler + QByteArray::number(i).rightJustified(8, '0') + "\r\n");
+    }
+
+    (*vt)->write("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+    QVERIFY(qsizetype{kLines} * filler.size() > kMaxFormattedText);
+
+    // Everything: too long. The viewport and a row of it: as before.
+    const std::uint32_t total = (*vt)->readRows(0, 1).totalRows;
+    QVERIFY(total > kLines);
+    QVERIFY(!(*vt)->plainText(true).has_value());
+    QVERIFY(!(*vt)->selectionText({0, 0}, {kColumns - 1, total - 1}, false).has_value());
+    QVERIFY((*vt)->plainText(false).value_or(QString()).contains(QStringLiteral("00004399")));
+    QVERIFY((*vt)->selectionText({0, total - 3}, {kColumns - 1, total - 1}, false).value_or(QString()).contains(QStringLiteral("00004399")));
+
+    // The output's end, as much as a reply holds; not its start.
+    const QString output = (*vt)->commandText(Part::Output);
+    QVERIFY(output.size() > kMaxCommandText / 2);
+    QVERIFY(output.size() <= kMaxCommandText);
+    QVERIFY(output.endsWith(QStringLiteral("00004399")));
+    QVERIFY(!output.contains(QStringLiteral("00000000")));
 }
 
 void TestVtTerminal::hyperlinkAtCell()
@@ -984,7 +1049,7 @@ void TestVtTerminal::historyRoundTrip()
     QVERIFY(fresh.has_value());
     (*fresh)->restoreHistory(saved + "\x1b[6n", QStringLiteral("Restored history"));
     (*fresh)->write("new$ ");
-    const QStringList lines = (*fresh)->plainText(true).split(QLatin1Char('\n'));
+    const QStringList lines = (*fresh)->plainText(true).value_or(QString()).split(QLatin1Char('\n'));
     QCOMPARE(lines.first(), QStringLiteral("line 1"));
     QVERIFY(lines.contains(QStringLiteral("red prompt$")));
     const qsizetype note = lines.indexOf(QStringLiteral(" Restored history"));
@@ -998,7 +1063,7 @@ void TestVtTerminal::historyRoundTrip()
     auto again = VtTerminal::create(20, 3, {});
     QVERIFY(again.has_value());
     (*again)->restoreHistory((*fresh)->historyText(100), QStringLiteral("Restored later"));
-    const QStringList twice = (*again)->plainText(true).split(QLatin1Char('\n'));
+    const QStringList twice = (*again)->plainText(true).value_or(QString()).split(QLatin1Char('\n'));
     QCOMPARE(twice.count(QStringLiteral(" Restored history")), 1);
     QCOMPARE(twice.count(QStringLiteral(" Restored later")), 1);
     QVERIFY(twice.contains(QStringLiteral("new$")));
@@ -1008,7 +1073,7 @@ void TestVtTerminal::historyRoundTrip()
     auto empty = VtTerminal::create(20, 3, {});
     QVERIFY(empty.has_value());
     (*empty)->restoreHistory("  \r\n", QStringLiteral("Restored history"));
-    QVERIFY((*empty)->plainText(true).isEmpty());
+    QVERIFY((*empty)->plainText(true).value_or(QString()).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestVtTerminal)

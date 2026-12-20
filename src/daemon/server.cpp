@@ -84,6 +84,13 @@ constexpr std::int64_t kMinWebPort = 1024;
 // Upper bound of scrollback_lines (the settings schema's limit).
 constexpr std::int64_t kMaxScrollbackLines = 1'000'000;
 
+// Server::sendEffect slots: the effects of one pane that don't replace
+// each other.
+constexpr int kBellSlot = 0;
+constexpr int kNotificationSlot = 1;
+constexpr int kClipboardSlot = 2;
+constexpr int kPrimarySlot = 3;
+
 std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& params)
 {
     SessionSettings out;
@@ -191,6 +198,7 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
     , m_socketTimer(new QTimer(this))
     , m_flusher(new ScreenFlusher(session, this))
     , m_killTimer(new QTimer(this))
+    , m_effectTimer(new QTimer(this))
 {
     m_killTimer->setSingleShot(true);
     m_socketTimer->setInterval(kSocketCheckMs);
@@ -218,8 +226,12 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
         }
     });
 
+    m_effectTimer->setSingleShot(true);
+    m_effectTimer->setInterval(kEffectIntervalMs);
+    connect(m_effectTimer, &QTimer::timeout, this, &Server::flushEffects);
+
     connect(&m_session, &Session::paneBell, this, [this](protocol::PaneId pane) {
-        notifyAttached(method::kPaneBell, QJsonObject{{QStringLiteral("pane"), static_cast<qint64>(pane)}});
+        sendEffect(pane, kBellSlot, Effect{method::kPaneBell, QJsonObject{{QStringLiteral("pane"), static_cast<qint64>(pane)}}});
     });
 
     connect(&m_session, &Session::paneNotification, this, [this](protocol::PaneId pane, const QString& title, const QString& body) {
@@ -228,32 +240,26 @@ Server::Server(Session& session, SessionStore* store, QObject* parent)
         const Pane* source = m_session.pane(pane);
         const bool fromAgent = source != nullptr && source->agentStatus().state != protocol::AgentState::None;
 
-        notifyAttached(
-            method::kPaneNotification,
-            QJsonObject{
-                {QStringLiteral("pane"), static_cast<qint64>(pane)},
-                {QStringLiteral("title"), title},
-                {QStringLiteral("body"), body},
-                {QStringLiteral("from_agent"), fromAgent},
-            }
-        );
+        const QJsonObject params{
+            {QStringLiteral("pane"), static_cast<qint64>(pane)},
+            {QStringLiteral("title"), title},
+            {QStringLiteral("body"), body},
+            {QStringLiteral("from_agent"), fromAgent},
+        };
+
+        sendEffect(pane, kNotificationSlot, Effect{method::kPaneNotification, params});
     });
 
     // Only to the GUI: what a program copies goes to the clipboard of the
     // desktop it runs on, not to every browser looking at the session.
     connect(&m_session, &Session::paneClipboard, this, [this](protocol::PaneId pane, bool primary, const QString& text) {
-        if (!m_attached) {
-            return;
-        }
+        const QJsonObject params{
+            {QStringLiteral("pane"), static_cast<qint64>(pane)},
+            {QStringLiteral("location"), primary ? QStringLiteral("primary") : QStringLiteral("clipboard")},
+            {QStringLiteral("text"), text},
+        };
 
-        m_attached->sendNotification(
-            method::kPaneClipboard,
-            QJsonObject{
-                {QStringLiteral("pane"), static_cast<qint64>(pane)},
-                {QStringLiteral("location"), primary ? QStringLiteral("primary") : QStringLiteral("clipboard")},
-                {QStringLiteral("text"), text},
-            }
-        );
+        sendEffect(pane, primary ? kPrimarySlot : kClipboardSlot, Effect{method::kPaneClipboard, params, true});
     });
 
     connect(m_killTimer, &QTimer::timeout, this, [this] {
@@ -737,6 +743,15 @@ void Server::onNewConnection()
     while (QLocalSocket* socket = m_server->nextPendingConnection()) {
         if (!peerIsSameUser(socket->socketDescriptor())) {
             qCWarning(lcIpc) << "rejected a connection from another user";
+            socket->abort();
+            socket->deleteLater();
+            continue;
+        }
+
+        // Each connection may hold a frame's worth of input: a client that
+        // leaks connections (a looping script) must not grow the daemon.
+        if (m_connections >= kMaxConnections) {
+            qCWarning(lcIpc) << "rejected a connection: already" << m_connections << "open";
             socket->abort();
             socket->deleteLater();
             continue;
@@ -1448,7 +1463,14 @@ Server::Result Server::handleDump(const QJsonObject& params)
         return std::unexpected(invalidParams(scrollback.error()));
     }
 
-    return QJsonObject{{QStringLiteral("text"), (*pane)->terminal().plainText(*scrollback)}};
+    const std::optional<QString> text = (*pane)->terminal().plainText(*scrollback);
+
+    // Stopped while it was produced: it couldn't be sent anyway.
+    if (!text) {
+        return std::unexpected(RpcError::make(ErrorCode::InternalError, QStringLiteral("result too large")));
+    }
+
+    return QJsonObject{{QStringLiteral("text"), *text}};
 }
 
 Server::Result Server::handleAgentNotify(const QJsonObject& params)
@@ -1527,8 +1549,14 @@ Server::Result Server::handleSelectionText(const QJsonObject& params)
         return std::unexpected(pane.error());
     }
 
-    const QString text = (*pane)->terminal().selectionText(request->start, request->end, request->rectangle, request->historyDropped);
-    return QJsonObject{{QStringLiteral("text"), text}};
+    const std::optional<QString> text = (*pane)->terminal().selectionText(request->start, request->end, request->rectangle, request->historyDropped);
+
+    // As in handleDump.
+    if (!text) {
+        return std::unexpected(RpcError::make(ErrorCode::InternalError, QStringLiteral("result too large")));
+    }
+
+    return QJsonObject{{QStringLiteral("text"), *text}};
 }
 
 Server::Result Server::handleSearch(const QJsonObject& params)
@@ -1673,6 +1701,45 @@ void Server::notifyAttached(QAnyStringView methodName, const QJsonObject& params
             mirror->sendNotification(methodName, params);
         }
     }
+}
+
+void Server::sendEffect(protocol::PaneId pane, int slot, Effect effect)
+{
+    if (m_effectTimer->isActive()) {
+        m_pendingEffects.insert_or_assign(std::pair{pane, slot}, std::move(effect));
+        return;
+    }
+
+    deliverEffect(effect);
+    m_effectTimer->start();
+}
+
+void Server::deliverEffect(const Effect& effect)
+{
+    if (!effect.guiOnly) {
+        notifyAttached(effect.method, effect.params);
+    } else if (m_attached) {
+        m_attached->sendNotification(effect.method, effect.params);
+    }
+}
+
+void Server::flushEffects()
+{
+    const std::map<std::pair<protocol::PaneId, int>, Effect> pending = std::exchange(m_pendingEffects, {});
+
+    // Nothing came in since the last one went out: the next goes out at once.
+    if (pending.empty() || m_shuttingDown) {
+        return;
+    }
+
+    for (const auto& [key, effect] : pending) {
+        // A pane that closed in the meantime is no longer the clients' concern.
+        if (m_session.pane(key.first) != nullptr) {
+            deliverEffect(effect);
+        }
+    }
+
+    m_effectTimer->start();
 }
 
 void Server::sendLayoutIfChanged()

@@ -5,7 +5,9 @@
 
 #include "common/logging.h"
 
+#include <QElapsedTimer>
 #include <QLocalSocket>
+#include <QTimer>
 
 namespace matute::daemon {
 
@@ -27,6 +29,17 @@ ClientConnection::ClientConnection(QLocalSocket* socket, quint64 id, QObject* pa
 
     connect(m_socket, &QLocalSocket::disconnected, this, [this] {
         Q_EMIT closed(this);
+    });
+
+    // A stuck or leaked client that never says hello doesn't keep its
+    // connection (and up to a frame of input) for good.
+    QTimer::singleShot(kHelloTimeoutMs, this, [this] {
+        // Its hello may be waiting in the socket, behind this timer.
+        onReadyRead();
+
+        if (!greeted() && !m_closing) {
+            drop(QStringLiteral("no hello"));
+        }
     });
 }
 
@@ -61,11 +74,45 @@ void ClientConnection::sendNotification(QAnyStringView method, const QJsonObject
 
 void ClientConnection::closeAfterFlush()
 {
+    if (m_closing) {
+        return;
+    }
+
     m_closing = true;
 
     if (m_socket->bytesToWrite() == 0) {
         m_socket->disconnectFromServer();
     }
+
+    // A peer that never reads would keep the connection, and what is
+    // queued for it, forever.
+    QTimer::singleShot(kCloseTimeoutMs, this, [this] {
+        if (m_socket->state() != QLocalSocket::UnconnectedState) {
+            qCWarning(lcIpc) << "client" << m_id << "didn't read its last messages in time, dropping it";
+            m_socket->abort();
+        }
+    });
+}
+
+void ClientConnection::drop(const QString& reason)
+{
+    if (m_dropped) {
+        return;
+    }
+
+    qCWarning(lcIpc) << "client" << m_id << "dropped:" << reason;
+    m_dropped = true;
+    m_closing = true;
+
+    // Not now: aborting emits closed() at once, and the caller may be in the
+    // middle of a loop over the clients (notifyAttached) that closed() edits.
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+            m_socket->abort();
+        },
+        Qt::QueuedConnection
+    );
 }
 
 void ClientConnection::sendFrame(const QByteArray& json)
@@ -80,7 +127,7 @@ void ClientConnection::sendBinary(const QByteArray& payload)
 
 void ClientConnection::writeFrame(protocol::FrameKind kind, const QByteArray& payload)
 {
-    if (m_socket->state() != QLocalSocket::ConnectedState) {
+    if (m_dropped || m_socket->state() != QLocalSocket::ConnectedState) {
         return;
     }
 
@@ -88,6 +135,11 @@ void ClientConnection::writeFrame(protocol::FrameKind kind, const QByteArray& pa
 
     if (!frame) {
         qCWarning(lcIpc) << "client" << m_id << "outgoing message too large, dropped";
+        return;
+    }
+
+    if (m_socket->bytesToWrite() + frame->size() > kMaxQueuedBytes) {
+        drop(QStringLiteral("more than %1 bytes queued and not read").arg(kMaxQueuedBytes));
         return;
     }
 
@@ -100,50 +152,72 @@ void ClientConnection::writeFrame(protocol::FrameKind kind, const QByteArray& pa
 
 void ClientConnection::onReadyRead()
 {
-    while (m_socket->bytesAvailable() > 0 && !m_closing) {
-        const QByteArray chunk = m_socket->read(kReadChunk);
+    m_readQueued = false;
 
-        if (chunk.isEmpty()) {
-            break;
+    // A closing connection takes nothing more: what it still sends is thrown
+    // away instead of piling up in the socket's read buffer.
+    if (m_closing || m_socket->state() != QLocalSocket::ConnectedState) {
+        m_socket->skip(m_socket->bytesAvailable());
+        return;
+    }
+
+    QElapsedTimer turn;
+    turn.start();
+
+    for (;;) {
+        auto frame = m_decoder.next();
+
+        if (!frame) {
+            fail(protocol::describe(frame.error()));
+            return;
         }
 
-        m_decoder.feed(chunk);
+        if (!*frame) {
+            const QByteArray chunk = m_socket->bytesAvailable() > 0 ? m_socket->read(kReadChunk) : QByteArray();
 
-        for (;;) {
-            auto frame = m_decoder.next();
-
-            if (!frame) {
-                fail(protocol::describe(frame.error()));
+            if (chunk.isEmpty()) {
                 return;
             }
 
-            if (!*frame) {
-                break;
+            m_decoder.feed(chunk);
+            continue;
+        }
+
+        if ((*frame)->kind != protocol::FrameKind::Json) {
+            fail(QStringLiteral("unexpected binary frame"));
+            return;
+        }
+
+        auto message = protocol::parseMessage((*frame)->payload);
+
+        if (!message) {
+            fail(message.error());
+            return;
+        }
+
+        if (const auto* request = std::get_if<protocol::Request>(&*message)) {
+            Q_EMIT requestReceived(this, *request);
+        } else if (const auto* notification = std::get_if<protocol::Notification>(&*message)) {
+            Q_EMIT notificationReceived(this, *notification);
+        }
+
+        // Responses from clients are not expected; ignore them.
+
+        if (m_closing) {
+            return;
+        }
+
+        // A client sending requests as fast as it can (each of which may
+        // read a whole scrollback) must not keep the loop from the PTYs and
+        // the other clients: the rest waits for the next turn. readyRead
+        // only comes for new bytes, so the next turn is queued here.
+        if (turn.elapsed() >= kReadTurnMs) {
+            if (!m_readQueued) {
+                m_readQueued = true;
+                QMetaObject::invokeMethod(this, &ClientConnection::onReadyRead, Qt::QueuedConnection);
             }
 
-            if ((*frame)->kind != protocol::FrameKind::Json) {
-                fail(QStringLiteral("unexpected binary frame"));
-                return;
-            }
-
-            auto message = protocol::parseMessage((*frame)->payload);
-
-            if (!message) {
-                fail(message.error());
-                return;
-            }
-
-            if (const auto* request = std::get_if<protocol::Request>(&*message)) {
-                Q_EMIT requestReceived(this, *request);
-            } else if (const auto* notification = std::get_if<protocol::Notification>(&*message)) {
-                Q_EMIT notificationReceived(this, *notification);
-            }
-
-            // Responses from clients are not expected; ignore them.
-
-            if (m_closing) {
-                return;
-            }
+            return;
         }
     }
 }

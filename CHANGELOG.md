@@ -18,6 +18,28 @@ were written up afterwards from the commit history.
 - **A browser that connects and sends no token is dropped after 3 seconds**
   (it was 10), so idle connections don't keep the web client's 16 places.
 
+### Fixed
+
+- **A program can't flood the window anymore**: a title, bell, desktop
+  notification or clipboard write printed in a loop used to send the
+  window (and every browser) one message each, the whole tab list with
+  every title. Now the first goes out at once and then at most one every
+  50 ms (titles, directories, agent state) or 100 ms (bells,
+  notifications, clipboard), always the latest.
+- **A window that stops reading no longer grows the daemon without end**:
+  one stopped in a debugger, or a browser stalled behind the web client,
+  is disconnected once 64 MiB pile up for it, and reconnects from scratch.
+  Connections that never say hello are closed after 5 seconds, at most
+  256 are taken at once, and one client sending requests nonstop no longer
+  holds up the shells and the other clients.
+- **Copying or dumping a huge scrollback no longer builds all of it first**:
+  past 12 MiB of text the daemon stops and says it is too large, instead of
+  using hundreds of MiB to find out.
+- **Finding a common letter in a huge scrollback no longer freezes every
+  terminal**: the search stops once it has more than the 5000 newest
+  matches (the find bar showed "5000+" anyway) or after 150 ms, instead of
+  collecting millions of matches in one go.
+
 ## 2.1.0 (unreleased)
 
 ### Added

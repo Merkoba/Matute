@@ -401,8 +401,9 @@ struct SearchMatch {
 
 // pane.search result.
 struct SearchResult {
-    // Every match there is; `matches` holds at most kMaxSearchMatches of
-    // them, the newest ones.
+    // Matches found: exact up to kMaxSearchMatches, which is what `matches`
+    // holds (the newest); a larger number only says there are more (the
+    // daemon stops searching there).
     std::uint32_t total = 0;
 
     // The row numbering the matches were read with (as in ScreenUpdate).

@@ -83,6 +83,15 @@ std::optional<QJsonObject> TestClient::waitForNotification(
     }
 }
 
+void TestClient::receive(int timeoutMs)
+{
+    QDeadlineTimer deadline(timeoutMs);
+
+    while (!deadline.hasExpired()) {
+        pump(static_cast<int>(std::max<qint64>(deadline.remainingTime(), 1)), std::nullopt);
+    }
+}
+
 void TestClient::disconnect()
 {
     m_socket.disconnectFromServer();

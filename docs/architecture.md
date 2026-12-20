@@ -325,7 +325,13 @@ Backpressure: if the client socket's `bytesToWrite()` exceeds 4 MiB, screen
 updates for that client are skipped (pending sets keep accumulating). On
 `bytesWritten` dropping below 1 MiB, the flush runs again and sends the
 union, i.e. the latest state. PTY reading never stops because of a client,
-and one slow client doesn't delay the others.
+and one slow client doesn't delay the others. Everything else (results,
+layout, metadata) is queued whatever the backpressure, so a client that
+lets 64 MiB pile up unread is dropped (`ClientConnection::kMaxQueuedBytes`;
+the GUI reconnects and starts over from its attach). In the other
+direction a client's messages are handled for about 5 ms per loop turn,
+the rest on the next one, so one client sending requests as fast as it can
+doesn't keep the loop from the PTYs and the other clients.
 
 Mirrors are sent at most one update per pane per 50 ms
 (`kMirrorIntervalMs`): their updates are JSON, which costs the daemon's one
@@ -358,6 +364,12 @@ sent until their tab becomes visible (then they go out as a full snapshot).
 A mirror is sent the panes it named with `session.watch` instead, whatever
 tab they are in (a full snapshot each time it names them).
 Metadata (title, cwd, agent state, bell) is sent for all panes regardless.
+A program can produce it as fast as it prints (a title or a bell in a
+loop), so it is coalesced too: the first change goes out at once, then a
+pane's metadata at most every 50 ms (`Session::kMetaIntervalMs`, which
+also covers the `layout.changed` of a tab named after the pane) and its
+bells, notifications and clipboard writes at most every 100 ms
+(`Server::kEffectIntervalMs`), the latest of each kind.
 
 ### 2.6 Agent state (`agent_state.h`)
 

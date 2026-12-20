@@ -36,7 +36,11 @@ RpcError noSuchTab(protocol::TabId tab)
 Session::Session(QString socketPath, QObject* parent)
     : QObject(parent)
     , m_socketPath(std::move(socketPath))
+    , m_metaTimer(new QTimer(this))
 {
+    m_metaTimer->setSingleShot(true);
+    m_metaTimer->setInterval(kMetaIntervalMs);
+    connect(m_metaTimer, &QTimer::timeout, this, &Session::flushMeta);
 }
 
 Session::~Session() = default;
@@ -68,7 +72,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     pane->terminal().setDefaultCursorStyle(m_cursorStyle);
 
     connect(pane, &Pane::outputProcessed, this, &Session::paneOutput);
-    connect(pane, &Pane::metaChanged, this, &Session::paneMetaChanged);
+    connect(pane, &Pane::metaChanged, this, &Session::onPaneMetaChanged);
     connect(pane, &Pane::bellRang, this, &Session::paneBell);
     connect(pane, &Pane::desktopNotification, this, &Session::paneNotification);
     connect(pane, &Pane::clipboardWrite, this, &Session::paneClipboard);
@@ -77,13 +81,6 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
     connect(pane, &Pane::exited, this, [this](protocol::PaneId exitedPane) {
         Q_EMIT paneExited(exitedPane);
         removePane(exitedPane);
-    });
-
-    // Title changes can rename the tab (automatic names follow the focused pane).
-    connect(pane, &Pane::metaChanged, this, [this, id] {
-        if (const Tab* tab = findTabOfPane(id); tab != nullptr && tab->customName.isEmpty() && tab->focusedPane == id) {
-            Q_EMIT layoutChanged();
-        }
     });
 
     m_panes.emplace(id, std::move(*created));
@@ -1134,6 +1131,55 @@ void Session::retire(std::unique_ptr<Pane> pane)
     QTimer::singleShot(0, this, [this] {
         m_retired.clear();
     });
+}
+
+void Session::onPaneMetaChanged(protocol::PaneId pane)
+{
+    if (m_metaTimer->isActive()) {
+        m_metaPending.insert(pane);
+        return;
+    }
+
+    Q_EMIT paneMetaChanged(pane);
+
+    // Title changes can rename the tab (automatic names follow the focused pane).
+    if (namesTab(pane)) {
+        Q_EMIT layoutChanged();
+    }
+
+    m_metaTimer->start();
+}
+
+void Session::flushMeta()
+{
+    const std::set<protocol::PaneId> pending = std::exchange(m_metaPending, {});
+
+    // Nothing changed since the last one went out: the next goes out at once.
+    if (pending.empty()) {
+        return;
+    }
+
+    bool renamed = false;
+
+    for (const protocol::PaneId pane : pending) {
+        // A pane closed in the meantime has nothing left to tell.
+        if (m_panes.contains(pane)) {
+            Q_EMIT paneMetaChanged(pane);
+            renamed = renamed || namesTab(pane);
+        }
+    }
+
+    if (renamed) {
+        Q_EMIT layoutChanged();
+    }
+
+    m_metaTimer->start();
+}
+
+bool Session::namesTab(protocol::PaneId pane)
+{
+    const Tab* tab = findTabOfPane(pane);
+    return tab != nullptr && tab->customName.isEmpty() && tab->focusedPane == pane;
 }
 
 } // namespace matute::daemon

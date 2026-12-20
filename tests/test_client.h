@@ -38,6 +38,10 @@ public:
         int timeoutMs = 5000
     );
 
+    // Reads everything that arrives for timeoutMs, keeping the
+    // notifications in pending().
+    void receive(int timeoutMs);
+
     // Notifications received so far and not yet consumed.
     [[nodiscard]] const std::deque<matute::protocol::Notification>& pending() const { return m_pending; }
 

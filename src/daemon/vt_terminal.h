@@ -104,6 +104,15 @@ enum class PasteSource {
 // can be the whole scrollback, and the reply has to fit a frame.
 inline constexpr qsizetype kMaxCommandText = qsizetype{4} * 1024 * 1024;
 
+// Longest text plainText() and selectionText() return (UTF-8 bytes); past
+// it they stop and return std::nullopt. A whole scrollback can be hundreds
+// of MiB, and the reply has to fit a frame.
+inline constexpr qsizetype kMaxFormattedText = qsizetype{12} * 1024 * 1024;
+
+// Longest search() goes on (milliseconds of the daemon's one loop) before it
+// returns what it found so far, newest first.
+inline constexpr int kSearchBudgetMs = 150;
+
 // The single wrapper around libghostty-vt. Nothing else in Matute includes
 // <ghostty/vt.h>. Not copyable or movable: the library holds a pointer to it.
 class VtTerminal {
@@ -140,8 +149,8 @@ public:
     [[nodiscard]] QString rawPwd() const;
 
     // Plain text of the viewport, or of the whole screen including scrollback,
-    // trailing whitespace trimmed.
-    [[nodiscard]] QString plainText(bool includeScrollback) const;
+    // trailing whitespace trimmed; std::nullopt past kMaxFormattedText.
+    [[nodiscard]] std::optional<QString> plainText(bool includeScrollback) const;
 
     // Bytes for the PTY that encode a focus change, if the program enabled
     // focus reporting (mode 1004); empty otherwise.
@@ -191,8 +200,8 @@ public:
     // With historyDropped (the counter the coordinates were numbered with),
     // they are first shifted by the rows dropped since; a selection that
     // starts in dropped rows is clipped to what is left, one entirely
-    // dropped gives empty text.
-    [[nodiscard]] QString selectionText(
+    // dropped gives empty text. std::nullopt past kMaxFormattedText.
+    [[nodiscard]] std::optional<QString> selectionText(
         protocol::ScreenPoint start,
         protocol::ScreenPoint end,
         bool rectangle,
@@ -212,9 +221,11 @@ public:
     // of earlier restores it holds are left out, so only this one shows.
     void restoreHistory(QByteArrayView text, const QString& note);
 
-    // Every place `text` occurs on the active screen, scrollback included
-    // (ASCII letters match in either case), in absolute screen coordinates.
-    // Reads the whole scrollback in one go: meant for a find bar, on demand.
+    // The places `text` occurs on the active screen, scrollback included
+    // (ASCII letters match in either case), in absolute screen coordinates:
+    // the newest protocol::kMaxSearchMatches. It stops once it found more
+    // than that (`total` then says only that there are more) or after
+    // kSearchBudgetMs (the oldest rows of a huge scrollback go unsearched).
     [[nodiscard]] protocol::SearchResult search(const QString& text) const;
 
     // The link a program put on a cell with OSC 8, with the neighboring

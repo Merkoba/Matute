@@ -190,6 +190,10 @@ private:
     QByteArray m_pendingInput;
     qsizetype m_pendingOffset = 0;
 
+    // Set while handlePaste runs: the paste's bytes, gathered so that it is
+    // queued whole or not at all.
+    std::optional<QByteArray> m_pasteBytes;
+
     std::vector<char> m_readBuffer;
     AgentStatus m_agent;
     QString m_shellName;

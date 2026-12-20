@@ -30,6 +30,22 @@ public:
     // ...and resume once it drops below this.
     static constexpr qint64 kBackpressureLow = qint64{1024} * 1024;
 
+    // Everything but screen updates (results, layout, metadata) is queued
+    // whatever the backpressure; a client that lets this much pile up
+    // unread (stopped, hung) is dropped instead of growing the daemon.
+    static constexpr qint64 kMaxQueuedBytes = qint64{64} * 1024 * 1024;
+
+    // A connection that hasn't said hello by then is dropped (every client
+    // sends it as soon as it connects).
+    static constexpr int kHelloTimeoutMs = 5000;
+
+    // closeAfterFlush() gives a peer this long to read what is left.
+    static constexpr int kCloseTimeoutMs = 5000;
+
+    // One turn of the event loop handles this client's messages for about
+    // this long, then lets the PTYs and the other clients have theirs.
+    static constexpr int kReadTurnMs = 5;
+
     // Takes ownership of the socket (re-parents it).
     ClientConnection(QLocalSocket* socket, quint64 id, QObject* parent);
 
@@ -48,8 +64,14 @@ public:
     // Sends a binary (kind 0x02) frame, e.g. a binary screen update.
     void sendBinary(const QByteArray& payload);
 
-    // Flushes pending output, then closes the socket.
+    // Flushes pending output, then closes the socket; drops it after
+    // kCloseTimeoutMs if the peer doesn't read. Input is ignored from now on.
     void closeAfterFlush();
+
+    // Closes the connection without flushing, on the next event-loop turn
+    // (safe while the caller iterates over connections). Nothing more is
+    // sent or handled from now on.
+    void drop(const QString& reason);
 
 Q_SIGNALS:
     void requestReceived(matute::daemon::ClientConnection* connection, const matute::protocol::Request& request);
@@ -73,6 +95,12 @@ private:
     Kind m_kind = Kind::Unknown;
     bool m_wasCongested = false;
     bool m_closing = false;
+
+    // drop() was called: nothing is written anymore.
+    bool m_dropped = false;
+
+    // onReadyRead() is queued to go on with messages left from its last turn.
+    bool m_readQueued = false;
 };
 
 } // namespace matute::daemon

@@ -31,7 +31,13 @@ Every message is one frame:
   receiver closes the connection. The decoder never allocates more than the
   declared length, and only after validating it. A daemon result that would
   not fit in one frame (e.g. `pane.selection_text` of a huge selection) is
-  answered with `-32603` "result too large" instead.
+  answered with `-32603` "result too large" instead; `pane.dump` and
+  `pane.selection_text` stop at 12 MiB of text rather than build the rest.
+- The daemon takes at most 256 connections at once and closes one that
+  hasn't sent `hello` within 5 s. A client that leaves 64 MiB of the
+  daemon's messages unread is disconnected; one the daemon closes after a
+  last message (an error, a version mismatch) is dropped if it hasn't read
+  it within 5 s.
 - `kind = 0x01`: UTF-8 JSON object (JSON-RPC 2.0 message).
 - `kind = 0x02`: binary payload; its first byte says what it holds
   (`1` = a binary `screen.update`, §5.3). Only the daemon sends these, and
@@ -364,7 +370,9 @@ mirror's (§4).
   `text` ≤ 64, `pane.input.text` ≤ 64 Ki, `pane.input.paste` ≤ 4 Mi UTF-16
   code units; longer messages are dropped.
 - The daemon encodes with the pane's encoders synced from terminal state and
-  appends the bytes to the PTY output buffer. Key/text/paste input also
+  appends the bytes to the PTY output buffer. That buffer holds at most
+  16 MiB for a program that doesn't read; input that doesn't fit is dropped,
+  a paste always whole (markers included). Key/text/paste input also
   snaps nothing in the daemon (its viewport never scrolls); the client
   returns its own scroll position to the bottom.
 
@@ -373,7 +381,7 @@ mirror's (§4).
 | `pane.read_rows` (request)  | C→D     | `{"pane", "from": u32, "count": u16 (≤ 500)}` → `{"total_rows", "history_rows", "history_dropped", "rows": [Row, ...]}` — `from` is an absolute screen row (0 = oldest scrollback row); rows past the end are omitted; `history_dropped` as in §5.3 (the numbering the rows were read with) |
 | `pane.selection_text` (request) | C→D | `{"pane", "start": {"x", "y"}, "end": {"x", "y"}, "rectangle": false, "history_dropped"?: u53}` (absolute screen coords, inclusive) → `{"text": "..."}` (unwrapped, trailing spaces trimmed). `history_dropped` (optional) is the §5.3 counter the coordinates were numbered with: rows dropped since then shift them up, a selection starting in dropped rows is clipped to the oldest row left, and one entirely dropped (or a counter above the daemon's) gives `""`. Without it, the coordinates are taken as current |
 
-| `pane.search` (request) | C→D | `{"pane", "text": "..." (≤ 1024 UTF-16 units)}` → `{"total": u32, "history_dropped": u53, "matches": [[x1, y1, x2, y2], ...]}` — every place the text occurs on the pane's active screen, scrollback included (`ghostty_search_*`; ASCII letters match in either case, anything else byte for byte). A match is its first and last cell in absolute screen coordinates (inclusive; on a soft-wrapped line it can end on a later row than it starts), numbered with `history_dropped`. Oldest first. `matches` carries at most the 5000 newest; `total` counts all. The whole scrollback is read in one go on the daemon's loop, so the GUI only asks after a typing pause and at most every 400 ms while the pane prints. The daemon's viewport doesn't move |
+| `pane.search` (request) | C→D | `{"pane", "text": "..." (≤ 1024 UTF-16 units)}` → `{"total": u32, "history_dropped": u53, "matches": [[x1, y1, x2, y2], ...]}` — every place the text occurs on the pane's active screen, scrollback included (`ghostty_search_*`; ASCII letters match in either case, anything else byte for byte). A match is its first and last cell in absolute screen coordinates (inclusive; on a soft-wrapped line it can end on a later row than it starts), numbered with `history_dropped`. Oldest first. `matches` carries at most the 5000 newest; `total` counts them exactly up to 5000, and above that only says there are more (the daemon stops searching once it has more than 5000, the newest first, so the GUI shows "5000+"). The search runs on the daemon's loop for at most 150 ms and then answers with what it found (in a scrollback too long for that, the oldest rows go unsearched), so the GUI only asks after a typing pause and at most every 400 ms while the pane prints. The daemon's viewport doesn't move |
 | `pane.hyperlink` (request) | C→D | `{"pane", "cell": {"x", "y"}, "history_dropped"?: u53}` → `{"uri": "...", "history_dropped": u53, "spans": [[row, first_column, last_column], ...]}` — the link a program attached to that cell with OSC 8, and the run of cells around it carrying the same link (one span per row, following a link that wraps, at most 64 rows). `uri` is `""` (and `spans` empty) when the cell has no link, lies outside the screen, or was numbered with a counter the daemon hasn't reached. The GUI asks while Ctrl is held over a cell, underlines the spans and opens the link on a click; it only follows `http`, `https`, `mailto` and local `file` links |
 | `pane.prompt_row` (request) | C→D | `{"pane", "direction": "previous" \| "next", "row"?: y, "history_dropped"?: u53}` → `{"row"?: y, "history_dropped": u53}` — the prompt row of the nearest command above (`previous`) or below `row`, by the shell's OSC 133 marks (`row` itself never counts; without `row` the search starts past the last row, so `previous` gives the last command run). The prompt the cursor waits at for input is not a command and is never returned. No `"row"` when there is none that way, the shell marks no prompts, or the alternate screen is up. Rows are absolute screen rows, as in `pane.search`. The GUI's Previous / Next Command mark the answer and scroll it into view |
 | `pane.command_text` (request) | C→D | `{"pane", "part": "command" \| "output", "row"?: y, "history_dropped"?: u53}` → `{"text": "..."}` — what was typed for a command the shell marked (OSC 133), or what it printed (the library's command-output selection). With `row`: the command whose prompt is at or above that row; without: the last command run (the one before a prompt waiting for input). The typed text comes from the screen's input cells (a right prompt is cut off), for the last command from the command line the shell reported with OSC 133 C when it sent one. `""` when there is no such command or text. At most 4 Mi UTF-16 units (the end is kept) |
@@ -497,6 +505,13 @@ uses the same `Line` shape with `y` as the absolute screen row and its own
 
 Pane exit is not a separate notification: the pane disappears from the next
 `layout.changed`.
+
+These come from what programs print, which can be a loop: the first one
+goes out at once, then each pane's `pane.meta` (and the `layout.changed` of
+a tab named after it) at most every 50 ms, and its `pane.bell`,
+`pane.notification` and `pane.clipboard` at most every 100 ms. What goes
+out then is the latest; bells, notifications and clipboard writes in
+between are dropped.
 
 ### 5.5 matutectl (T→D requests)
 

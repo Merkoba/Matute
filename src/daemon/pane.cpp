@@ -403,6 +403,11 @@ void Pane::sendInput(QByteArrayView bytes)
         return;
     }
 
+    if (m_pasteBytes) {
+        m_pasteBytes->append(bytes);
+        return;
+    }
+
     if (m_pendingInput.size() - m_pendingOffset + bytes.size() > kMaxPendingInput) {
         qCWarning(lcPty) << "pane" << m_id << "input buffer full, dropping" << bytes.size() << "bytes";
         return;
@@ -466,10 +471,21 @@ void Pane::typeCommand(const QString& command)
 
 void Pane::handlePaste(const QString& text, bool primary)
 {
-    if (!text.isEmpty()) {
-        m_terminal->paste(text, primary ? PasteSource::Primary : PasteSource::Clipboard);
-        acknowledgeInput();
+    if (text.isEmpty()) {
+        return;
     }
+
+    // libghostty-vt writes a paste in chunks (the bracketed-paste markers,
+    // the text in pieces). Gathered and queued as one, a paste that doesn't
+    // fit the input buffer is dropped whole: dropping only the chunks that
+    // don't fit would cut it in the middle, or lose its end marker and leave
+    // the program waiting in paste mode.
+    m_pasteBytes.emplace();
+    m_terminal->paste(text, primary ? PasteSource::Primary : PasteSource::Clipboard);
+    const QByteArray bytes = std::move(*m_pasteBytes);
+    m_pasteBytes.reset();
+    sendInput(bytes);
+    acknowledgeInput();
 }
 
 void Pane::handleMouse(const protocol::MouseInput& mouse)
