@@ -7,6 +7,7 @@
 #include "client/about.h"
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
+#include "client/background_view.h"
 #include "client/buttons_window.h"
 #include "client/command_palette.h"
 #include "client/icon_picker.h"
@@ -216,6 +217,7 @@ MainWindow::MainWindow(QWidget* parent)
     }
 
     connect(m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::animationRequested, this, &MainWindow::setBackgroundAnimation);
+    connect(m_area, &TerminalArea::backgroundPresetChanged, m_sidebar->backgroundSwitcher(), &BackgroundSwitcher::setShownPreset);
 
     for (AppHeader* header : {m_sidebar->header(), m_titleBar->menuButton()}) {
         connect(header, &AppHeader::menuRequested, this, [this] {
@@ -279,6 +281,15 @@ MainWindow::MainWindow(QWidget* parent)
 
     connect(m_tabs, &TabList::colorRequested, this, [this](protocol::TabId tab, const QString& color) {
         m_daemon->request(method::kTabSetColor, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("color"), color}});
+    });
+
+    connect(m_tabs, &TabList::backgroundRequested, this, [this](protocol::TabId tab, const QString& background) {
+        // An older daemon doesn't know the method: the tab keeps the default.
+        m_daemon->request(method::kTabSetBackground, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("background"), background}}, [](const DaemonClient::Reply& reply) {
+            if (!reply) {
+                qCWarning(lcUi) << "tab.set_background failed:" << reply.error().message;
+            }
+        });
     });
 
     connect(m_tabs, &TabList::iconRequested, this, [this](const std::vector<protocol::TabId>& tabs, const QString& current) {
@@ -490,6 +501,42 @@ void MainWindow::setBackgroundAnimation(const QString& animation)
     config::Settings settings = m_settings->settings();
     settings.backgroundAnimation = animation;
     writeSetting(u"background", u"animation", settings, u"background switcher");
+}
+
+namespace {
+
+// The background the active tab shows instead of the setting: its own, or
+// as a subtab without one its parent's. Empty for none, and for a name this
+// version doesn't have.
+QString activeTabBackground(const protocol::Layout& layout)
+{
+    const auto byId = [&layout](protocol::TabId id) {
+        const auto found = std::ranges::find(layout.tabs, id, &protocol::TabLayout::id);
+        return found != layout.tabs.end() ? &*found : nullptr;
+    };
+
+    const protocol::TabLayout* tab = byId(layout.activeTab);
+
+    if (tab != nullptr && tab->background.isEmpty() && tab->parent != 0) {
+        tab = byId(tab->parent);
+    }
+
+    return tab != nullptr && config::isBackgroundAnimation(tab->background) ? tab->background : QString();
+}
+
+} // namespace
+
+void MainWindow::nextBackground()
+{
+    BackgroundView* background = m_area->background();
+
+    // "random" stays random: only its pick changes (nothing is written).
+    if (background != nullptr && theme::backgroundAnimation() == QLatin1StringView("random")) {
+        background->rotate();
+        return;
+    }
+
+    m_sidebar->backgroundSwitcher()->step(1);
 }
 
 void MainWindow::openColorThemeMenu(bool animate)
@@ -1564,6 +1611,9 @@ void MainWindow::runAction(Action action)
         break;
     case Action::ColorTheme:
         openColorThemeMenu();
+        break;
+    case Action::NextBackground:
+        nextBackground();
         break;
     case Action::Layouts:
         openLayouts();
@@ -2978,8 +3028,19 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     // A pane being dragged may be gone, or what its drop was marked on:
     // the next pointer move marks it again.
     clearPaneDrop();
+
+    // Before the views are (re)built: new ones read their opacity from it.
+    const QString background = activeTabBackground(layout);
+    const bool backgroundChanged = background != theme::tabBackground();
+    theme::setTabBackground(background);
     m_tabs->setSessionLayout(layout);
     m_area->applyLayout(layout);
+
+    if (backgroundChanged) {
+        m_area->tabBackgroundChanged();
+        m_sidebar->backgroundSwitcher()->refresh();
+    }
+
     paneInfoChanged();
     withdrawSeenNotifications();
     acknowledgeSeenAgent();

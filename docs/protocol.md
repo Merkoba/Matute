@@ -246,6 +246,9 @@ Tab = {
                                    // letter or digit shown uppercase); absent =
                                    // automatic (from the name, directory or
                                    // running program)
+  "background": "mist",            // optional: the animated background the GUI
+                                   // shows behind this tab (a name, §5
+                                   // tab.set_background); absent = the GUI's own
   "parent": 2,                     // optional: the tab this one is a subtab
                                    // of; absent = a tab of its own
   "collapsed": true                // optional: the group this tab heads is
@@ -298,6 +301,7 @@ noted). "notif" = notification (no response).
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
 | `tab.set_color`   | `{"tab": id, "color": "..."}` (a §4.1 tab color, else `-32602`); `""` restores automatic | `{}` |
 | `tab.set_icon`    | `{"tab": id, "icon": "..."}` (one printable, non-space character, §4.1, else `-32602`); `""` restores automatic | `{}` |
+| `tab.set_background` | `{"tab": id, "background": "..."}` (1 to 32 of `a-z`, `0-9`, `-`, else `-32602`): the animated background the GUI shows behind this tab instead of its own setting; `""` restores that | `{}` |
 | `tab.move`        | `{"tab": id, "index": n}`: the tab's place among its siblings. A subtab moves among its parent's subtabs; any other tab moves, with its subtabs, among the tabs that aren't subtabs (so without subtabs `n` is the position in `tabs`). Past the end is the end | `{}`                   |
 | `tab.set_parent`  | `{"tab": id, "parent": id \| 0}`: makes the tab a subtab of `parent` (of its parent, if that is a subtab), after the group's last tab; a tab with subtabs brings them along. `0` makes a subtab a tab of its own, placed after the group it leaves. Nothing happens when it is already there, or when a tab is put under itself or one of its own subtabs | `{}` |
 | `tab.set_collapsed` | `{"tab": id, "collapsed"?: bool}` (default `true`): folds or unfolds the group the tab is in; the tab heading it carries `collapsed`. It is only how the group is listed: every tab stays reachable. The daemon unfolds a group when a tab joins it (`tab.create` with `parent`, `tab.set_parent`, `pane.move` with `subtab`), and the flag follows the group when another tab comes to head it | `{}` |
@@ -632,6 +636,12 @@ made them unnecessary, and entries left in a `settings.json` stay harmless.
   `tab.set_collapsed`, the tab's `collapsed` (in the session file too) and
   `tab.promote`: an older daemon refuses both methods, so nothing folds or
   is promoted, and an older GUI ignores the field.
+- Tab backgrounds (`tab.set_background`, the tab's `background`, in the
+  session file too) came the same way: an older daemon refuses the method
+  (the tab keeps the GUI's background) and an older GUI ignores the field.
+  The daemon only keeps the name; the GUI decides what it means and treats
+  one it doesn't have as none. `tab.promote` and closing a group's head
+  pass it on like the color.
 - Tab icons (`tab.set_icon`, the tab's `icon`, `tab.create`'s `icon`) came
   the same way: an older daemon refuses `tab.set_icon` and ignores `icon`
   in `tab.create` (the tab keeps its automatic icon), and an older GUI

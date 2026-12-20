@@ -234,6 +234,11 @@ Q_SIGNALS:
     // automatic. Sent for each tab of the selection when the tab is in one.
     void colorRequested(protocol::TabId tab, const QString& color);
 
+    // The menu's Background submenu: a background.animation value for the
+    // tab to show instead of the setting, or empty for none. Sent for each
+    // tab of the selection when the tab is in one.
+    void backgroundRequested(protocol::TabId tab, const QString& background);
+
     // The menu's Icon…: the picker should open for these tabs (the
     // selection when the tab is in one), starting at the tab's own icon
     // (TabLayout::icon; empty: automatic).
@@ -343,6 +348,10 @@ private:
 
     // The context menu's Color submenu for a tab, its current color checked.
     [[nodiscard]] std::vector<MenuItem> colorItems(protocol::TabId tab);
+
+    // The context menu's Background submenu: Default, Off, Random and the
+    // presets, the tab's own checked.
+    [[nodiscard]] std::vector<MenuItem> backgroundItems(protocol::TabId tab);
 
     // Recomputes m_matching from the filter, then the rows.
     void applyFilter();

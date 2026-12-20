@@ -45,6 +45,7 @@ using Field = std::variant<
     int Settings::*,
     double Settings::*,
     QString Settings::*,
+    QStringList Settings::*,
     Rgba Settings::*,
     Palette Settings::*,
     Buttons Settings::*>;
@@ -60,7 +61,8 @@ struct SettingSpec {
 
     Apply apply = Apply::Live;
 
-    // The values a string setting accepts (empty: any string).
+    // The values a string setting accepts, or each item of a list of
+    // strings (empty: any string).
     // The explicit default lets the designated initializers in schema.cpp omit it without
     // tripping -Wmissing-field-initializers, so clang-tidy's "redundant" is a false positive.
     std::span<const QLatin1StringView> choices = {}; // NOLINT(readability-redundant-member-init)

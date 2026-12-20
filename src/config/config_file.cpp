@@ -1050,6 +1050,39 @@ private:
         return parsed;
     }
 
+    // A setting with choices takes only those (exact case). Any other value
+    // is ignored with a warning, not an error: a preset or theme a later
+    // version dropped must not make the whole file unusable. A near miss
+    // suggests the value as a quick fix.
+    bool checkChoice(const SettingSpec& spec, const toml::node& node, const QString& text)
+    {
+        const bool allowed = spec.choices.empty() || std::ranges::any_of(spec.choices, [&](QLatin1StringView choice) {
+            return text == choice;
+        });
+
+        if (allowed) {
+            return true;
+        }
+
+        QStringList choices;
+
+        for (const QLatin1StringView choice : spec.choices) {
+            choices.append(choice);
+        }
+
+        const QString guess = closestMatch(text, choices);
+
+        if (guess.isEmpty()) {
+            const QString message = QStringLiteral("%1 has no “%2”, so it is ignored (it takes %3)").arg(spec.name(), text, describeType(spec));
+            add(Severity::Warning, node.source(), message);
+        } else {
+            const QString message = QStringLiteral("%1 has no “%2”, so it is ignored. Did you mean “%3”?").arg(spec.name(), text, guess);
+            add(Severity::Warning, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
+        }
+
+        return false;
+    }
+
     template<typename T>
     bool checkInto(const SettingSpec& spec, const toml::node& node, T& out)
     {
@@ -1097,35 +1130,39 @@ private:
 
             const QString text = fromToml(value->get());
 
-            // A setting with choices takes only those (exact case). Any
-            // other value is ignored with a warning, not an error: a preset
-            // or theme a later version dropped must not make the whole file
-            // unusable.
-            const bool allowed = spec.choices.empty() || std::ranges::any_of(spec.choices, [&](QLatin1StringView choice) {
-                return text == choice;
-            });
-
-            if (!allowed) {
-                QStringList choices;
-
-                for (const QLatin1StringView choice : spec.choices) {
-                    choices.append(choice);
-                }
-
-                const QString guess = closestMatch(text, choices);
-
-                if (guess.isEmpty()) {
-                    const QString message = QStringLiteral("%1 has no “%2”, so it is ignored (it takes %3)").arg(spec.name(), text, describeType(spec));
-                    add(Severity::Warning, node.source(), message);
-                } else {
-                    const QString message = QStringLiteral("%1 has no “%2”, so it is ignored. Did you mean “%3”?").arg(spec.name(), text, guess);
-                    add(Severity::Warning, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
-                }
-
+            if (!checkChoice(spec, node, text)) {
                 return false;
             }
 
             out = text;
+        } else if constexpr (std::is_same_v<T, QStringList>) {
+            const auto* array = node.as_array();
+
+            if (array == nullptr) {
+                invalid(spec, node);
+                return false;
+            }
+
+            QStringList items;
+
+            for (const toml::node& item : *array) {
+                const auto* value = item.as_string();
+
+                if (value == nullptr) {
+                    invalid(spec, item);
+                    return false;
+                }
+
+                const QString text = fromToml(value->get());
+
+                // An unknown item is left out (with its warning); the rest
+                // of the list applies. So is one listed twice.
+                if (checkChoice(spec, item, text) && !items.contains(text)) {
+                    items.append(text);
+                }
+            }
+
+            out = items;
         } else if constexpr (std::is_same_v<T, Rgba>) {
             const auto parsed = color(spec, node);
 

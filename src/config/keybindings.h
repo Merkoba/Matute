@@ -80,6 +80,7 @@ enum class Action {
     MainMenu,
     CommandPalette,
     ColorTheme,
+    NextBackground,
     Layouts,
     Settings,
 

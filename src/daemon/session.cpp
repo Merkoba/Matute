@@ -534,6 +534,26 @@ std::expected<void, RpcError> Session::setTabIcon(protocol::TabId tabId, const Q
     return {};
 }
 
+std::expected<void, RpcError> Session::setTabBackground(protocol::TabId tabId, const QString& background)
+{
+    Tab* tab = findTab(tabId);
+
+    if (tab == nullptr) {
+        return std::unexpected(noSuchTab(tabId));
+    }
+
+    if (!background.isEmpty() && !protocol::isTabBackground(background)) {
+        return std::unexpected(RpcError::make(ErrorCode::InvalidParams, QStringLiteral("a tab background is a short name")));
+    }
+
+    if (tab->background != background) {
+        tab->background = background;
+        Q_EMIT layoutChanged();
+    }
+
+    return {};
+}
+
 std::expected<void, RpcError> Session::moveTab(protocol::TabId tabId, std::size_t index)
 {
     const auto it = std::ranges::find(m_tabs, tabId, &Tab::id);
@@ -636,6 +656,7 @@ std::expected<void, RpcError> Session::promoteTab(protocol::TabId tabId)
     // What makes the group look the way it does goes to its new head.
     promoted->color = promoted->color.isEmpty() ? head->color : promoted->color;
     promoted->icon = promoted->icon.isEmpty() ? head->icon : promoted->icon;
+    promoted->background = promoted->background.isEmpty() ? head->background : promoted->background;
     promoted->collapsed = head->collapsed;
     head->collapsed = false;
     const auto [first, last] = protocol::groupRange(m_tabs, static_cast<std::size_t>(head - m_tabs.begin()));
@@ -742,6 +763,7 @@ protocol::Layout Session::layout() const
         tabLayout.root = tab.root;
         tabLayout.color = tab.color;
         tabLayout.icon = tab.icon;
+        tabLayout.background = tab.background;
         tabLayout.parent = tab.parent;
         tabLayout.collapsed = tab.collapsed;
 
@@ -776,6 +798,7 @@ SavedSession Session::snapshot() const
             .name = tab.customName,
             .color = tab.color,
             .icon = tab.icon,
+            .background = tab.background,
             .layout = snapshotNode(tab.root, tab.focusedPane),
             .history = history,
             .subtab = tab.parent != 0,
@@ -849,6 +872,10 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
         }
 
         restored += 1;
+
+        if (Tab* made = findTab(created->tab)) {
+            made->background = tab.background;
+        }
 
         if (group == 0) {
             group = created->tab;
@@ -1039,6 +1066,7 @@ void Session::detachPane(protocol::PaneId paneId)
             heir.customName = heir.customName.isEmpty() ? gone.customName : heir.customName;
             heir.color = heir.color.isEmpty() ? gone.color : heir.color;
             heir.icon = heir.icon.isEmpty() ? gone.icon : heir.icon;
+            heir.background = heir.background.isEmpty() ? gone.background : heir.background;
             heir.collapsed = gone.collapsed;
 
             for (std::size_t i = tabIndex + 1; i < m_tabs.size() && m_tabs[i].parent == gone.id; ++i) {

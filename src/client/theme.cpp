@@ -178,9 +178,34 @@ void setInterfaceScale(double scale)
     startupScale() = scale > 0 ? scale : 1.0;
 }
 
+namespace {
+
+QString& activeTabBackground()
+{
+    static QString animation;
+    return animation;
+}
+
+} // namespace
+
+const QString& tabBackground()
+{
+    return activeTabBackground();
+}
+
+void setTabBackground(const QString& animation)
+{
+    activeTabBackground() = animation;
+}
+
+const QString& backgroundAnimation()
+{
+    return tabBackground().isEmpty() ? settings().backgroundAnimation : tabBackground();
+}
+
 bool backgroundAnimated()
 {
-    return settings().backgroundAnimation != QLatin1StringView("off");
+    return backgroundAnimation() != QLatin1StringView("off");
 }
 
 double terminalBackgroundAlpha()

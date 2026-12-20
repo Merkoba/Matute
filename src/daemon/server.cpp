@@ -479,6 +479,19 @@ void Server::registerHandlers()
         });
     });
 
+    m_handlers.insert(method::kTabSetBackground, [this](ClientConnection&, const QJsonObject& p) -> Result {
+        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+        auto background = protocol::requireString(p, QLatin1StringView("background"), kMaxShortText);
+
+        if (!tab || !background) {
+            return std::unexpected(invalidParams(!tab ? tab.error() : background.error()));
+        }
+
+        return m_session.setTabBackground(*tab, *background).transform([] {
+            return QJsonValue(QJsonObject{});
+        });
+    });
+
     m_handlers.insert(method::kTabMove, [this](ClientConnection&, const QJsonObject& p) -> Result {
         auto tab = protocol::requireId(p, QLatin1StringView("tab"));
         auto index = protocol::requireInt(p, QLatin1StringView("index"), 0, 1'000'000);

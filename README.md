@@ -794,17 +794,33 @@ the key where T sits on a US keyboard.
 
 An animated background can run behind every tab, seen through the
 terminals. Pick one with the switcher at the bottom of the sidebar: the
-arrows step through the animations, the name opens a list (with Off). It
-is saved to your settings like any other value:
+arrows step through the animations, the name opens a list (with Off and
+Random). Random shows one and fades to another every few minutes; the
+`next-background` action (in the command palette, or bound to a key
+under `[keybindings]`) skips to another one. It is saved to your settings
+like any other value:
 
 ```toml
-background.animation = "drift"       # off (default), plasma, drift, ink, stars, kaleido, horizon,
-                                     # aurora, rain, mist, mandala, acid
+background.animation = "drift"       # off (default), random, plasma, drift, ink, stars, kaleido,
+                                     # horizon, aurora, rain, mist, mandala, acid, waves, cells,
+                                     # hex, silk, tunnel, lava
 background.opacity = 0.7             # the terminals' background over it: lower shows more
 background.speed = 1.0
 background.brightness = 0.7
+background.hue = 0                   # degrees around the color wheel: 180 gives the opposite colors
+background.saturation = 1.0          # 0 is black and white, above 1 more vivid
 background.pause-unfocused = false   # true holds it still while the window isn't focused
+background.rotate-minutes = 10       # with "random": minutes before it fades to another (0: never)
+background.rotate-set = []           # with "random": the ones to pick from, like ["drift", "mist"]
+                                     # (empty: all of them)
 ```
+
+A tab can have a background of its own: right-click it in the sidebar and
+pick one under **Background** (Default goes back to your setting; Off
+gives one plain tab among animated ones). It shows while that tab is
+open, its subtabs share it unless they pick their own, and it is kept
+with the session. The switcher then reads `Tab · Mist`; its arrows still
+change your setting, which the other tabs show.
 
 It is drawn with OpenGL and stops while the window is minimized.
 Colored cell backgrounds (status bars, selections) stay opaque.

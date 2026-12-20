@@ -27,8 +27,13 @@ namespace matute::client {
 // applied. Runs at kFps while the widget is visible and the window exposed
 // (and focused, with background.pause-unfocused); otherwise the last frame
 // stays and the timer only polls, slowly, for the window coming back. A
-// resize scales the latest frame into the new buffers. The terminals are
-// translucent over it (theme::terminalBackgroundAlpha).
+// resize scales the latest frame into the new buffers. A change of preset
+// crossfades: the old preset's last frame stays under the new one, which
+// also starts from it, for kFadeSeconds. With background.animation "random"
+// the view picks the preset itself (from background.rotate-set) and changes
+// it every background.rotate-minutes. The animation shown is
+// theme::backgroundAnimation(): the active tab's own, else the setting. The
+// terminals are translucent over it (theme::terminalBackgroundAlpha).
 class BackgroundView : public QOpenGLWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(BackgroundView)
@@ -37,12 +42,23 @@ public:
     explicit BackgroundView(QWidget* parent = nullptr);
     ~BackgroundView() override;
 
-    // Picks up background.animation, .speed and .brightness from theme::settings().
-    void applySettings();
+    // Picks up theme::backgroundAnimation() and the other background.*
+    // settings. quickFade: a change of preset fades fast (a tab switch).
+    void applySettings(bool quickFade = false);
+
+    // The preset being drawn: the animation in effect, or the one "random" picked.
+    [[nodiscard]] const QString& preset() const { return m_preset; }
+
+    // With "random", changes to another preset now (the rotation timer does this).
+    void rotate();
 
     // Runs frames simulation steps of 1/kFps seconds at once, without the
     // timer (screenshots: the feedback presets need history to show trails).
     void advance(int frames);
+
+Q_SIGNALS:
+    // preset() changed.
+    void presetChanged(const QString& preset);
 
 protected:
     void initializeGL() override;
@@ -63,9 +79,13 @@ private:
     // The feedback buffers' size for the widget's current size (kBufferScale of its device pixels).
     [[nodiscard]] QSize bufferSize() const;
 
-    // (Re)creates the two feedback buffers at bufferSize(), with the latest
-    // frame scaled in when there was one (else black).
-    void createBuffers();
+    // (Re)creates the two feedback buffers at bufferSize(), with seed (the
+    // latest frame) scaled in when there is one (else black).
+    void createBuffers(QOpenGLFramebufferObject* seed);
+
+    // Draws name from the next paint on, fading over from the current
+    // preset in fadeSeconds.
+    void showPreset(const QString& name, double fadeSeconds);
 
     // Frees every GL object; the context must be current.
     void releaseGl();
@@ -88,9 +108,27 @@ private:
     // A timer tick asked for the next simulation step.
     bool m_stepPending = true;
 
+    // background.animation as set: a preset's name or "random".
+    QString m_animation;
+
+    // The preset drawn.
     QString m_preset;
+
+    // Time since "random" last picked a preset (paused time counts too).
+    QElapsedTimer m_rotateClock;
+
+    // The previous preset's last frame while the new one fades in over it,
+    // and how far the fade is (0 to 1).
+    std::unique_ptr<QOpenGLFramebufferObject> m_fadeFrom;
+    double m_fade = 1;
+    double m_fadeSeconds = 1;
+
     double m_speed = 1;
     double m_brightness = 1;
+
+    // background.hue in radians, and background.saturation.
+    double m_hue = 0;
+    double m_saturation = 1;
     bool m_programsStale = true;
 
     // GL failed (no context, shader errors): paint the plain background.

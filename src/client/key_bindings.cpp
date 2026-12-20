@@ -305,6 +305,7 @@ std::vector<HelpSection> helpSections()
                 row(Action::MainMenu),
                 row(Action::CommandPalette),
                 row(Action::ColorTheme),
+                row(Action::NextBackground),
                 row(Action::Layouts),
                 row(Action::Settings),
                 row(Action::Shortcuts),

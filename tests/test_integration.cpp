@@ -432,6 +432,19 @@ void TestIntegration::mirrorsAttachBesideTheGui()
 
     QVERIFY(gui.call(QStringLiteral("tab.set_icon"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("icon"), QString()}}).has_value());
 
+    // And backgrounds: a short name the daemon keeps for the GUI; anything
+    // else is refused, "" is the GUI's own again.
+    const auto withBackground = [](const QJsonObject& layout) {
+        return layout.value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("background")).toString() == QStringLiteral("mist");
+    };
+
+    QVERIFY(gui.call(QStringLiteral("tab.set_background"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("background"), QStringLiteral("mist")}}).has_value());
+    QVERIFY(gui.waitForNotification(QStringLiteral("layout.changed"), withBackground).has_value());
+    auto badBackground = gui.call(QStringLiteral("tab.set_background"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("background"), QStringLiteral("Not A Name")}});
+    QVERIFY(!badBackground.has_value());
+    QCOMPARE(badBackground.error().value(QLatin1String("code")).toInt(), -32602);
+    QVERIFY(gui.call(QStringLiteral("tab.set_background"), QJsonObject{{QStringLiteral("tab"), 2}, {QStringLiteral("background"), QString()}}).has_value());
+
     // Watching nothing stops the mirror's updates, not the GUI's.
     QVERIFY(mirror.call(QStringLiteral("session.watch"), QJsonObject{{QStringLiteral("panes"), QJsonArray()}}).has_value());
 

@@ -47,6 +47,7 @@ private Q_SLOTS:
     void settingBelowASection();
     void wrongTypesAndRanges();
     void choicesAreChecked();
+    void stringListsAreChecked();
     void paletteChecks();
     void sameAsDefaultIsAHint();
     void colorThemes();
@@ -1646,6 +1647,57 @@ void TestConfig::wrongTypesAndRanges()
     QVERIFY(buildReference().text.contains(QStringLiteral("Applies after restarting Matute.")));
 }
 
+void TestConfig::stringListsAreChecked()
+{
+    // background.rotate-set: the presets "random" picks from.
+    const ParseResult good = parseSettings(QStringLiteral("[background]\nanimation = \"random\"\nrotate-minutes = 2.5\nrotate-set = [\"drift\", \"mist\"]\n"));
+    QVERIFY(!good.hasErrors());
+    QCOMPARE(good.count(Severity::Warning), 0);
+    QCOMPARE(good.settings.backgroundAnimation, QStringLiteral("random"));
+    QCOMPARE(good.settings.backgroundRotateMinutes, 2.5);
+    QCOMPARE(good.settings.backgroundRotateSet, (QStringList{QStringLiteral("drift"), QStringLiteral("mist")}));
+
+    // An unknown item is left out with a warning (and a fix for a near
+    // miss); the rest of the list applies. "off" and "random" aren't
+    // presets, and one listed twice counts once.
+    const ParseResult typo = parseSettings(QStringLiteral("background.rotate-set = [\"drift\", \"mis\", \"random\", \"drift\"]\n"));
+    QVERIFY(!typo.hasErrors());
+    QCOMPARE(typo.count(Severity::Warning), 2);
+    QCOMPARE(typo.settings.backgroundRotateSet, QStringList{QStringLiteral("drift")});
+
+    const bool fixed = std::ranges::any_of(typo.diagnostics, [](const Diagnostic& diagnostic) {
+        return diagnostic.message.contains(QStringLiteral("background.rotate-set has no “mis”")) && diagnostic.replacement == QStringLiteral("\"mist\"");
+    });
+
+    QVERIFY(fixed);
+
+    // The wrong type is an error, for the list and for an item.
+    QVERIFY(parseSettings(QStringLiteral("background.rotate-set = \"drift\"\n")).hasErrors());
+    const ParseResult number = parseSettings(QStringLiteral("background.rotate-set = [\"drift\", 3]\n"));
+    QVERIFY(number.hasErrors());
+    QVERIFY(number.diagnostics.front().message.contains(QStringLiteral("background.rotate-set must be a list of any of \"plasma\", ")));
+    QVERIFY(number.settings.backgroundRotateSet.isEmpty());
+
+    // Written back as an inline array that parses to the same list.
+    const SettingSpec* spec = findSetting(u"background", u"rotate-set");
+    QVERIFY(spec != nullptr);
+    QCOMPARE(formatAssignment(*spec, Settings{}), QStringLiteral("background.rotate-set = []"));
+    QCOMPARE(formatAssignment(*spec, good.settings), QStringLiteral("background.rotate-set = [\"drift\", \"mist\"]"));
+    QCOMPARE(parseSettings(formatAssignment(*spec, good.settings) + QLatin1Char('\n')).settings.backgroundRotateSet, good.settings.backgroundRotateSet);
+
+    // The hue is in degrees, the saturation a factor.
+    const ParseResult tinted = parseSettings(QStringLiteral("background.hue = 180\nbackground.saturation = 0\n"));
+    QVERIFY(!tinted.hasErrors());
+    QCOMPARE(tinted.settings.backgroundHue, 180.0);
+    QCOMPARE(tinted.settings.backgroundSaturation, 0.0);
+    QVERIFY(parseSettings(QStringLiteral("background.hue = 361\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("background.saturation = 2.5\n")).hasErrors());
+
+    // The bounds of the rotation time.
+    QVERIFY(!parseSettings(QStringLiteral("background.rotate-minutes = 0\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("background.rotate-minutes = -1\n")).hasErrors());
+}
+
 void TestConfig::choicesAreChecked()
 {
     const ParseResult good = parseSettings(QStringLiteral("[background]\nanimation = \"drift\"\nopacity = 0.5\n"));
@@ -1670,14 +1722,14 @@ void TestConfig::choicesAreChecked()
     QVERIFY(!unknown.hasErrors());
     QCOMPARE(unknown.count(Severity::Warning), 1);
     QVERIFY(unknown.diagnostics.front().replacement.isEmpty());
-    QVERIFY(unknown.diagnostics.front().message.contains(QStringLiteral("one of \"off\", \"plasma\", \"drift\", ")));
+    QVERIFY(unknown.diagnostics.front().message.contains(QStringLiteral("one of \"off\", \"random\", \"plasma\", \"drift\", ")));
     QCOMPARE(parseSettings(QStringLiteral("[background]\nanimation = \"Drift\"\n")).count(Severity::Warning), 1);
 
     // The wrong type is still an error.
     QVERIFY(parseSettings(QStringLiteral("[background]\nanimation = 3\n")).hasErrors());
 
     // The reference documents the choices.
-    QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"plasma\", \"drift\", ")));
+    QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"random\", \"plasma\", \"drift\", ")));
     QVERIFY(buildReference().text.contains(QStringLiteral("Accepts one of \"off\", \"flash\", \"sticky\".")));
     QCOMPARE(parseSettings(QStringLiteral("[tabs]\nbell = \"off\"\n")).settings.tabBell, QStringLiteral("off"));
     const ParseResult loud = parseSettings(QStringLiteral("[tabs]\nbell = \"loud\"\n"));

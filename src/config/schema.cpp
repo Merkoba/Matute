@@ -368,7 +368,8 @@ constexpr std::array kSpecs = {
         .field = &Settings::backgroundAnimation,
         .choices = kBackgroundAnimations,
         .doc = "An animated background behind every tab, seen through the terminals (drawn with "
-               "OpenGL). \"off\" keeps the plain, opaque terminal background."_L1,
+               "OpenGL). \"off\" keeps the plain, opaque terminal background. \"random\" picks one "
+               "and fades to another every background.rotate-minutes."_L1,
     },
     SettingSpec{
         .table = "background"_L1,
@@ -397,11 +398,45 @@ constexpr std::array kSpecs = {
     },
     SettingSpec{
         .table = "background"_L1,
+        .key = "hue"_L1,
+        .field = &Settings::backgroundHue,
+        .minimum = 0,
+        .maximum = 360,
+        .doc = "Turns every color of the animation around the color wheel by this many degrees: "
+               "120 makes reds green and greens blue, 180 gives the opposite colors."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "saturation"_L1,
+        .field = &Settings::backgroundSaturation,
+        .minimum = 0,
+        .maximum = 2,
+        .doc = "How colorful the animation is: 0 is black and white, 1 its own colors, above 1 more vivid."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
         .key = "pause-unfocused"_L1,
         .field = &Settings::backgroundPauseUnfocused,
         .doc = "Hold the animation still while the Matute window isn't focused, to save power. "
                "false keeps it moving while you work in another window beside it. It always "
                "stops while the window is minimized or hidden."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "rotate-minutes"_L1,
+        .field = &Settings::backgroundRotateMinutes,
+        .minimum = 0,
+        .maximum = 1440,
+        .doc = "With animation = \"random\", how many minutes each animation stays before it fades "
+               "to another one. 0 keeps the one picked when Matute started."_L1,
+    },
+    SettingSpec{
+        .table = "background"_L1,
+        .key = "rotate-set"_L1,
+        .field = &Settings::backgroundRotateSet,
+        .choices = kBackgroundPresets,
+        .doc = "The animations \"random\" picks from, like [\"drift\", \"mist\", \"aurora\"]. "
+               "An empty list means all of them."_L1,
     },
 
 };
@@ -541,6 +576,17 @@ QString describeType(const SettingSpec& spec)
         [&](auto member) -> QString {
             using T = std::remove_cvref_t<decltype(std::declval<Settings>().*member)>;
 
+            // "plasma", "drift", ...
+            const auto quotedChoices = [&spec] {
+                QStringList items;
+
+                for (const QLatin1StringView choice : spec.choices) {
+                    items.append(QStringLiteral("\"%1\"").arg(choice));
+                }
+
+                return items.join(QStringLiteral(", "));
+            };
+
             if constexpr (std::is_same_v<T, bool>) {
                 return QStringLiteral("true or false");
             } else if constexpr (std::is_same_v<T, int>) {
@@ -552,13 +598,13 @@ QString describeType(const SettingSpec& spec)
                     return QStringLiteral("a string");
                 }
 
-                QStringList quotedChoices;
-
-                for (const QLatin1StringView choice : spec.choices) {
-                    quotedChoices.append(QStringLiteral("\"%1\"").arg(choice));
+                return QStringLiteral("one of ") + quotedChoices();
+            } else if constexpr (std::is_same_v<T, QStringList>) {
+                if (spec.choices.empty()) {
+                    return QStringLiteral("a list of strings");
                 }
 
-                return QStringLiteral("one of ") + quotedChoices.join(QStringLiteral(", "));
+                return QStringLiteral("a list of any of ") + quotedChoices();
             } else if constexpr (std::is_same_v<T, Rgba>) {
                 return QStringLiteral("a color (\"#rrggbb\" or \"#rrggbbaa\")");
             } else if constexpr (std::is_same_v<T, Palette>) {
@@ -591,6 +637,14 @@ QString formatValue(const SettingSpec& spec, const Settings& settings)
                 return formatNumber(value);
             } else if constexpr (std::is_same_v<T, QString>) {
                 return quoted(value);
+            } else if constexpr (std::is_same_v<T, QStringList>) {
+                QStringList items;
+
+                for (const QString& item : value) {
+                    items.append(quoted(item));
+                }
+
+                return QLatin1Char('[') + items.join(QStringLiteral(", ")) + QLatin1Char(']');
             } else if constexpr (std::is_same_v<T, Rgba>) {
                 return quoted(formatColor(value));
             } else if constexpr (std::is_same_v<T, Buttons>) {

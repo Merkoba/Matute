@@ -87,6 +87,10 @@ QByteArray serializeSession(const SavedSession& session)
             object.insert(QStringLiteral("icon"), tab.icon);
         }
 
+        if (!tab.background.isEmpty()) {
+            object.insert(QStringLiteral("background"), tab.background);
+        }
+
         if (!tab.history.isEmpty()) {
             object.insert(QStringLiteral("history"), QJsonArray::fromStringList(tab.history));
         }
@@ -183,11 +187,13 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
         // A color is a nicety too: an unknown one leaves the tab automatic.
         const QString color = object.value(QLatin1String("color")).toString();
         const QString icon = object.value(QLatin1String("icon")).toString();
+        const QString background = object.value(QLatin1String("background")).toString();
 
         out.tabs.push_back(SavedTab{
             .name = name.toString(),
             .color = protocol::isTabColor(color) ? color : QString(),
             .icon = protocol::isTabIcon(icon) ? icon : QString(),
+            .background = protocol::isTabBackground(background) ? background : QString(),
             .layout = std::move(*layout),
             .history = history,
             .subtab = subtab,

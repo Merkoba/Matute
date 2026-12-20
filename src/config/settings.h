@@ -9,11 +9,14 @@
 
 #include <QLatin1StringView>
 #include <QString>
+#include <QStringList>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace matute::config {
@@ -136,7 +139,11 @@ struct Settings {
     double backgroundOpacity = 0.7;
     double backgroundSpeed = 1.0;
     double backgroundBrightness = 0.7;
+    double backgroundHue = 0.0;
+    double backgroundSaturation = 1.0;
     bool backgroundPauseUnfocused = false;
+    double backgroundRotateMinutes = 10.0;
+    QStringList backgroundRotateSet;
 
     // [layouts.<id>], in file order. Not in the schema table: they are
     // named by the user and checked by config_file.cpp itself.
@@ -196,10 +203,12 @@ inline constexpr std::array kTabBellModes = {
     QLatin1StringView("sticky"),
 };
 
-// The background.animation values: "off", then the animated presets the GUI
+// The background.animation values: "off", "random" (one of the presets,
+// changed every background.rotate-minutes), then the animated presets the GUI
 // draws behind the terminals (client/background_view.cpp has one shader per name).
 inline constexpr std::array kBackgroundAnimations = {
     QLatin1StringView("off"),
+    QLatin1StringView("random"),
     QLatin1StringView("plasma"),
     QLatin1StringView("drift"),
     QLatin1StringView("ink"),
@@ -211,7 +220,24 @@ inline constexpr std::array kBackgroundAnimations = {
     QLatin1StringView("mist"),
     QLatin1StringView("mandala"),
     QLatin1StringView("acid"),
+    QLatin1StringView("waves"),
+    QLatin1StringView("cells"),
+    QLatin1StringView("hex"),
+    QLatin1StringView("silk"),
+    QLatin1StringView("tunnel"),
+    QLatin1StringView("lava"),
 };
+
+// The presets alone: kBackgroundAnimations without "off" and "random".
+inline constexpr std::span<const QLatin1StringView> kBackgroundPresets = std::span(kBackgroundAnimations).subspan(2);
+
+// True for one of kBackgroundAnimations (exact case).
+[[nodiscard]] inline bool isBackgroundAnimation(QStringView name)
+{
+    return std::ranges::any_of(kBackgroundAnimations, [name](QLatin1StringView animation) {
+        return name == animation;
+    });
+}
 
 // "#rrggbb" or "#rrggbbaa" (case-insensitive) to a color; nullopt otherwise.
 std::optional<Rgba> parseColor(QStringView text);

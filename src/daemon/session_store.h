@@ -34,6 +34,9 @@ struct SavedTab {
     // One character (protocol::isTabIcon); empty for the automatic icon.
     QString icon = {}; // NOLINT(readability-redundant-member-init)
 
+    // protocol::isTabBackground; empty for the GUI's own background.
+    QString background = {}; // NOLINT(readability-redundant-member-init)
+
     // The split tree with its current ratios. Panes carry their directory
     // (absolute) and the focus flag; exec panes also their command and hold.
     protocol::LayoutTemplate layout;

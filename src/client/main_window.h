@@ -179,6 +179,10 @@ public:
     // other change. A file with errors refuses the save (the banner says why).
     void setBackgroundAnimation(const QString& animation);
 
+    // Action::NextBackground: the preset after the current one, like the
+    // switcher's arrow; with "random", another pick.
+    void nextBackground();
+
     // The color theme menu (main menu or Action::ColorTheme): the default
     // theme, then a submenu per group of built-in colors.theme values, the
     // current one checked and highlighted, opened where the main menu

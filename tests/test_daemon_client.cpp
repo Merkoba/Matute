@@ -18,6 +18,7 @@
 #include "client/pane_frame.h"
 #include "client/popup_menu.h"
 #include "client/settings_store.h"
+#include "client/background_switcher.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
@@ -277,6 +278,7 @@ private Q_SLOTS:
     void focusedDoneIsAcknowledged();
     void stickyTabBell();
     void colorThemeMenuPreviews();
+    void tabBackgroundFollowsTheActiveTab();
     void colorThemeMenuSaves();
     void desktopNotifications();
     void notifierBookkeeping();
@@ -2689,6 +2691,61 @@ void TestDaemonClient::goBackPrefersAttention()
 // The Color Theme menu by keyboard: a theme highlighted in a group's submenu
 // shows in the terminal at once without being saved, and the saved colors
 // return when the highlight leaves or the menu closes.
+// A tab's own background (the tab menu's Background) stands in for the
+// setting while that tab is the active one; its subtabs share it unless
+// they have their own.
+void TestDaemonClient::tabBackgroundFollowsTheActiveTab()
+{
+    namespace theme = matute::client::theme;
+    using matute::client::Action;
+
+    // Not shown: the offscreen platform has no OpenGL for the background.
+    matute::client::MainWindow window;
+    window.resize(900, 500);
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const matute::protocol::Layout& layout = window.currentLayout();
+    const std::size_t tabs = layout.tabs.size();
+    const matute::protocol::TabId first = layout.activeTab;
+    const QString setting = theme::settings().backgroundAnimation;
+    QVERIFY(theme::tabBackground().isEmpty());
+
+    Q_EMIT window.tabList().backgroundRequested(first, QStringLiteral("mist"));
+    QTRY_COMPARE_WITH_TIMEOUT(theme::tabBackground(), QStringLiteral("mist"), 5000);
+    QCOMPARE(theme::backgroundAnimation(), QStringLiteral("mist"));
+    QVERIFY(theme::backgroundAnimated());
+    QCOMPARE(window.sidebar().backgroundSwitcher()->label(), QStringLiteral("Tab · Mist"));
+    QCOMPARE(theme::settings().backgroundAnimation, setting);
+
+    // Another tab shows the setting again.
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), tabs + 1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(theme::tabBackground().isEmpty(), 5000);
+    QCOMPARE(theme::backgroundAnimation(), setting);
+
+    // Back on the first one, and in a subtab of it.
+    Q_EMIT window.tabList().activateRequested(first);
+    QTRY_COMPARE_WITH_TIMEOUT(theme::tabBackground(), QStringLiteral("mist"), 5000);
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), tabs + 2, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.activeTab != first, 5000);
+    const matute::protocol::TabId subtab = layout.activeTab;
+    QCOMPARE(theme::tabBackground(), QStringLiteral("mist"));
+
+    // The subtab's own wins, "off" included: a plain tab among animated ones.
+    Q_EMIT window.tabList().backgroundRequested(subtab, QStringLiteral("off"));
+    QTRY_COMPARE_WITH_TIMEOUT(theme::tabBackground(), QStringLiteral("off"), 5000);
+    QVERIFY(!theme::backgroundAnimated());
+    QCOMPARE(theme::terminalBackgroundAlpha(), 1.0);
+    QCOMPARE(window.sidebar().backgroundSwitcher()->label(), QStringLiteral("Tab · Off"));
+
+    // Default again: the parent's, then the setting.
+    Q_EMIT window.tabList().backgroundRequested(subtab, QString());
+    QTRY_COMPARE_WITH_TIMEOUT(theme::tabBackground(), QStringLiteral("mist"), 5000);
+    Q_EMIT window.tabList().backgroundRequested(first, QString());
+    QTRY_VERIFY_WITH_TIMEOUT(theme::tabBackground().isEmpty(), 5000);
+}
+
 void TestDaemonClient::colorThemeMenuPreviews()
 {
     using matute::client::theme::settings;

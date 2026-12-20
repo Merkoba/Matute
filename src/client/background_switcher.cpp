@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 namespace matute::client {
@@ -44,25 +45,48 @@ constexpr std::array kSwatches = {
     Swatch{QLatin1StringView("mist"), 0xFFC06080, 0xFF1A2050},
     Swatch{QLatin1StringView("mandala"), 0xFFFFC030, 0xFF9030FF},
     Swatch{QLatin1StringView("acid"), 0xFF7CFF3C, 0xFFFF3090},
+    Swatch{QLatin1StringView("waves"), 0xFF40A0B8, 0xFF0C2048},
+    Swatch{QLatin1StringView("cells"), 0xFF58B8CC, 0xFF4C1C5C},
+    Swatch{QLatin1StringView("hex"), 0xFF3C8CE0, 0xFF10203C},
+    Swatch{QLatin1StringView("silk"), 0xFF6C7CFF, 0xFFD060C0},
+    Swatch{QLatin1StringView("tunnel"), 0xFF40D0C0, 0xFFC040E0},
+    Swatch{QLatin1StringView("lava"), 0xFFF29A33, 0xFF8A1A4C},
 };
 
-static_assert(kSwatches.size() + 1 == config::kBackgroundAnimations.size(), "one swatch per background.animation value except \"off\"");
+static_assert(kSwatches.size() == config::kBackgroundPresets.size(), "one swatch per background.animation preset");
 
-// The animated presets (background.animation values except "off"), in order.
+constexpr QLatin1StringView kRandom("random");
+
+// The animated presets (background.animation values except "off" and "random"), in order.
 std::vector<QString> presets()
 {
     std::vector<QString> out;
 
-    for (const QLatin1StringView name : config::kBackgroundAnimations) {
-        if (name != QLatin1StringView("off")) {
-            out.emplace_back(name);
-        }
+    for (const QLatin1StringView name : config::kBackgroundPresets) {
+        out.emplace_back(name);
     }
 
     return out;
 }
 
-// A small round swatch: the preset's gradient, or an empty ring for "off".
+// A swatch color as the animation shows it: background.hue and
+// background.saturation applied (close to what the shader does).
+QColor tinted(QRgb rgb)
+{
+    const config::Settings& settings = theme::settings();
+    const QColor color = theme::color(rgb).toHsv();
+
+    // A grey has no hue (-1); it stays grey.
+    if (color.hsvHue() < 0) {
+        return color;
+    }
+
+    const int hue = (color.hsvHue() + static_cast<int>(std::lround(settings.backgroundHue))) % 360;
+    return QColor::fromHsvF(static_cast<float>(hue) / 360.0F, static_cast<float>(std::clamp(color.hsvSaturationF() * settings.backgroundSaturation, 0.0, 1.0)), color.valueF());
+}
+
+// A small round swatch: the preset's gradient, or an empty ring for "off"
+// (and for "random" before it has a preset).
 void paintSwatch(QPainter& painter, const QRectF& rect, const QString& animation)
 {
     const auto* swatch = std::ranges::find_if(kSwatches, [&](const Swatch& candidate) {
@@ -78,8 +102,8 @@ void paintSwatch(QPainter& painter, const QRectF& rect, const QString& animation
         painter.drawEllipse(rect.adjusted(1, 1, -1, -1));
     } else {
         QLinearGradient gradient(rect.topLeft(), rect.bottomRight());
-        gradient.setColorAt(0, theme::color(swatch->from));
-        gradient.setColorAt(1, theme::color(swatch->to));
+        gradient.setColorAt(0, tinted(swatch->from));
+        gradient.setColorAt(1, tinted(swatch->to));
         painter.setPen(Qt::NoPen);
         painter.setBrush(gradient);
         painter.drawEllipse(rect);
@@ -94,8 +118,9 @@ void paintSwatch(QPainter& painter, const QRectF& rect, const QString& animation
 // fills on hover like the sidebar's other buttons.
 class PresetButton : public QAbstractButton {
 public:
-    explicit PresetButton(QWidget* parent)
+    explicit PresetButton(BackgroundSwitcher* parent)
         : QAbstractButton(parent)
+        , m_switcher(parent)
         , m_hover(new HoverFader(this))
     {
         setCursor(Qt::PointingHandCursor);
@@ -117,7 +142,7 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const QString animation = theme::settings().backgroundAnimation;
+        const QString animation = m_switcher->current();
         const bool off = !theme::backgroundAnimated();
         QColor fill = theme::color(theme::kBgHover);
         fill.setAlphaF(static_cast<float>(m_menuOpen ? 1.0 : m_hover->value()));
@@ -132,7 +157,7 @@ protected:
 
         // Swatch and name, centered together.
         const QFont font = theme::uiFont(theme::kUiTextPx, off ? QFont::Normal : QFont::Medium);
-        const QString text = BackgroundSwitcher::title(animation);
+        const QString text = m_switcher->label();
         const qreal textWidth = QFontMetricsF(font).horizontalAdvance(text);
         const qreal gap = 8;
         const qreal left = std::max(4.0, (width() - (kSwatchSize + gap + textWidth)) / 2.0);
@@ -157,6 +182,7 @@ protected:
     }
 
 private:
+    BackgroundSwitcher* m_switcher;
     HoverFader* m_hover;
     bool m_menuOpen = false;
 };
@@ -219,6 +245,31 @@ QString BackgroundSwitcher::title(const QString& animation)
     return animation.left(1).toUpper() + animation.mid(1);
 }
 
+QString BackgroundSwitcher::current() const
+{
+    const QString& animation = theme::backgroundAnimation();
+    return animation == kRandom && !m_shownPreset.isEmpty() ? m_shownPreset : animation;
+}
+
+QString BackgroundSwitcher::label() const
+{
+    const QString& animation = theme::backgroundAnimation();
+    const QString preset = current();
+
+    // The active tab's own background, not the setting the arrows change.
+    if (!theme::tabBackground().isEmpty()) {
+        return QStringLiteral("Tab · %1").arg(title(preset));
+    }
+
+    return preset == animation ? title(animation) : QStringLiteral("%1 · %2").arg(title(animation), title(preset));
+}
+
+void BackgroundSwitcher::setShownPreset(const QString& preset)
+{
+    m_shownPreset = preset;
+    m_preset->update();
+}
+
 void BackgroundSwitcher::refresh()
 {
     m_preset->update();
@@ -233,14 +284,17 @@ void BackgroundSwitcher::step(int steps)
     }
 
     const auto count = static_cast<std::ptrdiff_t>(names.size());
-    const auto current = std::ranges::find(names, theme::settings().backgroundAnimation);
+    // The setting is what changes, also on a tab that shows its own.
+    const QString& setting = theme::settings().backgroundAnimation;
+    const auto shown = std::ranges::find(names, theme::tabBackground().isEmpty() ? current() : setting);
     std::ptrdiff_t index = 0;
 
-    // From "off", the first step lands on the first (or the last) preset.
-    if (current == names.end()) {
+    // From "off", the first step lands on the first (or the last) preset;
+    // from "random", beside the preset it is showing.
+    if (shown == names.end()) {
         index = steps > 0 ? 0 : count - 1;
     } else {
-        index = ((std::distance(names.begin(), current) + steps) % count + count) % count;
+        index = ((std::distance(names.begin(), shown) + steps) % count + count) % count;
     }
 
     Q_EMIT animationRequested(names.at(static_cast<std::size_t>(index)));
@@ -268,6 +322,7 @@ void BackgroundSwitcher::openMenu(bool animate)
     };
 
     add(QStringLiteral("off"));
+    add(kRandom);
     items.push_back(MenuItem::line());
 
     for (const QString& name : presets()) {

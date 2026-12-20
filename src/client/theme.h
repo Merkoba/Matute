@@ -148,7 +148,16 @@ inline constexpr int kIconSize = 16;
 const config::Settings& settings();
 void setSettings(const config::Settings& settings);
 
-// An animated background is drawn behind the terminals (background.animation
+// The active tab's own background (tab.set_background; a subtab's may be
+// its parent's): a background.animation value that stands in for the
+// setting while that tab shows. Empty for none. MainWindow keeps it.
+const QString& tabBackground();
+void setTabBackground(const QString& animation);
+
+// The background.animation in effect: tabBackground(), else the setting.
+const QString& backgroundAnimation();
+
+// An animated background is drawn behind the terminals (backgroundAnimation()
 // isn't "off").
 bool backgroundAnimated();
 

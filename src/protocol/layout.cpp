@@ -342,6 +342,10 @@ QJsonObject toJson(const Layout& layout)
             object.insert(QStringLiteral("icon"), tab.icon);
         }
 
+        if (!tab.background.isEmpty()) {
+            object.insert(QStringLiteral("background"), tab.background);
+        }
+
         if (tab.parent != 0) {
             object.insert(QStringLiteral("parent"), static_cast<qint64>(tab.parent));
         }
@@ -386,10 +390,11 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         auto focused = requireId(tabObject, QLatin1StringView("focused_pane"));
         auto color = optionalString(tabObject, QLatin1StringView("color"), 64);
         auto icon = optionalString(tabObject, QLatin1StringView("icon"), 64);
+        auto background = optionalString(tabObject, QLatin1StringView("background"), 64);
         auto parent = optionalInt(tabObject, QLatin1StringView("parent"), 0, kMaxSafeInteger);
         auto collapsed = optionalBool(tabObject, QLatin1StringView("collapsed"), false);
 
-        if (!id || !name || !custom || !focused || !color || !icon || !parent || !collapsed) {
+        if (!id || !name || !custom || !focused || !color || !icon || !background || !parent || !collapsed) {
             return std::unexpected(QStringLiteral("invalid tab"));
         }
 
@@ -413,6 +418,10 @@ std::expected<Layout, QString> layoutFromJson(const QJsonObject& object)
         // Likewise an icon that isn't one: the automatic icon shows.
         if (icon->has_value() && isTabIcon(**icon)) {
             tab.icon = **icon;
+        }
+
+        if (background->has_value() && isTabBackground(**background)) {
+            tab.background = **background;
         }
 
         // A subtab comes right after its parent or another subtab of it, and
@@ -818,6 +827,15 @@ bool isTabColor(QStringView name)
     return std::ranges::any_of(kTabColors, [name](QLatin1StringView color) {
         return name == color;
     });
+}
+
+bool isTabBackground(QStringView name)
+{
+    const bool wellFormed = std::ranges::all_of(name, [](QChar c) {
+        return (c >= u'a' && c <= u'z') || (c >= u'0' && c <= u'9') || c == u'-';
+    });
+
+    return !name.isEmpty() && name.size() <= 32 && wellFormed;
 }
 
 bool isTabIcon(QStringView icon)

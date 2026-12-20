@@ -41,6 +41,7 @@ inline constexpr QLatin1StringView kTabCloseInfo{"tab.close_info"};
 inline constexpr QLatin1StringView kTabRename{"tab.rename"};
 inline constexpr QLatin1StringView kTabSetColor{"tab.set_color"};
 inline constexpr QLatin1StringView kTabSetIcon{"tab.set_icon"};
+inline constexpr QLatin1StringView kTabSetBackground{"tab.set_background"};
 inline constexpr QLatin1StringView kTabMove{"tab.move"};
 inline constexpr QLatin1StringView kTabSetParent{"tab.set_parent"};
 inline constexpr QLatin1StringView kTabSetCollapsed{"tab.set_collapsed"};

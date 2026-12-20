@@ -2089,6 +2089,41 @@ std::vector<MenuItem> TabList::colorItems(protocol::TabId tab)
     return items;
 }
 
+std::vector<MenuItem> TabList::backgroundItems(protocol::TabId tab)
+{
+    const int index = indexOf(tab);
+    const QString current = index >= 0 ? tabAt(index).background : QString();
+    const std::vector<protocol::TabId> targets = inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab};
+
+    const auto item = [this, targets, current](const QString& label, const QString& background) {
+        return MenuItem{
+            .label = label,
+            .run =
+                [this, targets, background] {
+                    for (const protocol::TabId target : targets) {
+                        Q_EMIT backgroundRequested(target, background);
+                    }
+                },
+            .checked = current == background,
+        };
+    };
+
+    // Default is the background.animation setting, like every other tab.
+    std::vector<MenuItem> items = {item(QStringLiteral("Default"), QString()), MenuItem::line()};
+
+    for (const QLatin1StringView entry : config::kBackgroundAnimations) {
+        // "off" and "random" come first, then the presets under a line.
+        if (entry == config::kBackgroundPresets.front()) {
+            items.push_back(MenuItem::line());
+        }
+
+        const QString name = entry;
+        items.push_back(item(name.left(1).toUpper() + name.mid(1), name));
+    }
+
+    return items;
+}
+
 void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate)
 {
     std::vector<MenuItem> items = {
@@ -2102,6 +2137,10 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
         MenuItem{
             .label = QStringLiteral("Color"),
             .submenu = colorItems(tab),
+        },
+        MenuItem{
+            .label = QStringLiteral("Background"),
+            .submenu = backgroundItems(tab),
         },
         MenuItem{
             .label = QStringLiteral("Icon…"),

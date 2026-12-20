@@ -573,6 +573,28 @@ void TestLayout::jsonTabIcon()
     json.insert(QStringLiteral("tabs"), tabs);
     QVERIFY(!layoutFromJson(json).has_value());
 
+    // A background is kept by name; "" (the GUI's own) is left out, and
+    // something that isn't a name counts as none.
+    first.remove(QStringLiteral("icon"));
+    first.insert(QStringLiteral("background"), QStringLiteral("mist"));
+    tabs.replace(0, first);
+    json.insert(QStringLiteral("tabs"), tabs);
+    const auto themed = layoutFromJson(json);
+    QVERIFY(themed.has_value());
+    QCOMPARE(themed->tabs.at(0).background, QStringLiteral("mist"));
+    QCOMPARE(toJson(*themed).value(QLatin1String("tabs")).toArray().at(0).toObject().value(QLatin1String("background")).toString(), QStringLiteral("mist"));
+    QVERIFY(!toJson(layout).value(QLatin1String("tabs")).toArray().at(0).toObject().contains(QLatin1String("background")));
+    first.insert(QStringLiteral("background"), QStringLiteral("Not A Name"));
+    tabs.replace(0, first);
+    json.insert(QStringLiteral("tabs"), tabs);
+    QVERIFY(layoutFromJson(json)->tabs.at(0).background.isEmpty());
+    QVERIFY(isTabBackground(u"random"));
+    QVERIFY(isTabBackground(u"some-preset-2"));
+    QVERIFY(!isTabBackground(u""));
+    QVERIFY(!isTabBackground(u"Mist"));
+    QVERIFY(!isTabBackground(u"a b"));
+    QVERIFY(!isTabBackground(QString(33, QLatin1Char('a'))));
+
     // One visible character: a letter, a symbol-font glyph (private use),
     // an emoji; not blank, invisible or several.
     QVERIFY(isTabIcon(u"J"));

@@ -75,6 +75,11 @@ public:
     // Rebuilds pages, splits and views from the daemon's layout.
     void applyLayout(const protocol::Layout& layout);
 
+    // theme::tabBackground() changed (another tab is active, or the tab got
+    // another background): fades to it, and re-renders the terminals when
+    // they go between opaque and translucent.
+    void tabBackgroundChanged();
+
     // Routes a screen update to the view showing its pane.
     void applyUpdate(const protocol::ScreenUpdate& update) const;
 
@@ -82,7 +87,8 @@ public:
     void resendSizes();
 
     // Every view re-renders with the current settings (theme::settings()).
-    void applySettings();
+    // quickFade: a changed background fades in fast (tabBackgroundChanged).
+    void applySettings(bool quickFade = false);
 
     // Every view fetches its scrollback again (TerminalView::refetchHistory).
     void refetchHistory();
@@ -175,6 +181,9 @@ public:
 Q_SIGNALS:
     void actionRequested(matute::client::Action action);
 
+    // The animated background draws another preset (empty: there is none).
+    void backgroundPresetChanged(const QString& preset);
+
     // The user clicked into a pane that isn't the focused one.
     void focusRequested(matute::protocol::PaneId pane);
 
@@ -220,8 +229,10 @@ private:
 
     void updateVisibility();
 
-    // Creates or removes the animated background for background.animation.
-    void updateBackground();
+    // Creates the animated background once the animation in effect, or some
+    // tab's own background, needs it (it then stays for good, hidden while
+    // nothing is animated), and has it show theme::backgroundAnimation().
+    void updateBackground(bool quickFade = false);
 
     // Shows headers (a zoomed pane keeps its own), dims unfocused panes and
     // marks attention panes in split tabs.
@@ -235,9 +246,13 @@ private:
     QStackedWidget* m_stack;
     QWidget* m_empty;
 
-    // Only while background.animation is on (a GL widget switches the
-    // window to GPU composition, so it isn't created otherwise).
+    // Null until an animated background is first needed (a GL widget
+    // switches the window to GPU composition, so it isn't created before);
+    // kept from then on, hidden while nothing is animated.
     BackgroundView* m_background = nullptr;
+
+    // theme::terminalBackgroundAlpha() the views last rendered with.
+    double m_appliedAlpha = 1.0;
 
     // Holds widgets taken out of a splitter until they are placed again or deleted.
     QWidget* m_parking;

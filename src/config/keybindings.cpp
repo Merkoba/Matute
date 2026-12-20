@@ -277,6 +277,14 @@ constexpr std::array kActions = {
         .doc = "The menu of built-in terminal color schemes (colors.theme; also in the main menu)."_L1,
     },
     ActionSpec{
+        .action = Action::NextBackground,
+        .name = "next-background"_L1,
+        .label = "Next Background"_L1,
+        .defaultKey = {},
+        .doc = "The next background animation (background.animation). With \"random\" it picks another one now "
+               "and stays random."_L1,
+    },
+    ActionSpec{
         .action = Action::Layouts,
         .name = "layouts"_L1,
         .label = "Layouts"_L1,

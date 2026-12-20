@@ -787,6 +787,32 @@ void TestSettingsWindow::backgroundSwitcherWritesTheFile()
         QTest::mouseClick(arrows.at(0), Qt::LeftButton);
         QCOMPARE(theme::settings().backgroundAnimation, QString(config::kBackgroundAnimations.back()));
 
+        // "Random" names the preset it is showing, and the arrows step
+        // from that one to a fixed preset.
+        window.setBackgroundAnimation(QStringLiteral("random"));
+        QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("random"));
+        QVERIFY(read().contains(QStringLiteral("animation = \"random\"")));
+        switcher.setShownPreset(QStringLiteral("drift"));
+        QCOMPARE(switcher.label(), QStringLiteral("Random · Drift"));
+        QTest::mouseClick(arrows.at(1), Qt::LeftButton);
+        QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("ink"));
+        QCOMPARE(switcher.label(), QStringLiteral("Ink"));
+
+        // The Next Background action steps like the right arrow.
+        window.runAction(Action::NextBackground);
+        QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("stars"));
+        QVERIFY(read().contains(QStringLiteral("animation = \"stars\"")));
+
+        // With "random" it only picks again: the file keeps saying random.
+        // One preset to pick from leaves no doubt which.
+        write(QStringLiteral("background.animation = \"random\"\nbackground.rotate-set = [\"mist\"]\n"));
+        window.settingsStore().load();
+        QCOMPARE(switcher.label(), QStringLiteral("Random · Mist"));
+        window.runAction(Action::NextBackground);
+        QCOMPARE(theme::settings().backgroundAnimation, QStringLiteral("random"));
+        QCOMPARE(switcher.label(), QStringLiteral("Random · Mist"));
+        QVERIFY(read().contains(QStringLiteral("animation = \"random\"")));
+
         // The menu's Off turns it off.
         window.setBackgroundAnimation(QStringLiteral("off"));
         QVERIFY(!theme::backgroundAnimated());

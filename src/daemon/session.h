@@ -131,6 +131,10 @@ public:
     // Sets a tab's icon: one character (protocol::isTabIcon), or empty for automatic.
     std::expected<void, protocol::RpcError> setTabIcon(protocol::TabId tab, const QString& icon);
 
+    // Sets a tab's background: a name (protocol::isTabBackground), or empty
+    // for the GUI's own.
+    std::expected<void, protocol::RpcError> setTabBackground(protocol::TabId tab, const QString& background);
+
     // Moves a tab to `index` among its siblings (protocol::moveTabAmongSiblings).
     std::expected<void, protocol::RpcError> moveTab(protocol::TabId tab, std::size_t index);
     std::expected<void, protocol::RpcError> activateTab(protocol::TabId tab);
@@ -216,6 +220,9 @@ private:
 
         // One character (protocol::isTabIcon), or empty (automatic).
         QString icon;
+
+        // protocol::isTabBackground, or empty (the GUI's own).
+        QString background;
         protocol::LayoutNode root;
         protocol::PaneId focusedPane = 0;
 

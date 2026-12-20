@@ -202,6 +202,7 @@ Callers: C = GUI, T = matutectl, W = matute-web (a mirror relaying a browser).
   tab.rename          C      lambda -> Session::renameTab         TabList::renameRequested
   tab.set_color       C      lambda -> Session::setTabColor       TabList::colorRequested
   tab.set_icon        C      lambda -> Session::setTabIcon        TabList::iconRequested
+  tab.set_background  C      lambda -> Session::setTabBackground  TabList::backgroundRequested
   tab.move            C      lambda -> Session::moveTab           TabList::moveRequested, MainWindow::moveActiveTab
   tab.set_parent      C      lambda -> Session::setTabParent      TabList::parentRequested
   tab.set_collapsed   C      lambda -> Session::setTabCollapsed   TabList::collapseRequested, MainWindow::toggleGroup

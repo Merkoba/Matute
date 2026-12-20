@@ -644,6 +644,11 @@ void TerminalArea::applyLayout(const protocol::Layout& layout)
     updatePaneDecorations();
     updateVisibility();
 
+    // A tab may have come with a background of its own.
+    if (m_background == nullptr) {
+        updateBackground();
+    }
+
     if (zoomStarted) {
         Q_EMIT zoomChanged();
     }
@@ -738,9 +743,10 @@ void TerminalArea::applyUpdate(const protocol::ScreenUpdate& update) const
     }
 }
 
-void TerminalArea::applySettings()
+void TerminalArea::applySettings(bool quickFade)
 {
-    updateBackground();
+    updateBackground(quickFade);
+    m_appliedAlpha = theme::terminalBackgroundAlpha();
 
     for (const auto& [pane, frame] : m_frames) {
         frame->view()->applySettings();
@@ -765,26 +771,46 @@ void TerminalArea::refetchHistory()
     }
 }
 
-void TerminalArea::updateBackground()
+void TerminalArea::tabBackgroundChanged()
 {
-    if (!theme::backgroundAnimated()) {
-        if (m_background != nullptr) {
-            m_background->hide();
-            m_background->deleteLater();
-            m_background = nullptr;
-        }
+    // Between two animated tabs only the background changes.
+    if (theme::terminalBackgroundAlpha() != m_appliedAlpha) {
+        applySettings(true);
+    } else {
+        updateBackground(true);
+    }
+}
 
+void TerminalArea::updateBackground(bool quickFade)
+{
+    const bool animated = theme::backgroundAnimated();
+
+    // A tab with a background of its own will want the view when it
+    // shows: made ahead (at startup, with a restored session) so switching
+    // to it doesn't have to.
+    const bool wanted = animated || std::ranges::any_of(m_layout.tabs, [](const protocol::TabLayout& tab) {
+        return tab.background != QLatin1StringView("off") && config::isBackgroundAnimation(tab.background);
+    });
+
+    if (m_background == nullptr && !wanted) {
         return;
     }
 
+    // The GL widget switches the window to GPU composition for good, so
+    // once made it stays: only hidden while nothing is animated.
     if (m_background == nullptr) {
         m_background = new BackgroundView(this);
         m_background->setGeometry(rect());
         m_background->lower();
-        updateVisibility();
+        connect(m_background, &BackgroundView::presetChanged, this, &TerminalArea::backgroundPresetChanged);
     }
 
-    m_background->applySettings();
+    if (animated) {
+        m_background->applySettings(quickFade);
+    }
+
+    updateVisibility();
+    Q_EMIT backgroundPresetChanged(animated ? m_background->preset() : QString());
 }
 
 void TerminalArea::resendSizes()
@@ -947,7 +973,7 @@ void TerminalArea::updateVisibility()
 
     // Behind the terminals and the empty state, not behind a status text.
     if (m_background != nullptr) {
-        m_background->setVisible(m_status.isEmpty());
+        m_background->setVisible(m_status.isEmpty() && theme::backgroundAnimated());
     }
 
     update();

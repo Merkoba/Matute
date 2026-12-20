@@ -14,11 +14,13 @@
 #include <QOpenGLFunctions>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
+#include <QRandomGenerator>
 #include <QTimer>
 #include <QWindow>
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <utility>
 
 namespace matute::client {
@@ -38,6 +40,13 @@ constexpr double kBufferScale = 0.5;
 
 // Longest step one frame may take (after a stall, the animation doesn't jump).
 constexpr double kMaxStepSeconds = 0.1;
+
+// How long a change of preset takes to fade from the old one to the new;
+// shorter when it comes from switching tabs, which must feel immediate.
+constexpr double kFadeSeconds = 2.5;
+constexpr double kQuickFadeSeconds = 0.6;
+
+constexpr QLatin1StringView kRandom("random");
 
 // GL_RGBA16F: half-float buffers keep slow fades smooth (8 bits band and
 // leave ghosts). Not in every GL header Qt ships, so spelled out.
@@ -472,16 +481,188 @@ vec3 frame(vec2 uv)
 }
 )";
 
-// Scales the latest frame up to the widget, with brightness and dithering
-// (dark gradients band visibly on 8-bit screens without it).
+// A night sea: six rows of swells, small and slow in the distance, tall and
+// quick up close, each darker than the one behind it and lit along its crest.
+constexpr const char* kWaves = R"(
+vec3 frame(vec2 uv)
+{
+    float aspect = uResolution.x / uResolution.y;
+    float x = (uv.x - 0.5) * aspect;
+    float t = uTime * 0.3;
+    vec3 color = mix(vec3(0.05, 0.09, 0.2), vec3(0.01, 0.015, 0.05), smoothstep(0.45, 1.0, uv.y));
+
+    for (int i = 0; i < 6; ++i) {
+        float fi = float(i);
+        float depth = fi / 5.0;
+        float frequency = mix(9.0, 2.5, depth);
+        float swell = sin(x * frequency + t * (0.6 + depth) + fi * 2.3) + 0.5 * sin(x * frequency * 2.3 - t * (0.9 + depth) + fi * 5.1);
+        float below = mix(0.52, 0.06, depth) + mix(0.012, 0.045, depth) * swell - uv.y;
+        vec3 layer = mix(vec3(0.05, 0.16, 0.26), vec3(0.01, 0.03, 0.07), depth);
+
+        // Light along the crest, fading down the wave's face.
+        layer += vec3(0.25, 0.5, 0.6) * exp(-max(below, 0.0) * mix(90.0, 30.0, depth)) * 0.35;
+        color = mix(color, layer, smoothstep(0.0, 0.004, below));
+    }
+
+    return color;
+}
+)";
+
+// Living cells: a Voronoi pattern whose points wander slowly. Each cell has
+// its own tint and breathes at its own pace; the walls between them glow.
+constexpr const char* kCells = R"(
+vec3 frame(vec2 uv)
+{
+    vec2 p = (uv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0) * 4.0;
+    float t = uTime * 0.15;
+    vec2 cell = floor(p);
+    float nearest = 8.0;
+    float second = 8.0;
+    float id = 0.0;
+
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            vec2 n = cell + vec2(float(i), float(j));
+            float h = hash(n);
+            vec2 point = n + 0.5 + 0.4 * vec2(sin(t * (0.6 + h) + h * 40.0), cos(t * (0.5 + fract(h * 7.3)) + h * 23.0));
+            float d = length(p - point);
+
+            if (d < nearest) {
+                second = nearest;
+                nearest = d;
+                id = h;
+            } else if (d < second) {
+                second = d;
+            }
+        }
+    }
+
+    // 0 on the wall between the two nearest points, growing into the cell.
+    float inside = second - nearest;
+    vec3 tint = mix(vec3(0.05, 0.2, 0.3), vec3(0.3, 0.1, 0.35), id);
+    vec3 color = tint * (0.25 + 0.5 * smoothstep(0.0, 0.9, inside)) * (0.6 + 0.4 * sin(t * 2.0 + id * 30.0));
+    return color + vec3(0.35, 0.7, 0.8) * exp(-inside * inside * 600.0) * 0.35;
+}
+)";
+
+// A honeycomb: hexagons that light up and fade, each at its own pace, with
+// a slow wave of light spreading out from the middle and faint outlines.
+constexpr const char* kHex = R"(
+vec3 frame(vec2 uv)
+{
+    vec2 p = (uv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0) * 9.0;
+    float t = uTime;
+
+    // Two offset rectangular grids give the hexagons' centers: the nearer
+    // of the two is this point's hexagon.
+    const vec2 kStep = vec2(1.0, 1.7320508);
+    vec2 a = mod(p, kStep) - kStep * 0.5;
+    vec2 b = mod(p - kStep * 0.5, kStep) - kStep * 0.5;
+    vec2 g = dot(a, a) < dot(b, b) ? a : b;
+
+    // The center as whole numbers, so every pixel of a hexagon hashes alike.
+    vec2 id = floor(vec2((p.x - g.x) * 2.0, (p.y - g.y) / 0.8660254) + 0.5);
+    float h = hash(id * 0.37 + 3.1);
+
+    // 0 on the hexagon's border, 0.5 at its center.
+    vec2 q = abs(g);
+    float inside = 0.5 - max(dot(q, vec2(0.5, 0.8660254)), q.x);
+    float pulse = pow(0.5 + 0.5 * sin(t * (0.2 + 0.5 * h) + h * 50.0), 4.0);
+    float wave = 0.5 + 0.5 * sin(length(id) * 0.35 - t * 0.4);
+    vec3 tint = hue(0.55 + 0.15 * h + t * 0.005);
+    vec3 color = vec3(0.01, 0.015, 0.03) + tint * (pulse * 0.35 + wave * 0.08) * smoothstep(0.0, 0.08, inside);
+    return color + tint * (1.0 - smoothstep(0.0, 0.04, inside)) * 0.12;
+}
+)";
+
+// Silk: a dozen fine glowing threads that wave together across the screen,
+// spreading apart and gathering again, with the previous frame blended in
+// so they leave a soft blur.
+constexpr const char* kSilk = R"(
+vec3 frame(vec2 uv)
+{
+    vec2 c = (uv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0);
+    float t = uTime * 0.2;
+    vec3 color = vec3(0.01, 0.01, 0.03);
+
+    for (int i = 0; i < 12; ++i) {
+        float fi = float(i);
+        float phase = fi * 0.17;
+        float y = 0.28 * sin(c.x * 1.6 + t + phase * 3.0) * sin(t * 0.31 + phase * 2.0);
+        y += 0.12 * sin(c.x * 3.7 - t * 0.7 + phase * 5.0) + (fi - 5.5) * 0.012;
+        float d = c.y - y;
+        color += hue(0.6 + phase * 0.25 + t * 0.03) * (exp(-d * d * 9000.0) * 0.22 + exp(-d * d * 150.0) * 0.025);
+    }
+
+    return mix(min(color, vec3(0.9)), texture2D(uPrev, uv).rgb, pow(0.8, uStep));
+}
+)";
+
+// A tunnel: rings and eight spokes on its wall slide toward you, the spokes
+// twisting along the way, colored by depth and dark at the far end.
+constexpr const char* kTunnel = R"(
+vec3 frame(vec2 uv)
+{
+    vec2 c = (uv - 0.5) * vec2(uResolution.x / uResolution.y, 1.0);
+    float t = uTime * 0.15;
+    float r = length(c) + 0.0001;
+    float depth = 1.2 / r + t * 3.0;
+    float around = atan(c.y, c.x) / kTau * 8.0 + sin(depth * 0.08 + t) * 0.8;
+    float rings = smoothstep(0.38, 0.5, abs(fract(depth) - 0.5));
+    float spokes = smoothstep(0.38, 0.5, abs(fract(around) - 0.5));
+    vec3 color = hue(depth * 0.02 + t * 0.1) * (max(rings, spokes) * 0.45 + 0.05);
+
+    // The far end packs the rings tighter than pixels: it fades to black.
+    return color * smoothstep(0.03, 0.4, r);
+}
+)";
+
+// A lava lamp: seven blobs rise and sink on their own paths and merge where
+// they meet (a sum of fields, cut at a threshold), warm against deep purple.
+constexpr const char* kLava = R"(
+vec3 frame(vec2 uv)
+{
+    float aspect = uResolution.x / uResolution.y;
+    vec2 c = (uv - 0.5) * vec2(aspect, 1.0);
+    float t = uTime * 0.12;
+    float field = 0.0;
+
+    for (int i = 0; i < 7; ++i) {
+        float fi = float(i);
+        vec2 position = vec2(0.44 * aspect * sin(t * (0.5 + 0.13 * fi) + fi * 2.4), 0.42 * sin(t * (0.7 + 0.09 * fi) + fi * 1.7));
+        float radius = 0.1 + 0.03 * sin(fi * 3.1);
+        vec2 d = c - position;
+        field += radius * radius / (dot(d, d) + 0.0005);
+    }
+
+    vec3 color = mix(vec3(0.04, 0.01, 0.06), vec3(0.12, 0.02, 0.1), uv.y);
+    color += vec3(0.5, 0.1, 0.3) * smoothstep(0.3, 1.0, field) * 0.25;
+    vec3 blob = mix(vec3(0.85, 0.25, 0.2), vec3(0.95, 0.6, 0.2), smoothstep(1.0, 2.5, field));
+    return mix(color, blob, smoothstep(0.9, 1.1, field) * 0.75);
+}
+)";
+
+// Scales the latest frame up to the widget, with the hue turn, saturation,
+// brightness and dithering (dark gradients band visibly on 8-bit screens
+// without it). Mid-fade, the frame is mixed over the previous preset's.
 constexpr const char* kDisplayShader = R"(
 uniform sampler2D uFrame;
+uniform sampler2D uFrom;
+uniform float uFade;
 uniform float uBrightness;
+uniform float uHue;
+uniform float uSaturation;
 varying vec2 vUv;
 
 void main()
 {
-    vec3 color = texture2D(uFrame, vUv).rgb * uBrightness;
+    vec3 color = mix(texture2D(uFrom, vUv).rgb, texture2D(uFrame, vUv).rgb, uFade);
+
+    // The hue turned around the grey axis, then pulled toward (or pushed
+    // away from) the pixel's own grey.
+    const vec3 kGrey = vec3(0.57735);
+    color = color * cos(uHue) + cross(kGrey, color) * sin(uHue) + kGrey * dot(kGrey, color) * (1.0 - cos(uHue));
+    color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, uSaturation) * uBrightness;
     float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     color += (noise - 0.5) / 255.0;
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
@@ -493,7 +674,7 @@ struct Preset {
     const char* source;
 };
 
-// One per background.animation value except "off" (config::kBackgroundAnimations).
+// One per background.animation preset (config::kBackgroundPresets).
 constexpr std::array kPresets = {
     Preset{QLatin1StringView("plasma"), kPlasma},
     Preset{QLatin1StringView("drift"), kDrift},
@@ -506,9 +687,15 @@ constexpr std::array kPresets = {
     Preset{QLatin1StringView("mist"), kMist},
     Preset{QLatin1StringView("mandala"), kMandala},
     Preset{QLatin1StringView("acid"), kAcid},
+    Preset{QLatin1StringView("waves"), kWaves},
+    Preset{QLatin1StringView("cells"), kCells},
+    Preset{QLatin1StringView("hex"), kHex},
+    Preset{QLatin1StringView("silk"), kSilk},
+    Preset{QLatin1StringView("tunnel"), kTunnel},
+    Preset{QLatin1StringView("lava"), kLava},
 };
 
-static_assert(kPresets.size() + 1 == config::kBackgroundAnimations.size(), "one shader per background.animation value except \"off\"");
+static_assert(kPresets.size() == config::kBackgroundPresets.size(), "one shader per background.animation preset");
 
 const char* presetSource(QStringView name)
 {
@@ -517,6 +704,39 @@ const char* presetSource(QStringView name)
     });
 
     return found != kPresets.end() ? found->source : nullptr;
+}
+
+// The presets "random" picks from: background.rotate-set, or all of them
+// when it is empty (or names none).
+QStringList rotation(const config::Settings& settings)
+{
+    QStringList names;
+
+    for (const Preset& preset : kPresets) {
+        if (settings.backgroundRotateSet.contains(preset.name)) {
+            names.append(preset.name);
+        }
+    }
+
+    if (!names.isEmpty()) {
+        return names;
+    }
+
+    for (const Preset& preset : kPresets) {
+        names.append(preset.name);
+    }
+
+    return names;
+}
+
+// One of names at random, other than current when there is another.
+QString pickPreset(QStringList names, const QString& current)
+{
+    if (names.size() > 1) {
+        names.removeAll(current);
+    }
+
+    return names.at(QRandomGenerator::global()->bounded(static_cast<int>(names.size())));
 }
 
 // The #version line (and precision for GLSL ES) for the current context.
@@ -579,20 +799,53 @@ BackgroundView::~BackgroundView()
     doneCurrent();
 }
 
-void BackgroundView::applySettings()
+void BackgroundView::applySettings(bool quickFade)
 {
     const config::Settings& settings = theme::settings();
-
-    if (settings.backgroundAnimation != m_preset) {
-        m_preset = settings.backgroundAnimation;
-        m_programsStale = true;
-        m_failed = false;
-    }
-
+    const QString& animation = theme::backgroundAnimation();
+    const bool random = animation == kRandom;
+    const double fadeSeconds = quickFade ? kQuickFadeSeconds : kFadeSeconds;
     m_speed = settings.backgroundSpeed;
     m_brightness = settings.backgroundBrightness;
+    m_hue = settings.backgroundHue * std::numbers::pi / 180.0;
+    m_saturation = settings.backgroundSaturation;
+
+    // "random" keeps its preset through other settings changes, unless
+    // background.rotate-set no longer has it.
+    if (random && (m_animation != kRandom || !rotation(settings).contains(m_preset))) {
+        showPreset(pickPreset(rotation(settings), m_preset), fadeSeconds);
+    } else if (!random) {
+        showPreset(animation, fadeSeconds);
+    }
+
+    m_animation = animation;
     updateRunning();
     update();
+}
+
+void BackgroundView::rotate()
+{
+    if (m_animation != kRandom) {
+        return;
+    }
+
+    showPreset(pickPreset(rotation(theme::settings()), m_preset), kFadeSeconds);
+    update();
+}
+
+void BackgroundView::showPreset(const QString& name, double fadeSeconds)
+{
+    m_rotateClock.start();
+
+    if (name == m_preset) {
+        return;
+    }
+
+    m_preset = name;
+    m_fadeSeconds = fadeSeconds;
+    m_programsStale = true;
+    m_failed = false;
+    Q_EMIT presetChanged(m_preset);
 }
 
 void BackgroundView::advance(int frames)
@@ -671,15 +924,10 @@ QSize BackgroundView::bufferSize() const
     };
 }
 
-void BackgroundView::createBuffers()
+void BackgroundView::createBuffers(QOpenGLFramebufferObject* seed)
 {
     QOpenGLFunctions* gl = context()->functions();
     const QSize size = bufferSize();
-
-    // The latest frame, scaled into the new buffers below so a resize keeps
-    // the feedback presets' trails instead of starting over from black.
-    const std::unique_ptr<QOpenGLFramebufferObject> latest = std::move(m_buffers.at(m_current));
-    m_buffers = {};
 
     QOpenGLFramebufferObjectFormat format;
 
@@ -705,8 +953,8 @@ void BackgroundView::createBuffers()
     gl->glBindTexture(GL_TEXTURE_2D, 0);
     m_current = 0;
 
-    if (latest != nullptr && QOpenGLFramebufferObject::hasOpenGLFramebufferBlit()) {
-        QOpenGLFramebufferObject::blitFramebuffer(m_buffers.at(0).get(), latest.get(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    if (seed != nullptr && QOpenGLFramebufferObject::hasOpenGLFramebufferBlit()) {
+        QOpenGLFramebufferObject::blitFramebuffer(m_buffers.at(0).get(), seed, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     }
 }
 
@@ -715,6 +963,8 @@ void BackgroundView::releaseGl()
     m_simulate.reset();
     m_display.reset();
     m_buffers = {};
+    m_fadeFrom.reset();
+    m_fade = 1;
 
     if (m_quad != nullptr) {
         m_quad->destroy();
@@ -752,7 +1002,18 @@ bool BackgroundView::ensureResources()
     if (m_programsStale) {
         m_programsStale = false;
         m_failed = !buildPrograms();
+
+        // Another preset: its last frame stays under the new one while that
+        // fades in. A held animation (speed 0) takes no steps to fade over,
+        // so it changes at once.
+        m_fadeFrom = std::move(m_buffers.at(m_current));
         m_buffers = {};
+        m_fade = 0;
+
+        if (m_failed || m_speed <= 0) {
+            m_fadeFrom.reset();
+        }
+
         updateRunning();
     }
 
@@ -760,9 +1021,17 @@ bool BackgroundView::ensureResources()
         return false;
     }
 
-    // Missing (new preset, lost context) or the widget was resized.
-    if (m_buffers[0] == nullptr || m_buffers[0]->size() != bufferSize()) {
-        createBuffers();
+    if (m_buffers[0] == nullptr) {
+        // A new preset (or a new context, with nothing to fade from). It
+        // starts from the old one's frame too, so the feedback presets grow
+        // out of that instead of out of black.
+        createBuffers(m_fadeFrom.get());
+        m_stepPending = true;
+    } else if (m_buffers[0]->size() != bufferSize()) {
+        // The widget was resized: the latest frame is scaled into the new
+        // buffers, so the feedback presets keep their trails.
+        const std::unique_ptr<QOpenGLFramebufferObject> latest = std::move(m_buffers.at(m_current));
+        createBuffers(latest.get());
         m_stepPending = true;
     }
 
@@ -789,6 +1058,15 @@ void BackgroundView::step(double seconds)
     gl->glBindTexture(GL_TEXTURE_2D, m_buffers.at(m_current)->texture());
     drawQuad(*m_simulate);
     m_current = next;
+
+    // The fade runs in real time, whatever the animation's speed.
+    if (m_fadeFrom != nullptr) {
+        m_fade += seconds / m_fadeSeconds;
+
+        if (m_fade >= 1) {
+            m_fadeFrom.reset();
+        }
+    }
 }
 
 void BackgroundView::paintGL()
@@ -821,9 +1099,23 @@ void BackgroundView::paintGL()
     m_display->bind();
     m_display->setUniformValue("uFrame", 0);
     m_display->setUniformValue("uBrightness", static_cast<GLfloat>(m_brightness));
+    m_display->setUniformValue("uHue", static_cast<GLfloat>(m_hue));
+    m_display->setUniformValue("uSaturation", static_cast<GLfloat>(m_saturation));
+
+    // Mid-fade, the previous preset's last frame under this one (eased);
+    // otherwise uFade 1 shows the latest frame alone.
+    const GLuint latest = m_buffers.at(m_current)->texture();
+    const double fade = m_fadeFrom != nullptr ? std::clamp(m_fade, 0.0, 1.0) : 1.0;
+    m_display->setUniformValue("uFrom", 1);
+    m_display->setUniformValue("uFade", static_cast<GLfloat>(fade * fade * (3.0 - (2.0 * fade))));
+    gl->glActiveTexture(GL_TEXTURE1);
+    gl->glBindTexture(GL_TEXTURE_2D, m_fadeFrom != nullptr ? m_fadeFrom->texture() : latest);
     gl->glActiveTexture(GL_TEXTURE0);
-    gl->glBindTexture(GL_TEXTURE_2D, m_buffers.at(m_current)->texture());
+    gl->glBindTexture(GL_TEXTURE_2D, latest);
     drawQuad(*m_display);
+    gl->glActiveTexture(GL_TEXTURE1);
+    gl->glBindTexture(GL_TEXTURE_2D, 0);
+    gl->glActiveTexture(GL_TEXTURE0);
     gl->glBindTexture(GL_TEXTURE_2D, 0);
 }
 
@@ -876,6 +1168,14 @@ void BackgroundView::tick()
 
     if (!m_clock.isValid()) {
         m_clock.start();
+    }
+
+    // "random" moves on once its preset has had background.rotate-minutes
+    // (0: never). Checked here, so nothing changes behind a hidden window.
+    const double rotateMinutes = theme::settings().backgroundRotateMinutes;
+
+    if (m_animation == kRandom && rotateMinutes > 0 && m_rotateClock.hasExpired(std::llround(rotateMinutes * 60'000))) {
+        rotate();
     }
 
     m_stepPending = true;

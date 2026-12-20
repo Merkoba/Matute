@@ -599,12 +599,32 @@ MainWindow (frameless QWidget)                        main_window.cpp
   up with the brightness. It steps at 30 fps while the window is exposed, focused
   or not unless `background.pause-unfocused` (checked on each timer tick;
   window events don't reliably reach child widgets).
+  A change of preset crossfades: the old preset's last frame stays as a
+  texture under the new one for a couple of seconds, and the new preset's
+  buffers start from that frame too. `"random"` is resolved inside
+  `BackgroundView` (a preset from `background.rotate-set`, changed every
+  `background.rotate-minutes` on the same timer tick); the pick is runtime
+  state, never written to the file, and reaches the switcher through
+  `TerminalArea::backgroundPresetChanged`. `background.hue` and
+  `background.saturation` are applied in the display pass, so they tint
+  every preset without touching the shaders (the switcher's swatches follow
+  them). The `next-background` action steps like the switcher's arrow, or
+  asks the view for another pick under `"random"`. A tab can carry its
+  own background (`tab.set_background`, kept by the daemon as a bare name
+  like the tab's color): `MainWindow::applyLayout` puts the active tab's
+  (a subtab's falls back to its parent's) in `theme::setTabBackground`,
+  and `theme::backgroundAnimation()` — that, else the setting — is what the
+  view, the terminals' opacity and the switcher read. Switching tabs
+  fades faster than rotation does. The GL widget is made the first time
+  the setting or any tab in the layout needs it, and then kept (hidden
+  while nothing is animated): the window is GPU-composited for good by
+  then, so destroying it would save little and cost a hitch on the way back.
   The terminals then paint their default background at `background.opacity`
   (the row fill uses `CompositionMode_Source`, so repaints never stack alpha)
   and drop `WA_OpaquePaintEvent`; Qt punches a transparent hole for the GL
   widget in the backing store and composites the window on the GPU. The GL
-  widget only exists while an animation is on, so the default stays on the
-  plain raster path. The offscreen platform has no usable OpenGL, so
+  widget isn't made until an animation is first needed, so the default
+  stays on the plain raster path. The offscreen platform has no usable OpenGL, so
   `--screenshots` renders the `window-background-*` shots only on a real
   platform (`QT_QPA_PLATFORM=wayland`). The sidebar's `BackgroundSwitcher`
   changes `background.animation` by editing the user's file

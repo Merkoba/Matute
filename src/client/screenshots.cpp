@@ -948,11 +948,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         // A copy on purpose: theme::settings() is the global this replaces below.
         const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
 
-        for (const QLatin1StringView preset : config::kBackgroundAnimations) {
-            if (preset == QLatin1StringView("off")) {
-                continue;
-            }
-
+        for (const QLatin1StringView preset : config::kBackgroundPresets) {
             config::Settings animated = previous;
             animated.backgroundAnimation = preset;
             theme::setSettings(animated);

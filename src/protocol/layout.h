@@ -77,6 +77,13 @@ inline constexpr std::array<QLatin1StringView, 8> kTabColors = {
 // an icon (it means automatic).
 [[nodiscard]] bool isTabIcon(QStringView icon);
 
+// True for a tab background (tab.set_background): a background.animation
+// value's shape, 1 to 32 of a-z, 0-9 and '-'. The daemon only keeps the
+// name; which names exist is the GUI's business, and one it doesn't know
+// counts as none. The empty string is not a background (it means the
+// GUI's own background.animation).
+[[nodiscard]] bool isTabBackground(QStringView name);
+
 struct TabLayout {
     TabId id = 0;
 
@@ -93,6 +100,11 @@ struct TabLayout {
 
     // An icon chosen for the tab (isTabIcon), or empty for the automatic one.
     QString icon = {}; // NOLINT(readability-redundant-member-init)
+
+    // The animated background the GUI shows behind this tab
+    // (isTabBackground), or empty for the user's background.animation. A
+    // subtab without one shows its parent's.
+    QString background = {}; // NOLINT(readability-redundant-member-init)
 
     // The tab this one is a subtab of (0: a tab of its own). A parent is
     // never a subtab itself, and its subtabs directly follow it in the list.
