@@ -20,6 +20,7 @@ private Q_SLOTS:
     void renders();
     void servedAddresses();
     void serveForwardsAndCommands();
+    void funnelRefused();
     void pageAddresses();
 };
 
@@ -206,6 +207,50 @@ void TestQr::serveForwardsAndCommands()
     QVERIFY(tailscaleFailure("To enable, visit:\n  https://login.tailscale.com/f/serve\n", true).contains(QStringLiteral("https://login.tailscale.com/f/serve")));
     QVERIFY(!tailscaleFailure("", true).isEmpty());
     QVERIFY(!tailscaleFailure("", false).isEmpty());
+}
+
+// Tailscale Funnel makes a site public: the page is never put there, and a
+// forward to it that is public is not shown as the tailnet's address.
+void TestQr::funnelRefused()
+{
+    // The page itself is public.
+    const QByteArray ours = R"({
+        "TCP": {"443": {"HTTPS": true}},
+        "Web": {"box.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}},
+        "AllowFunnel": {"box.tail1234.ts.net:443": true}
+    })";
+
+    QCOMPARE(funnelSite(ours, 7717), std::optional(QStringLiteral("box.tail1234.ts.net:443")));
+    QCOMPARE(servedAddress(ours, 7717), std::nullopt);
+    QCOMPARE(serveForwards(ours, 7717).size(), std::size_t{1});
+
+    // Something else is public on 443, where `tailscale serve --bg` writes.
+    const QByteArray other = R"({
+        "TCP": {"443": {"HTTPS": true}},
+        "Web": {"box.tail1234.ts.net:443": {"Handlers": {"/blog": {"Path": "/srv/blog"}}}},
+        "AllowFunnel": {"box.tail1234.ts.net:443": true}
+    })";
+
+    QCOMPARE(funnelSite(other, 7717), std::optional(QStringLiteral("box.tail1234.ts.net:443")));
+    QVERIFY(funnelMessage(QStringLiteral("box.tail1234.ts.net:443")).contains(QStringLiteral("box.tail1234.ts.net:443")));
+
+    // The page is on the tailnet only (8443); Funnel elsewhere doesn't matter,
+    // since nothing is run. Funnel switched off doesn't count either.
+    const QByteArray apart = R"({
+        "TCP": {"443": {"HTTPS": true}, "8443": {"HTTPS": true}},
+        "Web": {"box.tail1234.ts.net:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}},
+        "AllowFunnel": {"box.tail1234.ts.net:443": true, "box.tail1234.ts.net:8443": false}
+    })";
+
+    QCOMPARE(funnelSite(apart, 7717), std::nullopt);
+    QCOMPARE(servedAddress(apart, 7717), std::optional(QStringLiteral("https://box.tail1234.ts.net:8443")));
+
+    // No Funnel at all, and text that isn't Tailscale's.
+    const QByteArray none = R"({"Web": {"box.tail1234.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}})";
+    const QByteArray odd = R"({"AllowFunnel": [true]})";
+    QCOMPARE(funnelSite(none, 7717), std::nullopt);
+    QCOMPARE(funnelSite("not json", 7717), std::nullopt);
+    QCOMPARE(funnelSite(odd, 7717), std::nullopt);
 }
 
 void TestQr::pageAddresses()

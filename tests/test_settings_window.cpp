@@ -47,6 +47,7 @@ private Q_SLOTS:
 
     void storeAppliesAndKeepsPrevious();
     void storeSeesOutsideChanges();
+    void storeKeepsUnreadableFile();
     void saveRefusesErrors();
     void saveConfirmsWarnings();
     void fixReplacesTypo();
@@ -149,6 +150,32 @@ void TestSettingsWindow::storeSeesOutsideChanges()
     QTRY_COMPARE(store.settings().fontSize, 18.0);
     write(QStringLiteral("[font]\nsize = 19\n"));
     QTRY_COMPARE(store.settings().fontSize, 19.0);
+}
+
+// A file the store can't read is never written over: every edit is made to
+// the text it last read (none at startup), which isn't what the file holds.
+void TestSettingsWindow::storeKeepsUnreadableFile()
+{
+    // Over the 1 MiB limit: a valid file padded with a long comment.
+    const QString big = QStringLiteral("font.size = 14\n# ") + QString(qsizetype{1100} * 1024, QLatin1Char('x')) + QLatin1Char('\n');
+    write(big);
+    SettingsStore store(m_path);
+    store.load();
+    QVERIFY(store.rejected());
+    QVERIFY(!store.readError().isEmpty());
+    QCOMPARE(store.text(), QString());
+
+    // What MainWindow::writeSetting does for a quick change (the background
+    // switcher, the color theme menu, Web Access).
+    QVERIFY(!store.save(config::newFileTemplate() + QStringLiteral("font.size = 12\n")));
+    QCOMPARE(QFileInfo(m_path).size(), big.toUtf8().size());
+
+    // Readable again: saving works.
+    write(QStringLiteral("font.size = 14\n"));
+    store.load();
+    QVERIFY(store.readError().isEmpty());
+    QVERIFY(store.save(QStringLiteral("font.size = 12\n")));
+    QCOMPARE(read(), QStringLiteral("font.size = 12\n"));
 }
 
 void TestSettingsWindow::saveRefusesErrors()

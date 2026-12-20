@@ -218,6 +218,19 @@ void TestClientRender::historyInvalidatedByReflow()
     model.apply(dropped);
     QVERIFY(model.historyEpoch() != last);
     last = model.historyEpoch();
+
+    // A view scrolled back when the numbering starts over doesn't land on
+    // the oldest row of the new one: it follows the output again.
+    model.apply(update(20, 3, 50, false));
+    QVERIFY(model.scrollBy(-10));
+    dropped = update(20, 3, 50, false);
+    dropped.historyDropped = 7;
+    model.apply(dropped);
+    QCOMPARE(model.viewTop(), 33U);
+    dropped.historyDropped = 2;
+    model.apply(dropped);
+    QVERIFY(model.following());
+    last = model.historyEpoch();
     model.reset();
     QVERIFY(model.historyEpoch() != last);
 }

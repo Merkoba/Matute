@@ -27,6 +27,7 @@ private Q_SLOTS:
     void translateCtrlOnOtherLayouts();
     void translateShiftedSymbol();
     void translateRightModifier();
+    void translateDeadKey();
     void translateWithoutScanCode();
     void bindings();
     void configuredBindings();
@@ -162,6 +163,19 @@ void TestKeyMap::translateRightModifier()
     const protocol::KeyInput key = translateKey(*event, protocol::KeyAction::Press);
     QCOMPARE(key.code, QStringLiteral("ControlRight"));
     QCOMPARE(key.mods, static_cast<std::uint16_t>(protocol::mods::kCtrl | protocol::mods::kCtrlRight));
+}
+
+void TestKeyMap::translateDeadKey()
+{
+    // A dead acute on the quote key is part of a composition, never a key
+    // of its own; the letter it makes arrives as an ordinary key.
+    const auto dead = press(Qt::Key_Dead_Acute, Qt::NoModifier, 40, QString());
+    const protocol::KeyInput key = translateKey(*dead, protocol::KeyAction::Press);
+    QCOMPARE(key.code, QStringLiteral("Quote"));
+    QVERIFY(key.composing);
+
+    const auto letter = press(Qt::Key_Eacute, Qt::NoModifier, 18, QStringLiteral("é"));
+    QVERIFY(!translateKey(*letter, protocol::KeyAction::Press).composing);
 }
 
 void TestKeyMap::translateWithoutScanCode()

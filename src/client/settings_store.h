@@ -46,7 +46,8 @@ public:
     // Reads the file and applies it if it has no errors. Starts watching it.
     void load();
 
-    // Writes text (refused if it has errors) and applies it at once.
+    // Writes text (refused if it has errors, or if the file on disk can't be
+    // read: it would be replaced unseen) and applies it at once.
     std::expected<void, QString> save(const QString& text);
 
 Q_SIGNALS:

@@ -71,8 +71,11 @@ ModelDamage ScreenModel::apply(const protocol::ScreenUpdate& update)
         m_historyDropped = update.historyDropped;
         shiftHistory(dropped);
 
+        // Nothing scrolled back to is known in the new numbering (the shift
+        // above left the view on row 0, the oldest): back to the output.
         if (renumbered) {
             invalidateHistory();
+            m_scrolledTop.reset();
         }
     }
 

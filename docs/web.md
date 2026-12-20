@@ -40,7 +40,9 @@ What Matute asks of Tailscale is only ever about the page's own port:
 - Before putting the page on the tailnet it reads `tailscale serve status
   --json`. If the page is there already, nothing is run; if the tailnet
   address already serves something else at `/`, it refuses instead of
-  replacing it.
+  replacing it. If Tailscale Funnel (public internet) is on where the page
+  is or would be served, it refuses too, and a public forward is never
+  shown as the page's tailnet address.
 - Turning off removes the forwards that lead to `127.0.0.1:<web.port>` and
   no others. `tailscale serve reset`, which clears everything, is never run.
 - When Tailscale refuses (no permission: `tailscale set --operator=$USER`

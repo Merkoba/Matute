@@ -1608,11 +1608,7 @@ void TerminalView::fetchHistory()
         return;
     }
 
-    // The visible rows plus some margin above, for the next scroll steps.
-    const std::uint32_t top = m_model.viewTop();
-    const std::uint32_t margin = kHistoryPage / 4;
-    const std::uint32_t from = top > margin ? top - margin : 0;
-    const std::vector<std::uint32_t> missing = m_model.missingHistory(from, m_model.rows() + margin);
+    const std::vector<std::uint32_t> missing = missingNearView();
 
     if (missing.empty()) {
         return;
@@ -1656,13 +1652,27 @@ void TerminalView::fetchHistory()
             return;
         }
 
+        // A view taller than one page needs more than one: go on while pages
+        // fill rows. A page that filled none (numbered past what is still
+        // scrollback here) would only be asked for again and again.
+        const std::size_t missingBefore = missingNearView().size();
         m_model.storeHistory(*page);
         repaintAll();
+        const bool progressed = missingNearView().size() < missingBefore;
 
-        if (std::exchange(m_fetchAgain, false)) {
+        if (std::exchange(m_fetchAgain, false) || progressed) {
             fetchHistory();
         }
     });
+}
+
+std::vector<std::uint32_t> TerminalView::missingNearView() const
+{
+    // The visible rows plus some margin above, for the next scroll steps.
+    const std::uint32_t top = m_model.viewTop();
+    const std::uint32_t margin = kHistoryPage / 4;
+    const std::uint32_t from = top > margin ? top - margin : 0;
+    return m_model.missingHistory(from, m_model.rows() + margin);
 }
 
 void TerminalView::copySelection(bool clipboard, bool primary)

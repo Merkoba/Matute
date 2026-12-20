@@ -272,6 +272,7 @@ private Q_SLOTS:
     void incompatibleDaemon();
     void typingReachesShell();
     void scrollbackSelectionAndClipboard();
+    void tallViewFillsScrollback();
     void tabsFromTheSidebar();
     void goBackWalksRecentTabs();
     void goBackFollowsFilter();
@@ -778,6 +779,38 @@ QTEST_MAIN(TestDaemonClient)
 // Tabs through the sidebar and the bindings against a real daemon: new tab,
 // cycling, rename (signal and inline editor), reorder, click to activate,
 // close via the row's "x".
+void TestDaemonClient::tallViewFillsScrollback()
+{
+    // More rows than one pane.read_rows page holds (200, less the margin
+    // fetched above the view).
+    matute::client::MainWindow window;
+    window.resize(700, 4500);
+    window.show();
+    window.start();
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 15000);
+    const auto& model = view->model();
+    QTRY_VERIFY_WITH_TIMEOUT(model.rows() > 200, 10000);
+
+    QString lines;
+
+    for (int i = 1; i <= 600; ++i) {
+        lines += QStringLiteral("line-%1\n").arg(i);
+    }
+
+    QGuiApplication::clipboard()->setText(lines);
+    QTest::keyClick(view, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("got:line-600")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(model.historyRows() > 2 * std::uint32_t{model.rows()}, 10000);
+
+    // A page back (all but one row in view is scrollback): every row
+    // arrives, not only the first page's.
+    QTest::keyClick(view, Qt::Key_PageUp, Qt::ShiftModifier);
+    QVERIFY(!model.following());
+    QTRY_VERIFY_WITH_TIMEOUT(model.missingHistory(model.viewTop(), model.rows()).empty(), 10000);
+}
+
 void TestDaemonClient::tabsFromTheSidebar()
 {
     using matute::client::Action;

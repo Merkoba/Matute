@@ -63,6 +63,16 @@ std::expected<void, QString> SettingsStore::save(const QString& text)
         return std::unexpected(QStringLiteral("the settings have errors"));
     }
 
+    // A file that can't be read (over the size limit, no permission) was
+    // never seen: every edit is made to m_text, which isn't what it holds
+    // (empty at startup), and writing would replace the user's settings
+    // with that. Read now, not only at the last load: it may have become
+    // unreadable since.
+    if (const auto current = config::readConfigText(m_path); !current) {
+        m_readError = current.error();
+        return std::unexpected(QStringLiteral("%1; fix that first, the file is left as it is").arg(current.error()));
+    }
+
     auto written = config::writeConfigText(m_path, text);
 
     if (!written) {

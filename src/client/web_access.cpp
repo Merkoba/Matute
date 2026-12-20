@@ -338,11 +338,17 @@ void putOnTailnet(QObject* context, int port, const std::function<void(const std
         return;
     }
 
-    // The same steps as ctl::startServing: look first, so that a page that
-    // is there already isn't put there again and nothing else is replaced.
+    // The same steps as ctl::startServing: look first, so that the page is
+    // never made public, a page that is there already isn't put there again
+    // and nothing else is replaced.
     runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const TailscaleAnswer& before) {
         if (!before.ok) {
             done(std::unexpected(ctl::tailscaleFailure(before.said, before.timedOut)));
+            return;
+        }
+
+        if (const auto site = ctl::funnelSite(before.output, port)) {
+            done(std::unexpected(ctl::funnelMessage(*site)));
             return;
         }
 

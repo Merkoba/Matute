@@ -289,6 +289,9 @@ private:
     void scrollView(int rows);
     void fetchHistory();
 
+    // Scrollback rows in view, or just above it, that aren't cached.
+    [[nodiscard]] std::vector<std::uint32_t> missingNearView() const;
+
     // Copies the selection's text (from the daemon) to the requested clipboards.
     void copySelection(bool clipboard, bool primary);
 

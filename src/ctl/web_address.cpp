@@ -36,18 +36,41 @@ struct Handler {
     QString proxy;
 };
 
+// The output of `tailscale serve status --json` as an object; empty if it
+// is too large or isn't one.
+QJsonObject statusObject(QByteArrayView serveStatusJson)
+{
+    if (serveStatusJson.size() > kMaxStatusBytes) {
+        return {};
+    }
+
+    return QJsonDocument::fromJson(serveStatusJson.toByteArray()).object();
+}
+
+// The "host:port" sites Tailscale Funnel opens to the internet:
+// {"AllowFunnel": {"machine.tailnet.ts.net:443": true}}.
+QStringList funnelSites(const QJsonObject& root)
+{
+    QStringList out;
+    const QJsonObject funnel = root.value(QLatin1String("AllowFunnel")).toObject();
+
+    for (auto site = funnel.constBegin(); site != funnel.constEnd(); ++site) {
+        if (site.value().toBool()) {
+            out.append(site.key());
+        }
+    }
+
+    return out;
+}
+
 // Every web handler in `tailscale serve status --json`.
 std::vector<Handler> handlers(QByteArrayView serveStatusJson)
 {
     std::vector<Handler> out;
 
-    if (serveStatusJson.size() > kMaxStatusBytes) {
-        return out;
-    }
-
     // {"TCP": {"443": {"HTTPS": true}},
     //  "Web": {"machine.tailnet.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:7717"}}}}}
-    const QJsonObject root = QJsonDocument::fromJson(serveStatusJson.toByteArray()).object();
+    const QJsonObject root = statusObject(serveStatusJson);
     const QJsonObject tcp = root.value(QLatin1String("TCP")).toObject();
     const QJsonObject web = root.value(QLatin1String("Web")).toObject();
 
@@ -136,7 +159,14 @@ bool serveRootTaken(QByteArrayView serveStatusJson, int port)
 
 std::optional<QString> servedAddress(QByteArrayView serveStatusJson, int port)
 {
+    const QStringList funneled = funnelSites(statusObject(serveStatusJson));
+
     for (const ServeForward& forward : serveForwards(serveStatusJson, port)) {
+        // On the public internet, not an address of the tailnet's.
+        if (funneled.contains(forward.host + QLatin1Char(':') + QString::number(forward.port))) {
+            continue;
+        }
+
         // The scheme's own port is left out.
         const bool standard = forward.port == (forward.https ? 443 : 80);
         const QString scheme = forward.https ? QStringLiteral("https://") : QStringLiteral("http://");
@@ -148,6 +178,42 @@ std::optional<QString> servedAddress(QByteArrayView serveStatusJson, int port)
     }
 
     return std::nullopt;
+}
+
+std::optional<QString> funnelSite(QByteArrayView serveStatusJson, int port)
+{
+    const QStringList funneled = funnelSites(statusObject(serveStatusJson));
+
+    for (const ServeForward& forward : serveForwards(serveStatusJson, port)) {
+        const QString site = forward.host + QLatin1Char(':') + QString::number(forward.port);
+
+        if (funneled.contains(site)) {
+            return site;
+        }
+    }
+
+    // Already on the tailnet: nothing is run, so nothing is written to 443.
+    if (servedAddress(serveStatusJson, port)) {
+        return std::nullopt;
+    }
+
+    // Where `tailscale serve --bg PORT` writes: https on 443.
+    for (const QString& site : funneled) {
+        if (site.endsWith(QLatin1String(":443"))) {
+            return site;
+        }
+    }
+
+    return std::nullopt;
+}
+
+QString funnelMessage(const QString& site)
+{
+    return QStringLiteral(
+        "Tailscale Funnel is on for %1, which puts what is served there on the public internet, not only on your "
+        "tailnet. Matute doesn't put the page there: `tailscale funnel status` shows what is public; turn Funnel "
+        "off for that address first."
+    ).arg(site);
 }
 
 QStringList serveStatusArguments()
@@ -238,6 +304,11 @@ std::expected<QString, QString> startServing(int port)
 
     if (!before.ok) {
         return std::unexpected(tailscaleFailure(before.said, before.timedOut));
+    }
+
+    // Checked first: a page that is already forwarded to may be public.
+    if (const auto site = funnelSite(before.output, port)) {
+        return std::unexpected(funnelMessage(*site));
     }
 
     if (auto address = servedAddress(before.output, port)) {

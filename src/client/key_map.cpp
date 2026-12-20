@@ -450,6 +450,12 @@ protocol::KeyInput translateKey(const QKeyEvent& event, protocol::KeyAction acti
         key.consumedMods = protocol::mods::kShift;
     }
 
+    // A dead key (when no input method takes it) types nothing yet: the
+    // character comes with the next key. Sent as a plain key, the Kitty
+    // keyboard protocol would report it (CSI 39 u for a dead acute on the
+    // quote key), and fish or Neovim would insert a stray character.
+    key.composing = event.key() >= Qt::Key_Dead_Grave && event.key() <= Qt::Key_Dead_Longsolidusoverlay;
+
     return key;
 }
 

@@ -18,8 +18,9 @@ namespace matute::ctl {
 // The address `tailscale serve` gives the web client, read from the output
 // of `tailscale serve status --json`: the https address whose handler
 // forwards to this computer's `port` ("https://machine.tailnet.ts.net", with
-// the handler's path if it isn't "/"). nullopt if nothing forwards there or
-// the text isn't what Tailscale prints.
+// the handler's path if it isn't "/"). nullopt if nothing forwards there, the
+// only forwards are public (Tailscale Funnel), or the text isn't what
+// Tailscale prints.
 std::optional<QString> servedAddress(QByteArrayView serveStatusJson, int port);
 
 // One forward in Tailscale's serve configuration that leads to the web
@@ -44,6 +45,17 @@ std::vector<ServeForward> serveForwards(QByteArrayView serveStatusJson, int port
 // https port 443) already leads somewhere other than `port`: the command
 // would replace what the user set up there.
 bool serveRootTaken(QByteArrayView serveStatusJson, int port);
+
+// A "host:port" that Tailscale Funnel opens to the public internet and that
+// the page is (or would be) served at: one that forwards to `port`, or, when
+// the page isn't on the tailnet yet, https 443, where `tailscale serve --bg
+// PORT` writes. nullopt if there is none.
+// The page is for the tailnet only (docs/web.md): with Funnel on there, its
+// token would be all that stands between the internet and a shell.
+std::optional<QString> funnelSite(QByteArrayView serveStatusJson, int port);
+
+// The message for a site that funnelSite found.
+QString funnelMessage(const QString& site);
 
 // The arguments of the tailscale commands Matute runs: reading the serve
 // configuration, forwarding the tailnet's https address to `port`, and
@@ -81,8 +93,9 @@ std::optional<QString> tailnetAddress(int port);
 
 // Puts the web client's port on the tailnet (`tailscale serve --bg PORT`)
 // unless it is there already, and returns its address. Fails with a message
-// for the user: no Tailscale, something else is served at the root path, or
-// what Tailscale answered. Blocks for up to kServeChangeTimeoutMs.
+// for the user: no Tailscale, Funnel is on where the page is or would be
+// (funnelSite), something else is served at the root path, or what
+// Tailscale answered. Blocks for up to kServeChangeTimeoutMs.
 std::expected<QString, QString> startServing(int port);
 
 // Removes every forward to the web client's port from Tailscale's serve

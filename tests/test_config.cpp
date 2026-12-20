@@ -1643,6 +1643,12 @@ void TestConfig::wrongTypesAndRanges()
     QVERIFY(parseSettings(QStringLiteral("[interface]\nscale = 3.5\n")).hasErrors());
     QVERIFY(parseSettings(QStringLiteral("[interface]\nscale = 0.25\n")).hasErrors());
 
+    // A shell path longer than the daemon takes would keep the window from
+    // attaching at all: it is an error here, where the user can fix it.
+    const QString longShell = QString(kMaxSettingText + 1, QLatin1Char('a'));
+    QVERIFY(parseSettings(QStringLiteral("terminal.shell = \"%1\"\n").arg(longShell)).hasErrors());
+    QVERIFY(!parseSettings(QStringLiteral("terminal.shell = \"%1\"\n").arg(longShell.left(kMaxSettingText))).hasErrors());
+
     // Settings that need a restart say so in the reference.
     QVERIFY(buildReference().text.contains(QStringLiteral("Applies after restarting Matute.")));
 }

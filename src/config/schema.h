@@ -36,6 +36,11 @@ enum class Apply {
 // "applies at once", "applies to new panes", "applies after restarting Matute"
 QString describeApply(Apply apply);
 
+// Longest value of a free-form string setting (terminal.shell, font.family).
+// The daemon refuses a session.attach whose shell is longer (server.cpp
+// kMaxShortText), which would keep the window from ever attaching.
+inline constexpr qsizetype kMaxSettingText = 4096;
+
 using Palette = std::array<Rgba, 16>;
 using Buttons = std::vector<ButtonDefinition>;
 

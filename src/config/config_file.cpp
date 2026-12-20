@@ -1130,6 +1130,11 @@ private:
 
             const QString text = fromToml(value->get());
 
+            if (text.size() > kMaxSettingText) {
+                invalid(spec, node, QStringLiteral("over %1 characters").arg(kMaxSettingText));
+                return false;
+            }
+
             if (!checkChoice(spec, node, text)) {
                 return false;
             }
