@@ -269,6 +269,7 @@ private Q_SLOTS:
     void sidebarDoubleClicks();
     void subtabsInTheSidebar();
     void foldingGroupsByHand();
+    void newAndPromotedSubtabs();
     void tabFilter();
     void tabFilterModes();
     void tabFilterBellAndMenu();
@@ -1983,8 +1984,7 @@ void TestDaemonClient::subtabsInTheSidebar()
 }
 
 // With tabs.auto-collapse off (the default) groups fold only by their
-// chevron, the menu or Action::ToggleGroup, and the daemon keeps it; a
-// subtab can be promoted to head its group.
+// chevron, the menu or Action::ToggleGroup, and the daemon keeps it.
 void TestDaemonClient::foldingGroupsByHand()
 {
     using matute::client::Action;
@@ -2053,6 +2053,38 @@ void TestDaemonClient::foldingGroupsByHand()
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.foldButtonRect(group.a).center());
     QTRY_VERIFY_WITH_TIMEOUT(!layout.tabs.front().collapsed, 5000);
     QVERIFY(!tabs.rowRect(group.a1).isNull());
+    window.runAction(Action::ToggleGroup);
+    QTRY_VERIFY_WITH_TIMEOUT(layout.tabs.front().collapsed, 5000);
+    QVERIFY(tabs.rowRect(group.a1).isNull());
+    shutdownDaemon(window.daemon());
+}
+
+// A new subtab unfolds its folded group; a subtab can be promoted to head
+// its group; tabs.auto-collapse on takes folding back from the user. Kept
+// apart from foldingGroupsByHand so neither grows past the function-size lint.
+void TestDaemonClient::newAndPromotedSubtabs()
+{
+    using matute::client::Action;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(900, 600);
+    window.show();
+    window.start();
+    const auto& layout = window.currentLayout();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    matute::client::TabList& tabs = window.tabList();
+    setAutoCollapse(tabs, false);
+    SubtabGroup group;
+    openSubtabGroup(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    // On A, with its group folded.
+    Q_EMIT tabs.activateRequested(group.a);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, group.a, 5000);
     window.runAction(Action::ToggleGroup);
     QTRY_VERIFY_WITH_TIMEOUT(layout.tabs.front().collapsed, 5000);
     QVERIFY(tabs.rowRect(group.a1).isNull());
@@ -2688,9 +2720,6 @@ void TestDaemonClient::goBackPrefersAttention()
     shutdownDaemon(window.daemon());
 }
 
-// The Color Theme menu by keyboard: a theme highlighted in a group's submenu
-// shows in the terminal at once without being saved, and the saved colors
-// return when the highlight leaves or the menu closes.
 // A tab's own background (the tab menu's Background) stands in for the
 // setting while that tab is the active one; its subtabs share it unless
 // they have their own.
@@ -2703,8 +2732,12 @@ void TestDaemonClient::tabBackgroundFollowsTheActiveTab()
     matute::client::MainWindow window;
     window.resize(900, 500);
     window.start();
-    QVERIFY(waitForFocusedView(window) != nullptr);
     const matute::protocol::Layout& layout = window.currentLayout();
+
+    // The window is never shown, so its views never become visible: wait for
+    // the daemon's first layout instead of waitForFocusedView.
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && !layout.tabs.empty(), 15000);
+
     const std::size_t tabs = layout.tabs.size();
     const matute::protocol::TabId first = layout.activeTab;
     const QString setting = theme::settings().backgroundAnimation;
@@ -2744,8 +2777,12 @@ void TestDaemonClient::tabBackgroundFollowsTheActiveTab()
     QTRY_COMPARE_WITH_TIMEOUT(theme::tabBackground(), QStringLiteral("mist"), 5000);
     Q_EMIT window.tabList().backgroundRequested(first, QString());
     QTRY_VERIFY_WITH_TIMEOUT(theme::tabBackground().isEmpty(), 5000);
+    shutdownDaemon(window.daemon());
 }
 
+// The Color Theme menu by keyboard: a theme highlighted in a group's submenu
+// shows in the terminal at once without being saved, and the saved colors
+// return when the highlight leaves or the menu closes.
 void TestDaemonClient::colorThemeMenuPreviews()
 {
     using matute::client::theme::settings;

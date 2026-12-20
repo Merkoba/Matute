@@ -147,7 +147,7 @@ public:
     // window) while it was done: acknowledges a `done` agent state. The
     // client judges that by the layout it had when the state reached it, so
     // it isn't checked again against the focus here.
-    std::expected<void, protocol::RpcError> acknowledgePane(protocol::PaneId pane);
+    std::expected<void, protocol::RpcError> acknowledgePane(protocol::PaneId pane) const;
 
     std::expected<void, protocol::RpcError> setRatios(protocol::NodeId node, const std::vector<double>& ratios);
 

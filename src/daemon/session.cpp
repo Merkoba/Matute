@@ -726,7 +726,7 @@ std::expected<void, RpcError> Session::focusPane(protocol::PaneId paneId)
     return {};
 }
 
-std::expected<void, RpcError> Session::acknowledgePane(protocol::PaneId paneId)
+std::expected<void, RpcError> Session::acknowledgePane(protocol::PaneId paneId) const
 {
     Pane* target = pane(paneId);
 
