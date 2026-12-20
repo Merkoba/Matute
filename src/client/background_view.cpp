@@ -810,14 +810,15 @@ void BackgroundView::applySettings(bool quickFade)
     m_hue = settings.backgroundHue * std::numbers::pi / 180.0;
     m_saturation = settings.backgroundSaturation;
 
-    // "random" keeps its preset through other settings changes, unless
-    // background.rotate-set no longer has it.
-    if (random && (m_animation != kRandom || !rotation(settings).contains(m_preset))) {
-        showPreset(pickPreset(rotation(settings), m_preset), fadeSeconds);
-    } else if (!random) {
-        showPreset(animation, fadeSeconds);
+    // "random" keeps its pick through other settings changes and through
+    // tabs with a background of their own (coming back shows it again, and
+    // its time keeps counting), unless background.rotate-set no longer has it.
+    if (random && !rotation(settings).contains(m_randomPreset)) {
+        m_randomPreset = pickPreset(rotation(settings), m_preset);
+        m_rotateClock.start();
     }
 
+    showPreset(random ? m_randomPreset : animation, fadeSeconds);
     m_animation = animation;
     updateRunning();
     update();
@@ -829,14 +830,14 @@ void BackgroundView::rotate()
         return;
     }
 
-    showPreset(pickPreset(rotation(theme::settings()), m_preset), kFadeSeconds);
+    m_randomPreset = pickPreset(rotation(theme::settings()), m_randomPreset);
+    m_rotateClock.start();
+    showPreset(m_randomPreset, kFadeSeconds);
     update();
 }
 
 void BackgroundView::showPreset(const QString& name, double fadeSeconds)
 {
-    m_rotateClock.start();
-
     if (name == m_preset) {
         return;
     }
@@ -1174,7 +1175,7 @@ void BackgroundView::tick()
     // (0: never). Checked here, so nothing changes behind a hidden window.
     const double rotateMinutes = theme::settings().backgroundRotateMinutes;
 
-    if (m_animation == kRandom && rotateMinutes > 0 && m_rotateClock.hasExpired(std::llround(rotateMinutes * 60'000))) {
+    if (m_animation == kRandom && rotateMinutes > 0 && m_rotateClock.isValid() && m_rotateClock.hasExpired(std::llround(rotateMinutes * 60'000))) {
         rotate();
     }
 

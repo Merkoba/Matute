@@ -114,7 +114,9 @@ private:
     // The preset drawn.
     QString m_preset;
 
-    // Time since "random" last picked a preset (paused time counts too).
+    // What "random" last picked (empty: nothing yet), and the time since
+    // then (paused time and time on other tabs count too).
+    QString m_randomPreset;
     QElapsedTimer m_rotateClock;
 
     // The previous preset's last frame while the new one fades in over it,

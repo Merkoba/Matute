@@ -438,7 +438,12 @@ MainWindow::MainWindow(QWidget* parent)
     });
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    // The active tab's background is this window's business: a later
+    // window starts from the setting until it has a layout.
+    theme::setTabBackground({});
+}
 
 void MainWindow::start()
 {
