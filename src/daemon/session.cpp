@@ -794,7 +794,13 @@ protocol::LayoutTemplate Session::snapshotNode(const protocol::LayoutNode& node,
         out.focus = node.pane == focusedPane;
 
         if (const Pane* source = pane(node.pane)) {
-            out.cwd = source->currentDirectory();
+            // A directory can be whatever a program printed (OSC 7). One the
+            // file's parser would refuse is left out, so the pane opens in
+            // $HOME instead of taking its whole tab out of the restore.
+            if (QString directory = source->currentDirectory(); directory.size() <= protocol::kMaxTemplateText) {
+                out.cwd = std::move(directory);
+            }
+
             out.command = source->command();
             out.exec = !out.command.isEmpty();
             out.hold = source->holds();
@@ -872,7 +878,13 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
     }
 
     for (const protocol::TabId id : folded) {
-        if (Tab* head = findTab(id)) {
+        // Not a group whose subtabs all failed to open: a tab alone has
+        // nothing to fold.
+        const bool grouped = std::ranges::any_of(m_tabs, [id](const Tab& tab) {
+            return tab.parent == id;
+        });
+
+        if (Tab* head = findTab(id); head != nullptr && grouped) {
             head->collapsed = true;
         }
     }

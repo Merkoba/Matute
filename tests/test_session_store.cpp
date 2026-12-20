@@ -240,6 +240,22 @@ void TestSessionStore::subtabs()
     QVERIFY(unfolded->tabs.at(0).collapsed);
     QVERIFY(!unfolded->tabs.at(1).collapsed);
 
+    // A folded group whose subtabs can't be read comes back as a tab alone,
+    // which has nothing to fold.
+    const QJsonObject unreadable{{QStringLiteral("type"), QStringLiteral("split")}};
+
+    const QJsonArray emptied{
+        QJsonObject{{QStringLiteral("collapsed"), true}, {QStringLiteral("layout"), matute::protocol::toJson(pane(QStringLiteral("/a")))}},
+        QJsonObject{{QStringLiteral("subtab"), true}, {QStringLiteral("layout"), unreadable}},
+        QJsonObject{{QStringLiteral("layout"), matute::protocol::toJson(pane(QStringLiteral("/c")))}},
+    };
+
+    const auto alone = parseSession(withTabs(emptied, 0));
+    QVERIFY(alone.has_value());
+    QCOMPARE(alone->tabs.size(), std::size_t{2});
+    QCOMPARE(alone->skippedTabs, std::size_t{1});
+    QVERIFY(!alone->tabs.at(0).collapsed);
+
     const QJsonObject good{{QStringLiteral("layout"), matute::protocol::toJson(pane(QStringLiteral("/a")))}};
     QJsonObject sub = good;
     sub.insert(QStringLiteral("subtab"), true);

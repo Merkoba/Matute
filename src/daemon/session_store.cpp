@@ -195,6 +195,12 @@ std::expected<SavedSession, QString> parseSession(const QByteArray& bytes)
         });
     }
 
+    // A group whose subtabs were all skipped is a tab alone, with nothing to fold.
+    for (std::size_t i = 0; i < out.tabs.size(); ++i) {
+        const bool grouped = i + 1 < out.tabs.size() && out.tabs[i + 1].subtab;
+        out.tabs[i].collapsed = out.tabs[i].collapsed && grouped;
+    }
+
     return out;
 }
 
