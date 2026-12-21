@@ -81,8 +81,8 @@ The first request on every connection must be `hello`.
 ### `hello` (client → daemon, request)
 
 ```jsonc
-params: {"protocol_version": 5, "client": "gui" | "ctl" | "web", "client_version": "2.3.0"}
-result: {"protocol_version": 5, "daemon_version": "2.3.0", "pid": 12345, "mirrors": true}
+params: {"protocol_version": 5, "client": "gui" | "ctl" | "web", "client_version": "2.4.0"}
+result: {"protocol_version": 5, "daemon_version": "2.4.0", "pid": 12345, "mirrors": true}
 ```
 
 `mirrors` says that `session.attach` knows `"mirror"` (below). A client that
@@ -316,7 +316,7 @@ noted). "notif" = notification (no response).
 
 | Method            | Params                                                        | Result                 |
 |-------------------|---------------------------------------------------------------|------------------------|
-| `tab.create`      | `{"cwd"?: "/abs/path", "cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "parent"?: id, "subtabs"?: [...]}` (`cwd`: the tab's directory, absolute, else `-32602`; it is also where a layout pane whose own directory is gone starts; without it, the focused pane of `cwd_from_pane` or of the active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32004`; `subtabs`: up to 16 objects with their own optional `cwd`, `layout`, `name`, `color` and `icon`, opened (in their `cwd`, else the same directory) as subtabs of the new tab, which stays the active one; if any of them is invalid or fails to start, no tab is added) | `{"tab": id, "pane": id}` (the focused pane) |
+| `tab.create`      | `{"cwd"?: "/abs/path", "cwd_from_pane"?: id, "layout"?: template, "name"?: "...", "color"?: "...", "icon"?: "...", "background"?: "...", "parent"?: id, "subtabs"?: [...]}` (`cwd`: the tab's directory, absolute, else `-32602`; it is also where a layout pane whose own directory is gone starts; without it, the focused pane of `cwd_from_pane` or of the active tab; see below; `parent`: the new tab is a subtab of that tab, or of its parent if that is a subtab, placed after the group's last tab; unknown: `-32004`; `background`: as in `tab.set_background`, else `-32602`; `subtabs`: up to 16 objects with their own optional `cwd`, `layout`, `name`, `color`, `icon` and `background`, opened (in their `cwd`, else the same directory) as subtabs of the new tab, which stays the active one; if any of them is invalid or fails to start, no tab is added) | `{"tab": id, "pane": id}` (the focused pane) |
 | `tab.close`       | `{"tab": id}` (kills all its panes; UI confirms first). Its subtabs stay: the first takes its place at the head of the group, with its name, color and icon where it has none of its own | `{}`                   |
 | `tab.close_info`  | `{"tab": id}`                                                 | `{"panes": n, "running": ["claude", "vim"]}` (fg processes that are not the shell, deduplicated) |
 | `tab.rename`      | `{"tab": id, "name": "..."}`; `""` restores automatic         | `{}`                   |
@@ -678,6 +678,8 @@ made them unnecessary, and entries left in a `settings.json` stay harmless.
   The daemon only keeps the name; the GUI decides what it means and treats
   one it doesn't have as none. `tab.promote` and closing a group's head
   pass it on like the color.
+  `tab.create`'s `background` came later the same way: an older daemon
+  ignores it, so a layout's tab opens with the GUI's background.
 - Tab icons (`tab.set_icon`, the tab's `icon`, `tab.create`'s `icon`) came
   the same way: an older daemon refuses `tab.set_icon` and ignores `icon`
   in `tab.create` (the tab keeps its automatic icon), and an older GUI

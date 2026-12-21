@@ -23,11 +23,11 @@ namespace matute::ctl {
 protocol::LayoutTemplate layoutTemplate(const config::LayoutDefinition& layout);
 
 // The full tab.create params for a layout: "layout", plus "cwd" (absolute
-// only), "name", "color" and "icon" when the layout gives its tab one, and
-// "subtabs" with the same
-// for each layout it names as a subtab that is found in `layouts` (the
-// subtabs of those are not opened: one level). A subtab starts in this
-// layout's cwd unless it has an absolute one; a relative one goes under it.
+// only), "name", "color", "icon" and "background" when the layout gives its
+// tab one, and "subtabs" with the same for each layout it names as a subtab
+// that is found in `layouts` (the subtabs of those are not opened: one
+// level). A subtab starts in this layout's cwd unless it has an absolute
+// one; a relative one goes under it.
 QJsonObject tabCreateParams(const config::LayoutDefinition& layout, std::span<const config::LayoutDefinition> layouts = {});
 
 // What layoutFromTab is told about a pane of the tab.
@@ -41,9 +41,9 @@ struct TabPane {
 
 // The layout that opens a tab like this one: the split tree as a shape
 // (sizes in whole percents, none for equal shares), the panes named after
-// what they run, the tab's custom name, color and icon, the focused pane's
-// directory as the layout's and every other pane's own where it differs
-// (home as "~"), and the focus. No commands and no id: both are for the
+// what they run, the tab's custom name, color, icon and background, the
+// focused pane's directory as the layout's and every other pane's own where
+// it differs (home as "~"), and the focus. No commands and no id: both are for the
 // user to give. An error when the tab is more than a layout holds (panes,
 // nesting).
 std::expected<config::LayoutDefinition, QString> layoutFromTab(const protocol::TabLayout& tab, const std::map<protocol::PaneId, TabPane>& panes);

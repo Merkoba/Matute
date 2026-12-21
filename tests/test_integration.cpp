@@ -1486,21 +1486,28 @@ void TestIntegration::subtabs()
     };
 
     const QJsonArray wanted{
-        QJsonObject{{QStringLiteral("name"), QStringLiteral("logs")}, {QStringLiteral("color"), QStringLiteral("teal")}, {QStringLiteral("layout"), pair}},
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("logs")}, {QStringLiteral("color"), QStringLiteral("teal")}, {QStringLiteral("background"), QStringLiteral("ink")}, {QStringLiteral("layout"), pair}},
         QJsonObject{},
     };
 
-    const auto group = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("name"), QStringLiteral("project")}, {QStringLiteral("subtabs"), wanted}});
+    const auto group = gui.call(
+        QStringLiteral("tab.create"),
+        {{QStringLiteral("name"), QStringLiteral("project")}, {QStringLiteral("background"), QStringLiteral("kaleido")}, {QStringLiteral("subtabs"), wanted}}
+    );
+
     QVERIFY(group.has_value());
     const qint64 project = group->toObject().value(QLatin1String("tab")).toInteger();
     const QJsonObject opened = listJson().value(QLatin1String("layout")).toObject();
     const QJsonArray openedTabs = opened.value(QLatin1String("tabs")).toArray();
     QCOMPARE(openedTabs.size(), before.size() + 3);
     QCOMPARE(opened.value(QLatin1String("active_tab")).toInteger(), project);
+    QCOMPARE(openedTabs.at(before.size()).toObject().value(QLatin1String("background")).toString(), QStringLiteral("kaleido"));
     const QJsonObject logs = openedTabs.at(before.size() + 1).toObject();
     QCOMPARE(logs.value(QLatin1String("parent")).toInteger(), project);
     QCOMPARE(logs.value(QLatin1String("name")).toString(), QStringLiteral("logs"));
     QCOMPARE(logs.value(QLatin1String("color")).toString(), QStringLiteral("teal"));
+    QCOMPARE(logs.value(QLatin1String("background")).toString(), QStringLiteral("ink"));
+    QVERIFY(!openedTabs.at(before.size() + 2).toObject().contains(QLatin1String("background")));
     QCOMPARE(logs.value(QLatin1String("root")).toObject().value(QLatin1String("children")).toArray().size(), 2);
     QCOMPARE(openedTabs.at(before.size() + 2).toObject().value(QLatin1String("parent")).toInteger(), project);
 
@@ -1508,6 +1515,7 @@ void TestIntegration::subtabs()
     const auto bad = gui.call(QStringLiteral("tab.create"), {{QStringLiteral("subtabs"), QJsonArray{QJsonObject{{QStringLiteral("color"), QStringLiteral("nope")}}}}});
     QVERIFY(!bad.has_value());
     QVERIFY(!gui.call(QStringLiteral("tab.create"), {{QStringLiteral("subtabs"), QStringLiteral("x")}}).has_value());
+    QVERIFY(!gui.call(QStringLiteral("tab.create"), {{QStringLiteral("background"), QStringLiteral("Not A Name")}}).has_value());
     QCOMPARE(listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray().size(), before.size() + 3);
 
     for (qsizetype i = before.size() + 2; i >= before.size(); --i) {

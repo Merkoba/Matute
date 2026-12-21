@@ -1192,13 +1192,14 @@ Server::Result Server::handleList(const QJsonObject& /*params*/)
 namespace {
 
 // What tab.create says about a tab, or one of its "subtabs": an optional
-// name, color and icon, and an optional layout to build instead of a
-// single pane.
+// name, color, icon and background, and an optional layout to build
+// instead of a single pane.
 std::expected<Session::TabSpec, RpcError> tabSpecFromJson(const QJsonObject& params)
 {
     auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
     auto color = protocol::optionalString(params, QLatin1StringView("color"), kMaxShortText);
     auto icon = protocol::optionalString(params, QLatin1StringView("icon"), kMaxShortText);
+    auto background = protocol::optionalString(params, QLatin1StringView("background"), kMaxShortText);
     auto cwd = protocol::optionalString(params, QLatin1StringView("cwd"), protocol::kMaxTemplateText);
 
     if (!name) {
@@ -1221,6 +1222,14 @@ std::expected<Session::TabSpec, RpcError> tabSpecFromJson(const QJsonObject& par
         return std::unexpected(invalidParams(QStringLiteral("a tab icon is one character")));
     }
 
+    if (!background) {
+        return std::unexpected(invalidParams(background.error()));
+    }
+
+    if (background->has_value() && !(*background)->isEmpty() && !protocol::isTabBackground(**background)) {
+        return std::unexpected(invalidParams(QStringLiteral("a tab background is a short name")));
+    }
+
     if (!cwd) {
         return std::unexpected(invalidParams(cwd.error()));
     }
@@ -1236,6 +1245,7 @@ std::expected<Session::TabSpec, RpcError> tabSpecFromJson(const QJsonObject& par
         .name = name->value_or(QString()),
         .color = color->value_or(QString()),
         .icon = icon->value_or(QString()),
+        .background = background->value_or(QString()),
         .cwd = cwd->value_or(QString()),
     };
 
@@ -1301,16 +1311,7 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
         }
     }
 
-    const auto added = m_session.createTab(
-        *cwdFrom,
-        spec->cwd,
-        spec->layout ? &*spec->layout : nullptr,
-        spec->name,
-        spec->color,
-        spec->icon,
-        parent->value_or(0),
-        subtabs
-    );
+    const auto added = m_session.createTab(*cwdFrom, *spec, parent->value_or(0), subtabs);
 
     return added.transform([](const Session::NewTab& created) {
         return QJsonValue(QJsonObject{

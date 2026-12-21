@@ -47,24 +47,27 @@ public:
     };
 
     // What a new tab is made of besides its place: the panes (none: one
-    // shell), and its custom name, color and icon (see createTab).
+    // shell), and its custom name, color, icon and background (see
+    // createTab).
     struct TabSpec {
         std::optional<protocol::LayoutTemplate> layout;
         QString name;
         QString color;
         QString icon;
+        QString background;
         // The tab's directory (absolute; empty: from a pane, see createTab).
         QString cwd;
     };
 
     // New tab (appended, made active) with one shell, or with the panes of
-    // `layout` when given (its focused pane, else the first, gets focus). The
-    // tab's directory is `directory` when given, else that of cwdFromPane,
-    // else the active tab's focused pane, else $HOME; layout panes start
-    // there unless they name their own, and also when theirs is gone.
-    // A non-empty `name` becomes the tab's custom name, a `color` (one of
-    // protocol::kTabColors, else ignored) its color and an `icon`
-    // (protocol::isTabIcon, else ignored) its icon. If a pane fails to
+    // `spec.layout` when given (its focused pane, else the first, gets
+    // focus). The tab's directory is `spec.cwd` when given, else that of
+    // cwdFromPane, else the active tab's focused pane, else $HOME; layout
+    // panes start there unless they name their own, and also when theirs is
+    // gone. A non-empty `name` becomes the tab's custom name, a `color` (one
+    // of protocol::kTabColors, else ignored) its color, an `icon`
+    // (protocol::isTabIcon, else ignored) its icon and a `background`
+    // (protocol::isTabBackground, else ignored) its background. If a pane fails to
     // start, the ones already started are closed and nothing is added.
     // With `parent` the tab is a subtab of that tab (of its parent, if that
     // one is a subtab itself), placed after the group's last one. `subtabs`
@@ -74,11 +77,7 @@ public:
     // tabs is added.
     std::expected<NewTab, protocol::RpcError> createTab(
         std::optional<protocol::PaneId> cwdFromPane,
-        const QString& directory = {},
-        const protocol::LayoutTemplate* layout = nullptr,
-        const QString& name = {},
-        const QString& color = {},
-        const QString& icon = {},
+        const TabSpec& spec = {},
         protocol::TabId parent = 0,
         std::span<const TabSpec> subtabs = {}
     );
@@ -270,17 +269,11 @@ private:
         protocol::PaneId& focus
     );
 
-    // Adds a tab built from `layout` (see createTab) whose panes start in
-    // `directory` unless they name their own, and makes it active: the last
-    // tab, or with `parent` (a tab that isn't a subtab) its last subtab.
-    std::expected<NewTab, protocol::RpcError> addTab(
-        const QString& directory,
-        const protocol::LayoutTemplate& layout,
-        const QString& name,
-        const QString& color,
-        const QString& icon,
-        protocol::TabId parent = 0
-    );
+    // Adds a tab built from `spec` (see createTab; its cwd is not used)
+    // whose panes start in `directory` unless they name their own, and
+    // makes it active: the last tab, or with `parent` (a tab that isn't a
+    // subtab) its last subtab.
+    std::expected<NewTab, protocol::RpcError> addTab(const QString& directory, const TabSpec& spec, protocol::TabId parent = 0);
 
     // A saved pane or split for this part of a tab's tree.
     [[nodiscard]] protocol::LayoutTemplate snapshotNode(const protocol::LayoutNode& node, protocol::PaneId focusedPane) const;

@@ -72,6 +72,7 @@ private Q_SLOTS:
     void layoutsWindowEditsAndSaves();
     void layoutsWindowDiagram();
     void layoutsWindowIcon();
+    void layoutsWindowBackground();
     void layoutsWindowPaneDetails();
     void layoutsWindowListAndProblems();
     void layoutsWindowSubtabs();
@@ -1196,6 +1197,28 @@ void TestSettingsWindow::layoutsWindowIcon()
     standalone.setValue(QStringLiteral("\U000F0463"));
     QCOMPARE(standalone.field().text(), QStringLiteral("md-rocket"));
     QCOMPARE(standalone.value(), QStringLiteral("md-rocket"));
+}
+
+void TestSettingsWindow::layoutsWindowBackground()
+{
+    write(kLayoutsFile);
+    SettingsStore store(m_path);
+    store.load();
+    LayoutsWindow window(store);
+    window.selectLayout(1);
+    QCOMPARE(window.backgroundButton().text(), QStringLiteral("Default"));
+
+    // A background shows by its title and is saved by its name; a name this
+    // version doesn't have is none.
+    window.setLayoutBackground(QStringLiteral("kaleido"));
+    QCOMPARE(window.backgroundButton().text(), QStringLiteral("Kaleido"));
+    QVERIFY(window.hasUnsavedChanges());
+    QVERIFY(window.save());
+    QVERIFY(read().contains(QStringLiteral("[layouts.pair]\nshape = \"_ | _\"\nbackground = \"kaleido\"\n")));
+    QCOMPARE(store.settings().layouts.at(1).background, QStringLiteral("kaleido"));
+    window.setLayoutBackground(QStringLiteral("nope"));
+    QVERIFY(window.layouts().at(1).background.isEmpty());
+    QCOMPARE(window.backgroundButton().text(), QStringLiteral("Default"));
 }
 
 void TestSettingsWindow::layoutsWindowDiagram()

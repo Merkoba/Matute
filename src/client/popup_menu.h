@@ -97,6 +97,12 @@ public:
     // room for the submenus).
     [[nodiscard]] QSize cardSize() const { return m_cardSize; }
 
+    // Where the main card's top-left corner is on screen. The window is
+    // taller than the card when a submenu is, and gets moved to fit the
+    // screen; the card keeps the position popup() was given as long as the
+    // card itself fits.
+    [[nodiscard]] QPoint cardPosition() const { return mapToGlobal(cardRect().topLeft().toPoint()); }
+
     // The item whose submenu is showing, or -1.
     [[nodiscard]] int openSubmenu() const { return m_openSub; }
 
@@ -115,6 +121,7 @@ Q_SIGNALS:
     void doubleClickedThrough();
 
 protected:
+    void moveEvent(QMoveEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -130,6 +137,10 @@ private:
     // card, and the rows of a card.
     [[nodiscard]] QRectF cardRect() const;
     [[nodiscard]] QRectF subCardRect() const;
+
+    // How far down inside the window the main card sits, making up for the
+    // window having been moved up to fit the screen.
+    [[nodiscard]] int cardDrop() const;
     [[nodiscard]] static QSize sizeOf(const Items& items);
     [[nodiscard]] static QRectF rowRect(const QRectF& card, const Items& items, std::size_t index);
     [[nodiscard]] static int rowAt(const QRectF& card, const Items& items, QPointF position);
@@ -176,6 +187,10 @@ private:
     // largest submenu (empty without submenus).
     QSize m_cardSize;
     QSize m_subSpace;
+
+    // The window's y as popup() asked for it, before anything moved it to
+    // fit the screen.
+    int m_wantedY = 0;
 
     // Delays switching or closing the open submenu while the pointer is on
     // other rows or off the rows (it may be on its way into the submenu).

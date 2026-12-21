@@ -20,6 +20,7 @@
 #include "client/shortcuts.h"
 #include "client/sidebar.h"
 #include "client/splitter.h"
+#include "client/tab_badge.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
@@ -469,6 +470,10 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     m_settingsApplied = true;
     const protocol::TerminalTheme previous = theme::terminalTheme();
     theme::setSettings(settings);
+
+    // [tabs.backgrounds] may have changed: before the area applies the
+    // background in effect.
+    storeTabBackground();
     setKeyBindings(settings);
     m_sidebar->refreshShortcuts();
     m_titleBar->refreshShortcuts();
@@ -522,10 +527,11 @@ void MainWindow::setBackgroundAnimation(const QString& animation)
 
 namespace {
 
-// The background the active tab shows instead of the setting: its own, or
-// as a subtab without one its parent's. Empty for none, and for a name this
-// version doesn't have.
-QString activeTabBackground(const protocol::Layout& layout)
+// The background the active tab shows instead of the setting: its own,
+// else as a subtab its parent's (own or from [tabs.backgrounds]), else its
+// own from [tabs.backgrounds] (tabBackground), like a tab's color. Empty
+// for none, and for a name this version doesn't have.
+QString activeTabBackground(const protocol::Layout& layout, const std::map<protocol::PaneId, PaneInfo>& panes)
 {
     const auto byId = [&layout](protocol::TabId id) {
         const auto found = std::ranges::find(layout.tabs, id, &protocol::TabLayout::id);
@@ -534,11 +540,18 @@ QString activeTabBackground(const protocol::Layout& layout)
 
     const protocol::TabLayout* tab = byId(layout.activeTab);
 
-    if (tab != nullptr && tab->background.isEmpty() && tab->parent != 0) {
-        tab = byId(tab->parent);
+    if (tab != nullptr && !config::isBackgroundAnimation(tab->background) && tab->parent != 0) {
+        if (const protocol::TabLayout* parent = byId(tab->parent)) {
+            tab = parent;
+        }
     }
 
-    return tab != nullptr && config::isBackgroundAnimation(tab->background) ? tab->background : QString();
+    if (tab == nullptr) {
+        return {};
+    }
+
+    const auto pane = panes.find(tab->focusedPane);
+    return tabBackground(*tab, pane != panes.end() ? pane->second.cwd : QString(), theme::settings().tabBackgrounds);
 }
 
 } // namespace
@@ -1086,8 +1099,26 @@ void MainWindow::onNotificationActivated(protocol::PaneId pane, const QString& t
     m_daemon->request(method::kPaneFocus, paneParams(pane));
 }
 
+bool MainWindow::storeTabBackground()
+{
+    const QString background = activeTabBackground(m_layout, m_panes);
+
+    if (background == theme::tabBackground()) {
+        return false;
+    }
+
+    theme::setTabBackground(background);
+    return true;
+}
+
 void MainWindow::paneInfoChanged()
 {
+    // A [tabs.backgrounds] match follows the directory, like the tab's color.
+    if (storeTabBackground()) {
+        m_area->tabBackgroundChanged();
+        m_sidebar->backgroundSwitcher()->refresh();
+    }
+
     m_tabs->setPaneInfo(m_panes);
     std::set<protocol::PaneId> attention;
     std::map<protocol::PaneId, std::pair<QString, QString>> labels;
@@ -3053,9 +3084,7 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     clearPaneDrop();
 
     // Before the views are (re)built: new ones read their opacity from it.
-    const QString background = activeTabBackground(layout);
-    const bool backgroundChanged = background != theme::tabBackground();
-    theme::setTabBackground(background);
+    const bool backgroundChanged = storeTabBackground();
     m_tabs->setSessionLayout(layout);
     m_area->applyLayout(layout);
 

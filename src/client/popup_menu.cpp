@@ -156,7 +156,17 @@ QSize PopupMenu::sizeOf(const Items& items)
 
 QRectF PopupMenu::cardRect() const
 {
-    return {QPointF(kShadowMargin, kShadowMargin), QSizeF(m_cardSize)};
+    return {QPointF(kShadowMargin, kShadowMargin + cardDrop()), QSizeF(m_cardSize)};
+}
+
+// The window is as tall as the tallest submenu, so near the bottom of the
+// screen it gets moved up (by the compositor on Wayland, by popup() elsewhere)
+// much further than the main card alone would need. The card moves down
+// inside the window by that much, so it stays where it was asked for.
+int PopupMenu::cardDrop() const
+{
+    const int room = height() - (2 * kShadowMargin) - m_cardSize.height();
+    return std::clamp(m_wantedY - y(), 0, std::max(room, 0));
 }
 
 QRectF PopupMenu::subCardRect() const
@@ -166,12 +176,13 @@ QRectF PopupMenu::subCardRect() const
     }
 
     // Beside the main card, its first row level with its parent row; moved
-    // up as far as needed to fit the window (never above the main card).
+    // up as far as needed to fit the window (above the main card too, when
+    // that one was moved down: see cardDrop).
     const QRectF card = cardRect();
     const QSizeF size(sizeOf(subItems()));
     const qreal level = rowRect(card, m_items, static_cast<std::size_t>(m_openSub)).top() - kCardPadding;
     const qreal lowest = height() - kShadowMargin - size.height();
-    return {QPointF(card.right() + kSubmenuGap, std::max(card.top(), std::min(level, lowest))), size};
+    return {QPointF(card.right() + kSubmenuGap, std::max<qreal>(kShadowMargin, std::min(level, lowest))), size};
 }
 
 QRectF PopupMenu::rowRect(const QRectF& card, const Items& items, std::size_t index)
@@ -211,10 +222,17 @@ bool PopupMenu::hasSubmenu(int index) const
 void PopupMenu::popup(QPoint globalTopLeft, bool animate)
 {
     QPoint position = globalTopLeft - QPoint(kShadowMargin, kShadowMargin);
+    m_wantedY = position.y();
 
-    // Keep the card on screen (Wayland ignores this for popups and
-    // constrains them itself).
-    if (const QScreen* screen = QGuiApplication::screenAt(globalTopLeft)) {
+    // Keep the card on screen. Not on Wayland: there "global" points are
+    // window-relative, so clamping against the screen geometry drags menus
+    // opened low in a tall window up and away from the cursor. The position
+    // is passed on as the popup's anchor and the compositor slides or flips
+    // it on screen itself.
+    const bool wayland = QGuiApplication::platformName().startsWith(QLatin1StringView("wayland"));
+    const QScreen* screen = wayland ? nullptr : QGuiApplication::screenAt(globalTopLeft);
+
+    if (screen != nullptr) {
         const QRect available = screen->availableGeometry();
         position.setX(std::min(position.x(), available.right() - width() + kShadowMargin));
         position.setY(std::min(position.y(), available.bottom() - height() + kShadowMargin));
@@ -237,6 +255,13 @@ void PopupMenu::popup(QPoint globalTopLeft, bool animate)
 
     show();
     setFocus();
+}
+
+void PopupMenu::moveEvent(QMoveEvent* /*event*/)
+{
+    // The compositor placed the popup somewhere else than asked: the card
+    // moves inside the window (cardDrop).
+    update();
 }
 
 void PopupMenu::paintEvent(QPaintEvent* /*event*/)

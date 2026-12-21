@@ -3,6 +3,30 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.3.0 (unreleased)
+
+### Added
+
+- **Backgrounds by tab name**: `[tabs.backgrounds]` gives a tab an animated
+  background by a word or the whole of its name or directory, like
+  `[tabs.colors]` (`matute = "kaleido"`). A tab's own background still wins,
+  and a subtab without one shows its parent's.
+- **Layouts can set the tab's background**: `background = "ink"` in a
+  layout, a Background picker in the Layouts window, and Save Tab as Layout
+  keeps the tab's. `tab.create` takes `background` (protocol unchanged).
+
+### Fixed
+
+- **Menus opened low in the window stay at the pointer**: a menu with a
+  long submenu (Make Subtab Of, Background) used to be moved up, away from
+  where it was opened, to make room for the submenu. On Wayland it was also
+  clamped against the screen with window-relative coordinates.
+- **A layout pane whose directory is gone starts in the layout's
+  directory**, not in the directory of whatever tab was active.
+  `tab.create` takes `cwd` for this (protocol unchanged).
+- **"The daemon did not answer" stays on screen**: the attach timeout's
+  reason was replaced by a plain "disconnected" right after.
+
 ## 2.2.0 (unreleased)
 
 ### Changed

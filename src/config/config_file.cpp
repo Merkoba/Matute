@@ -522,6 +522,35 @@ private:
         return {};
     }
 
+    // A layout's tab background, or a [tabs.backgrounds] value: one of
+    // kBackgroundAnimations. Anything else is ignored with a warning (the
+    // setting's background shows), like an unknown color.
+    QString layoutBackground(const QString& what, const toml::node& node)
+    {
+        const std::optional<QString> value = layoutString(what, node);
+
+        if (!value || value->isEmpty() || isBackgroundAnimation(*value)) {
+            return value.value_or(QString());
+        }
+
+        QStringList names;
+
+        for (const QLatin1StringView name : kBackgroundAnimations) {
+            names.append(name);
+        }
+
+        const QString guess = closestMatch(*value, names);
+
+        if (guess.isEmpty()) {
+            add(Severity::Warning, node.source(), QStringLiteral("%1 has no “%2”, so it is ignored (it takes %3)").arg(what, *value, names.join(QStringLiteral(", "))));
+        } else {
+            const QString message = QStringLiteral("%1 has no “%2”, so it is ignored. Did you mean “%3”?").arg(what, *value, guess);
+            add(Severity::Warning, node.source(), message, QStringLiteral("\"%1\"").arg(guess));
+        }
+
+        return {};
+    }
+
     // A layout's tab icon: a [tabs.symbols] value, kept as written (the
     // Layouts window shows and saves it so). One that doesn't resolve is
     // ignored with a warning (automatic icon), like a bad color.
@@ -607,6 +636,7 @@ private:
             QStringLiteral("name"),
             QStringLiteral("color"),
             QStringLiteral("icon"),
+            QStringLiteral("background"),
             QStringLiteral("cwd"),
             QStringLiteral("focus"),
             QStringLiteral("subtabs"),
@@ -638,6 +668,8 @@ private:
                 layout.color = layoutColor(what, node);
             } else if (name == QLatin1String("icon")) {
                 layout.icon = layoutIcon(what, node);
+            } else if (name == QLatin1String("background")) {
+                layout.background = layoutBackground(what, node);
             } else if (name == QLatin1String("cwd")) {
                 layout.cwd = layoutString(what, node).value_or(QString());
             } else if (name == QLatin1String("focus")) {
@@ -898,6 +930,8 @@ private:
                 checkTabSymbols(node);
             } else if (table == QLatin1String("tabs") && name == QLatin1String("colors")) {
                 checkTabColors(node);
+            } else if (table == QLatin1String("tabs") && name == QLatin1String("backgrounds")) {
+                checkTabBackgrounds(node);
             } else if (const SettingSpec* spec = findSetting(table, name)) {
                 checkValue(*spec, node);
             } else if (!misplacedSetting(table, name, node, key.source())) {
@@ -977,6 +1011,41 @@ private:
             // Same check and message as a layout's color; empty is no color.
             if (const QString color = layoutColor(what, value); !color.isEmpty()) {
                 result.settings.tabColors[word.trimmed().toLower()] = color;
+            }
+        }
+    }
+
+    // [tabs.backgrounds]: word or name = one of kBackgroundAnimations.
+    // Anything else is ignored with a warning, like [tabs.colors].
+    void checkTabBackgrounds(const toml::node& node)
+    {
+        const toml::table* table = node.as_table();
+
+        if (table == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("“tabs.backgrounds” must be a table: put the words under [tabs.backgrounds], like jabo = \"ink\""));
+            return;
+        }
+
+        for (auto&& [key, value] : *table) {
+            const QString word = fromToml(key.str());
+            const QString what = QStringLiteral("tabs.backgrounds.") + word;
+
+            if (value.as_string() == nullptr) {
+                if (!misplacedSetting(QStringLiteral("tabs.backgrounds"), word, value, key.source())) {
+                    add(Severity::Warning, value.source(), QStringLiteral("%1 must be a string, like \"ink\", so it is ignored").arg(what));
+                }
+
+                continue;
+            }
+
+            if (word.trimmed().isEmpty()) {
+                add(Severity::Warning, key.source(), QStringLiteral("An empty name in [tabs.backgrounds] matches no tab, so it is ignored"));
+                continue;
+            }
+
+            // Same check and message as a layout's background; empty is none.
+            if (const QString background = layoutBackground(what, value); !background.isEmpty()) {
+                result.settings.tabBackgrounds[word.trimmed().toLower()] = background;
             }
         }
     }

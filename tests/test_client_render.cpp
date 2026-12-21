@@ -6,6 +6,7 @@
 #include "client/controls.h"
 #include "client/drop_text.h"
 #include "client/fonts.h"
+#include "client/popup_menu.h"
 #include "client/screen_model.h"
 #include "client/screenshots.h"
 #include "client/tab_badge.h"
@@ -24,6 +25,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QRawFont>
+#include <QScreen>
 #include <QSignalSpy>
 #include <QTest>
 #include <QUrl>
@@ -61,6 +63,7 @@ private Q_SLOTS:
     void urlDetection();
     void tabBadges();
     void colorPicker();
+    void popupMenuStaysAtItsPosition();
 
 private:
     static protocol::ScreenUpdate update(std::uint16_t cols, std::uint16_t rows, std::uint32_t history, bool full);
@@ -862,6 +865,24 @@ void TestClientRender::tabBadges()
     QCOMPARE(client::tabBadge(tab, {}, {}, {}, colors).color, QStringLiteral("purple"));
     tab.color.clear();
 
+    // [tabs.backgrounds] matches like [tabs.colors]; the tab's own wins,
+    // and one this version doesn't have counts as none.
+    const std::map<QString, QString> backgrounds = {
+        {QStringLiteral("records"), QStringLiteral("ink")},
+        {QStringLiteral("real enough records"), QStringLiteral("kaleido")},
+    };
+
+    QCOMPARE(client::tabBackground(tab, {}, backgrounds), QStringLiteral("kaleido"));
+    tab.background = QStringLiteral("off");
+    QCOMPARE(client::tabBackground(tab, {}, backgrounds), QStringLiteral("off"));
+    tab.background = QStringLiteral("gone-preset");
+    QCOMPARE(client::tabBackground(tab, {}, backgrounds), QStringLiteral("kaleido"));
+    tab.background.clear();
+    tab.customName = false;
+    QCOMPARE(client::tabBackground(tab, QStringLiteral("/mnt/old-records"), backgrounds), QStringLiteral("ink"));
+    QVERIFY(client::tabBackground(tab, QStringLiteral("/mnt/elsewhere"), backgrounds).isEmpty());
+    tab.customName = true;
+
     for (const QLatin1StringView color : protocol::kTabColors) {
         QVERIFY(client::theme::tabColor(color).isValid());
     }
@@ -895,6 +916,43 @@ void TestClientRender::colorPicker()
     QTest::keyClick(&picker, Qt::Key_Right);
     QCOMPARE(picker.color(), QStringLiteral("red"));
     QCOMPARE(picked.count(), 3);
+}
+
+// A menu with a long submenu is a tall window. Opened low on the screen the
+// window has to move up to fit, but the main card stays where it was asked
+// for, and the submenu still fits inside the window.
+void TestClientRender::popupMenuStaysAtItsPosition()
+{
+    using matute::client::MenuItem;
+    QWidget parent;
+    matute::client::PopupMenu menu(&parent);
+    std::vector<MenuItem> sub;
+
+    for (int i = 0; i < 20; ++i) {
+        sub.push_back(MenuItem{.label = QStringLiteral("Tab %1").arg(i)});
+    }
+
+    std::vector<MenuItem> items;
+    items.push_back(MenuItem{.label = QStringLiteral("Rename")});
+    items.push_back(MenuItem{.label = QStringLiteral("Make Subtab Of"), .submenu = std::move(sub)});
+    menu.setItems(std::move(items));
+    QVERIFY(menu.height() > 4 * menu.cardSize().height());
+    const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+
+    // Near the top there is room below: nothing moves.
+    const QPoint high = screen.topLeft() + QPoint(40, 40);
+    menu.popup(high, false);
+    QCOMPARE(menu.cardPosition(), high);
+    menu.hide();
+
+    // Low on the screen the window moves up, the card does not.
+    const QPoint low(screen.left() + 40, screen.bottom() - menu.cardSize().height() - 60);
+    menu.popup(low, false);
+    QVERIFY(menu.y() < low.y() - menu.cardSize().height());
+    QCOMPARE(menu.cardPosition(), low);
+    menu.setCurrentItem(1, 0);
+    QCOMPARE(menu.openSubmenu(), 1);
+    menu.hide();
 }
 
 QTEST_MAIN(TestClientRender)

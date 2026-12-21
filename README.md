@@ -62,7 +62,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 2.3.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+Version 2.4.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
 brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
@@ -822,6 +822,20 @@ open, its subtabs share it unless they pick their own, and it is kept
 with the session. The switcher then reads `Tab · Mist`; its arrows still
 change your setting, which the other tabs show.
 
+Backgrounds can also follow names, like `[tabs.colors]` above: under
+`[tabs.backgrounds]`, a word or a whole name of a tab (or the last part of
+its directory, while its name is automatic) gets that background, so
+`cd` into a project brings its own. Any `background.animation` value
+works, `off` and `random` included. A background picked for the tab itself
+(right-click, or a layout's `background`) wins, and a subtab without one of
+its own shows its parent's:
+
+```toml
+[tabs.backgrounds]
+matute = "kaleido"
+logs = "off"
+```
+
 It is drawn with OpenGL and stops while the window is minimized.
 Colored cell backgrounds (status bars, selections) stay opaque.
 
@@ -841,6 +855,7 @@ cwd = "~/code/app"      # where panes start (default: the current tab's director
 name = "app"            # tab name (optional)
 color = "teal"          # tab color (optional): red, orange, yellow, green, teal, blue, purple, pink
 icon = "md-rocket"      # tab icon (optional): any [tabs.symbols] value
+background = "ink"      # tab background (optional): any background.animation value
 focus = "editor"        # pane with the cursor (default: the first)
 subtabs = ["notes", "servers"]   # other layouts opened as this tab's subtabs (optional)
 
@@ -863,7 +878,7 @@ fails right away.
 [subtabs](#using-the-gui) of its tab, in that order: one click gives you the tab
 and everything that belongs with it, and the tab itself stays the active
 one. Each subtab opens as its layout says (shape, name, color, icon,
-commands), in the same directory as the tab unless it has a `cwd` of its
+background, commands), in the same directory as the tab unless it has a `cwd` of its
 own (a relative one goes under the tab's). It goes one level deep: the subtabs those layouts name themselves are
 not opened. A name that isn't a layout is ignored with a warning.
 
@@ -881,15 +896,15 @@ subtabs (type the names, or pick them with **Add Subtab**; renaming or
 removing a layout follows through to the layouts that open it). And a tab you have
 already arranged can become one: **Save Tab as Layout…** in the command
 palette opens that window with a new layout made from the tab you are on,
-with its splits and their sizes, its name, color and icon, and each pane's
-directory. Give the panes their commands, name it, and Save; until then
+with its splits and their sizes, its name, color, icon and background, and
+each pane's directory. Give the panes their commands, name it, and Save; until then
 nothing is written.
 
 ![The Layouts window: the layouts on the left, the selected one's shape as a diagram, and its selected pane's options](img/layouts.png)
 
 Pick a layout on the left; on the right are its name, the tab's name, icon
-(the square before the name opens the icon picker) and color, its
-directory, and its shape as a diagram. Click a pane to select it, then
+(the square before the name opens the icon picker), color and
+background, its directory, and its shape as a diagram. Click a pane to select it, then
 **Split Right**, **Split Down** or **Remove Pane**; drag the gap between
 two panes to resize them (double-click it to even them out). The shape's
 text sits under the diagram and works both ways, so you can still type or

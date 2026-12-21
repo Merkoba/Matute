@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <ranges>
 #include <utility>
 
 namespace matute::client {
@@ -785,12 +786,16 @@ void TerminalArea::updateBackground(bool quickFade)
 {
     const bool animated = theme::backgroundAnimated();
 
-    // A tab with a background of its own will want the view when it
-    // shows: made ahead (at startup, with a restored session) so switching
-    // to it doesn't have to.
-    const bool wanted = animated || std::ranges::any_of(m_layout.tabs, [](const protocol::TabLayout& tab) {
-        return tab.background != QLatin1StringView("off") && config::isBackgroundAnimation(tab.background);
-    });
+    // A tab with a background of its own, or one [tabs.backgrounds] could
+    // give a tab, will want the view when it shows: made ahead (at startup,
+    // with a restored session) so switching to it doesn't have to.
+    const auto animation = [](const QString& name) {
+        return name != QLatin1StringView("off") && config::isBackgroundAnimation(name);
+    };
+
+    const bool wanted = animated || std::ranges::any_of(m_layout.tabs, [&animation](const protocol::TabLayout& tab) {
+        return animation(tab.background);
+    }) || std::ranges::any_of(theme::settings().tabBackgrounds | std::views::values, animation);
 
     if (m_background == nullptr && !wanted) {
         return;

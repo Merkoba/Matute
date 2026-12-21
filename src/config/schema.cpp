@@ -854,8 +854,8 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("#"));
     appendComment(
         lines,
-        QStringLiteral("Optional: name (the tab's name), color and icon (the tab's; values as in [tabs.colors] and "
-        "[tabs.symbols]), cwd (where panes start; default: the current tab's directory), "
+        QStringLiteral("Optional: name (the tab's name), color, icon and background (the tab's; values as in [tabs.colors], "
+        "[tabs.symbols] and [tabs.backgrounds]), cwd (where panes start; default: the current tab's directory), "
         "focus (the pane with the cursor; default: the first), subtabs (a list of other layouts, opened as this "
         "tab's subtabs; the subtabs those name themselves are not opened), and per pane under [layouts.<name>.panes]: command "
         "(typed into its shell; a list types several, one after the other), cwd (relative paths are under the "
@@ -867,6 +867,7 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# shape = \"editor:60 / (shell | logs | tests | monitor)\""));
     lines.append(QStringLiteral("# cwd = \"~/code/app\""));
     lines.append(QStringLiteral("# icon = \"md-rocket\""));
+    lines.append(QStringLiteral("# background = \"ink\""));
     lines.append(QStringLiteral("# focus = \"editor\""));
     lines.append(QStringLiteral("# subtabs = [\"notes\", \"servers\"]"));
     lines.append(QStringLiteral("#"));
@@ -906,6 +907,20 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("# [tabs.colors]"));
     lines.append(QStringLiteral("# jabo = \"pink\""));
     lines.append(QStringLiteral("# \"real enough records\" = \"purple\""));
+    lines.append(QString());
+    lines.append(QStringLiteral("# [tabs.backgrounds]"));
+    lines.append(QStringLiteral("#"));
+    appendComment(
+        lines,
+        QStringLiteral("The animated background of a tab for a word of its name or directory, or for a whole name, instead "
+        "of background.animation: any value background.animation takes, \"off\" and \"random\" included. A background "
+        "chosen for the tab itself (its menu, a layout's background) wins, and a subtab without one of its own shows its "
+        "parent's. Quote names with spaces. Applies at once.")
+    );
+    lines.append(QStringLiteral("#"));
+    lines.append(QStringLiteral("# [tabs.backgrounds]"));
+    lines.append(QStringLiteral("# matute = \"kaleido\""));
+    lines.append(QStringLiteral("# logs = \"off\""));
     lines.append(QString());
     return Reference{.text = lines.join(QLatin1Char('\n')), .entries = std::move(entries)};
 }

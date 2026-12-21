@@ -342,6 +342,10 @@ QString formatLayout(const LayoutDefinition& layout)
         lines.append(QStringLiteral("icon = ") + tomlString(clean.icon));
     }
 
+    if (!clean.background.isEmpty()) {
+        lines.append(QStringLiteral("background = ") + tomlString(clean.background));
+    }
+
     if (!clean.cwd.isEmpty()) {
         lines.append(QStringLiteral("cwd = ") + tomlString(clean.cwd));
     }

@@ -60,6 +60,14 @@ TabBadge tabBadge(
 // symbols font can draw it. Nullopt for anything else.
 std::optional<TabBadge> iconBadge(const QString& text);
 
+// The animated background a tab asks for instead of background.animation
+// (one of config::kBackgroundAnimations), empty for none: the tab's own
+// (TabLayout::background: a layout's, or Background in the tab's menu),
+// else the key's (tabBadgeKey) from `backgrounds` ([tabs.backgrounds], by
+// the whole key, then by any of its words), like the badge's color. A
+// subtab's parent is the caller's business.
+QString tabBackground(const protocol::TabLayout& tab, const QString& cwd, const std::map<QString, QString>& backgrounds);
+
 // The automatic color of a key, stable across runs (case-insensitive).
 QString automaticTabColor(const QString& key);
 

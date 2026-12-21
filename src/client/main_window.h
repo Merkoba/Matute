@@ -449,6 +449,11 @@ private:
     // Pushes m_panes to the tab list and the attention lines.
     void paneInfoChanged();
 
+    // Stores the active tab's background (its own, its parent's or a
+    // [tabs.backgrounds] match) as theme::tabBackground(); true if that
+    // changed.
+    bool storeTabBackground();
+
     DaemonClient* m_daemon;
     TitleBar* m_titleBar;
     Splitter* m_splitter;

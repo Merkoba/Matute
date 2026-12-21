@@ -125,6 +125,10 @@ struct LayoutDefinition {
     // automatic, like any tab.
     QString icon;
 
+    // The tab's own animated background, one of kBackgroundAnimations
+    // (empty: [tabs.backgrounds] or background.animation, like any tab).
+    QString background;
+
     // Where every pane starts unless it says otherwise (empty: the current
     // tab's directory, like New Tab).
     QString cwd;

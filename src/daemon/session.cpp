@@ -91,11 +91,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
 
 std::expected<Session::NewTab, RpcError> Session::createTab(
     std::optional<protocol::PaneId> cwdFromPane,
-    const QString& directory,
-    const protocol::LayoutTemplate* layout,
-    const QString& name,
-    const QString& color,
-    const QString& icon,
+    const TabSpec& spec,
     protocol::TabId parent,
     std::span<const TabSpec> subtabs
 )
@@ -112,7 +108,7 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     }
 
     // A directory the client gave (a layout's) wins over any pane's.
-    QString cwd = directory;
+    QString cwd = spec.cwd;
 
     if (cwd.isEmpty()) {
         Pane* source = nullptr;
@@ -128,10 +124,9 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
         }
     }
 
-    const protocol::LayoutTemplate single;
     const QString tabDirectory = cwd.isEmpty() ? QDir::homePath() : cwd;
     const protocol::TabId activeBefore = m_activeTab;
-    const auto head = addTab(tabDirectory, layout != nullptr ? *layout : single, name, color, icon, parent);
+    const auto head = addTab(tabDirectory, spec, parent);
 
     if (!head || subtabs.empty()) {
         return head;
@@ -141,7 +136,7 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     std::vector<protocol::TabId> opened = {head->tab};
 
     for (const TabSpec& subtab : subtabs) {
-        const auto added = addTab(subtab.cwd.isEmpty() ? tabDirectory : subtab.cwd, subtab.layout ? *subtab.layout : single, subtab.name, subtab.color, subtab.icon, group);
+        const auto added = addTab(subtab.cwd.isEmpty() ? tabDirectory : subtab.cwd, subtab, group);
 
         if (added) {
             opened.push_back(added->tab);
@@ -170,14 +165,7 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     return head;
 }
 
-std::expected<Session::NewTab, RpcError> Session::addTab(
-    const QString& directory,
-    const protocol::LayoutTemplate& layout,
-    const QString& name,
-    const QString& color,
-    const QString& icon,
-    protocol::TabId parent
-)
+std::expected<Session::NewTab, RpcError> Session::addTab(const QString& directory, const TabSpec& spec, protocol::TabId parent)
 {
     // The GUI's layout parser rejects more tabs than this.
     if (std::cmp_greater_equal(m_tabs.size(), protocol::kMaxLayoutTabs)) {
@@ -186,7 +174,8 @@ std::expected<Session::NewTab, RpcError> Session::addTab(
 
     std::vector<protocol::PaneId> spawned;
     protocol::PaneId focus = 0;
-    auto root = buildTemplate(layout, directory, spawned, focus);
+    const protocol::LayoutTemplate single;
+    auto root = buildTemplate(spec.layout ? *spec.layout : single, directory, spawned, focus);
 
     // Half a layout is worse than none: close what did start.
     if (!root) {
@@ -205,9 +194,10 @@ std::expected<Session::NewTab, RpcError> Session::addTab(
     protocol::normalize(*root);
     Tab tab;
     tab.id = m_nextId++;
-    tab.customName = name.trimmed();
-    tab.color = protocol::isTabColor(color) ? color : QString();
-    tab.icon = protocol::isTabIcon(icon) ? icon : QString();
+    tab.customName = spec.name.trimmed();
+    tab.color = protocol::isTabColor(spec.color) ? spec.color : QString();
+    tab.icon = protocol::isTabIcon(spec.icon) ? spec.icon : QString();
+    tab.background = protocol::isTabBackground(spec.background) ? spec.background : QString();
     tab.root = std::move(*root);
     tab.focusedPane = focus != 0 ? focus : spawned.front();
     const auto head = std::ranges::find(m_tabs, parent, &Tab::id);
@@ -863,8 +853,17 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
             group = 0;
         }
 
+        const TabSpec spec{
+            .layout = tab.layout,
+            .name = tab.name,
+            .color = tab.color,
+            .icon = tab.icon,
+            .background = tab.background,
+            .cwd = {},
+        };
+
         // Saved directories are absolute; $HOME stands in for one that is gone.
-        const auto created = addTab(QDir::homePath(), tab.layout, tab.name, tab.color, tab.icon, group);
+        const auto created = addTab(QDir::homePath(), spec, group);
 
         if (!created) {
             qCWarning(lcDaemon) << "restoring tab" << i << "failed:" << created.error().message;
@@ -872,10 +871,6 @@ std::size_t Session::restore(const SavedSession& saved, const HistoryLoader& his
         }
 
         restored += 1;
-
-        if (Tab* made = findTab(created->tab)) {
-            made->background = tab.background;
-        }
 
         if (group == 0) {
             group = created->tab;

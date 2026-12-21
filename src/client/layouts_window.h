@@ -188,6 +188,12 @@ public:
     void addSubtab(const QString& id);
     [[nodiscard]] ColorPicker& colorPicker() const { return *m_color; }
     [[nodiscard]] TabIconField& iconField() const { return *m_icon; }
+    [[nodiscard]] TextButton& backgroundButton() const { return *m_background; }
+
+    // Sets the shown layout's tab background (one of
+    // config::kBackgroundAnimations; empty: none of its own), as the
+    // background button's menu does.
+    void setLayoutBackground(const QString& background);
 
     // The icon field's picker (over this window); its choice becomes the
     // layout's icon. Returns the dialog, already open (null without a
@@ -264,6 +270,8 @@ private:
     QLineEdit* m_tabName;
     ColorPicker* m_color;
     TabIconField* m_icon;
+    TextButton* m_background;
+    PopupMenu* m_backgroundMenu;
     QLineEdit* m_cwd;
     QLineEdit* m_subtabs;
     TextButton* m_addSubtab;

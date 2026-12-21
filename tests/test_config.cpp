@@ -350,6 +350,7 @@ void TestConfig::layoutsParseInFileOrder()
         "name = \"app\"\n"
         "color = \"teal\"\n"
         "icon = \"rocket\"\n"
+        "background = \"kaleido\"\n"
         "cwd = \"~/code\"\n"
         "focus = \"editor\"\n"
         "\n"
@@ -369,6 +370,9 @@ void TestConfig::layoutsParseInFileOrder()
     QCOMPARE(alpha.color, QStringLiteral("teal"));
     QCOMPARE(matute::ctl::tabCreateParams(alpha).value(QLatin1String("color")).toString(), QStringLiteral("teal"));
     QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(0)).contains(QLatin1String("color")));
+    QCOMPARE(alpha.background, QStringLiteral("kaleido"));
+    QCOMPARE(matute::ctl::tabCreateParams(alpha).value(QLatin1String("background")).toString(), QStringLiteral("kaleido"));
+    QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(0)).contains(QLatin1String("background")));
 
     // The icon stays as written; tab.create gets the glyph itself.
     QCOMPARE(alpha.icon, QStringLiteral("rocket"));
@@ -522,6 +526,7 @@ void TestConfig::layoutFromTabKeepsTheTab()
     tab.customName = true;
     tab.color = QStringLiteral("teal");
     tab.icon = QStringLiteral("M");
+    tab.background = QStringLiteral("mist");
     tab.root = LayoutNode::leaf(1);
     QVERIFY(splitPane(tab.root, 1, 2, Orientation::Horizontal, 100));
     QVERIFY(splitPane(tab.root, 2, 3, Orientation::Vertical, 101));
@@ -541,6 +546,7 @@ void TestConfig::layoutFromTabKeepsTheTab()
     QCOMPARE(layout->name, QStringLiteral("My Project"));
     QCOMPARE(layout->color, QStringLiteral("teal"));
     QCOMPARE(layout->icon, QStringLiteral("M"));
+    QCOMPARE(layout->background, QStringLiteral("mist"));
     QVERIFY(layout->id.isEmpty());
 
     // The focused pane's directory is the layout's; the others keep theirs.
@@ -588,6 +594,7 @@ void TestConfig::layoutFormatsAsToml()
     layout.name = QStringLiteral("Dev");
     layout.color = QStringLiteral("blue");
     layout.icon = QStringLiteral("md-rocket");
+    layout.background = QStringLiteral("ink");
     layout.cwd = QStringLiteral("~/code");
     layout.focus = QStringLiteral("shell");
     layout.panes[QStringLiteral("editor")] = LayoutPane{.command = QStringLiteral("nvim \"a b\""), .exec = false, .hold = false, .cwd = {}};
@@ -607,6 +614,7 @@ void TestConfig::layoutFormatsAsToml()
             "name = \"Dev\"\n"
             "color = \"blue\"\n"
             "icon = \"md-rocket\"\n"
+            "background = \"ink\"\n"
             "cwd = \"~/code\"\n"
             "focus = \"shell\"\n"
             "\n"
@@ -1135,6 +1143,24 @@ void TestConfig::tabSymbols()
     QVERIFY(parseSettings(QStringLiteral("tabs.colors.jabo = \"blue\"\n")).diagnostics.empty());
     QVERIFY(findDiagnostic(parseSettings(QStringLiteral("tabs.colors = \"x\"\n")), Severity::Error, 1) != nullptr);
     QVERIFY(Settings{}.tabColors.empty());
+
+    // [tabs.backgrounds]: the same, with background.animation's values.
+    const ParseResult tabBackgrounds = parseSettings(QStringLiteral(
+        "[tabs.backgrounds]\n"
+        "Matute = \"kaleido\"\n"
+        "logs = \"off\"\n"
+        "hoff = \"inc\"\n"
+        "gsick = true\n"
+    ));
+
+    QCOMPARE(tabBackgrounds.settings.tabBackgrounds.size(), std::size_t{2});
+    QCOMPARE(tabBackgrounds.settings.tabBackgrounds.at(QStringLiteral("matute")), QStringLiteral("kaleido"));
+    QCOMPARE(tabBackgrounds.settings.tabBackgrounds.at(QStringLiteral("logs")), QStringLiteral("off"));
+    QCOMPARE(findDiagnostic(tabBackgrounds, Severity::Warning, 4)->replacement, QStringLiteral("\"ink\""));
+    QVERIFY(findDiagnostic(tabBackgrounds, Severity::Warning, 5)->message.contains(QStringLiteral("must be a string")));
+    QVERIFY(parseSettings(QStringLiteral("tabs.backgrounds.jabo = \"random\"\n")).diagnostics.empty());
+    QVERIFY(findDiagnostic(parseSettings(QStringLiteral("tabs.backgrounds = \"x\"\n")), Severity::Error, 1) != nullptr);
+    QVERIFY(Settings{}.tabBackgrounds.empty());
     QVERIFY(!matute::config::tabSymbolCompletionAt(u"x", 5).has_value());
 
     // Candidates: with a set, by prefix; without, by the name after the set
@@ -1325,6 +1351,12 @@ void TestConfig::layoutDiagnostics()
     QVERIFY(colors.settings.layouts.at(0).color.isEmpty());
     QCOMPARE(findDiagnostic(colors, Severity::Warning, 3)->replacement, QStringLiteral("\"green\""));
     QVERIFY(findDiagnostic(colors, Severity::Warning, 7)->message.contains(QStringLiteral("it takes red, orange")));
+
+    // So is an unknown background.
+    const ParseResult backgrounds = parseSettings(QStringLiteral("[layouts.a]\nshape = \"x\"\nbackground = \"kaleidoo\"\n"));
+    QCOMPARE(backgrounds.settings.layouts.size(), std::size_t{1});
+    QVERIFY(backgrounds.settings.layouts.at(0).background.isEmpty());
+    QCOMPARE(findDiagnostic(backgrounds, Severity::Warning, 3)->replacement, QStringLiteral("\"kaleido\""));
 
     // So is an icon that isn't one (with the closest name as the fix).
     const ParseResult icons = parseSettings(QStringLiteral("[layouts.a]\nshape = \"x\"\nicon = \"md-rocekt\"\n"));

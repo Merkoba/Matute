@@ -160,6 +160,11 @@ struct Settings {
     // Checked by config_file.cpp.
     std::map<QString, QString> tabColors;
 
+    // [tabs.backgrounds]: the animated background of a tab whose word or
+    // whole name (lowercased) is listed, instead of background.animation:
+    // one of kBackgroundAnimations. Checked by config_file.cpp.
+    std::map<QString, QString> tabBackgrounds;
+
     // [keybindings]: the keys of the actions the file sets (an empty list
     // unbinds one); every other action keeps its default keys. Not in the
     // schema table either: keybindings.cpp has the actions.

@@ -10,6 +10,7 @@
 #include "client/settings_store.h"
 #include "client/theme.h"
 #include "config/config_file.h"
+#include "config/settings.h"
 
 #include <QCloseEvent>
 #include <QFileInfo>
@@ -158,6 +159,12 @@ config::ShapePath focusPanePath(const config::LayoutDefinition& layout)
     }
 
     return paths.empty() ? config::ShapePath{} : paths.front();
+}
+
+// A background.animation value as a menu shows it: "kaleido" as "Kaleido".
+QString backgroundTitle(const QString& name)
+{
+    return name.left(1).toUpper() + name.mid(1);
 }
 
 } // namespace
@@ -503,6 +510,8 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
     , m_tabName(makeField(QStringLiteral("Automatic"), QStringLiteral("The name of the tab it opens (empty: automatic, like any tab)")))
     , m_color(new ColorPicker())
     , m_icon(new TabIconField())
+    , m_background(new TextButton(QString(), TextButton::Kind::Normal))
+    , m_backgroundMenu(new PopupMenu(this))
     , m_cwd(makeField(QStringLiteral("The current tab's directory"), QStringLiteral("Where every pane starts unless it says otherwise, e.g. ~/code/app")))
     , m_subtabs(makeField(
           QStringLiteral("None"),
@@ -624,6 +633,41 @@ LayoutsWindow::LayoutsWindow(SettingsStore& store, QWidget* parent)
 
     connect(m_icon, &TabIconField::clicked, this, [this] {
         openIconPicker();
+    });
+
+    // Like the tab menu's Background: Default, then "off" and "random",
+    // then the presets.
+    connect(m_background, &TextButton::clicked, this, [this] {
+        const config::LayoutDefinition* layout = current();
+
+        if (layout == nullptr) {
+            return;
+        }
+
+        const auto item = [this, layout](const QString& label, const QString& background) {
+            return MenuItem{
+                .label = label,
+                .run =
+                    [this, background] {
+                        setLayoutBackground(background);
+                    },
+                .checked = layout->background == background,
+            };
+        };
+
+        std::vector<MenuItem> items = {item(QStringLiteral("Default"), QString()), MenuItem::line()};
+
+        for (const QLatin1StringView entry : config::kBackgroundAnimations) {
+            if (entry == config::kBackgroundPresets.front()) {
+                items.push_back(MenuItem::line());
+            }
+
+            const QString name = entry;
+            items.push_back(item(backgroundTitle(name), name));
+        }
+
+        m_backgroundMenu->setItems(std::move(items));
+        m_backgroundMenu->popup(m_background->mapToGlobal(QPoint(0, m_background->height() + 4)));
     });
 
     connect(m_cwd, &QLineEdit::textEdited, this, [this](const QString& text) {
@@ -861,6 +905,7 @@ QWidget* LayoutsWindow::buildEditor()
     tabName->addWidget(m_tabName, 1);
     // The layouts opened under this one's tab: their names, and a picker.
     m_addSubtab->setToolTip(QStringLiteral("Open another layout as a subtab of this one's tab"));
+    m_background->setToolTip(QStringLiteral("The tab's animated background (Default: [tabs.backgrounds], else background.animation)"));
     auto* subtabs = new QHBoxLayout();
     subtabs->setSpacing(8);
     subtabs->addWidget(m_subtabs, 1);
@@ -885,7 +930,9 @@ QWidget* LayoutsWindow::buildEditor()
     grid->addWidget(m_color, row, 3, Qt::AlignLeft | Qt::AlignVCenter);
     ++row;
     grid->addWidget(caption(QStringLiteral("Subtabs")), row, 0);
-    grid->addLayout(subtabs, row, 1, 1, 3);
+    grid->addLayout(subtabs, row, 1);
+    grid->addWidget(caption(QStringLiteral("Tab background")), row, 2);
+    grid->addWidget(m_background, row, 3, Qt::AlignLeft | Qt::AlignVCenter);
     ++row;
     grid->addWidget(m_diagram, row, 0, 1, 4);
     grid->setRowStretch(row, 1);
@@ -1400,6 +1447,19 @@ void LayoutsWindow::addSubtab(const QString& id)
     refresh();
 }
 
+void LayoutsWindow::setLayoutBackground(const QString& background)
+{
+    config::LayoutDefinition* layout = current();
+
+    if (layout == nullptr || !isEditable()) {
+        return;
+    }
+
+    layout->background = config::isBackgroundAnimation(background) ? background : QString();
+    m_message.clear();
+    refresh();
+}
+
 QString LayoutsWindow::problem(int* index) const
 {
     for (std::size_t i = 0; i < m_layouts.size(); ++i) {
@@ -1515,6 +1575,7 @@ void LayoutsWindow::refresh()
     setFieldText(m_tabName, layout->name);
     m_color->setColor(layout->color);
     m_icon->setTabIcon(layout->icon, layout->color);
+    m_background->setText(layout->background.isEmpty() ? QStringLiteral("Default") : backgroundTitle(layout->background));
 
     if (m_cwd->text().trimmed() != layout->cwd) {
         m_cwd->setText(layout->cwd);

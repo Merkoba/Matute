@@ -4,6 +4,7 @@
 #include "ctl/layout_template.h"
 
 #include "config/layout_edit.h"
+#include "config/settings.h"
 #include "config/tab_symbols.h"
 
 #include <QDir>
@@ -101,6 +102,11 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout, std::span<co
         if (const auto icon = config::parseTabSymbol(layout.icon); icon && protocol::isTabIcon(*icon)) {
             params.insert(QStringLiteral("icon"), *icon);
         }
+    }
+
+    // Like the icon: one the daemon would refuse is left out.
+    if (!layout.background.isEmpty() && protocol::isTabBackground(layout.background)) {
+        params.insert(QStringLiteral("background"), layout.background);
     }
 
     QJsonArray subtabs;
@@ -218,6 +224,7 @@ std::expected<config::LayoutDefinition, QString> layoutFromTab(const protocol::T
     layout.name = tab.customName ? tab.name : QString();
     layout.color = tab.color;
     layout.icon = tab.icon;
+    layout.background = config::isBackgroundAnimation(tab.background) ? tab.background : QString();
 
     const auto directoryOf = [&panes](protocol::PaneId pane) {
         const auto known = panes.find(pane);
