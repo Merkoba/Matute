@@ -1,0 +1,37 @@
+December 21st 2026 | 100% hand written:
+
+I started this project early December 2026, because I had a Claude sub at the time and always wanted to make a terminal.
+
+I'm glad I did because it's turning out to be pretty nice.
+
+This was 100% vibe coded, with my own ideas, decisions, directions, and orders to deep dive and find bugs.
+
+As per usual when I make projects, I improvize along the way. I start with a feature, try it, realize it might be nicer in a different way, or something is now missing. The thing evolves. And right now Matute has a bunch of features which I consider original, and worth noticing.
+
+At some point I was able to ask the AI to implement a feature I've been wanting for many years. At the time making a terminal was a hard thing to do, but I still considered it at some points, but didn't decide to do it. Basically I wanted a terminal that had opengl backgrounds. My idea was having milkdrop-like animations in the background. Because it would look cool.
+
+With AI I was able to make this a reality. Matute has several animated backgrounds. Some calmer and more subtle than others. Actually the backgrounds ended up less chaotic than what I envisioned at first, and I might change that in the future to be more in line with my milkdrop idea. However they look nice. I have some favorites. Right now it has 17 backgrounds to choose from.
+
+I already got questions like "why do this? I don't see the point." Which was always expected. And having used this myself for some weeks now, I can confirm it works and makes sense, if only because it looks and feels nice. It's less boring. Makes work more exciting.
+
+However along the way as I worked on the features, I found another reason for the backgrounds. I made it so each tab can have its own background. I can define in settings which tabs have what background, color, icon. I can costumize each environment. So you can feel at home in the 'matute' project, then switch to the 'armtrak' project and it feels like a different places as the background smoothly transitions into another one.
+
+Another feature that turned out to be very interesting to me is the subtabs. Each tab can have subtabs, which are tabs that appear below the main tab (everything is a tab, some tabs are just flagged as the parent). The group can be collapsed or expanded, so you can have a main tab that represents your project with 10 subtabs, each one being a Claude session. And when you want to forget about it for a while you can collapse it. It's already the way I work. Whenever I need to start a Claude session I make a subtab (I click a custom icon I configured with the custom icons wizard I made, it supports actions to Matute commands or system commands) and when I want another session I open another subtab instead of clearing or closing the previous tab. This way I can go back to other sessions and finish unfinished business. When I'm done I can click and shift+click to select a range of tabs and press Delete to close the subtabs.
+
+I made the settings being pure toml, with a reference tab, so the user can read all the settings easily (ctrl+f is supported). The settings can visually tell you when something is wrong, a misconfigured or redundant setting. You can then later backup your settings on a git repo easily if you want, through your own means.
+
+There are layouts to configure presets, like "open a tab with these splits at these sizes called x y z, and open claude in x, give it this name, this color, this icon, this background, and also open these tabs as subtabs". It's saved in the settings but there's a wizard to do that with a GUI. Similar to the custom icons wizard, which allows buttons to be created for common operations.
+
+More stuff and polish you might expect. Little decisions like double clicking a split's header toggles zoom. Double clicking empty space in the tabs sidebar opens a new tab. Other stuff supported by other OSC like copy last command or go to the previous command.
+
+I started this project after looking for a terminal like I usually do, and learning about Rex, the terminal my Mitchell Hashimoto. I must have seen some demo video about it for 2 minutes when I decided I could do my own version. Some things that inspired me were: Vertical tabs. Not the first time I make vertical tabs. I made Grasshopper, which is a fully featured Firefox addon, so I already know and use this. It was clearly a good idea for a terminal to me. OSC7501. I saw it in action and quickly understood how useful it is. Update the tabs with current status from your agent, show indicators of "working", "done", "busy". And the other thing that caught my attention was the tailscale thing. Which I ended adding too to try to make Matute relevant to this new standard, but I don't care too much for it myself. However I strive to make sure the web client/network stuff is well tested, in case some people do use it.
+
+So basically I took a look at Mitchell's terminal, got inspired, and made my own. Dedicated to Linux and open source. The subtabs was my response to "the floating/minimizable panes from Rex are interesting, maybe I should do this too". I did it different, and I think my way is better.
+
+I like Matute, quite a bit. It's already my main terminal. It's named after a black cat that lives here. He's my friend.
+
+My workflow for checking robustness lately has been asking Fable to name 10 areas that I should definitely check, then creating sessions to check 1 or 2 areas at a time. Naturally I want Matute to be incredibly robust, safe, and efficient. To have a stable foundation for the features I decide to bolt in.
+
+Right now it's easy to install on NixOS, or on whatever distro you have as long as you have the nix package manager. And this is what I recommend. There's also a PKGBUILD for Arch but I haven't tried it.
+
+Give Matute a chance!
