@@ -18,6 +18,11 @@ struct AgentStatus {
     QString agent;
     QString message;
 
+    // The last done was acknowledged and nothing has happened since: a done
+    // report now repeats that completion rather than announcing a new one
+    // (Claude Code sends done again when its after-turn summary arrives).
+    bool doneSeen = false;
+
     friend bool operator==(const AgentStatus&, const AgentStatus&) = default;
 };
 
@@ -34,7 +39,8 @@ bool applyFocusArrived(AgentStatus& status);
 
 // An OSC 7501 program status report, what agents send by themselves (root
 // record only). A blocked report without a message gets a word for what it
-// waits for (its kind).
+// waits for (its kind). A done or error report that repeats an acknowledged
+// done is ignored.
 bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report);
 
 // OSC 133 prompt start: per the program status spec, working and blocked

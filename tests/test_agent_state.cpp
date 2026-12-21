@@ -21,6 +21,7 @@ private Q_SLOTS:
     void programStatusFollowsNotify();
     void programStatusMapping();
     void programStatusChildRecordsIgnored();
+    void repeatedDoneAfterAcknowledgeIgnored();
     void promptStartEndsWorking();
     void sanitizeStripsControlAndBidi();
     void urgencyOrder();
@@ -145,6 +146,40 @@ void TestAgentState::programStatusChildRecordsIgnored()
     AgentStatus status;
     QVERIFY(!applyProgramStatus(status, report(ProgramStatusReport::State::Working, {}, QStringLiteral("build/test"))));
     QCOMPARE(status.state, AgentState::None);
+}
+
+// Claude Code sends done again (with its after-turn summary as the message)
+// a few seconds after the turn ends: once seen, that is the same completion.
+void TestAgentState::repeatedDoneAfterAcknowledgeIgnored()
+{
+    using State = ProgramStatusReport::State;
+    AgentStatus status;
+    applyProgramStatus(status, report(State::Working, QStringLiteral("claude-code")));
+    applyProgramStatus(status, report(State::Done));
+    QVERIFY(applyFocusArrived(status));
+    ProgramStatusReport summary = report(State::Done);
+    summary.message = QStringLiteral("Fixed the parser");
+    QVERIFY(!applyProgramStatus(status, summary));
+    QVERIFY(!applyProgramStatus(status, report(State::Error)));
+    QCOMPARE(status.state, AgentState::Idle);
+
+    // Unseen, the summary only updates the message.
+    applyProgramStatus(status, report(State::Working));
+    applyProgramStatus(status, report(State::Done));
+    QVERIFY(applyProgramStatus(status, summary));
+    QCOMPARE(status.state, AgentState::Done);
+    QCOMPARE(status.message, QStringLiteral("Fixed the parser"));
+
+    // A new turn reports something else first, and its done shows again.
+    QVERIFY(applyUserInput(status));
+    QVERIFY(applyProgramStatus(status, report(State::Working)));
+    QVERIFY(applyProgramStatus(status, report(State::Done)));
+    QCOMPARE(status.state, AgentState::Done);
+
+    // A script's done is always news.
+    QVERIFY(applyUserInput(status));
+    QVERIFY(applyNotify(status, AgentState::Done, {}, {}));
+    QCOMPARE(status.state, AgentState::Done);
 }
 
 void TestAgentState::promptStartEndsWorking()

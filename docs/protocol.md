@@ -600,7 +600,11 @@ agent's name (`claude-code` is shown as `claude`), `msg` its message. A
 
 A shell prompt (OSC 133 `PROMPT_START`) ends `working`/`needs_input` (to
 `idle`, per the program status spec: the program is gone). `done` stays
-until acknowledged.
+until acknowledged. A root `done` or `error` that comes after an
+acknowledged `done`, with no other report or `agent.notify` in between, is
+ignored: programs resend their report whenever any field changes (Claude
+Code sends `done` again with its after-turn summary as `msg`), and that is
+the completion the user already saw.
 
 ### `matutectl notify`
 

@@ -28,6 +28,7 @@ bool applyNotify(AgentStatus& status, AgentState state, const QString& agent, co
     AgentStatus next = status;
     next.state = state;
     next.message = sanitizeAgentText(message);
+    next.doneSeen = false;
 
     if (!agent.isEmpty()) {
         next.agent = sanitizeAgentText(agent);
@@ -50,6 +51,7 @@ bool applyUserInput(AgentStatus& status)
 
     status.state = AgentState::Idle;
     status.message.clear();
+    status.doneSeen = true;
     return true;
 }
 
@@ -85,8 +87,19 @@ bool applyProgramStatus(AgentStatus& status, const ProgramStatusReport& report)
         return false;
     }
 
+    const bool finished = report.state == ProgramStatusReport::State::Done || report.state == ProgramStatusReport::State::Error;
+
+    // A program resends its root report whenever any part of it changes:
+    // Claude Code sends done again, with a message, once its after-turn
+    // summary arrives a few seconds later. Seen by then, the turn is over
+    // for the user; a new one starts with a working (or other) report first.
+    if (finished && status.doneSeen) {
+        return false;
+    }
+
     AgentStatus next = status;
     next.message = sanitizeAgentText(report.message);
+    next.doneSeen = false;
 
     if (!report.app.isEmpty()) {
         next.agent = report.app == QLatin1String("claude-code") ? QStringLiteral("claude") : sanitizeAgentText(report.app);

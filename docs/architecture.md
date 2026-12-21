@@ -391,6 +391,7 @@ unit-tested:
 | `pane.focus` that moves focus *to* this pane from another while `done` | → `idle`                  |
 | `pane.acknowledge` while `done` (the GUI: the pane is the active tab's focused one and its window is active; it shows such a pane as `idle` without waiting) | → `idle` |
 | `needs_input` then `working` or `done`                           | normal set                      |
+| OSC 7501 `done`/`error` after an acknowledged `done`, with no other report or notify in between | ignored (the program resent the same completion, e.g. Claude Code adding its after-turn summary) |
 | pane closed                                                      | gone                            |
 
 Desktop-notification policy lives in the GUI (it knows window focus and the
