@@ -1,7 +1,8 @@
 MATUTE ROBUSTNESS CHECK PLAN
 ============================
 Ten areas to audit, most critical first. Meant to be run a couple at a time:
-"do 1 and 2 of check_plan.txt", then "do 3 and 4", and so on.
+"do 1 and 2 of the check plan", then "do 3 and 4", and so on. The double-check skill
+(SKILL.md next to this file) points here for full-project audits.
 
 HOW TO WORK ON AN AREA (applies to every one)
 ---------------------------------------------
@@ -10,9 +11,9 @@ HOW TO WORK ON AN AREA (applies to every one)
 - Look for critical bugs and flaws only: crashes, hangs, data loss, lost or corrupted input/output,
   use-after-free, unbounded memory or CPU, fd/process leaks, states the user cannot get out of,
   security holes. Skip style, naming and "could be nicer" refactors.
-- The "Leads" under each area are suspicions from a first read, NOT confirmed bugs. Confirm each
-  one in the code (or disprove it) before touching anything. Also look past them: they are a
-  starting point, not the whole area.
+- The "Check" items under each area are where to look, not confirmed bugs. Confirm a problem in
+  the code before touching anything, and look past the list: it is a starting point, not the
+  whole area.
 - Fix what is confirmed, with the smallest change that is correct. Add or update a test for each
   fix (tests/ file named under the area). If a fix needs a protocol change, a new dependency, a
   thread, or a large refactor: stop and ask first.
@@ -40,21 +41,6 @@ Check:
 - fork/exec hygiene: only async-signal-safe calls in execChild; every daemon fd is close-on-exec
   (listening socket, client sockets, lock file, signal pipe, log file, other panes' masters,
   the web bridge's pipes) so no shell inherits them.
-Leads:
-- Pane::sendInput drops the WHOLE chunk when the 16 MiB buffer would overflow and only logs it. A
-  large paste into a program that reads slowly is silently truncated in the middle; the paste
-  path (VtTerminal::paste -> writeToPty) may deliver it in several chunks, so the bracketed-paste
-  end marker could be the part that is dropped, leaving the program stuck in paste mode.
-- Pane::handleChildExit drains at most kReadBudget * 4 (1 MiB) before marking the pane exited
-  and disabling the notifier: the tail of a command's output can be lost. Matters most for held
-  panes (layout exec panes), whose whole point is showing the final output.
-- shellEnvironment copies the daemon's environment as it was when the daemon started. The daemon
-  outlives the GUI and the login session: new panes can get a stale WAYLAND_DISPLAY, DISPLAY,
-  SSH_AUTH_SOCK, DBUS_SESSION_BUS_ADDRESS, XDG_* after a re-login or compositor restart. Check
-  whether session.attach refreshes anything, and what the systemd unit does about it.
-- Pane::meta() does tcgetpgrp + two /proc reads on every metaChanged; see area 3 for the flood.
-- PtyProcess::signalGroup falls back to kill(m_pid) on ESRCH; confirm it can never run after the
-  pid was reaped (pid reuse), including through Pane::spawn's failure path and ~Pane.
 
 
 2. PANE AND SESSION LIFETIME IN THE DAEMON  (use-after-free and stale-id territory)
@@ -82,12 +68,6 @@ Check:
   itself as its own move target, or a tab as its own parent. Id counters after restore.
 - Partial failure: a template of 16 panes where the 9th spawn fails. Are the first 8 shells
   killed and reaped, and is the layout left exactly as it was?
-Leads:
-- Session::retire clears ALL retired panes from a singleShot(0) each time; fine in the main
-  loop, but check nothing spins a nested event loop or processEvents while a Pane method is
-  still on the stack.
-- The second metaChanged connection in the pane setup emits layoutChanged for every title change
-  of a focused pane in an auto-named tab: see the flood in area 3.
 
 
 3. CLIENT CONNECTIONS, BACKPRESSURE AND OUTPUT FLOODS  (the daemon must survive bad clients and
@@ -111,23 +91,6 @@ Check:
   seq numbering after re-attach, the timer stopping when it should and not before.
 - FrameDecoder and parseMessage: length edge cases (0, max, max+1), a frame split at every byte,
   deep or huge JSON inside the 16 MiB limit (QJsonDocument nesting, CPU time for one frame).
-Leads:
-- Only screen.update is held back for a congested client. pane.meta, layout.changed, pane.bell,
-  pane.notification, pane.clipboard and every RPC result go straight into QLocalSocket's
-  unbounded write buffer. A GUI that stops reading (stopped in a debugger, SIGSTOP, a frozen
-  compositor, a stalled browser behind matute-web) plus a program printing titles or bells in a
-  loop grows the daemon without limit. There is no "drop this client" ceiling.
-- Title flood: `while :; do printf '\e]0;%s\a' $RANDOM; done` -> titleChanged -> metaChanged per
-  title -> Pane::meta() (syscalls + /proc) -> pane.meta to every client, and layout.changed (the
-  whole layout JSON) for an auto-named tab. Nothing coalesces these the way the 16 ms flusher
-  coalesces screen output. Same question for bells, OSC 9/777 notifications, OSC 52 clipboard
-  writes (size limit of one write? rate?) and OSC 7501 status reports.
-- No cap on the number of connections and no timeout for a connection that never sends hello
-  (same-uid only, so low severity; a leaked or looping matutectl could still pile them up).
-- ClientConnection::onReadyRead handles every queued frame of one client before returning to
-  the loop: one client sending a flood of requests starves PTY reads and other clients.
-- closeAfterFlush waits for bytesToWrite() == 0 with no timeout: a rejected client that never
-  reads keeps its connection (and its buffer) forever.
 
 
 4. RPC HANDLERS AND WIRE BOUNDS  (everything decoded from a socket)
@@ -154,12 +117,6 @@ Check:
 - pane.resize: 1x1, max x max, cell size 0, a resize storm (one per pixel of a divider drag).
 - The docs/protocol.md table against the real handler table: a documented limit that the code
   does not enforce is a bug.
-Leads:
-- kMaxScrollbackLines is 1,000,000 per pane through session.configure; see area 5 for memory.
-- sendResult checks the frame size only after the whole result exists in memory twice (QJsonValue
-  and its encoding).
-- pane.send_text and pane.input.paste sizes vs the 16 MiB frame and Pane::kMaxPendingInput
-  (area 1's drop).
 
 
 5. VtTerminal  (the libghostty-vt boundary; untrusted program output goes in here)
@@ -193,12 +150,6 @@ Check:
 - Replies the terminal writes back to the PTY (DA, DSR, XTVERSION, OSC color queries, DECRQSS,
   title reporting): nothing that echoes program-controlled text back as input (the classic
   terminal injection hole: title report, OSC 52 read, answerback).
-Leads:
-- Several ghostty_cell_get / ghostty_row_get / ghostty_render_state_row_cells_get calls around
-  lines 183, 221, 770, 785, 798, 1492, 1606 ignore the result; check the variables are
-  initialized to a safe value first.
-- OSC 52: confirm clipboard READ is refused, and that a write has a size cap before it becomes a
-  pane.clipboard notification to the GUI.
 
 
 6. SESSION SAVE, RESTORE AND DAEMON LIFECYCLE  (where user state is lost for good)
@@ -235,12 +186,6 @@ Check:
   coalescing handled by the waitpid loop; EINTR on every syscall that can return it.
 - The top-level catch in main(): an exception (std::bad_alloc from a huge allocation) kills
   every shell. Find allocations sized by untrusted input (areas 4, 5) that could throw.
-Leads:
-- After shutdown starts, panes exit one by one and each emits layoutChanged -> scheduleWrite.
-  Confirm m_store->finish() really makes later writes impossible, or the saved session is
-  replaced by a shrinking one.
-- reapChildren reaps with waitpid(-1): confirm the web bridge's child and any QProcess the
-  daemon uses are not double-handled (QProcess also waits on its own pid).
 
 
 7. GUI CONNECTION AND ASYNC CALLBACK LIFETIME  (the GUI must survive the daemon going away)
@@ -271,11 +216,6 @@ Check:
   is running a nested menu event loop is a classic crash).
 - Outgoing flood: key repeat or a mouse-motion stream while the daemon is slow: does the GUI's
   socket buffer grow without bound? Mouse motion should coalesce.
-Leads:
-- PopupMenu / drag code running while applyLayout rebuilds splitters and deletes PaneFrames:
-  check deleteLater vs delete, and every pointer kept across the menu's exec.
-- DaemonClient has kRestartPollMs but look for a ceiling on how long it polls for the old
-  daemon to go away.
 
 
 8. TERMINAL VIEW: SCREEN MODEL, INPUT, SELECTION, SCROLLBACK  (what the user sees and types)
@@ -314,10 +254,6 @@ Check:
   characters at the last column, cursor at cols (pending wrap), paint with a model mid-resize.
 - Resize: scheduleResize debounce vs a divider drag; the first resize after attach; a hidden
   tab's views resizing to 0x0 and sending that to the daemon.
-Leads:
-- screen_model.cpp line ~70: a renumbered history sets `dropped` to uint64 max; follow that
-  value through every consumer.
-- Links: confirm what TerminalView hands to QDesktopServices::openUrl.
 
 
 9. WEB CLIENT  (the only part reachable from the network)
@@ -352,9 +288,6 @@ Check:
 - app.js: every string from the terminal (titles, tab names, cwd, agent messages, OSC 8
   targets) inserted with textContent, never innerHTML; link schemes; the token kept out of
   localStorage unless that is a decision already made.
-Leads:
-- Mirrors are throttled (kMirrorIntervalMs) for screen updates only; pane.meta / layout.changed
-  to a stalled browser are area 3's unbounded buffer, now remotely triggerable.
 
 
 10. CONFIG AND SETTINGS FLOW  (a bad config must never lock the user out or eat their file)
@@ -392,9 +325,6 @@ Check:
 - Layout shapes: the shape parser on deep nesting, huge counts, zero and negative ratios;
   limits match protocol/layout.h (kMaxTemplatePanes, kMaxTemplateDepth) so the GUI never
   offers a layout the daemon rejects.
-Leads:
-- config_file.cpp is 2,200 lines of text surgery on the user's file: the most likely place
-  for a "my config got mangled" bug. Prioritize the in-place edit functions.
 
 
 NOT IN THIS PLAN (lower risk, only on request)

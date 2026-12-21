@@ -34,6 +34,7 @@ Root
   flake.nix             Package, devShell, pinned libghostty-vt / toml++ / qrcodegen sources.
   run.sh                Dev entry point (enters nix develop, own dev daemon); see CLI COMMANDS.
   check.sh              The full check the user runs: tests + lint (+ fuzz).
+  .claude/skills/       Agent skills: double-check (audit; check_plan.txt = the ten audit areas), run-tests.
   tools/gen_nerd_font_names.py  Regenerates src/config/nerd_font_glyphs.inc after a font update.
   .clang-tidy           Lint config (tests/.clang-tidy overrides).
   AGENTS.md README.md CHANGELOG.md LICENSE LICENSING.md THIRD_PARTY.md

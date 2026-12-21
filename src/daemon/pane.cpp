@@ -492,7 +492,17 @@ void Pane::handlePaste(const QString& text, bool primary)
     // don't fit would cut it in the middle, or lose its end marker and leave
     // the program waiting in paste mode.
     m_pasteBytes.emplace();
-    m_terminal->paste(text, primary ? PasteSource::Primary : PasteSource::Clipboard);
+
+    // Never left gathering: a paste() that throws (out of memory, caught by
+    // DaemonApplication::notify) would otherwise send every later key of
+    // this pane into m_pasteBytes for good.
+    try {
+        m_terminal->paste(text, primary ? PasteSource::Primary : PasteSource::Clipboard);
+    } catch (...) {
+        m_pasteBytes.reset();
+        throw;
+    }
+
     const QByteArray bytes = std::move(*m_pasteBytes);
     m_pasteBytes.reset();
     sendInput(bytes);

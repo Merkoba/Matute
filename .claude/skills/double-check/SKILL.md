@@ -12,6 +12,7 @@ Do a general audit of the code and fix what you find.
 - If the user names files, a feature or a recent change, audit that.
 - Otherwise audit the whole project, starting with the most recently changed areas (`git log`, `git diff`) and the riskiest code: socket/frame decoding, PTY handling, fork/exec, signal handling, the daemon event loop, and the `VtTerminal` wrapper.
 - Read `CODEBASE_MAP.txt` first to find your way around.
+- For a full-project audit done in passes, follow `check_plan.txt` (next to this file): ten areas by risk, with the files to read and what to check in each. The user names which areas to do ("do 1 and 2").
 
 ## What to look for
 
