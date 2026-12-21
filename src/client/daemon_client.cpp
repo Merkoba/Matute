@@ -426,9 +426,10 @@ void DaemonClient::onDisconnected()
 
     qCInfo(lcIpc) << "lost the daemon connection";
 
-    // A daemon that went away may need starting again.
+    // A daemon that went away may need starting again. Already disconnected
+    // (the attach timeout aborts after saying why): that reason stays.
     m_startedDaemon = false;
-    setState(State::Disconnected);
+    setState(State::Disconnected, m_state == State::Disconnected ? m_detail : QString());
     scheduleRetry();
 }
 

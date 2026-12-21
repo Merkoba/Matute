@@ -3744,6 +3744,9 @@ void TestDaemonClient::silentDaemonTimesOut()
 
     QTRY_VERIFY_WITH_TIMEOUT(reconnect() != nullptr, DaemonClient::kAttachTimeoutMs + 5000);
     QVERIFY(window.overlay()->findChildren<QLabel*>().at(1)->text().contains(QStringLiteral("did not answer")));
+
+    // The disconnect the abort caused keeps the reason.
+    QVERIFY(window.daemon().detail().contains(QStringLiteral("did not answer")));
 }
 
 // Input for a daemon that doesn't read it (here: nothing runs the event loop
