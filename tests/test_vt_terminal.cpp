@@ -569,7 +569,7 @@ void TestVtTerminal::readRowsFromScrollback()
     QCOMPARE(wide.rows[0].runs[1].x, 1);
     QCOMPARE(wide.rows[0].runs[1].width, 2);
     QCOMPARE(wide.rows[0].runs[1].text, QStringLiteral("日本"));
-    QCOMPARE(wide.rows[0].runs[2].cells().at(0).toString(), QStringLiteral("é"));
+    QCOMPARE(wide.rows[0].runs[2].cells().at(0).toString(), QStringLiteral(u"e\u0301"));
 
     // Past the end: only the rows that exist.
     QCOMPARE((*vt)->readRows(page.totalRows - 1, 10).rows.size(), std::size_t{1});
@@ -656,11 +656,15 @@ void TestVtTerminal::scrollbackStopsAtTheByteLimit()
     auto vt = VtTerminal::create(20, 3, {}, 1'000'000, std::size_t{400} * 1024);
     QVERIFY(vt.has_value());
 
+    // Drops are counted from the first snapshot on (the history anchor is
+    // set there), so take one before the output, as an attached client would.
+    ScreenDamage damage;
+    snapshot(**vt, damage);
+
     for (int i = 0; i < 20000; ++i) {
         (*vt)->write("line " + QByteArray::number(i) + "\r\n");
     }
 
-    ScreenDamage damage;
     const ScreenUpdate update = snapshot(**vt, damage);
     QVERIFY(update.historyRows > 0);
     QVERIFY2(update.historyRows < 10000, qPrintable(QString::number(update.historyRows)));

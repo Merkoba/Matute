@@ -91,6 +91,7 @@ std::expected<Pane*, RpcError> Session::spawnPane(const QString& workingDirector
 
 std::expected<Session::NewTab, RpcError> Session::createTab(
     std::optional<protocol::PaneId> cwdFromPane,
+    const QString& directory,
     const protocol::LayoutTemplate* layout,
     const QString& name,
     const QString& color,
@@ -110,23 +111,27 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
         parent = protocol::groupOf(*wanted);
     }
 
-    QString cwd;
-    Pane* source = nullptr;
+    // A directory the client gave (a layout's) wins over any pane's.
+    QString cwd = directory;
 
-    if (cwdFromPane) {
-        source = pane(*cwdFromPane);
-    } else if (const Tab* active = findTab(m_activeTab)) {
-        source = pane(active->focusedPane);
-    }
+    if (cwd.isEmpty()) {
+        Pane* source = nullptr;
 
-    if (source != nullptr) {
-        cwd = source->currentDirectory();
+        if (cwdFromPane) {
+            source = pane(*cwdFromPane);
+        } else if (const Tab* active = findTab(m_activeTab)) {
+            source = pane(active->focusedPane);
+        }
+
+        if (source != nullptr) {
+            cwd = source->currentDirectory();
+        }
     }
 
     const protocol::LayoutTemplate single;
-    const QString directory = cwd.isEmpty() ? QDir::homePath() : cwd;
+    const QString tabDirectory = cwd.isEmpty() ? QDir::homePath() : cwd;
     const protocol::TabId activeBefore = m_activeTab;
-    const auto head = addTab(directory, layout != nullptr ? *layout : single, name, color, icon, parent);
+    const auto head = addTab(tabDirectory, layout != nullptr ? *layout : single, name, color, icon, parent);
 
     if (!head || subtabs.empty()) {
         return head;
@@ -136,7 +141,7 @@ std::expected<Session::NewTab, RpcError> Session::createTab(
     std::vector<protocol::TabId> opened = {head->tab};
 
     for (const TabSpec& subtab : subtabs) {
-        const auto added = addTab(directory, subtab.layout ? *subtab.layout : single, subtab.name, subtab.color, subtab.icon, group);
+        const auto added = addTab(subtab.cwd.isEmpty() ? tabDirectory : subtab.cwd, subtab.layout ? *subtab.layout : single, subtab.name, subtab.color, subtab.icon, group);
 
         if (added) {
             opened.push_back(added->tab);

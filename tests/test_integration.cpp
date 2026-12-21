@@ -1168,12 +1168,25 @@ void TestIntegration::layoutPaneDirectoryGone()
     file.close();
     const Result result = ctl({QStringLiteral("new-tab"), QStringLiteral("--layout"), QStringLiteral("gone")}, env);
     QCOMPARE(result.exitCode, 0);
+    const QStringList words = result.out.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QCOMPARE(words.size(), 4);
+    const qint64 tabId = words.at(1).toLongLong();
 
-    // Written in the tab's directory, not in $HOME.
-    QTRY_VERIFY(QFile::exists(work + QStringLiteral("/ran-in")));
-    QFile ran(work + QStringLiteral("/ran-in"));
-    QVERIFY(ran.open(QIODevice::ReadOnly));
-    QTRY_COMPARE(QString::fromUtf8(ran.readAll()).trimmed(), work);
+    // Written in the tab's directory, not in $HOME. Read afresh each try:
+    // the redirection makes the file before pwd writes to it.
+    const auto ranIn = [&work] {
+        QFile ran(work + QStringLiteral("/ran-in"));
+        return ran.open(QIODevice::ReadOnly) ? QString::fromUtf8(ran.readAll()).trimmed() : QString();
+    };
+
+    QTRY_COMPARE(ranIn(), work);
+
+    // The tab's directory, when given, is absolute.
+    TestClient client;
+    QVERIFY(client.connect(socketPath(), QStringLiteral("ctl")));
+    QVERIFY(!client.call(QStringLiteral("tab.create"), {{QStringLiteral("cwd"), QStringLiteral("gone-work")}}).has_value());
+    QVERIFY(client.call(QStringLiteral("tab.close"), {{QStringLiteral("tab"), tabId}}).has_value());
+    client.disconnect();
 }
 
 // `matutectl new-tab --layout` builds the tab from config.toml in one
@@ -2136,11 +2149,19 @@ void TestIntegration::clientThatDoesNotReadIsDropped()
 {
     TestClient ctlClient;
     QVERIFY(ctlClient.connect(socketPath(), QStringLiteral("ctl")));
+
+    // sessionConfigure() left 2000 lines for later panes, too few for
+    // these answers to add up; this pane keeps all of its 9000 lines.
+    const QJsonObject roomy{{QStringLiteral("scrollback_lines"), 10000}};
+    QVERIFY(ctlClient.call(QStringLiteral("session.configure"), roomy).has_value());
+
     const auto [tab, pane] = openBigPane(ctlClient);
+    const QJsonObject usual{{QStringLiteral("scrollback_lines"), 2000}};
+    QVERIFY(ctlClient.call(QStringLiteral("session.configure"), usual).has_value());
     QVERIFY(pane != 0);
 
-    // Each answer is the whole scrollback: 150 of them are far past what
-    // the daemon queues for one client.
+    // Each answer is the whole scrollback (some 650 KB): 150 of them are
+    // far past what the daemon queues for one client.
     RawClient stalled;
     QVERIFY(stalled.connect(socketPath()));
     QVERIFY(stalled.request(1, QStringLiteral("hello"), helloParams(QStringLiteral("ctl"))));
@@ -2239,7 +2260,11 @@ void TestIntegration::closingMirrorThatDoesNotReadIsDropped()
         QVERIFY(mirror.request(i + 3, QStringLiteral("pane.read_rows"), rows));
     }
 
-    QTRY_VERIFY_WITH_TIMEOUT(mirror.unread() > 100000, 30000);
+    // A whole answer (some 50 KB) in the socket is all that ever gets there:
+    // an AF_UNIX socket stops polling writable at a quarter of its send
+    // buffer, and Qt only writes when it does. The answers after it, given
+    // the time, stay queued in the daemon.
+    QTRY_VERIFY_WITH_TIMEOUT(mirror.unread() > 40000, 30000);
     QThread::msleep(500);
     QVERIFY(gui.call(QStringLiteral("session.configure"), {{QStringLiteral("web_read_only"), true}}).has_value());
     QVERIFY(mirror.hungUp(15000));

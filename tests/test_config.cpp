@@ -1217,6 +1217,16 @@ void TestConfig::layoutSubtabs()
     QVERIFY(!matute::ctl::tabCreateParams(dev).contains(QLatin1String("subtabs")));
     QVERIFY(!matute::ctl::tabCreateParams(result.settings.layouts.at(2), result.settings.layouts).contains(QLatin1String("subtabs")));
 
+    // The layout's directory goes along as the tab's (where a pane whose
+    // own one is gone starts), only when absolute ("~" expanded).
+    LayoutDefinition placed = dev;
+    placed.cwd = QStringLiteral("/srv/app/../app");
+    QCOMPARE(matute::ctl::tabCreateParams(placed).value(QLatin1String("cwd")).toString(), QStringLiteral("/srv/app"));
+    placed.cwd = QStringLiteral("~");
+    QCOMPARE(matute::ctl::tabCreateParams(placed).value(QLatin1String("cwd")).toString(), QDir::homePath());
+    placed.cwd = QStringLiteral("projects");
+    QVERIFY(!matute::ctl::tabCreateParams(placed).contains(QLatin1String("cwd")));
+
     // As TOML, read back the same.
     const QString text = formatLayout(dev);
     QVERIFY(text.contains(QStringLiteral("subtabs = [\"logs\", \"notes\", \"logs\"]")));

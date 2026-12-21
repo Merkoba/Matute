@@ -185,7 +185,7 @@ std::optional<QString> funnelSite(QByteArrayView serveStatusJson, int port)
     const QStringList funneled = funnelSites(statusObject(serveStatusJson));
 
     for (const ServeForward& forward : serveForwards(serveStatusJson, port)) {
-        const QString site = forward.host + QLatin1Char(':') + QString::number(forward.port);
+        QString site = forward.host + QLatin1Char(':') + QString::number(forward.port);
 
         if (funneled.contains(site)) {
             return site;

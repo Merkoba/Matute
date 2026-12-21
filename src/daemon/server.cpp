@@ -11,6 +11,7 @@
 #include "protocol/params.h"
 #include "protocol/screen.h"
 
+#include <QDir>
 #include <QJsonArray>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -1198,6 +1199,7 @@ std::expected<Session::TabSpec, RpcError> tabSpecFromJson(const QJsonObject& par
     auto name = protocol::optionalString(params, QLatin1StringView("name"), kMaxShortText);
     auto color = protocol::optionalString(params, QLatin1StringView("color"), kMaxShortText);
     auto icon = protocol::optionalString(params, QLatin1StringView("icon"), kMaxShortText);
+    auto cwd = protocol::optionalString(params, QLatin1StringView("cwd"), protocol::kMaxTemplateText);
 
     if (!name) {
         return std::unexpected(invalidParams(name.error()));
@@ -1219,7 +1221,23 @@ std::expected<Session::TabSpec, RpcError> tabSpecFromJson(const QJsonObject& par
         return std::unexpected(invalidParams(QStringLiteral("a tab icon is one character")));
     }
 
-    Session::TabSpec spec{.layout = std::nullopt, .name = name->value_or(QString()), .color = color->value_or(QString()), .icon = icon->value_or(QString())};
+    if (!cwd) {
+        return std::unexpected(invalidParams(cwd.error()));
+    }
+
+    // Not stat-ed (a dead network mount would hang the daemon): a cwd that
+    // is gone is left to the child's own fallback, like a pane's.
+    if (cwd->has_value() && !(*cwd)->isEmpty() && !QDir::isAbsolutePath(**cwd)) {
+        return std::unexpected(invalidParams(QStringLiteral("a tab cwd must be an absolute path")));
+    }
+
+    Session::TabSpec spec{
+        .layout = std::nullopt,
+        .name = name->value_or(QString()),
+        .color = color->value_or(QString()),
+        .icon = icon->value_or(QString()),
+        .cwd = cwd->value_or(QString()),
+    };
 
     if (const QJsonValue value = params.value(QLatin1String("layout")); !value.isUndefined() && !value.isNull()) {
         if (!value.isObject()) {
@@ -1285,6 +1303,7 @@ Server::Result Server::handleTabCreate(const QJsonObject& params)
 
     const auto added = m_session.createTab(
         *cwdFrom,
+        spec->cwd,
         spec->layout ? &*spec->layout : nullptr,
         spec->name,
         spec->color,

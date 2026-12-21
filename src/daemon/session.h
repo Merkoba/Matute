@@ -53,24 +53,28 @@ public:
         QString name;
         QString color;
         QString icon;
+        // The tab's directory (absolute; empty: from a pane, see createTab).
+        QString cwd;
     };
 
     // New tab (appended, made active) with one shell, or with the panes of
     // `layout` when given (its focused pane, else the first, gets focus). The
-    // tab's directory comes from cwdFromPane, else the active tab's focused
-    // pane, else $HOME; layout panes start there unless they name their own.
+    // tab's directory is `directory` when given, else that of cwdFromPane,
+    // else the active tab's focused pane, else $HOME; layout panes start
+    // there unless they name their own, and also when theirs is gone.
     // A non-empty `name` becomes the tab's custom name, a `color` (one of
     // protocol::kTabColors, else ignored) its color and an `icon`
     // (protocol::isTabIcon, else ignored) its icon. If a pane fails to
     // start, the ones already started are closed and nothing is added.
     // With `parent` the tab is a subtab of that tab (of its parent, if that
     // one is a subtab itself), placed after the group's last one. `subtabs`
-    // are opened with it, in the same directory, as subtabs of the new tab
+    // are opened with it, in their own cwd or the same directory, as subtabs of the new tab
     // (of `parent`'s group, when the tab is a subtab itself); the new tab
     // stays the active one, and if any of them fails to start none of the
     // tabs is added.
     std::expected<NewTab, protocol::RpcError> createTab(
         std::optional<protocol::PaneId> cwdFromPane,
+        const QString& directory = {},
         const protocol::LayoutTemplate* layout = nullptr,
         const QString& name = {},
         const QString& color = {},

@@ -79,6 +79,13 @@ QJsonObject tabCreateParams(const config::LayoutDefinition& layout, std::span<co
 {
     QJsonObject params{{QStringLiteral("layout"), protocol::toJson(layoutTemplate(layout))}};
 
+    // The tab's directory: where a pane whose own directory is gone starts
+    // (the panes already carry it joined to theirs). A relative one is left
+    // out; the daemon takes only absolute ones.
+    if (const QString cwd = config::expandHome(layout.cwd); QDir::isAbsolutePath(cwd)) {
+        params.insert(QStringLiteral("cwd"), QDir::cleanPath(cwd));
+    }
+
     if (!layout.name.isEmpty()) {
         params.insert(QStringLiteral("name"), layout.name);
     }
