@@ -2313,7 +2313,7 @@ void TestConfig::setKeyBindingsRewritesSection()
 
     // No file: a new section, only what differs from the defaults.
     const auto fresh = setKeyBindings(QString(), {{Action::NewTab, {f2}}, {Action::Copy, defaultKeys(Action::Copy)}}, git);
-    QVERIFY2(fresh, qPrintable(fresh.error()));
+    QVERIFY2(fresh, fresh ? "" : qPrintable(fresh.error()));
     QCOMPARE(*fresh, QStringLiteral("[keybindings]\nnew-tab = \"f2\"\ncustom = [\n    { keys = \"ctrl+alt+g\", run = \"git status\" },\n]\n"));
 
     // An existing section: unchanged lines and comments stay, a changed one
@@ -2331,7 +2331,7 @@ void TestConfig::setKeyBindingsRewritesSection()
     );
 
     const auto edited = setKeyBindings(file, {{Action::SplitUp, {f3}}, {Action::NewTab, {f2, QKeyCombination(Qt::NoModifier, Qt::Key_F4)}}, {Action::Copy, {}}}, {});
-    QVERIFY2(edited, qPrintable(edited.error()));
+    QVERIFY2(edited, edited ? "" : qPrintable(edited.error()));
 
     QCOMPARE(
         *edited,

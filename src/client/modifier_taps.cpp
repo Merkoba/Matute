@@ -63,10 +63,10 @@ bool ModifierTaps::eventFilter(QObject* watched, QEvent* event)
 {
     switch (event->type()) {
     case QEvent::KeyPress: {
-        const auto* key = static_cast<QKeyEvent*>(event);
+        const auto* key = dynamic_cast<QKeyEvent*>(event);
 
         // A held modifier repeats on some setups; the hold limit covers it.
-        if (key->isAutoRepeat()) {
+        if (key == nullptr || key->isAutoRepeat()) {
             break;
         }
 
@@ -95,9 +95,9 @@ bool ModifierTaps::eventFilter(QObject* watched, QEvent* event)
         break;
     }
     case QEvent::KeyRelease: {
-        const auto* key = static_cast<QKeyEvent*>(event);
+        const auto* key = dynamic_cast<QKeyEvent*>(event);
 
-        if (key->isAutoRepeat() || m_down == Qt::Key{} || key->key() != m_down) {
+        if (key == nullptr || key->isAutoRepeat() || m_down == Qt::Key{} || key->key() != m_down) {
             break;
         }
 

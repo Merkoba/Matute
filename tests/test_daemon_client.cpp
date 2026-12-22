@@ -1944,8 +1944,9 @@ void verifySubtabMovesAndBell(matute::client::MainWindow& window, const SubtabGr
     QVERIFY(tabs.rowRect(group.a1).isNull());
 }
 
-// Checks the card that asks what to close when a tab has subtabs.
-void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGroup& group)
+// Checks the card that asks what to close when a tab has subtabs; head gets
+// the tab left heading the remaining group.
+void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGroup& group, matute::protocol::TabId& head)
 {
     using matute::client::Action;
     using matute::protocol::TabId;
@@ -1997,6 +1998,15 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
     QCOMPARE(layout.tabs.at(1).id, b2);
     QCOMPARE(layout.tabs.at(1).parent, b1);
     QCOMPARE(layout.activeTab, b2);
+    head = b1;
+}
+
+// Checks Close All Subtabs and the card's Close Subtabs on the group headed by b1.
+void verifyCloseAllSubtabs(matute::client::MainWindow& window, matute::protocol::TabId b1)
+{
+    using matute::client::Action;
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
 
     // Close All Subtabs always asks, though nothing runs; Cancel keeps them.
     window.runAction(Action::CloseAllSubtabs);
@@ -2055,7 +2065,14 @@ void TestDaemonClient::subtabsInTheSidebar()
         return;
     }
 
-    verifySubtabGroupClose(window, group);
+    matute::protocol::TabId head{0};
+    verifySubtabGroupClose(window, group, head);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    verifyCloseAllSubtabs(window, head);
 
     if (QTest::currentTestFailed()) {
         return;
