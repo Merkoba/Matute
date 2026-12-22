@@ -21,16 +21,22 @@ namespace matute::client {
 
 // A 0..1 value that eases toward 1 while hovered and back to 0 after
 // (theme::kHoverMs, ease-out) and repaints its widget on every step.
+// By default it follows the mouse entering and leaving the widget by
+// itself; with followMouse false only setHovered moves it (a fade for
+// something else, such as a menu being open).
 class HoverFader : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(HoverFader)
 
 public:
-    explicit HoverFader(QWidget* widget);
+    explicit HoverFader(QWidget* widget, bool followMouse = true);
     ~HoverFader() override;
 
     void setHovered(bool hovered);
     [[nodiscard]] qreal value() const { return m_value; }
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     QWidget* m_widget;
@@ -46,6 +52,18 @@ void paintShadow(QPainter& painter, const QRectF& rect, qreal radius);
 
 // A card: shadow, bg.card fill, 1px border, 10px corners.
 void paintCard(QPainter& painter, const QRectF& rect);
+
+// A plain-text label in the UI font, its text in a theme color on a
+// transparent background.
+QLabel* makeLabel(const QString& text, QRgb color, int pixelSize = theme::kUiTextPx, QFont::Weight weight = QFont::Normal);
+
+// Sets a label's text color (transparent background), as makeLabel does.
+void setLabelColor(QLabel& label, QRgb color);
+
+// A widget filled with the sidebar color, with a 1px border line on one
+// side: `edge` is the QSS property ("border-top" for the editor windows'
+// bottom bars, "border-right" for their side panels).
+QWidget* makeSidebarPanel(const QString& edge);
 
 // A square button showing one line icon; faint fill on hover. The tooltip
 // names the action and its shortcut.
@@ -78,8 +96,6 @@ Q_SIGNALS:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
-    void leaveEvent(QEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
 
@@ -174,8 +190,6 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
-    void leaveEvent(QEvent* event) override;
 
 private:
     Kind m_kind;
@@ -198,8 +212,6 @@ public:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
-    void enterEvent(QEnterEvent* event) override;
-    void leaveEvent(QEvent* event) override;
 
 private:
     HoverFader* m_hover;

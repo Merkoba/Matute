@@ -148,4 +148,8 @@ struct LayoutDefinition {
 // "~" and "~/..." to the home directory; anything else unchanged.
 QString expandHome(const QString& path);
 
+// The reverse of expandHome: the home directory as "~", a path under it as
+// "~/...", anything else unchanged.
+QString shortenHome(const QString& path);
+
 } // namespace matute::config

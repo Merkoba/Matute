@@ -43,9 +43,6 @@ public:
     // Sends a request and waits for its response (until the deadline).
     std::expected<QJsonValue, CallError> call(QAnyStringView method, const QJsonObject& params);
 
-    // Extends the deadline by ms from now.
-    void extendDeadline(int ms);
-
 private:
     RpcClient();
     [[nodiscard]] int remainingMs() const;

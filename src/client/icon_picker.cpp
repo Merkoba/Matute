@@ -5,6 +5,7 @@
 
 #include "client/overlay.h"
 #include "client/tab_badge.h"
+#include "client/controls.h"
 #include "client/theme.h"
 #include "config/tab_symbols.h"
 #include "protocol/layout.h"
@@ -239,19 +240,11 @@ IconPicker::IconPicker(QWidget* parent)
     m_field->setClearButtonEnabled(true);
     m_field->installEventFilter(this);
 
-    m_field->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
-                                          "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-                               .arg(
-                                   theme::color(theme::kBgCard).name(),
-                                   theme::color(theme::kText).name(),
-                                   theme::color(theme::kBorder).name(),
-                                   theme::color(theme::kSelection).name(QColor::HexArgb),
-                                   theme::color(theme::kAccent).name()
-                               ));
+    m_field->setStyleSheet(theme::fieldStyle());
 
     m_name->setFont(theme::uiFont(theme::kUiSmallPx + 1));
     m_name->setTextFormat(Qt::PlainText);
-    m_name->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(theme::kTextMuted).name()));
+    setLabelColor(*m_name, theme::kTextMuted);
 
     // A long search in "No icon matches …" is cut off instead of widening the card.
     m_name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);

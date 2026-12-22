@@ -334,6 +334,12 @@ private:
     // The view's visible text, one line per row.
     static QString screenText(const matute::client::TerminalView& view);
 
+    // Sizes, shows and starts a window (it connects and attaches).
+    static void startWindow(matute::client::MainWindow& window, QSize size);
+
+    // Waits until the window is attached with its first tab; false on timeout.
+    static bool waitForFirstTab(const matute::client::MainWindow& window);
+
     // Waits until the window shows its focused pane; nullptr on timeout.
     static matute::client::TerminalView* waitForFocusedView(const matute::client::MainWindow& window);
 
@@ -401,6 +407,23 @@ void TestDaemonClient::cleanupTestCase()
             shutdownDaemon(client);
         }
     }
+}
+
+void TestDaemonClient::startWindow(matute::client::MainWindow& window, QSize size)
+{
+    window.resize(size);
+    window.show();
+    window.start();
+}
+
+bool TestDaemonClient::waitForFirstTab(const matute::client::MainWindow& window)
+{
+    return QTest::qWaitFor(
+        [&window] {
+            return window.daemon().state() == DaemonClient::State::Attached && window.currentLayout().tabs.size() == 1;
+        },
+        15000
+    );
 }
 
 matute::client::TerminalView* TestDaemonClient::waitForFocusedView(const matute::client::MainWindow& window)
@@ -688,9 +711,7 @@ void verifyScrollbar(matute::client::MainWindow& window, matute::client::Termina
 void TestDaemonClient::scrollbackSelectionAndClipboard()
 {
     matute::client::MainWindow window;
-    window.resize(700, 300);
-    window.show();
-    window.start();
+    startWindow(window, QSize(700, 300));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 15000);
@@ -795,9 +816,7 @@ void TestDaemonClient::tallViewFillsScrollback()
     // More rows than one pane.read_rows page holds (200, less the margin
     // fetched above the view).
     matute::client::MainWindow window;
-    window.resize(700, 4500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(700, 4500));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 15000);
@@ -828,11 +847,9 @@ void TestDaemonClient::tabsFromTheSidebar()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     const TabId first = layout.tabs.front().id;
 
     // New tabs go to the end and become active (action and key binding).
@@ -911,11 +928,9 @@ void TestDaemonClient::goBackWalksRecentTabs()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     const TabId first = layout.tabs.front().id;
 
     // Three tabs, the last one active after a quick pass through the first.
@@ -962,11 +977,9 @@ void TestDaemonClient::goBackFollowsFilter()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     QLineEdit* filter = window.sidebar().filterField();
 
@@ -1072,9 +1085,7 @@ void TestDaemonClient::splitsFocusAndRatios()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     matute::client::TerminalView* firstView = waitForFocusedView(window);
     QVERIFY(firstView != nullptr);
     const auto& layout = window.currentLayout();
@@ -1153,9 +1164,7 @@ void TestDaemonClient::middleClickSplitsUp()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     matute::client::TerminalView* firstView = waitForFocusedView(window);
     QVERIFY(firstView != nullptr);
     const auto& layout = window.currentLayout();
@@ -1215,9 +1224,7 @@ void TestDaemonClient::zoomAndDividerKeys()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     matute::client::TerminalView* firstView = waitForFocusedView(window);
     QVERIFY(firstView != nullptr);
     const auto& layout = window.currentLayout();
@@ -1276,9 +1283,7 @@ void TestDaemonClient::tabKeysAndFontZoom()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& layout = window.currentLayout();
     auto& area = window.terminalArea();
@@ -1337,9 +1342,7 @@ void TestDaemonClient::renameTabAndRebindKeys()
     using matute::client::Action;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     const auto& layout = window.currentLayout();
@@ -1398,9 +1401,7 @@ void TestDaemonClient::splitRefusedWithoutRoom()
     using matute::client::Action;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& layout = window.currentLayout();
     const auto& area = window.terminalArea();
@@ -1436,9 +1437,7 @@ void TestDaemonClient::paneHeaders()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& area = window.terminalArea();
     const auto& layout = window.currentLayout();
@@ -1510,9 +1509,7 @@ void TestDaemonClient::paneHeaderZoom()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& area = window.terminalArea();
     const auto& layout = window.currentLayout();
@@ -1590,9 +1587,7 @@ void TestDaemonClient::paneDragMoves()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     auto& area = window.terminalArea();
     TabList& tabs = window.tabList();
@@ -1721,9 +1716,7 @@ void TestDaemonClient::dividerMenu()
     using matute::client::Action;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& area = window.terminalArea();
     const auto& layout = window.currentLayout();
@@ -2014,10 +2007,8 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
 void TestDaemonClient::subtabsInTheSidebar()
 {
     matute::client::MainWindow window;
-    window.resize(900, 600);
-    window.show();
-    window.start();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && window.currentLayout().tabs.size() == 1, 15000);
+    startWindow(window, QSize(900, 600));
+    QVERIFY(waitForFirstTab(window));
 
     // The sidebar folds the groups itself here (tabs.auto-collapse);
     // foldingGroupsByHand covers the default.
@@ -2063,11 +2054,9 @@ void TestDaemonClient::foldingGroupsByHand()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 600));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     setAutoCollapse(tabs, false);
     SubtabGroup group;
@@ -2140,11 +2129,9 @@ void TestDaemonClient::newAndPromotedSubtabs()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 600));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     setAutoCollapse(tabs, false);
     SubtabGroup group;
@@ -2203,11 +2190,9 @@ void TestDaemonClient::newAndPromotedSubtabs()
 void TestDaemonClient::sidebarDoubleClicks()
 {
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
 
     // Below the last row (a double-click on a row renames instead).
@@ -2247,11 +2232,9 @@ void TestDaemonClient::tabFilter()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     QLineEdit* filter = window.sidebar().filterField();
 
@@ -2334,11 +2317,9 @@ void TestDaemonClient::tabFilterModes()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     QLineEdit* filter = window.sidebar().filterField();
 
@@ -2434,11 +2415,9 @@ void TestDaemonClient::tabFilterBellAndMenu()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     QLineEdit* filter = window.sidebar().filterField();
 
@@ -2514,11 +2493,9 @@ void TestDaemonClient::tabSelectionAndClose()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     matute::client::TabList& tabs = window.tabList();
     QLineEdit* filter = window.sidebar().filterField();
     const std::array names = {QStringLiteral("alpha"), QStringLiteral("beta"), QStringLiteral("gamma"), QStringLiteral("delta"), QStringLiteral("epsilon")};
@@ -2586,11 +2563,9 @@ void TestDaemonClient::newTabPicker()
     namespace theme = matute::client::theme;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
 
     // A copy on purpose: theme::settings() is the global the test replaces.
     const matute::config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization)
@@ -2649,9 +2624,7 @@ void TestDaemonClient::agentBadgesAndAttention()
     using matute::protocol::PaneId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& area = window.terminalArea();
     const auto& tabs = window.tabList();
@@ -2719,9 +2692,7 @@ void TestDaemonClient::tabPeek()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& layout = window.currentLayout();
     const auto& area = window.terminalArea();
@@ -2786,10 +2757,8 @@ void TestDaemonClient::tabPeekFollowsTheRing()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && window.currentLayout().tabs.size() == 1, 15000);
+    startWindow(window, QSize(1000, 600));
+    QVERIFY(waitForFirstTab(window));
     setAutoCollapse(window.tabList(), true);
     setTabPeek(true);
 
@@ -2855,11 +2824,9 @@ void TestDaemonClient::goBackPrefersAttention()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const auto& layout = window.currentLayout();
-    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && layout.tabs.size() == 1, 15000);
+    QVERIFY(waitForFirstTab(window));
     const std::array names = {QStringLiteral("qxone"), QStringLiteral("zvtwo"), QStringLiteral("zvthree"), QStringLiteral("qxfour")};
     QVERIFY(openNamedTabs(window, names));
     const matute::client::ActionButtons& buttons = window.titleBar().actions();
@@ -2997,9 +2964,7 @@ void TestDaemonClient::colorThemeMenuPreviews()
     using matute::client::theme::settings;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     matute::client::TerminalView* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     matute::client::PopupMenu& menu = window.mainMenu();
@@ -3064,9 +3029,7 @@ void TestDaemonClient::colorThemeMenuSaves()
     using matute::protocol::Rgb;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     matute::client::TerminalView* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     matute::client::PopupMenu& menu = window.mainMenu();
@@ -3127,9 +3090,7 @@ void TestDaemonClient::stickyTabBell()
     using matute::protocol::TabId;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& layout = window.currentLayout();
     matute::client::TabList& tabs = window.tabList();
@@ -3404,9 +3365,7 @@ void TestDaemonClient::closingABusyPaneAsks()
     using matute::client::Action;
 
     matute::client::MainWindow window;
-    window.resize(1000, 600);
-    window.show();
-    window.start();
+    startWindow(window, QSize(1000, 600));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& layout = window.currentLayout();
     const auto& area = window.terminalArea();
@@ -3463,9 +3422,7 @@ void TestDaemonClient::commandMarksAndCopies()
     using matute::client::Action;
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
@@ -3532,9 +3489,7 @@ void TestDaemonClient::commandMarksAndCopies()
 void TestDaemonClient::findInScrollback()
 {
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).contains(QStringLiteral("client test ready")), 10000);
@@ -3623,9 +3578,7 @@ void TestDaemonClient::commandPaletteRunsActions()
     QCOMPARE(matute::client::filterPaletteItems(items, QStringLiteral("split"), recent), (std::vector<std::size_t>{3, 1, 2}));
 
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QVERIFY(window.sidebar().isVisible());
@@ -3704,9 +3657,7 @@ void TestDaemonClient::commandPaletteRunsActions()
 void TestDaemonClient::customButtonsRunCommands()
 {
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     auto* view = waitForFocusedView(window);
     QVERIFY(view != nullptr);
     QVERIFY(window.sidebar().isVisible());
@@ -3783,9 +3734,7 @@ void TestDaemonClient::customButtonsRunCommands()
 void TestDaemonClient::mainMenuAboutAndQuitAll()
 {
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     QVERIFY(waitForFocusedView(window) != nullptr);
     const auto& layout = window.currentLayout();
     QCOMPARE(layout.tabs.size(), std::size_t{1});
@@ -3841,9 +3790,7 @@ void TestDaemonClient::mainMenuAboutAndQuitAll()
 void TestDaemonClient::disconnectedAndTakenOverCards()
 {
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     const QPointer<matute::client::TerminalView> oldView = waitForFocusedView(window);
     QVERIFY(!oldView.isNull());
 
@@ -3885,9 +3832,7 @@ void TestDaemonClient::silentDaemonTimesOut()
     FakeDaemon fake(FakeMode::Silent);
     QVERIFY(fake.isListening());
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
     QTRY_COMPARE_WITH_TIMEOUT(window.daemon().state(), DaemonClient::State::Attaching, 5000);
     QVERIFY(window.overlay() == nullptr);
 
@@ -3968,9 +3913,7 @@ void TestDaemonClient::incompatibleCard()
     FakeDaemon fake(FakeMode::RefuseHello);
     QVERIFY(fake.isListening());
     matute::client::MainWindow window;
-    window.resize(900, 500);
-    window.show();
-    window.start();
+    startWindow(window, QSize(900, 500));
 
     const auto restartButton = [&window] {
         return window.overlay() != nullptr ? window.overlay()->button(QStringLiteral("Restart Daemon…")) : nullptr;

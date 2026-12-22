@@ -280,6 +280,9 @@ private:
 
     Tab* findTab(protocol::TabId id);
     [[nodiscard]] const Tab* findTab(protocol::TabId id) const;
+
+    // The position of a tab in m_tabs; m_tabs.size() if there is none.
+    [[nodiscard]] std::size_t tabIndex(protocol::TabId id) const;
     Tab* findTabOfPane(protocol::PaneId pane);
 
     // Takes a pane out of its tab's tree, the pane itself staying alive: the

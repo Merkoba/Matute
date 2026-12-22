@@ -7,6 +7,7 @@
 
 #include <QPlainTextEdit>
 #include <QPointF>
+#include <QRgb>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 
@@ -53,6 +54,10 @@ public:
 protected:
     void highlightBlock(const QString& text) override;
 };
+
+// The theme color of a problem's severity: red errors, amber warnings,
+// muted hints.
+QRgb severityColor(config::Severity severity);
 
 // A plain-text code editor for settings files: monospace text on the
 // terminal background, a line number gutter with a colored dot on lines

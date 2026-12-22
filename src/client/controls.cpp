@@ -63,7 +63,7 @@ void paintFocusRing(QPainter& painter, const QRectF& rect)
 
 } // namespace
 
-HoverFader::HoverFader(QWidget* widget)
+HoverFader::HoverFader(QWidget* widget, bool followMouse)
     : QObject(widget)
     , m_widget(widget)
     , m_animation(new QVariantAnimation(this))
@@ -75,6 +75,10 @@ HoverFader::HoverFader(QWidget* widget)
         m_value = value.toReal();
         m_widget->update();
     });
+
+    if (followMouse) {
+        widget->installEventFilter(this);
+    }
 }
 
 HoverFader::~HoverFader() = default;
@@ -85,6 +89,45 @@ void HoverFader::setHovered(bool hovered)
     m_animation->setStartValue(m_value);
     m_animation->setEndValue(hovered ? 1.0 : 0.0);
     m_animation->start();
+}
+
+bool HoverFader::eventFilter(QObject* watched, QEvent* event)
+{
+    // Only watches its widget; the widget still gets the event.
+    if (event->type() == QEvent::Enter) {
+        setHovered(true);
+    } else if (event->type() == QEvent::Leave) {
+        setHovered(false);
+    }
+
+    return QObject::eventFilter(watched, event);
+}
+
+QLabel* makeLabel(const QString& text, QRgb color, int pixelSize, QFont::Weight weight)
+{
+    auto* label = new QLabel(text);
+    label->setFont(theme::uiFont(pixelSize, weight));
+    label->setTextFormat(Qt::PlainText);
+    setLabelColor(*label, color);
+    return label;
+}
+
+void setLabelColor(QLabel& label, QRgb color)
+{
+    label.setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
+}
+
+QWidget* makeSidebarPanel(const QString& edge)
+{
+    // A name of its own, so the rule styles only this widget and not its children.
+    auto* panel = new QWidget();
+    panel->setObjectName(QStringLiteral("sidebarPanel"));
+    panel->setAttribute(Qt::WA_StyledBackground);
+
+    panel->setStyleSheet(QStringLiteral("#sidebarPanel { background: %1; %2: 1px solid %3; }")
+                             .arg(theme::color(theme::kBgSidebar).name(), edge, theme::color(theme::kBorder).name()));
+
+    return panel;
 }
 
 QColor mix(QColor a, QColor b, qreal t)
@@ -335,18 +378,6 @@ void IconButton::paintEvent(QPaintEvent* /*event*/)
     painter.drawText(area, Qt::AlignCenter, m_glyph);
 }
 
-void IconButton::enterEvent(QEnterEvent* event)
-{
-    m_hover->setHovered(true);
-    QAbstractButton::enterEvent(event);
-}
-
-void IconButton::leaveEvent(QEvent* event)
-{
-    m_hover->setHovered(false);
-    QAbstractButton::leaveEvent(event);
-}
-
 // QAbstractButton only clicks on the left button; a middle click is tracked
 // here and reported separately (middleClicked).
 void IconButton::mousePressEvent(QMouseEvent* event)
@@ -463,18 +494,6 @@ void TextButton::paintEvent(QPaintEvent* /*event*/)
     painter.drawText(QRectF(x, 0, area.width() - x, area.height()), Qt::AlignVCenter | Qt::AlignLeft, text());
 }
 
-void TextButton::enterEvent(QEnterEvent* event)
-{
-    m_hover->setHovered(true);
-    QAbstractButton::enterEvent(event);
-}
-
-void TextButton::leaveEvent(QEvent* event)
-{
-    m_hover->setHovered(false);
-    QAbstractButton::leaveEvent(event);
-}
-
 CheckBox::CheckBox(const QString& text, QWidget* parent)
     : QAbstractButton(parent)
     , m_hover(new HoverFader(this))
@@ -516,18 +535,6 @@ void CheckBox::paintEvent(QPaintEvent* /*event*/)
     painter.setFont(font());
     const int x = kCheckBoxSize + kIconTextGap;
     painter.drawText(QRect(x, 0, width() - x, height()), Qt::AlignVCenter | Qt::AlignLeft, text());
-}
-
-void CheckBox::enterEvent(QEnterEvent* event)
-{
-    m_hover->setHovered(true);
-    QAbstractButton::enterEvent(event);
-}
-
-void CheckBox::leaveEvent(QEvent* event)
-{
-    m_hover->setHovered(false);
-    QAbstractButton::leaveEvent(event);
 }
 
 namespace {

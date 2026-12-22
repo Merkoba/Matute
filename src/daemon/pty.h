@@ -81,10 +81,4 @@ QString loginShell();
 // one (a bare name is looked up in $PATH) if it's executable, else loginShell().
 QString resolveShell(const QString& configured);
 
-// Contents of /proc/<pid>/comm, or empty.
-QString processName(pid_t pid);
-
-// Target of /proc/<pid>/cwd, or empty.
-QString processWorkingDirectory(pid_t pid);
-
 } // namespace matute::daemon

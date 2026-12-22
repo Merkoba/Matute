@@ -331,6 +331,30 @@ QString toolTipStyle()
         .arg(kUiSmallPx + 1);
 }
 
+QString fieldStyle(const QString& padding, QRgb background, const QString& widgets)
+{
+    QStringList focused = widgets.split(QStringLiteral(", "));
+
+    for (QString& widget : focused) {
+        widget += QStringLiteral(":focus");
+    }
+
+    return QStringLiteral(
+               "%1 { background: %2; color: %3; border: 1px solid %4; border-radius: 6px; padding: %5; "
+               "selection-background-color: %6; } %7 { border-color: %8; }"
+    )
+        .arg(
+            widgets,
+            color(background).name(),
+            color(kText).name(),
+            color(kBorder).name(),
+            padding,
+            color(kSelection).name(QColor::HexArgb),
+            focused.join(QStringLiteral(", ")),
+            color(kAccent).name()
+        );
+}
+
 QString applicationStyleSheet()
 {
     // Thin scroll bars (license viewer): a rounded muted handle, no arrows.

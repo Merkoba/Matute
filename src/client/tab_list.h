@@ -435,6 +435,10 @@ private:
     void requestClose(protocol::TabId tab);
     [[nodiscard]] bool inMultiSelection(protocol::TabId tab) const;
 
+    // What a menu command on `tab` applies to: the whole selection when the
+    // tab is in one (like Close), else the tab alone.
+    [[nodiscard]] std::vector<protocol::TabId> targetsOf(protocol::TabId tab) const;
+
     protocol::Layout m_layout;
     std::map<protocol::PaneId, PaneInfo> m_panes;
 
@@ -513,11 +517,8 @@ private:
     QPointer<QWindow> m_watchedWindow;
 };
 
-// "~/code/matute" for a directory under home.
-QString shortenHome(const QString& path);
-
 // A directory as the sidebar, title bar and pane headers show it:
-// shortenHome with interface.shorten-home on, else the full path. The home
+// config::shortenHome with interface.shorten-home on, else the full path. The home
 // directory itself always stays in full, since a lone "~" is a speck in
 // the small UI fonts.
 QString displayDirectory(const QString& path);

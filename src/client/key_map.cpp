@@ -256,29 +256,6 @@ QString fromView(std::string_view view)
     return QString::fromLatin1(view.data(), static_cast<qsizetype>(view.size()));
 }
 
-std::uint16_t modifierBits(Qt::KeyboardModifiers modifiers)
-{
-    std::uint16_t bits = 0;
-
-    if (modifiers.testFlag(Qt::ShiftModifier)) {
-        bits |= protocol::mods::kShift;
-    }
-
-    if (modifiers.testFlag(Qt::ControlModifier)) {
-        bits |= protocol::mods::kCtrl;
-    }
-
-    if (modifiers.testFlag(Qt::AltModifier)) {
-        bits |= protocol::mods::kAlt;
-    }
-
-    if (modifiers.testFlag(Qt::MetaModifier)) {
-        bits |= protocol::mods::kSuper;
-    }
-
-    return bits;
-}
-
 // Right-hand modifier keys report their side.
 std::uint16_t sideBits(const QString& code)
 {
@@ -457,6 +434,29 @@ protocol::KeyInput translateKey(const QKeyEvent& event, protocol::KeyAction acti
     key.composing = event.key() >= Qt::Key_Dead_Grave && event.key() <= Qt::Key_Dead_Longsolidusoverlay;
 
     return key;
+}
+
+std::uint16_t modifierBits(Qt::KeyboardModifiers modifiers)
+{
+    std::uint16_t bits = 0;
+
+    if (modifiers.testFlag(Qt::ShiftModifier)) {
+        bits |= protocol::mods::kShift;
+    }
+
+    if (modifiers.testFlag(Qt::ControlModifier)) {
+        bits |= protocol::mods::kCtrl;
+    }
+
+    if (modifiers.testFlag(Qt::AltModifier)) {
+        bits |= protocol::mods::kAlt;
+    }
+
+    if (modifiers.testFlag(Qt::MetaModifier)) {
+        bits |= protocol::mods::kSuper;
+    }
+
+    return bits;
 }
 
 } // namespace matute::client

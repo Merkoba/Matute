@@ -6,7 +6,6 @@
 #include "common/logging.h"
 
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
 
@@ -229,22 +228,6 @@ QString resolveShell(const QString& configured)
 
     qCWarning(lcPty) << "shell" << configured << "is not an executable; using the login shell";
     return loginShell();
-}
-
-QString processName(pid_t pid)
-{
-    QFile file(QStringLiteral("/proc/%1/comm").arg(pid));
-
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-
-    return QString::fromUtf8(file.read(256)).trimmed();
-}
-
-QString processWorkingDirectory(pid_t pid)
-{
-    return QFileInfo(QStringLiteral("/proc/%1/cwd").arg(pid)).symLinkTarget();
 }
 
 } // namespace matute::daemon

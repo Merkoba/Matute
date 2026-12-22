@@ -127,29 +127,6 @@ protocol::MouseButton heldButton(Qt::MouseButtons buttons)
     return protocol::MouseButton::None;
 }
 
-std::uint16_t mouseMods(Qt::KeyboardModifiers modifiers)
-{
-    std::uint16_t bits = 0;
-
-    if (modifiers.testFlag(Qt::ShiftModifier)) {
-        bits |= protocol::mods::kShift;
-    }
-
-    if (modifiers.testFlag(Qt::ControlModifier)) {
-        bits |= protocol::mods::kCtrl;
-    }
-
-    if (modifiers.testFlag(Qt::AltModifier)) {
-        bits |= protocol::mods::kAlt;
-    }
-
-    if (modifiers.testFlag(Qt::MetaModifier)) {
-        bits |= protocol::mods::kSuper;
-    }
-
-    return bits;
-}
-
 } // namespace
 
 TerminalView::TerminalView(DaemonClient& daemon, QWidget* parent)
@@ -824,7 +801,7 @@ void TerminalView::sendMouse(protocol::MouseAction action, protocol::MouseButton
     mouse.pane = m_pane;
     mouse.action = action;
     mouse.button = button;
-    mouse.mods = mouseMods(event.modifiers());
+    mouse.mods = modifierBits(event.modifiers());
     mouse.x = pointer.device.x();
     mouse.y = pointer.device.y();
     mouse.buttonsDown = event.buttons() != Qt::NoButton;
@@ -1049,7 +1026,7 @@ void TerminalView::wheelEvent(QWheelEvent* event)
         const PointerCell pointer = pointerCell(event->position());
         protocol::MouseInput mouse;
         mouse.pane = m_pane;
-        mouse.mods = mouseMods(event->modifiers());
+        mouse.mods = modifierBits(event->modifiers());
         mouse.x = pointer.device.x();
         mouse.y = pointer.device.y();
 
@@ -1770,33 +1747,42 @@ QString TerminalView::noteText() const
     return m_note != nullptr && m_note->isVisible() ? m_note->text() : QString();
 }
 
-void TerminalView::jumpToPrompt(bool backward)
+std::optional<QJsonObject> TerminalView::commandParams()
 {
     if (m_pane == 0) {
-        return;
+        return std::nullopt;
     }
 
     // A full-screen program (an editor, Claude Code) owns its screen: there
     // are no shell commands on it to go to.
     if (m_model.modes().altScreen) {
         showNote(QStringLiteral("Commands are the shell\u2019s: not available in a full-screen program"));
-        return;
+        return std::nullopt;
     }
 
-    QJsonObject params{
-        {QStringLiteral("pane"), static_cast<qint64>(m_pane)},
-        {QStringLiteral("direction"), backward ? QStringLiteral("previous") : QStringLiteral("next")},
-    };
+    QJsonObject params{{QStringLiteral("pane"), static_cast<qint64>(m_pane)}};
 
-    // From the marked command; without one, from the end (the last command).
     if (m_markedCommand) {
         params.insert(QStringLiteral("row"), static_cast<qint64>(*m_markedCommand));
         params.insert(QStringLiteral("history_dropped"), static_cast<qint64>(m_markedDropped));
-    } else if (!backward) {
+    }
+
+    return params;
+}
+
+void TerminalView::jumpToPrompt(bool backward)
+{
+    std::optional<QJsonObject> params = commandParams();
+
+    // From the marked command; without one, from the end (the last command),
+    // which nothing comes after.
+    if (!params || (!m_markedCommand && !backward)) {
         return;
     }
 
-    m_daemon.request(method::kPanePromptRow, params, [this, alive = QPointer<TerminalView>(this), backward](const DaemonClient::Reply& reply) {
+    params->insert(QStringLiteral("direction"), backward ? QStringLiteral("previous") : QStringLiteral("next"));
+
+    m_daemon.request(method::kPanePromptRow, *params, [this, alive = QPointer<TerminalView>(this), backward](const DaemonClient::Reply& reply) {
         if (alive.isNull()) {
             return;
         }
@@ -1842,29 +1828,16 @@ void TerminalView::jumpToPrompt(bool backward)
 
 void TerminalView::copyCommandText(bool output)
 {
-    if (m_pane == 0) {
-        return;
-    }
-
-    // A full-screen program (an editor, Claude Code) owns its screen: there
-    // are no shell commands on it to go to.
-    if (m_model.modes().altScreen) {
-        showNote(QStringLiteral("Commands are the shell\u2019s: not available in a full-screen program"));
-        return;
-    }
-
-    QJsonObject params{
-        {QStringLiteral("pane"), static_cast<qint64>(m_pane)},
-        {QStringLiteral("part"), output ? QStringLiteral("output") : QStringLiteral("command")},
-    };
-
     // The marked command; without a mark, the last one run.
-    if (m_markedCommand) {
-        params.insert(QStringLiteral("row"), static_cast<qint64>(*m_markedCommand));
-        params.insert(QStringLiteral("history_dropped"), static_cast<qint64>(m_markedDropped));
+    std::optional<QJsonObject> params = commandParams();
+
+    if (!params) {
+        return;
     }
 
-    m_daemon.request(method::kPaneCommandText, params, [this, alive = QPointer<TerminalView>(this), output](const DaemonClient::Reply& reply) {
+    params->insert(QStringLiteral("part"), output ? QStringLiteral("output") : QStringLiteral("command"));
+
+    m_daemon.request(method::kPaneCommandText, *params, [this, alive = QPointer<TerminalView>(this), output](const DaemonClient::Reply& reply) {
         if (alive.isNull()) {
             return;
         }

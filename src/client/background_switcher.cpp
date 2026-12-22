@@ -169,18 +169,6 @@ protected:
         painter.drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, painter.fontMetrics().elidedText(text, Qt::ElideRight, static_cast<int>(textRect.width())));
     }
 
-    void enterEvent(QEnterEvent* event) override
-    {
-        m_hover->setHovered(true);
-        QAbstractButton::enterEvent(event);
-    }
-
-    void leaveEvent(QEvent* event) override
-    {
-        m_hover->setHovered(false);
-        QAbstractButton::leaveEvent(event);
-    }
-
 private:
     BackgroundSwitcher* m_switcher;
     HoverFader* m_hover;

@@ -4,6 +4,7 @@
 #include "client/overlay.h"
 
 #include "client/icons.h"
+#include "client/controls.h"
 #include "client/theme.h"
 
 #include <QBoxLayout>
@@ -16,6 +17,9 @@
 #include <QTimer>
 #include <QVariantAnimation>
 
+#include <algorithm>
+#include <iterator>
+
 namespace matute::client {
 
 namespace {
@@ -25,13 +29,12 @@ constexpr int kCardMargin = theme::kShadowRadius + theme::kShadowOffset;
 constexpr int kCardPadding = 24;
 constexpr int kMarkSize = 40;
 
-QLabel* makeLabel(QWidget* parent, int pixelSize, QFont::Weight weight, QRgb color)
+// A wrapping label of the card.
+QLabel* makeCardLabel(QWidget* parent, int pixelSize, QFont::Weight weight, QRgb color)
 {
-    auto* label = new QLabel(parent);
-    label->setFont(theme::uiFont(pixelSize, weight));
+    QLabel* label = makeLabel(QString(), color, pixelSize, weight);
+    label->setParent(parent);
     label->setWordWrap(true);
-    label->setTextFormat(Qt::PlainText);
-    label->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
     return label;
 }
 
@@ -70,8 +73,8 @@ Overlay::Overlay(QWidget* window)
     , m_card(new OverlayCard(this))
     , m_content(new QVBoxLayout())
     , m_buttonRow(new QHBoxLayout())
-    , m_title(makeLabel(m_card, theme::kUiTitlePx + 1, QFont::DemiBold, theme::kText))
-    , m_message(makeLabel(m_card, theme::kUiTextPx, QFont::Normal, theme::kTextMuted))
+    , m_title(makeCardLabel(m_card, theme::kUiTitlePx + 1, QFont::DemiBold, theme::kText))
+    , m_message(makeCardLabel(m_card, theme::kUiTextPx, QFont::Normal, theme::kTextMuted))
     , m_fade(new QVariantAnimation(this))
 {
     hide();
@@ -261,11 +264,8 @@ void Overlay::keyPressEvent(QKeyEvent* event)
 
     switch (event->key()) {
     case Qt::Key_Escape:
-        for (std::size_t i = 0; i < m_buttons.size(); ++i) {
-            if (m_buttons.at(i).cancel) {
-                press(i);
-                return;
-            }
+        if (pressCancel()) {
+            return;
         }
 
         break;
@@ -292,12 +292,19 @@ void Overlay::keyPressEvent(QKeyEvent* event)
 void Overlay::mousePressEvent(QMouseEvent* /*event*/)
 {
     // A press on the dimmed area (the card's children take their own) cancels.
-    for (std::size_t i = 0; i < m_buttons.size(); ++i) {
-        if (m_buttons.at(i).cancel) {
-            press(i);
-            return;
-        }
+    pressCancel();
+}
+
+bool Overlay::pressCancel()
+{
+    const auto cancel = std::ranges::find_if(m_buttons, &Button::cancel);
+
+    if (cancel == m_buttons.end()) {
+        return false;
     }
+
+    press(static_cast<std::size_t>(std::distance(m_buttons.begin(), cancel)));
+    return true;
 }
 
 bool Overlay::eventFilter(QObject* watched, QEvent* event)
@@ -328,6 +335,29 @@ bool Overlay::focusNextPrevChild(bool next)
     const int target = (((current + (next ? 1 : -1)) % count) + count) % count;
     m_buttonWidgets.at(static_cast<std::size_t>(target))->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
     return true;
+}
+
+void confirmDiscard(QWidget* window, const QString& message, std::function<void()> discard)
+{
+    auto* confirm = new Overlay(window);
+    confirm->setTitle(QStringLiteral("Discard unsaved changes?"));
+    confirm->setMessage(message);
+
+    confirm->setButtons({
+        Overlay::Button{.label = QStringLiteral("Keep Editing"), .cancel = true},
+        Overlay::Button{
+            .label = QStringLiteral("Discard"),
+            .kind = TextButton::Kind::Destructive,
+            .run =
+                [window, discard = std::move(discard)] {
+                    discard();
+                    window->close();
+                },
+            .accept = true,
+        },
+    });
+
+    confirm->open();
 }
 
 } // namespace matute::client

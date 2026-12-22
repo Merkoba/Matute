@@ -167,6 +167,13 @@ private:
     // What a Follow::ActiveTab client sees: the active tab's panes and the
     // ones it watches.
     [[nodiscard]] std::set<protocol::PaneId> followedPanes(const Client& client) const;
+
+    // Brings what a client following the active tab sees up to date with
+    // followedPanes. The GUI keeps the screens of panes it stops seeing
+    // (their views stay), so only a pane it wasn't seeing needs a full
+    // snapshot. True if there is such a pane.
+    bool updateFollowed(Client& client);
+
     [[nodiscard]] bool heldNow(const PaneState& state) const;
 
     Session& m_session;

@@ -6,6 +6,7 @@
 #include "protocol/screen.h"
 
 #include <QString>
+#include <Qt>
 
 #include <cstdint>
 
@@ -18,6 +19,9 @@ namespace matute::client {
 // without Ctrl transformations (C0 controls stripped), the unshifted
 // codepoint and the modifiers consumed producing the text.
 protocol::KeyInput translateKey(const QKeyEvent& event, protocol::KeyAction action);
+
+// libghostty modifier bits (protocol::mods) for Qt's keyboard modifiers.
+std::uint16_t modifierBits(Qt::KeyboardModifiers modifiers);
 
 // W3C code for a Linux evdev key code (on Wayland and X11,
 // QKeyEvent::nativeScanCode() - 8). Empty if unknown.

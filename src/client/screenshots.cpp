@@ -186,6 +186,13 @@ QImage grabWidget(QWidget& widget, qreal scale)
     return image;
 }
 
+// Grabs a widget at a scale (1 or 2) into <dir>/<name>-<scale>x.png; 1 if
+// that failed, else 0.
+int shoot(QWidget& widget, qreal scale, const QString& dir, const QString& name)
+{
+    return saveImage(grabWidget(widget, scale), QStringLiteral("%1/%2-%3x.png").arg(dir, name, QString::number(scale)));
+}
+
 // A sheet of the painted controls and icons on the sidebar and card backgrounds.
 class ControlsSheet : public QWidget {
 public:
@@ -396,26 +403,26 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // The light interface (interface.theme): the same window, its main menu,
     // the command palette and a dialog are enough to judge the palette.
     if (light) {
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-light-1x.png"));
-        failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-light-2x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-light"));
+        failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-light"));
         window.openMainMenu(false);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-main-light-2x.png"));
+        failures += shoot(window.mainMenu(), 2.0, dir, QStringLiteral("menu-main-light"));
         window.mainMenu().close();
         window.openCommandPalette();
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/palette-light-1x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("palette-light"));
         window.commandPalette()->dismiss();
         window.showOverlay(window.createConfirmation(QStringLiteral("Close tab \u201Cclaude\u201D?"), QStringLiteral("3 panes \u00B7 running: claude, vim"), QStringLiteral("Close Tab"), [] {}), false);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-light-1x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("dialog-close-tab-light"));
         window.overlay()->dismiss();
         QCoreApplication::processEvents();
         return failures;
     }
 
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-1x.png"));
-    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-2x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("window"));
+    failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar"));
 
     // The find bar over the focused pane, with "matute" found in both
     // prompts of the sample screen and the bar on the last one.
@@ -436,8 +443,8 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
         view->findBar()->field()->deselect();
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-find-1x.png"));
-        failures += saveImage(grabWidget(*view->findBar(), 2.0), dir + QStringLiteral("/find-bar-2x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-find"));
+        failures += shoot(*view->findBar(), 2.0, dir, QStringLiteral("find-bar"));
         view->closeFind();
     }
 
@@ -451,8 +458,8 @@ int renderWindowScreenshots(const QString& dir, bool light)
         theme::setSettings(withScrollbar);
         window.terminalArea().applySettings();
         fillViews(window, layout, 120);
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-scrollbar-1x.png"));
-        failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/window-scrollbar-2x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-scrollbar"));
+        failures += shoot(window, 2.0, dir, QStringLiteral("window-scrollbar"));
         theme::setSettings(previous);
         window.terminalArea().applySettings();
         fillViews(window, layout);
@@ -461,10 +468,10 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // The command palette, unfiltered and narrowed to the split actions.
     window.openCommandPalette();
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/palette-1x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("palette"));
     window.commandPalette()->field()->setText(QStringLiteral("split"));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/palette-filter-2x.png"));
+    failures += shoot(window, 2.0, dir, QStringLiteral("palette-filter"));
     window.commandPalette()->dismiss();
     QCoreApplication::processEvents();
 
@@ -485,9 +492,9 @@ int renderWindowScreenshots(const QString& dir, bool light)
     window.tabList().freezeAnimations(500);
     window.preview(layout, agentPanes);
     fillViews(window, layout);
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-agents-1x.png"));
-    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-agents-2x.png"));
-    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-agents-2x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("window-agents"));
+    failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-agents"));
+    failures += shoot(window.titleBar(), 2.0, dir, QStringLiteral("titlebar-agents"));
 
     // The tab peek (tabs.peek on): the pointer on tab 3, whose agent asks
     // for permission.
@@ -508,8 +515,8 @@ int renderWindowScreenshots(const QString& dir, bool light)
         window.preview(layout, asking);
         window.tabPeek().showFor(3);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-1x.png"));
-        failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/window-peek-2x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-peek"));
+        failures += shoot(window, 2.0, dir, QStringLiteral("window-peek"));
 
         // The last tab: the same card, with its arrow lower down its edge.
         if (TerminalView* view = window.terminalArea().viewFor(4)) {
@@ -520,7 +527,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
         window.tabPeek().showFor(4);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-low-1x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-peek-low"));
 
         // tabs.peek-size = "small", on the same tab.
         config::Settings small = withPeek;
@@ -528,7 +535,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         theme::setSettings(small);
         window.tabPeek().showFor(4);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-small-1x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-peek-small"));
         theme::setSettings(previous);
         window.tabPeek().dismiss();
         window.preview(layout, agentPanes);
@@ -549,7 +556,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     }
 
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-buttons-2x.png"));
+    failures += shoot(window.titleBar(), 2.0, dir, QStringLiteral("titlebar-buttons"));
     window.updateCustomButtons();
     QCoreApplication::processEvents();
 
@@ -557,7 +564,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // then the directory elides from the left.
     window.resize(560, kWindowSize.height());
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-narrow-2x.png"));
+    failures += shoot(window.titleBar(), 2.0, dir, QStringLiteral("titlebar-narrow"));
     window.resize(kWindowSize);
     QCoreApplication::processEvents();
 
@@ -567,11 +574,11 @@ int renderWindowScreenshots(const QString& dir, bool light)
     window.titleBar().hide();
     window.sidebar().setHeaderVisible(true);
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-header-2x.png"));
+    failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-header"));
     const QSize sidebarSize = window.sidebar().size();
     window.sidebar().resize(320, sidebarSize.height());
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-header-wide-2x.png"));
+    failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-header-wide"));
     window.sidebar().resize(sidebarSize);
     window.sidebar().setHeaderVisible(false);
     window.titleBar().show();
@@ -587,14 +594,14 @@ int renderWindowScreenshots(const QString& dir, bool light)
     );
 
     window.preview(layout, remotePanes);
-    failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-remote-2x.png"));
+    failures += shoot(window.titleBar(), 2.0, dir, QStringLiteral("titlebar-remote"));
     window.preview(layout, panes);
 
     // The close-tab confirmation, as MainWindow::closeTab builds it.
     window.showOverlay(window.createConfirmation(QStringLiteral("Close tab \u201Cclaude\u201D?"), QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("Close Tab"), {}), false);
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-close-tab-1x.png"));
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-tab-2x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("dialog-close-tab"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-close-tab"));
 
     // Closing a tab that has subtabs: the group, or the tab alone.
     window.showOverlay(
@@ -603,21 +610,21 @@ int renderWindowScreenshots(const QString& dir, bool light)
     );
 
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-close-group-2x.png"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-close-group"));
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
     // The main menu, the About card and one license text.
     window.openMainMenu(false);
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-main-2x.png"));
+    failures += shoot(window.mainMenu(), 2.0, dir, QStringLiteral("menu-main"));
     window.mainMenu().close();
     // The color theme menu with a group's submenu open (its preview only
     // changes the terminals' colors, and closing the menu undoes it).
     window.openColorThemeMenu(false);
     window.mainMenu().setCurrentItem(4, 3);
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window.mainMenu(), 2.0), dir + QStringLiteral("/menu-color-theme-2x.png"));
+    failures += shoot(window.mainMenu(), 2.0, dir, QStringLiteral("menu-color-theme"));
     window.mainMenu().close();
     const auto show = [&window](Overlay* overlay) {
         window.showOverlay(overlay, false);
@@ -625,12 +632,12 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
     show(createAboutDialog(&window, show));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-about-1x.png"));
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-about-2x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("dialog-about"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-about"));
     show(createShortcutsDialog(&window));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-shortcuts-1x.png"));
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-shortcuts-2x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("dialog-shortcuts"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-shortcuts"));
     // The Web Access card in its states: on the tailnet (a made-up address
     // and token), only served here (with Tailscale to ask, without it, and
     // after Tailscale refused), and off.
@@ -642,12 +649,12 @@ int renderWindowScreenshots(const QString& dir, bool light)
     access.address = QStringLiteral("https://desk.tail1234.ts.net");
     show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-web-access-1x.png"));
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-2x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("dialog-web-access"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-web-access"));
     access.address.reset();
     show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-local-2x.png"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-web-access-local"));
 
     access.problem = QStringLiteral(
         "Access denied: serve config denied\n\n"
@@ -656,19 +663,19 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
     show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-problem-2x.png"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-web-access-problem"));
     access.problem.clear();
     access.tailscale = false;
     show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-no-tailscale-2x.png"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-web-access-no-tailscale"));
     access.enabled = false;
     show(createWebAccessDialog(&window, access, {}));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(*window.overlay(), 2.0), dir + QStringLiteral("/dialog-web-access-off-2x.png"));
+    failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-web-access-off"));
     show(createLicenseViewer(&window, thirdPartyComponents().front(), show));
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/dialog-license-1x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("dialog-license"));
     window.overlay()->dismiss();
     QCoreApplication::processEvents();
 
@@ -709,16 +716,16 @@ int renderWindowScreenshots(const QString& dir, bool light)
         settings.show();
         settings.showFile(5, 1);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-file-1x.png"));
+        failures += shoot(settings, 1.0, dir, QStringLiteral("settings-file"));
         settings.setProblemsShown(true);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-problems-1x.png"));
+        failures += shoot(settings, 1.0, dir, QStringLiteral("settings-problems"));
         settings.setProblemsShown(false);
         settings.showReference();
         settings.referenceView().setTextCursor(settings.referenceView().document()->find(QStringLiteral("font.size = ")));
         settings.referenceView().centerCursor();
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-reference-1x.png"));
+        failures += shoot(settings, 1.0, dir, QStringLiteral("settings-reference"));
 
         // Completing a Nerd Font name under [tabs.symbols] (not saved): the
         // last letter is a real key press, which is what opens the list.
@@ -732,13 +739,13 @@ int renderWindowScreenshots(const QString& dir, bool light)
         // The list opens a moment after the key; asking for it opens it now.
         static_cast<void>(editor.completionItems());
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(settings, 1.0), dir + QStringLiteral("/settings-completion-1x.png"));
+        failures += shoot(settings, 1.0, dir, QStringLiteral("settings-completion"));
         settings.close();
         window.settingsBanner().setMessage(SettingsBanner::messageFor(store, true), store.rejected());
         window.settingsBanner().show();
         window.settingsBanner().reposition();
         fillViews(window, layout);
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-settings-banner-1x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-settings-banner"));
         window.settingsBanner().hide();
 
         if (savedHome.isNull()) {
@@ -791,15 +798,15 @@ int renderWindowScreenshots(const QString& dir, bool light)
         layouts.show();
         layouts.selectPane({1, 1});
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(layouts, 1.0), dir + QStringLiteral("/layouts-window-1x.png"));
-        failures += saveImage(grabWidget(layouts, 2.0), dir + QStringLiteral("/layouts-window-2x.png"));
+        failures += shoot(layouts, 1.0, dir, QStringLiteral("layouts-window"));
+        failures += shoot(layouts, 2.0, dir, QStringLiteral("layouts-window"));
 
         while (!layouts.layouts().empty()) {
             layouts.removeLayout();
         }
 
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(layouts, 1.0), dir + QStringLiteral("/layouts-window-empty-1x.png"));
+        failures += shoot(layouts, 1.0, dir, QStringLiteral("layouts-window-empty"));
         layouts.revert();
         layouts.close();
 
@@ -826,17 +833,17 @@ int renderWindowScreenshots(const QString& dir, bool light)
         buttons.show();
         buttons.setCurrentRow(2);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-1x.png"));
-        failures += saveImage(grabWidget(buttons, 2.0), dir + QStringLiteral("/buttons-window-2x.png"));
+        failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window"));
+        failures += shoot(buttons, 2.0, dir, QStringLiteral("buttons-window"));
         buttons.setCurrentRow(4);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-command-1x.png"));
-        failures += saveImage(grabWidget(buttons, 2.0), dir + QStringLiteral("/buttons-window-command-2x.png"));
+        failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window-command"));
+        failures += shoot(buttons, 2.0, dir, QStringLiteral("buttons-window-command"));
 
         // The same button's middle click.
         buttons.setEditingMiddle(true);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(buttons, 1.0), dir + QStringLiteral("/buttons-window-middle-1x.png"));
+        failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window-middle"));
         buttons.close();
     }
 
@@ -854,7 +861,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
         window.showOverlay(window.createConnectionCard(state, detail), false);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/card-%2-1x.png").arg(dir, name));
+        failures += shoot(window, 1.0, dir, QStringLiteral("card-%1").arg(name));
     }
 
     window.overlay()->dismiss();
@@ -864,7 +871,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     window.tabList().flashBell(3);
     window.tabList().markBell(4);
     window.tabList().startRename(2);
-    failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-rename-bell-1x.png"));
+    failures += shoot(window.sidebar(), 1.0, dir, QStringLiteral("sidebar-rename-bell"));
     window.tabList().clearBells();
     window.tabList().setFocus();
     QCoreApplication::processEvents();
@@ -872,11 +879,11 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // The tab context menu, fully faded in.
     auto* menu = window.tabList().findChild<PopupMenu*>();
     window.tabList().openContextMenu(2, window.tabList().mapToGlobal(QPoint(60, 60)), false);
-    failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-2x.png"));
+    failures += shoot(*menu, 2.0, dir, QStringLiteral("menu-tab"));
 
     // Its Color submenu, open on the tab's own color (purple).
     menu->setCurrentItem(1, 8);
-    failures += saveImage(grabWidget(*menu, 2.0), dir + QStringLiteral("/menu-tab-color-2x.png"));
+    failures += shoot(*menu, 2.0, dir, QStringLiteral("menu-tab-color"));
     menu->close();
 
     // Its Icon… dialog: on a chosen icon (searched by its name), and empty
@@ -889,22 +896,22 @@ int renderWindowScreenshots(const QString& dir, bool light)
     for (const auto& [value, name] : iconDialogs) {
         window.showOverlay(createIconPickerDialog(&window, QStringLiteral("Tab Icon"), value, [](const QString&) {}), false);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/%2-1x.png").arg(dir, name));
-        failures += saveImage(grabWidget(*window.overlay(), 2.0), QStringLiteral("%1/%2-2x.png").arg(dir, name));
+        failures += shoot(window, 1.0, dir, name);
+        failures += shoot(*window.overlay(), 2.0, dir, name);
         window.overlay()->dismiss();
         QCoreApplication::processEvents();
     }
 
     // The pane context menu, on a split tab so Zoom Pane is shown too.
     window.openPaneContextMenu(1, window.mapToGlobal(QPoint(360, 180)), false);
-    failures += saveImage(grabWidget(window.paneMenu(), 2.0), dir + QStringLiteral("/menu-pane-2x.png"));
+    failures += shoot(window.paneMenu(), 2.0, dir, QStringLiteral("menu-pane"));
     window.paneMenu().close();
 
     // The divider menu (the same popup), for the first divider of the tab's root split.
     const protocol::Layout& shown = window.currentLayout();
     const auto shownTab = std::ranges::find(shown.tabs, shown.activeTab, &protocol::TabLayout::id);
     window.openDividerMenu(shownTab == shown.tabs.end() ? 0 : shownTab->root.id, 1, window.mapToGlobal(QPoint(360, 180)), false);
-    failures += saveImage(grabWidget(window.paneMenu(), 2.0), dir + QStringLiteral("/menu-divider-2x.png"));
+    failures += shoot(window.paneMenu(), 2.0, dir, QStringLiteral("menu-divider"));
     window.paneMenu().close();
 
     // A pane dragged by its header: the half of another pane it would take
@@ -922,7 +929,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
 
         window.tabList().setPaneDrop({.kind = TabList::PaneDrop::Kind::NewTab});
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-pane-drag-1x.png"));
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-pane-drag"));
         area.showDropZone({});
         window.tabList().setPaneDrop({});
     }
@@ -940,7 +947,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         theme::setSettings(withLayouts);
         window.openNewTab(false);
         auto* picker = window.findChild<PopupMenu*>(QString(), Qt::FindDirectChildrenOnly);
-        failures += saveImage(grabWidget(*picker, 2.0), dir + QStringLiteral("/menu-new-tab-2x.png"));
+        failures += shoot(*picker, 2.0, dir, QStringLiteral("menu-new-tab"));
         picker->close();
         theme::setSettings(previous);
     }
@@ -955,12 +962,12 @@ int renderWindowScreenshots(const QString& dir, bool light)
         theme::setSettings(drift);
         BackgroundSwitcher& switcher = *window.sidebar().backgroundSwitcher();
         switcher.refresh();
-        failures += saveImage(grabWidget(switcher, 2.0), dir + QStringLiteral("/sidebar-background-switcher-2x.png"));
+        failures += shoot(switcher, 2.0, dir, QStringLiteral("sidebar-background-switcher"));
         switcher.tips().showFor(switcher.previousButton());
-        failures += saveImage(grabWidget(switcher.tips().label(), 2.0), dir + QStringLiteral("/tooltip-above-2x.png"));
+        failures += shoot(switcher.tips().label(), 2.0, dir, QStringLiteral("tooltip-above"));
         switcher.tips().label().hide();
         switcher.openMenu(false);
-        failures += saveImage(grabWidget(*switcher.menu(), 2.0), dir + QStringLiteral("/menu-background-2x.png"));
+        failures += shoot(*switcher.menu(), 2.0, dir, QStringLiteral("menu-background"));
         switcher.menu()->close();
         theme::setSettings(previous);
         switcher.refresh();
@@ -978,14 +985,14 @@ int renderWindowScreenshots(const QString& dir, bool light)
     const QPointF rangeEnd = tabs.rowRect(3).center();
     QMouseEvent shiftPress(QEvent::MouseButtonPress, rangeEnd, tabs.mapToGlobal(rangeEnd), Qt::LeftButton, Qt::LeftButton, Qt::ShiftModifier);
     QCoreApplication::sendEvent(&tabs, &shiftPress);
-    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-selection-2x.png"));
+    failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-selection"));
     tabs.clearSelection();
 
     // Filtering, then a filter nothing matches.
     window.sidebar().filterField()->setText(QStringLiteral("vim"));
-    failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-filter-2x.png"));
+    failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-filter"));
     window.sidebar().filterField()->setText(QStringLiteral("nothing like this"));
-    failures += saveImage(grabWidget(window.sidebar(), 1.0), dir + QStringLiteral("/sidebar-filter-empty-1x.png"));
+    failures += shoot(window.sidebar(), 1.0, dir, QStringLiteral("sidebar-filter-empty"));
     window.sidebar().filterField()->clear();
 
     // Subtabs: the first tab's show under it, one of them active; the
@@ -1009,11 +1016,11 @@ int renderWindowScreenshots(const QString& dir, bool light)
         groupedPanes.append(sampleMeta(10, QStringLiteral("claude"), home + QStringLiteral("/code/matute/docs"), protocol::AgentState::Working));
         window.preview(grouped, groupedPanes);
         QCoreApplication::processEvents();
-        failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-subtabs-2x.png"));
+        failures += shoot(window.sidebar(), 2.0, dir, QStringLiteral("sidebar-subtabs"));
         tabs.openContextMenu(10, tabs.mapToGlobal(tabs.rowRect(10).center()), false);
 
         if (auto* tabMenu = tabs.findChild<PopupMenu*>(); tabMenu != nullptr) {
-            failures += saveImage(grabWidget(*tabMenu, 2.0), dir + QStringLiteral("/menu-subtab-2x.png"));
+            failures += shoot(*tabMenu, 2.0, dir, QStringLiteral("menu-subtab"));
             tabMenu->close();
         }
 
@@ -1024,7 +1031,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // Sidebar hidden: the terminal takes the whole window.
     window.setSidebarVisible(false);
     fillViews(window, layout);
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-no-sidebar-1x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("window-no-sidebar"));
     window.setSidebarVisible(true);
 
     // The animated backgrounds behind translucent terminals, a few seconds
@@ -1050,7 +1057,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
                 background->advance(240);
             }
 
-            failures += saveImage(grabWidget(window, 1.0), QStringLiteral("%1/window-background-%2-1x.png").arg(dir, preset));
+            failures += shoot(window, 1.0, dir, QStringLiteral("window-background-%1").arg(preset));
         }
 
         theme::setSettings(previous);
@@ -1062,7 +1069,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // Every tab closed: the empty state.
     window.preview(protocol::Layout{}, {});
     QCoreApplication::processEvents();
-    failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-empty-1x.png"));
+    failures += shoot(window, 1.0, dir, QStringLiteral("window-empty"));
     return failures;
 }
 
@@ -1255,7 +1262,7 @@ int renderScreenshots(const QString& dir)
     ControlsSheet sheet;
 
     for (const qreal scale : {1.0, 2.0}) {
-        failures += saveImage(grabWidget(sheet, scale), QStringLiteral("%1/controls-%2x.png").arg(dir, QString::number(scale)));
+        failures += shoot(sheet, scale, dir, QStringLiteral("controls"));
     }
 
     return failures == 0 ? 0 : 1;

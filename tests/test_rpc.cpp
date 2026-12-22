@@ -161,6 +161,11 @@ void TestRpc::boolParams()
     QCOMPARE(*optionalBool(params, QLatin1StringView("t"), false), true);
     QCOMPARE(*optionalBool(params, QLatin1StringView("missing"), true), true);
     QVERIFY(!optionalBool(params, QLatin1StringView("n"), false).has_value());
+
+    // Without a fallback, a missing key stays unset.
+    QCOMPARE(optionalBool(params, QLatin1StringView("t"))->value_or(false), true);
+    QVERIFY(!optionalBool(params, QLatin1StringView("missing"))->has_value());
+    QVERIFY(!optionalBool(params, QLatin1StringView("n")).has_value());
 }
 
 QTEST_GUILESS_MAIN(TestRpc)

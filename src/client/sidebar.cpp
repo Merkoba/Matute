@@ -80,7 +80,7 @@ constexpr std::array kFilterChoices = {
 AppHeader::AppHeader(QWidget* parent)
     : QWidget(parent)
     , m_hover(new HoverFader(this))
-    , m_open(new HoverFader(this))
+    , m_open(new HoverFader(this, false))
     , m_wiggle(new QVariantAnimation(this))
 {
     setFixedHeight(theme::kTitleBarHeight);
@@ -197,8 +197,6 @@ void AppHeader::paintMark(QPainter& painter, const QRectF& area) const
 
 void AppHeader::enterEvent(QEnterEvent* event)
 {
-    m_hover->setHovered(true);
-
     // One wiggle per enter; not again while the menu holds the icon tilted.
     if (!m_menuOpen) {
         m_wiggle->stop();
@@ -206,12 +204,6 @@ void AppHeader::enterEvent(QEnterEvent* event)
     }
 
     QWidget::enterEvent(event);
-}
-
-void AppHeader::leaveEvent(QEvent* event)
-{
-    m_hover->setHovered(false);
-    QWidget::leaveEvent(event);
 }
 
 void AppHeader::mousePressEvent(QMouseEvent* event)
@@ -295,15 +287,7 @@ Sidebar::Sidebar(QWidget* parent)
     // terminals exist), and the attach then leaves it there.
     m_filter->setFocusPolicy(Qt::ClickFocus);
 
-    m_filter->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 3px 8px; "
-                                           "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-                                .arg(
-                                    theme::color(theme::kBgCard).name(),
-                                    theme::color(theme::kText).name(),
-                                    theme::color(theme::kBorder).name(),
-                                    theme::color(theme::kSelection).name(QColor::HexArgb),
-                                    theme::color(theme::kAccent).name()
-                                ));
+    m_filter->setStyleSheet(theme::fieldStyle(QStringLiteral("3px 8px")));
 
     auto* filterRow = new QHBoxLayout();
     m_filterRow = filterRow;

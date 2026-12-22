@@ -395,6 +395,10 @@ void TestConfig::layoutsParseInFileOrder()
 
     QCOMPARE(expandHome(QStringLiteral("~/code")), QDir::homePath() + QStringLiteral("/code"));
     QCOMPARE(expandHome(QStringLiteral("/tmp")), QStringLiteral("/tmp"));
+    QCOMPARE(shortenHome(QDir::homePath()), QStringLiteral("~"));
+    QCOMPARE(shortenHome(QDir::homePath() + QStringLiteral("/code")), QStringLiteral("~/code"));
+    QCOMPARE(shortenHome(QDir::homePath() + QStringLiteral("code")), QDir::homePath() + QStringLiteral("code"));
+    QCOMPARE(shortenHome(QStringLiteral("/tmp")), QStringLiteral("/tmp"));
 }
 
 namespace {

@@ -6,6 +6,8 @@ add_library(matute_common STATIC
     logging.h
     peer_credentials.cpp
     peer_credentials.h
+    process_info.cpp
+    process_info.h
     runtime_paths.cpp
     runtime_paths.h
     sys_error.h

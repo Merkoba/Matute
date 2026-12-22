@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QByteArray>
 #include <QByteArrayView>
 #include <QString>
 #include <QStringList>
@@ -71,9 +72,31 @@ QString tailscaleCommandLine(const QStringList& arguments);
 // empty means there is none), else the one in $PATH. Empty if there is none.
 QString tailscaleProgram();
 
+// How a tailscale command went: its standard output on its own (the serve
+// configuration, when that was asked for) and everything it printed, for
+// telling the user why it failed.
+struct TailscaleRun {
+    bool ok = false;
+    bool timedOut = false;
+    QByteArray output;
+    QByteArray said;
+};
+
 // What to tell the user when a tailscale command failed: what it printed,
 // or that it didn't answer.
 QString tailscaleFailure(const QByteArray& output, bool timedOut);
+QString tailscaleFailure(const TailscaleRun& run);
+
+// What startServing checks in the serve configuration before it changes
+// anything, so that the page is never made public, isn't put there twice
+// and replaces nothing: the address the page has already, nullopt when
+// `tailscale serve --bg PORT` may go ahead, or a message for the user.
+std::expected<std::optional<QString>, QString> checkBeforeServing(QByteArrayView serveStatusJson, int port);
+
+// The messages for no tailscale command, and for a serve command that
+// worked but left no forward to the page.
+QString noTailscaleMessage();
+QString notListedMessage();
 
 // The message for a root path that is taken (serveRootTaken).
 QString serveRootTakenMessage(int port);

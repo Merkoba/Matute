@@ -44,7 +44,6 @@ public:
     // Shows these buttons (replacing the previous ones). A click emits
     // clicked with the button's index here.
     void setButtons(const std::vector<config::ButtonDefinition>& buttons);
-    [[nodiscard]] const std::vector<config::ButtonDefinition>& definitions() const { return m_definitions; }
     [[nodiscard]] const std::vector<IconButton*>& buttons() const { return m_buttons; }
 
     // Tooltips again with the current keys (after keybindings change).

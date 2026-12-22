@@ -45,15 +45,6 @@ constexpr int kCommandRole = Qt::UserRole + 1;
 // The icon a new button starts with.
 const QString kNewIcon = QStringLiteral("fa-play");
 
-QLabel* makeLabel(const QString& text, QRgb color, int pixelSize = theme::kUiTextPx)
-{
-    auto* label = new QLabel(text);
-    label->setFont(theme::uiFont(pixelSize));
-    label->setTextFormat(Qt::PlainText);
-    label->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
-    return label;
-}
-
 QLineEdit* makeField(const QString& placeholder, const QString& toolTip)
 {
     auto* field = new QLineEdit();
@@ -62,17 +53,7 @@ QLineEdit* makeField(const QString& placeholder, const QString& toolTip)
     field->setMaxLength(static_cast<int>(config::kMaxButtonCommand));
     field->setFont(theme::uiFont(theme::kUiTextPx));
 
-    field->setStyleSheet(
-        QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
-                       "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-            .arg(
-                theme::color(theme::kBgCard).name(),
-                theme::color(theme::kText).name(),
-                theme::color(theme::kBorder).name(),
-                theme::color(theme::kSelection).name(QColor::HexArgb),
-                theme::color(theme::kAccent).name()
-            )
-    );
+    field->setStyleSheet(theme::fieldStyle());
 
     return field;
 }
@@ -277,13 +258,8 @@ ButtonsWindow::~ButtonsWindow() = default;
 
 QWidget* ButtonsWindow::buildSidePanel()
 {
-    auto* panel = new QWidget();
-    panel->setObjectName(QStringLiteral("side"));
-    panel->setAttribute(Qt::WA_StyledBackground);
+    QWidget* panel = makeSidebarPanel(QStringLiteral("border-right"));
     panel->setFixedWidth(kSidePanelWidth);
-
-    panel->setStyleSheet(QStringLiteral("#side { background: %1; border-right: 1px solid %2; }")
-                             .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
 
     styleList(m_list, false);
     m_new->setToolTip(QStringLiteral("A new button, after the others"));
@@ -376,13 +352,8 @@ QWidget* ButtonsWindow::buildEditor()
 
 QWidget* ButtonsWindow::buildBar()
 {
-    auto* bar = new QWidget();
-    bar->setObjectName(QStringLiteral("bar"));
-    bar->setAttribute(Qt::WA_StyledBackground);
+    QWidget* bar = makeSidebarPanel(QStringLiteral("border-top"));
     bar->setFixedHeight(kBarHeight);
-
-    bar->setStyleSheet(QStringLiteral("#bar { background: %1; border-top: 1px solid %2; }")
-                           .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
 
     m_status->setWordWrap(true);
     m_defaults->setToolTip(QStringLiteral("The buttons Matute starts with: Go Back, New Tab, New Subtab, Split Down and Split Right (nothing is written until Save)"));
@@ -785,7 +756,7 @@ void ButtonsWindow::refresh()
     }
 
     m_status->setText(status);
-    m_status->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(wrong.isEmpty() ? theme::kTextMuted : theme::kDanger).name()));
+    setLabelColor(*m_status, wrong.isEmpty() ? theme::kTextMuted : theme::kDanger);
     m_syncing = false;
 }
 
@@ -797,26 +768,10 @@ void ButtonsWindow::closeEvent(QCloseEvent* event)
     }
 
     event->ignore();
-    auto* confirm = new Overlay(this);
-    confirm->setTitle(QStringLiteral("Discard unsaved changes?"));
-    confirm->setMessage(QStringLiteral("Your changes to the buttons haven't been saved."));
 
-    confirm->setButtons({
-        Overlay::Button{.label = QStringLiteral("Keep Editing"), .cancel = true},
-        Overlay::Button{
-            .label = QStringLiteral("Discard"),
-            .kind = TextButton::Kind::Destructive,
-            .run =
-                [this] {
-                    // Back to the file, so the second close goes through.
-                    loadFromStore();
-                    close();
-                },
-            .accept = true,
-        },
+    confirmDiscard(this, QStringLiteral("Your changes to the buttons haven't been saved."), [this] {
+        loadFromStore();
     });
-
-    confirm->open();
 }
 
 } // namespace matute::client

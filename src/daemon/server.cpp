@@ -156,38 +156,23 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
         return std::unexpected(webPort.error());
     }
 
-    if (const QJsonValue value = params.value(QLatin1String("web_enabled")); !value.isUndefined() && !value.isNull()) {
-        if (!value.isBool()) {
-            return std::unexpected(QStringLiteral("'web_enabled' must be a boolean"));
-        }
+    // An absent restore_session leaves the session file as it is: off, until
+    // a GUI turns it on.
+    auto webEnabled = protocol::optionalBool(params, QLatin1StringView("web_enabled"));
+    auto webReadOnly = protocol::optionalBool(params, QLatin1StringView("web_read_only"));
+    auto restoreSession = protocol::optionalBool(params, QLatin1StringView("restore_session"));
+    auto restoreScrollback = protocol::optionalBool(params, QLatin1StringView("restore_scrollback"));
 
-        out.webEnabled = value.toBool();
+    for (const auto* flag : {&webEnabled, &webReadOnly, &restoreSession, &restoreScrollback}) {
+        if (!*flag) {
+            return std::unexpected(flag->error());
+        }
     }
 
-    if (const QJsonValue value = params.value(QLatin1String("web_read_only")); !value.isUndefined() && !value.isNull()) {
-        if (!value.isBool()) {
-            return std::unexpected(QStringLiteral("'web_read_only' must be a boolean"));
-        }
-
-        out.webReadOnly = value.toBool();
-    }
-
-    // Absent leaves the session file as it is: off, until a GUI turns it on.
-    if (const QJsonValue value = params.value(QLatin1String("restore_session")); !value.isUndefined() && !value.isNull()) {
-        if (!value.isBool()) {
-            return std::unexpected(QStringLiteral("'restore_session' must be a boolean"));
-        }
-
-        out.restoreSession = value.toBool();
-    }
-
-    if (const QJsonValue value = params.value(QLatin1String("restore_scrollback")); !value.isUndefined() && !value.isNull()) {
-        if (!value.isBool()) {
-            return std::unexpected(QStringLiteral("'restore_scrollback' must be a boolean"));
-        }
-
-        out.restoreScrollback = value.toBool();
-    }
+    out.webEnabled = *webEnabled;
+    out.webReadOnly = *webReadOnly;
+    out.restoreSession = *restoreSession;
+    out.restoreScrollback = *restoreScrollback;
 
     if (const QJsonValue value = params.value(QLatin1String("cursor_shape")); !value.isUndefined() && !value.isNull()) {
         const QString shape = value.toString();
@@ -219,6 +204,15 @@ std::expected<SessionSettings, QString> parseSessionSettings(const QJsonObject& 
 RpcError invalidParams(const QString& message)
 {
     return RpcError::make(ErrorCode::InvalidParams, message);
+}
+
+// The reply of a request that only does something: an empty object, or the
+// error it failed with.
+std::expected<QJsonValue, RpcError> emptyReply(const std::expected<void, RpcError>& done)
+{
+    return done.transform([] {
+        return QJsonValue(QJsonObject{});
+    });
 }
 
 // An id that is an element of a list, checked like one that is a param.
@@ -433,6 +427,41 @@ void Server::shutdown()
 
 void Server::registerHandlers()
 {
+    // A request answered by a handler that only needs the params.
+    const auto onParams = [this](QLatin1StringView name, Result (Server::*handler)(const QJsonObject&)) {
+        m_handlers.insert(name, [this, handler](ClientConnection&, const QJsonObject& p) {
+            return (this->*handler)(p);
+        });
+    };
+
+    // A request naming one object by id under `key`, that does `action` on
+    // it and replies with an empty object.
+    const auto onId = [this](QLatin1StringView name, QLatin1StringView key, auto action) {
+        m_handlers.insert(name, [key, action](ClientConnection&, const QJsonObject& p) -> Result {
+            auto id = protocol::requireId(p, key);
+
+            if (!id) {
+                return std::unexpected(invalidParams(id.error()));
+            }
+
+            return emptyReply(action(*id));
+        });
+    };
+
+    // A request that sets one short string of a tab (its name, color, ...).
+    const auto onTabText = [this](QLatin1StringView name, QLatin1StringView key, auto action) {
+        m_handlers.insert(name, [key, action](ClientConnection&, const QJsonObject& p) -> Result {
+            auto tab = protocol::requireId(p, QLatin1StringView("tab"));
+            auto text = protocol::requireString(p, key, kMaxShortText);
+
+            if (!tab || !text) {
+                return std::unexpected(invalidParams(!tab ? tab.error() : text.error()));
+            }
+
+            return emptyReply(action(*tab, *text));
+        });
+    };
+
     m_handlers.insert(method::kHello, [this](ClientConnection& c, const QJsonObject& p) {
         return handleHello(c, p);
     });
@@ -462,86 +491,10 @@ void Server::registerHandlers()
         return QJsonObject{};
     });
 
-    m_handlers.insert(method::kSessionList, [this](ClientConnection&, const QJsonObject& p) {
-        return handleList(p);
-    });
-
     m_handlers.insert(method::kDaemonShutdown, [this](ClientConnection&, const QJsonObject&) -> Result {
         // Reply first; the shutdown itself runs on the next event-loop turn.
         QTimer::singleShot(0, this, &Server::shutdown);
         return QJsonObject{};
-    });
-
-    m_handlers.insert(method::kTabCreate, [this](ClientConnection&, const QJsonObject& p) {
-        return handleTabCreate(p);
-    });
-
-    m_handlers.insert(method::kTabCloseInfo, [this](ClientConnection&, const QJsonObject& p) {
-        return handleTabCloseInfo(p);
-    });
-
-    m_handlers.insert(method::kTabClose, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-
-        if (!tab) {
-            return std::unexpected(invalidParams(tab.error()));
-        }
-
-        return m_session.closeTab(*tab).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
-    });
-
-    m_handlers.insert(method::kTabRename, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-        auto name = protocol::requireString(p, QLatin1StringView("name"), kMaxShortText);
-
-        if (!tab || !name) {
-            return std::unexpected(invalidParams(!tab ? tab.error() : name.error()));
-        }
-
-        return m_session.renameTab(*tab, *name).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
-    });
-
-    m_handlers.insert(method::kTabSetColor, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-        auto color = protocol::requireString(p, QLatin1StringView("color"), kMaxShortText);
-
-        if (!tab || !color) {
-            return std::unexpected(invalidParams(!tab ? tab.error() : color.error()));
-        }
-
-        return m_session.setTabColor(*tab, *color).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
-    });
-
-    m_handlers.insert(method::kTabSetIcon, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-        auto icon = protocol::requireString(p, QLatin1StringView("icon"), kMaxShortText);
-
-        if (!tab || !icon) {
-            return std::unexpected(invalidParams(!tab ? tab.error() : icon.error()));
-        }
-
-        return m_session.setTabIcon(*tab, *icon).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
-    });
-
-    m_handlers.insert(method::kTabSetBackground, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-        auto background = protocol::requireString(p, QLatin1StringView("background"), kMaxShortText);
-
-        if (!tab || !background) {
-            return std::unexpected(invalidParams(!tab ? tab.error() : background.error()));
-        }
-
-        return m_session.setTabBackground(*tab, *background).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
     });
 
     m_handlers.insert(method::kTabMove, [this](ClientConnection&, const QJsonObject& p) -> Result {
@@ -552,9 +505,7 @@ void Server::registerHandlers()
             return std::unexpected(invalidParams(!tab ? tab.error() : index.error()));
         }
 
-        return m_session.moveTab(*tab, static_cast<std::size_t>(*index)).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+        return emptyReply(m_session.moveTab(*tab, static_cast<std::size_t>(*index)));
     });
 
     m_handlers.insert(method::kTabSetParent, [this](ClientConnection&, const QJsonObject& p) -> Result {
@@ -565,9 +516,7 @@ void Server::registerHandlers()
             return std::unexpected(invalidParams(!tab ? tab.error() : parent.error()));
         }
 
-        return m_session.setTabParent(*tab, static_cast<protocol::TabId>(*parent)).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+        return emptyReply(m_session.setTabParent(*tab, static_cast<protocol::TabId>(*parent)));
     });
 
     m_handlers.insert(method::kTabSetCollapsed, [this](ClientConnection&, const QJsonObject& p) -> Result {
@@ -578,127 +527,66 @@ void Server::registerHandlers()
             return std::unexpected(invalidParams(!tab ? tab.error() : collapsed.error()));
         }
 
-        return m_session.setTabCollapsed(*tab, *collapsed).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+        return emptyReply(m_session.setTabCollapsed(*tab, *collapsed));
     });
 
-    m_handlers.insert(method::kTabPromote, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-
-        if (!tab) {
-            return std::unexpected(invalidParams(tab.error()));
-        }
-
-        return m_session.promoteTab(*tab).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+    onTabText(method::kTabRename, QLatin1StringView("name"), [this](protocol::TabId tab, const QString& text) {
+        return m_session.renameTab(tab, text);
     });
 
-    m_handlers.insert(method::kTabActivate, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto tab = protocol::requireId(p, QLatin1StringView("tab"));
-
-        if (!tab) {
-            return std::unexpected(invalidParams(tab.error()));
-        }
-
-        return m_session.activateTab(*tab).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+    onTabText(method::kTabSetColor, QLatin1StringView("color"), [this](protocol::TabId tab, const QString& text) {
+        return m_session.setTabColor(tab, text);
     });
 
-    m_handlers.insert(method::kPaneSplit, [this](ClientConnection&, const QJsonObject& p) {
-        return handlePaneSplit(p);
+    onTabText(method::kTabSetIcon, QLatin1StringView("icon"), [this](protocol::TabId tab, const QString& text) {
+        return m_session.setTabIcon(tab, text);
     });
 
-    m_handlers.insert(method::kPaneMove, [this](ClientConnection&, const QJsonObject& p) {
-        return handlePaneMove(p);
+    onTabText(method::kTabSetBackground, QLatin1StringView("background"), [this](protocol::TabId tab, const QString& text) {
+        return m_session.setTabBackground(tab, text);
     });
 
-    m_handlers.insert(method::kPaneClose, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto pane = protocol::requireId(p, QLatin1StringView("pane"));
-
-        if (!pane) {
-            return std::unexpected(invalidParams(pane.error()));
-        }
-
-        return m_session.closePane(*pane).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+    onId(method::kTabClose, QLatin1StringView("tab"), [this](protocol::TabId tab) {
+        return m_session.closeTab(tab);
     });
 
-    m_handlers.insert(method::kPaneFocus, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto pane = protocol::requireId(p, QLatin1StringView("pane"));
-
-        if (!pane) {
-            return std::unexpected(invalidParams(pane.error()));
-        }
-
-        return m_session.focusPane(*pane).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+    onId(method::kTabPromote, QLatin1StringView("tab"), [this](protocol::TabId tab) {
+        return m_session.promoteTab(tab);
     });
 
-    m_handlers.insert(method::kPaneAcknowledge, [this](ClientConnection&, const QJsonObject& p) -> Result {
-        auto pane = protocol::requireId(p, QLatin1StringView("pane"));
-
-        if (!pane) {
-            return std::unexpected(invalidParams(pane.error()));
-        }
-
-        return m_session.acknowledgePane(*pane).transform([] {
-            return QJsonValue(QJsonObject{});
-        });
+    onId(method::kTabActivate, QLatin1StringView("tab"), [this](protocol::TabId tab) {
+        return m_session.activateTab(tab);
     });
 
-    m_handlers.insert(method::kPaneInfo, [this](ClientConnection&, const QJsonObject& p) {
-        return handlePaneInfo(p);
+    onId(method::kPaneClose, QLatin1StringView("pane"), [this](protocol::PaneId pane) {
+        return m_session.closePane(pane);
     });
 
-    m_handlers.insert(method::kPaneResize, [this](ClientConnection&, const QJsonObject& p) {
-        return handlePaneResize(p);
+    onId(method::kPaneFocus, QLatin1StringView("pane"), [this](protocol::PaneId pane) {
+        return m_session.focusPane(pane);
     });
 
-    m_handlers.insert(method::kSplitSetRatios, [this](ClientConnection&, const QJsonObject& p) {
-        return handleSetRatios(p);
+    onId(method::kPaneAcknowledge, QLatin1StringView("pane"), [this](protocol::PaneId pane) {
+        return m_session.acknowledgePane(pane);
     });
 
-    m_handlers.insert(method::kPaneDump, [this](ClientConnection&, const QJsonObject& p) {
-        return handleDump(p);
-    });
-
-    m_handlers.insert(method::kAgentNotify, [this](ClientConnection&, const QJsonObject& p) {
-        return handleAgentNotify(p);
-    });
-
-    m_handlers.insert(method::kPaneSendText, [this](ClientConnection&, const QJsonObject& p) {
-        return handleSendText(p);
-    });
-
-    m_handlers.insert(method::kPaneReadRows, [this](ClientConnection&, const QJsonObject& p) {
-        return handleReadRows(p);
-    });
-
-    m_handlers.insert(method::kPaneSelectionText, [this](ClientConnection&, const QJsonObject& p) {
-        return handleSelectionText(p);
-    });
-
-    m_handlers.insert(method::kPaneSearch, [this](ClientConnection&, const QJsonObject& p) {
-        return handleSearch(p);
-    });
-
-    m_handlers.insert(method::kPanePromptRow, [this](ClientConnection&, const QJsonObject& p) {
-        return handlePromptRow(p);
-    });
-
-    m_handlers.insert(method::kPaneCommandText, [this](ClientConnection&, const QJsonObject& p) {
-        return handleCommandText(p);
-    });
-
-    m_handlers.insert(method::kPaneHyperlink, [this](ClientConnection&, const QJsonObject& p) {
-        return handleHyperlink(p);
-    });
-
+    onParams(method::kSessionList, &Server::handleList);
+    onParams(method::kTabCreate, &Server::handleTabCreate);
+    onParams(method::kTabCloseInfo, &Server::handleTabCloseInfo);
+    onParams(method::kPaneSplit, &Server::handlePaneSplit);
+    onParams(method::kPaneMove, &Server::handlePaneMove);
+    onParams(method::kPaneInfo, &Server::handlePaneInfo);
+    onParams(method::kPaneResize, &Server::handlePaneResize);
+    onParams(method::kSplitSetRatios, &Server::handleSetRatios);
+    onParams(method::kPaneDump, &Server::handleDump);
+    onParams(method::kAgentNotify, &Server::handleAgentNotify);
+    onParams(method::kPaneSendText, &Server::handleSendText);
+    onParams(method::kPaneReadRows, &Server::handleReadRows);
+    onParams(method::kPaneSelectionText, &Server::handleSelectionText);
+    onParams(method::kPaneSearch, &Server::handleSearch);
+    onParams(method::kPanePromptRow, &Server::handlePromptRow);
+    onParams(method::kPaneCommandText, &Server::handleCommandText);
+    onParams(method::kPaneHyperlink, &Server::handleHyperlink);
     registerInputHandlers();
 }
 
@@ -1394,10 +1282,6 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
         return std::unexpected(invalidParams(QStringLiteral("one of 'target', 'tab' or 'new_tab' is needed")));
     }
 
-    const auto done = [] {
-        return QJsonValue(QJsonObject{});
-    };
-
     if (*newTab) {
         return m_session.movePaneToNewTab(*pane, *subtab).transform([](protocol::TabId created) {
             return QJsonValue(QJsonObject{{QStringLiteral("tab"), static_cast<qint64>(created)}});
@@ -1405,7 +1289,7 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
     }
 
     if (const std::optional<std::uint64_t> destination = *tab; destination) {
-        return m_session.movePaneToTab(*pane, *destination).transform(done);
+        return emptyReply(m_session.movePaneToTab(*pane, *destination));
     }
 
     // The one destination left (checked above); the lookup keeps that plain.
@@ -1430,7 +1314,7 @@ Server::Result Server::handlePaneMove(const QJsonObject& params)
         return std::unexpected(invalidParams(QStringLiteral("'place' must be \"left\", \"right\", \"up\", \"down\" or \"swap\"")));
     }
 
-    return m_session.movePane(*pane, *beside, found->second).transform(done);
+    return emptyReply(m_session.movePane(*pane, *beside, found->second));
 }
 
 Server::Result Server::handlePaneSplit(const QJsonObject& params)
@@ -1523,9 +1407,7 @@ Server::Result Server::handleSetRatios(const QJsonObject& params)
         ratios.push_back(value.toDouble());
     }
 
-    return m_session.setRatios(*node, ratios).transform([] {
-        return QJsonValue(QJsonObject{});
-    });
+    return emptyReply(m_session.setRatios(*node, ratios));
 }
 
 Server::Result Server::handleDump(const QJsonObject& params)

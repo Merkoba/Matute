@@ -5,6 +5,7 @@
 
 #include "client/key_bindings.h"
 #include "client/overlay.h"
+#include "client/controls.h"
 #include "client/theme.h"
 
 #include <QBoxLayout>
@@ -116,15 +117,6 @@ private:
     std::vector<QStringList> m_keys;
 };
 
-QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb color)
-{
-    auto* widget = new QLabel(text);
-    widget->setFont(theme::uiFont(pixelSize, weight));
-    widget->setTextFormat(Qt::PlainText);
-    widget->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
-    return widget;
-}
-
 // A section: its title, then one row per shortcut (label left, keycaps right).
 void addSection(QVBoxLayout& column, const HelpSection& section)
 {
@@ -132,7 +124,7 @@ void addSection(QVBoxLayout& column, const HelpSection& section)
         column.addSpacing(kSectionGap);
     }
 
-    QLabel* title = label(section.title.toUpper(), theme::kUiSmallPx, QFont::DemiBold, theme::kTextMuted);
+    QLabel* title = makeLabel(section.title.toUpper(), theme::kTextMuted, theme::kUiSmallPx, QFont::DemiBold);
     QFont font = title->font();
     font.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
     title->setFont(font);
@@ -145,7 +137,7 @@ void addSection(QVBoxLayout& column, const HelpSection& section)
         auto* layout = new QHBoxLayout(line);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(12);
-        layout->addWidget(label(row.label, theme::kUiTextPx, QFont::Normal, theme::kText), 1);
+        layout->addWidget(makeLabel(row.label, theme::kText), 1);
         layout->addWidget(new KeyCaps(row.keys), 0, Qt::AlignVCenter);
         column.addWidget(line);
     }

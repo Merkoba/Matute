@@ -103,18 +103,8 @@ std::vector<Handler> handlers(QByteArrayView serveStatusJson)
     return out;
 }
 
-// How a tailscale command went: its standard output on its own (the serve
-// configuration, when that was asked for) and everything it printed, for
-// telling the user why it failed.
-struct Ran {
-    bool ok = false;
-    bool timedOut = false;
-    QByteArray output;
-    QByteArray said;
-};
-
 // Runs tailscale and waits for it, for at most timeoutMs.
-Ran runTailscale(const QString& program, const QStringList& arguments, int timeoutMs)
+TailscaleRun runTailscale(const QString& program, const QStringList& arguments, int timeoutMs)
 {
     QProcess process;
     process.setProcessChannelMode(QProcess::SeparateChannels);
@@ -127,7 +117,7 @@ Ran runTailscale(const QString& program, const QStringList& arguments, int timeo
         process.waitForFinished(kServeStatusTimeoutMs);
     }
 
-    Ran ran;
+    TailscaleRun ran;
     ran.ok = finished && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
     ran.timedOut = timedOut;
     ran.output = process.readAllStandardOutput();
@@ -272,6 +262,39 @@ QString tailscaleFailure(const QByteArray& output, bool timedOut)
     return said.isEmpty() ? QStringLiteral("The tailscale command failed without saying why.") : said;
 }
 
+QString tailscaleFailure(const TailscaleRun& run)
+{
+    return tailscaleFailure(run.said, run.timedOut);
+}
+
+std::expected<std::optional<QString>, QString> checkBeforeServing(QByteArrayView serveStatusJson, int port)
+{
+    // Checked first: a page that is already forwarded to may be public.
+    if (const auto site = funnelSite(serveStatusJson, port)) {
+        return std::unexpected(funnelMessage(*site));
+    }
+
+    if (auto address = servedAddress(serveStatusJson, port)) {
+        return address;
+    }
+
+    if (serveRootTaken(serveStatusJson, port)) {
+        return std::unexpected(serveRootTakenMessage(port));
+    }
+
+    return std::nullopt;
+}
+
+QString noTailscaleMessage()
+{
+    return QStringLiteral("Tailscale isn't installed on this computer (the `tailscale` command wasn't found).");
+}
+
+QString notListedMessage()
+{
+    return QStringLiteral("Tailscale took the command but doesn't list the page: see `tailscale serve status`.");
+}
+
 QString serveRootTakenMessage(int port)
 {
     return QStringLiteral(
@@ -288,7 +311,7 @@ std::optional<QString> tailnetAddress(int port)
         return std::nullopt;
     }
 
-    const Ran status = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
+    const TailscaleRun status = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
     return status.ok ? servedAddress(status.output, port) : std::nullopt;
 }
 
@@ -297,39 +320,36 @@ std::expected<QString, QString> startServing(int port)
     const QString tailscale = tailscaleProgram();
 
     if (tailscale.isEmpty()) {
-        return std::unexpected(QStringLiteral("Tailscale isn't installed on this computer (the `tailscale` command wasn't found)."));
+        return std::unexpected(noTailscaleMessage());
     }
 
-    const Ran before = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
+    const TailscaleRun before = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
 
     if (!before.ok) {
-        return std::unexpected(tailscaleFailure(before.said, before.timedOut));
+        return std::unexpected(tailscaleFailure(before));
     }
 
-    // Checked first: a page that is already forwarded to may be public.
-    if (const auto site = funnelSite(before.output, port)) {
-        return std::unexpected(funnelMessage(*site));
+    const auto checked = checkBeforeServing(before.output, port);
+
+    if (!checked) {
+        return std::unexpected(checked.error());
     }
 
-    if (auto address = servedAddress(before.output, port)) {
-        return *address;
+    if (*checked) {
+        return **checked;
     }
 
-    if (serveRootTaken(before.output, port)) {
-        return std::unexpected(serveRootTakenMessage(port));
-    }
-
-    const Ran started = runTailscale(tailscale, serveStartArguments(port), kServeChangeTimeoutMs);
+    const TailscaleRun started = runTailscale(tailscale, serveStartArguments(port), kServeChangeTimeoutMs);
 
     if (!started.ok) {
-        return std::unexpected(tailscaleFailure(started.said, started.timedOut));
+        return std::unexpected(tailscaleFailure(started));
     }
 
     if (auto address = tailnetAddress(port)) {
         return *address;
     }
 
-    return std::unexpected(QStringLiteral("Tailscale took the command but doesn't list the page: see `tailscale serve status`."));
+    return std::unexpected(notListedMessage());
 }
 
 std::expected<int, QString> stopServing(int port)
@@ -340,19 +360,19 @@ std::expected<int, QString> stopServing(int port)
         return 0;
     }
 
-    const Ran status = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
+    const TailscaleRun status = runTailscale(tailscale, serveStatusArguments(), kServeStatusTimeoutMs);
 
     if (!status.ok) {
-        return std::unexpected(tailscaleFailure(status.said, status.timedOut));
+        return std::unexpected(tailscaleFailure(status));
     }
 
     int removed = 0;
 
     for (const ServeForward& forward : serveForwards(status.output, port)) {
-        const Ran stopped = runTailscale(tailscale, serveStopArguments(forward), kServeChangeTimeoutMs);
+        const TailscaleRun stopped = runTailscale(tailscale, serveStopArguments(forward), kServeChangeTimeoutMs);
 
         if (!stopped.ok) {
-            return std::unexpected(tailscaleFailure(stopped.said, stopped.timedOut));
+            return std::unexpected(tailscaleFailure(stopped));
         }
 
         ++removed;

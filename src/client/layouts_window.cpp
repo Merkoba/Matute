@@ -53,29 +53,10 @@ constexpr int kPaneTextInset = 10;
 const QString kPaneNameBase = QStringLiteral("pane");
 const QString kLayoutNameBase = QStringLiteral("layout");
 
-QLabel* makeLabel(const QString& text, QRgb color, int pixelSize = theme::kUiTextPx)
-{
-    auto* label = new QLabel(text);
-    label->setFont(theme::uiFont(pixelSize));
-    label->setTextFormat(Qt::PlainText);
-    label->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
-    return label;
-}
-
 // The look of the window's text fields (one line or several).
 QString inputStyle()
 {
-    return QStringLiteral(
-               "QLineEdit, QPlainTextEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
-               "selection-background-color: %4; } QLineEdit:focus, QPlainTextEdit:focus { border-color: %5; }"
-    )
-        .arg(
-            theme::color(theme::kBgCard).name(),
-            theme::color(theme::kText).name(),
-            theme::color(theme::kBorder).name(),
-            theme::color(theme::kSelection).name(QColor::HexArgb),
-            theme::color(theme::kAccent).name()
-        );
+    return theme::fieldStyle(QStringLiteral("5px 8px"), theme::kBgCard, QStringLiteral("QLineEdit, QPlainTextEdit"));
 }
 
 QLineEdit* makeField(const QString& placeholder, const QString& toolTip, qsizetype maxLength = config::kMaxLayoutText)
@@ -821,13 +802,8 @@ LayoutsWindow::~LayoutsWindow() = default;
 
 QWidget* LayoutsWindow::buildSidePanel()
 {
-    auto* panel = new QWidget();
-    panel->setObjectName(QStringLiteral("side"));
-    panel->setAttribute(Qt::WA_StyledBackground);
+    QWidget* panel = makeSidebarPanel(QStringLiteral("border-right"));
     panel->setFixedWidth(kSidePanelWidth);
-
-    panel->setStyleSheet(QStringLiteral("#side { background: %1; border-right: 1px solid %2; }")
-                             .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
 
     m_list->setFont(theme::uiFont(theme::kUiTextPx));
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -977,13 +953,8 @@ QWidget* LayoutsWindow::buildNotice()
 
 QWidget* LayoutsWindow::buildBar()
 {
-    auto* bar = new QWidget();
-    bar->setObjectName(QStringLiteral("bar"));
-    bar->setAttribute(Qt::WA_StyledBackground);
+    QWidget* bar = makeSidebarPanel(QStringLiteral("border-top"));
     bar->setFixedHeight(kBarHeight);
-
-    bar->setStyleSheet(QStringLiteral("#bar { background: %1; border-top: 1px solid %2; }")
-                           .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
 
     auto* settings = new TextButton(QStringLiteral("Open Settings"), TextButton::Kind::Flat);
     settings->setToolTip(QStringLiteral("The same layouts as text, in config.toml"));
@@ -1120,23 +1091,10 @@ QString LayoutsWindow::uniqueId(const QString& base) const
 
 void LayoutsWindow::addLayout()
 {
-    if (!isEditable()) {
-        return;
-    }
-
     config::LayoutDefinition layout;
-    layout.id = uniqueId(kLayoutNameBase);
+    layout.id = kLayoutNameBase;
     layout.shapeText = config::formatShape(layout.shape);
-    m_layouts.push_back(std::move(layout));
-    m_current = static_cast<int>(m_layouts.size()) - 1;
-    m_pane.clear();
-    m_shapeNotice.clear();
-    m_message.clear();
-    refresh();
-
-    // Its name first: typing replaces the placeholder one.
-    m_id->setFocus();
-    m_id->selectAll();
+    static_cast<void>(addDraftLayout(std::move(layout)));
 }
 
 bool LayoutsWindow::addDraftLayout(config::LayoutDefinition layout)
@@ -1153,7 +1111,7 @@ bool LayoutsWindow::addDraftLayout(config::LayoutDefinition layout)
     m_message.clear();
     refresh();
 
-    // Its name first: the one it got is only a start.
+    // Its name first: typing replaces the one it got, which is only a start.
     m_id->setFocus();
     m_id->selectAll();
     return true;
@@ -1667,7 +1625,7 @@ void LayoutsWindow::refreshStatus()
     }
 
     m_status->setText(text);
-    m_status->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
+    setLabelColor(*m_status, color);
 }
 
 bool LayoutsWindow::save()
@@ -1754,26 +1712,10 @@ void LayoutsWindow::closeEvent(QCloseEvent* event)
     }
 
     event->ignore();
-    auto* confirm = new Overlay(this);
-    confirm->setTitle(QStringLiteral("Discard unsaved changes?"));
-    confirm->setMessage(QStringLiteral("Your changes to the layouts haven't been saved."));
 
-    confirm->setButtons({
-        Overlay::Button{.label = QStringLiteral("Keep Editing"), .cancel = true},
-        Overlay::Button{
-            .label = QStringLiteral("Discard"),
-            .kind = TextButton::Kind::Destructive,
-            .run =
-                [this] {
-                    // Back to the file, so the second close goes through.
-                    loadFromStore();
-                    close();
-                },
-            .accept = true,
-        },
+    confirmDiscard(this, QStringLiteral("Your changes to the layouts haven't been saved."), [this] {
+        loadFromStore();
     });
-
-    confirm->open();
 }
 
 } // namespace matute::client

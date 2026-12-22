@@ -57,6 +57,7 @@ src/common/   (library matute_common)
   unique_fd             UniqueFd (RAII fd), Pipe, setNonBlocking.
   sys_error.h           SysError: the std::expected error type for syscalls.
   peer_credentials      SO_PEERCRED: pid + uid of a socket's peer.
+  process_info          A process's /proc name and working directory.
   web_token             The web client's access token: file, creation, constant-time matching.
   logging               Log categories (matute.*), MATUTE_LOG.
   runtime_paths         Socket, lock, session file and runtime dir paths.

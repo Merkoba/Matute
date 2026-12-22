@@ -81,6 +81,13 @@ public:
         return m_offsets.at(static_cast<std::size_t>(line - 1)) + std::max(column - 1, 0);
     }
 
+    // Character offset of a toml++ position (its column counts code points).
+    [[nodiscard]] qsizetype offset(const toml::source_position& at) const
+    {
+        const int line = static_cast<int>(at.line);
+        return offset(line, column(line, static_cast<int>(at.column)));
+    }
+
     // Offset just past the end of a 1-based line (its '\n' included, if any).
     [[nodiscard]] qsizetype lineEnd(int line) const
     {
@@ -99,6 +106,13 @@ private:
 QString fromToml(std::string_view text)
 {
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+}
+
+// Parses settings text as TOML (the result owns its nodes).
+toml::parse_result parseToml(const QString& text)
+{
+    const QByteArray utf8 = text.toUtf8();
+    return toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
 }
 
 // Collects diagnostics with positions converted to UTF-16 columns.
@@ -1605,8 +1619,7 @@ int ParseResult::count(Severity severity) const
 
 ParseResult parseSettings(const QString& text)
 {
-    const QByteArray utf8 = text.toUtf8();
-    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    const toml::parse_result parsed = parseToml(text);
     Checker checker(text);
 
     if (!parsed) {
@@ -1827,8 +1840,7 @@ Insertion insertTopLevelLine(const QString& text, const Lines& lines, const toml
 // its style: a new line under its header, or a dotted key beside its others.
 std::expected<Insertion, QString> insertAssignment(const QString& text, const QString& tableKey, const QString& settingKey, const QString& assignment, bool section)
 {
-    const QByteArray utf8 = text.toUtf8();
-    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    const toml::parse_result parsed = parseToml(text);
 
     if (!parsed) {
         return std::unexpected(QStringLiteral("Fix the syntax error first, then copy the setting again."));
@@ -1964,8 +1976,7 @@ QString sectionsMessage(const SettingSpec& spec)
 
 std::expected<QString, QString> setSetting(const QString& text, const SettingSpec& spec, const Settings& settings)
 {
-    const QByteArray utf8 = text.toUtf8();
-    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    const toml::parse_result parsed = parseToml(text);
 
     if (!parsed) {
         return std::unexpected(QStringLiteral("Fix the syntax error in the settings file first."));
@@ -1988,9 +1999,8 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
     const Lines lines(text);
     const toml::source_region& where = existing->source();
     const int firstLine = static_cast<int>(where.begin.line);
-    const int lastLine = static_cast<int>(where.end.line);
-    const qsizetype begin = lines.offset(firstLine, lines.column(firstLine, static_cast<int>(where.begin.column)));
-    const qsizetype end = lines.offset(lastLine, lines.column(lastLine, static_cast<int>(where.end.column)));
+    const qsizetype begin = lines.offset(where.begin);
+    const qsizetype end = lines.offset(where.end);
 
     if (!followsItsKey(text, lines, firstLine, begin)) {
         return std::unexpected(sectionsMessage(spec));
@@ -2003,8 +2013,7 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
 
 std::expected<QString, QString> unsetSetting(const QString& text, const SettingSpec& spec)
 {
-    const QByteArray utf8 = text.toUtf8();
-    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    const toml::parse_result parsed = parseToml(text);
 
     if (!parsed) {
         return std::unexpected(QStringLiteral("Fix the syntax error in the settings file first."));
@@ -2023,8 +2032,8 @@ std::expected<QString, QString> unsetSetting(const QString& text, const SettingS
     const toml::source_region& where = existing->source();
     const int firstLine = static_cast<int>(where.begin.line);
     const int lastLine = static_cast<int>(where.end.line);
-    const qsizetype valueBegin = lines.offset(firstLine, lines.column(firstLine, static_cast<int>(where.begin.column)));
-    const qsizetype valueEnd = lines.offset(lastLine, lines.column(lastLine, static_cast<int>(where.end.column)));
+    const qsizetype valueBegin = lines.offset(where.begin);
+    const qsizetype valueEnd = lines.offset(where.end);
     const qsizetype begin = lines.offset(firstLine, 1);
     qsizetype end = lines.lineEnd(lastLine);
 
@@ -2125,8 +2134,7 @@ std::expected<QString, QString> setLayouts(const QString& text, const std::vecto
         wanted.push_back(normalizedLayout(std::move(clean)));
     }
 
-    const QByteArray utf8 = text.toUtf8();
-    const toml::parse_result parsed = toml::parse(std::string_view(utf8.constData(), static_cast<std::size_t>(utf8.size())));
+    const toml::parse_result parsed = parseToml(text);
 
     // parseSettings found no errors, so it parses; checked all the same.
     if (!parsed) {

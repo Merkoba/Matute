@@ -7,6 +7,7 @@
 #include "common/runtime_paths.h"
 #include "common/web_token.h"
 #include "config/config_file.h"
+#include "config/layouts.h"
 #include "config/schema.h"
 #include "ctl/layout_template.h"
 #include "ctl/qr_code.h"
@@ -16,7 +17,6 @@
 #include "protocol/messages.h"
 
 #include <QCoreApplication>
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -74,20 +74,24 @@ std::optional<RpcClient> connectOrReport(int timeoutMs)
     return std::nullopt;
 }
 
-// Home directory shortened to ~.
-QString shortPath(const QString& path)
+// Connects to the daemon and makes one call, printing what went wrong (and
+// returning nullopt) if either fails.
+std::optional<QJsonValue> callOrReport(QAnyStringView method, const QJsonObject& params)
 {
-    const QString home = QDir::homePath();
+    auto client = connectOrReport(kCommandTimeoutMs);
 
-    if (path == home) {
-        return QStringLiteral("~");
+    if (!client) {
+        return std::nullopt;
     }
 
-    if (path.startsWith(home + QLatin1Char('/'))) {
-        return QLatin1Char('~') + path.mid(home.size());
+    auto result = client->call(method, params);
+
+    if (!result) {
+        printError(result.error().message);
+        return std::nullopt;
     }
 
-    return path;
+    return std::move(*result);
 }
 
 // Cuts text to at most maxLength UTF-16 units without splitting a surrogate pair.
@@ -142,16 +146,9 @@ void printUsage()
 int runList(const QStringList& args)
 {
     const bool json = args.contains(QLatin1String("--json"));
-    auto client = connectOrReport(kCommandTimeoutMs);
-
-    if (!client) {
-        return 1;
-    }
-
-    auto result = client->call(protocol::method::kSessionList, {});
+    const auto result = callOrReport(protocol::method::kSessionList, {});
 
     if (!result) {
-        printError(result.error().message);
         return 1;
     }
 
@@ -205,7 +202,7 @@ int runList(const QStringList& args)
                 paneId == tab.focusedPane ? "*" : " ",
                 state.toStdString(),
                 pane.value(QLatin1String("fg_comm")).toString().toStdString(),
-                shortPath(pane.value(QLatin1String("cwd")).toString()).toStdString(),
+                config::shortenHome(pane.value(QLatin1String("cwd")).toString()).toStdString(),
                 pane.value(QLatin1String("title")).toString().toStdString()
             );
         }
@@ -233,13 +230,7 @@ int runDump(const QStringList& args)
         return 2;
     }
 
-    auto client = connectOrReport(kCommandTimeoutMs);
-
-    if (!client) {
-        return 1;
-    }
-
-    auto result = client->call(
+    const auto result = callOrReport(
         protocol::method::kPaneDump,
         QJsonObject{
             {QStringLiteral("pane"), pane},
@@ -248,7 +239,6 @@ int runDump(const QStringList& args)
     );
 
     if (!result) {
-        printError(result.error().message);
         return 1;
     }
 
@@ -320,10 +310,7 @@ int runNotify(const QStringList& args)
     }
 
     // Errors are deliberately ignored: notify must never disturb the agent.
-    if (!client->call(protocol::method::kAgentNotify, params)) {
-        return 0;
-    }
-
+    static_cast<void>(client->call(protocol::method::kAgentNotify, params));
     return 0;
 }
 
@@ -380,16 +367,9 @@ int runNewTab(const QStringList& args)
         params.insert(QStringLiteral("parent"), static_cast<qint64>(parent));
     }
 
-    auto client = connectOrReport(kCommandTimeoutMs);
-
-    if (!client) {
-        return 1;
-    }
-
-    auto result = client->call(protocol::method::kTabCreate, params);
+    const auto result = callOrReport(protocol::method::kTabCreate, params);
 
     if (!result) {
-        printError(result.error().message);
         return 1;
     }
 
@@ -439,44 +419,17 @@ int runSendText(const QStringList& args)
         }
     }
 
-    auto client = connectOrReport(kCommandTimeoutMs);
+    const QJsonObject params{
+        {QStringLiteral("pane"), pane},
+        {QStringLiteral("text"), text},
+    };
 
-    if (!client) {
-        return 1;
-    }
-
-    auto result = client->call(
-        protocol::method::kPaneSendText,
-        QJsonObject{
-            {QStringLiteral("pane"), pane},
-            {QStringLiteral("text"), text},
-        }
-    );
-
-    if (!result) {
-        printError(result.error().message);
-        return 1;
-    }
-
-    return 0;
+    return callOrReport(protocol::method::kPaneSendText, params) ? 0 : 1;
 }
 
 int runShutdown(const QStringList& /*args*/)
 {
-    auto client = connectOrReport(kCommandTimeoutMs);
-
-    if (!client) {
-        return 1;
-    }
-
-    auto result = client->call(protocol::method::kDaemonShutdown, QJsonObject{{QStringLiteral("kill_sessions"), true}});
-
-    if (!result) {
-        printError(result.error().message);
-        return 1;
-    }
-
-    return 0;
+    return callOrReport(protocol::method::kDaemonShutdown, QJsonObject{{QStringLiteral("kill_sessions"), true}}) ? 0 : 1;
 }
 
 int runConfig(const QStringList& args)

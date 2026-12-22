@@ -49,6 +49,10 @@ std::expected<std::optional<QString>, QString> optionalString(
     qsizetype maxLength
 );
 
+// A boolean; a missing (or null) key yields std::nullopt.
+std::expected<std::optional<bool>, QString> optionalBool(const QJsonObject& params, QLatin1StringView key);
+
+// Like the above, but a missing (or null) key yields `fallback`.
 std::expected<bool, QString> optionalBool(const QJsonObject& params, QLatin1StringView key, bool fallback);
 
 } // namespace matute::protocol

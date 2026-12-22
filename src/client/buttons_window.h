@@ -63,7 +63,6 @@ public:
     // Which of the selected button's two commands the editor shows and
     // setCommand / setPressEnter change: the click's, or the middle click's.
     void setEditingMiddle(bool middle);
-    [[nodiscard]] bool editingMiddle() const { return m_editMiddle; }
 
     // The selected button's middle click runs nothing.
     void clearMiddle();

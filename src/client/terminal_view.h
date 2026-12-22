@@ -12,6 +12,7 @@
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QJsonObject>
 #include <QUrl>
 #include <QWidget>
 
@@ -308,6 +309,12 @@ private:
     // the daemon (pane.command_text); the last command run when none is
     // marked. A note says what was copied, or that there was nothing.
     void copyCommandText(bool output);
+
+    // The params shared by jumpToPrompt and copyCommandText: the pane, and
+    // the marked command if there is one. Nullopt where the pane has no
+    // shell commands to go to (no pane yet, or a full-screen program, which
+    // a note then says).
+    [[nodiscard]] std::optional<QJsonObject> commandParams();
 
     // The marked command's prompt row in the model's current numbering
     // (nullopt: none marked, or its row was dropped from the scrollback).

@@ -53,11 +53,6 @@ std::expected<RpcClient, CallError> RpcClient::connect(const QString& socketPath
     return client;
 }
 
-void RpcClient::extendDeadline(int ms)
-{
-    m_deadlineMs = m_clock.elapsed() + ms;
-}
-
 int RpcClient::remainingMs() const
 {
     return static_cast<int>(std::max<qint64>(0, m_deadlineMs - m_clock.elapsed()));

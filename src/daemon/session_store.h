@@ -123,7 +123,6 @@ public:
     // process ends, and at shutdown. A pane's file goes with the session
     // write that no longer lists the pane. false removes the files.
     void setHistoryEnabled(bool enabled);
-    [[nodiscard]] bool historyEnabled() const { return m_history; }
 
     // The directory of the history files.
     [[nodiscard]] QString historyDirectory() const;

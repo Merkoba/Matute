@@ -6,6 +6,7 @@
 #include "build_info.h"
 #include "version.h"
 #include "client/overlay.h"
+#include "client/controls.h"
 #include "client/theme.h"
 
 #include <QFile>
@@ -37,15 +38,6 @@ constexpr std::array kQrTexts = {":/licenses/qrcodegen-mit.txt"};
 constexpr std::array kJetBrainsMonoTexts = {":/licenses/jetbrains-mono-ofl.txt"};
 constexpr std::array kInterTexts = {":/licenses/inter-ofl.txt"};
 constexpr std::array kSymbolsTexts = {":/licenses/symbols-nerd-font.txt", ":/licenses/apache-2.0.txt"};
-
-QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb color)
-{
-    auto* widget = new QLabel(text);
-    widget->setFont(theme::uiFont(pixelSize, weight));
-    widget->setTextFormat(Qt::PlainText);
-    widget->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
-    return widget;
-}
 
 } // namespace
 
@@ -99,12 +91,12 @@ Overlay* createAboutDialog(QWidget* window, const std::function<void(Overlay*)>&
     grid->setContentsMargins(0, 12, 0, 0);
     grid->setHorizontalSpacing(12);
     grid->setVerticalSpacing(2);
-    grid->addWidget(label(QStringLiteral("Licenses"), theme::kUiTextPx, QFont::DemiBold, theme::kText), 0, 0, 1, 3);
+    grid->addWidget(makeLabel(QStringLiteral("Licenses"), theme::kText, theme::kUiTextPx, QFont::DemiBold), 0, 0, 1, 3);
     int row = 1;
 
     for (const ThirdPartyComponent& component : thirdPartyComponents()) {
-        grid->addWidget(label(QStringLiteral("%1 %2").arg(component.name, component.version), theme::kUiTextPx, QFont::Normal, theme::kText), row, 0);
-        grid->addWidget(label(component.license, theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted), row, 1);
+        grid->addWidget(makeLabel(QStringLiteral("%1 %2").arg(component.name, component.version), theme::kText), row, 0);
+        grid->addWidget(makeLabel(component.license, theme::kTextMuted, theme::kUiSmallPx + 1), row, 1);
         auto* view = new TextButton(QStringLiteral("View"), TextButton::Kind::Flat);
         view->setFocusPolicy(Qt::StrongFocus);
         view->setFixedHeight(26);

@@ -91,17 +91,7 @@ void ScreenFlusher::watch(const ClientConnection* client, const std::set<protoco
             requireFull(*entry, pane);
         }
     } else {
-        // The GUI keeps the screens of panes it stops seeing (their views
-        // stay), so only a pane it wasn't seeing needs a full snapshot.
-        const std::set<protocol::PaneId> visible = followedPanes(*entry);
-
-        for (const protocol::PaneId pane : visible) {
-            if (!entry->visible.contains(pane)) {
-                requireFull(*entry, pane);
-            }
-        }
-
-        entry->visible = visible;
+        updateFollowed(*entry);
     }
 
     // The answer to session.watch must reach the client before the snapshots.
@@ -148,20 +138,9 @@ void ScreenFlusher::updateVisibility()
     bool newlyVisible = false;
 
     for (Client& client : m_clients) {
-        if (client.follow != Follow::ActiveTab) {
-            continue;
+        if (client.follow == Follow::ActiveTab && updateFollowed(client)) {
+            newlyVisible = true;
         }
-
-        const std::set<protocol::PaneId> visible = followedPanes(client);
-
-        for (const protocol::PaneId pane : visible) {
-            if (!client.visible.contains(pane)) {
-                requireFull(client, pane);
-                newlyVisible = true;
-            }
-        }
-
-        client.visible = visible;
     }
 
     if (newlyVisible) {
@@ -235,6 +214,22 @@ std::set<protocol::PaneId> ScreenFlusher::followedPanes(const Client& client) co
     std::set<protocol::PaneId> panes = activeTabPanes();
     panes.insert(client.watched.begin(), client.watched.end());
     return panes;
+}
+
+bool ScreenFlusher::updateFollowed(Client& client)
+{
+    const std::set<protocol::PaneId> visible = followedPanes(client);
+    bool added = false;
+
+    for (const protocol::PaneId pane : visible) {
+        if (!client.visible.contains(pane)) {
+            requireFull(client, pane);
+            added = true;
+        }
+    }
+
+    client.visible = visible;
+    return added;
 }
 
 bool ScreenFlusher::heldNow(const PaneState& state) const

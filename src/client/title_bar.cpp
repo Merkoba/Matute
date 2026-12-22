@@ -9,6 +9,7 @@
 #include "client/sidebar.h"
 #include "client/tab_list.h"
 #include "client/theme.h"
+#include "config/layouts.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -122,7 +123,7 @@ TitleInfo makeTitleInfo(const PaneInfo& pane, int paneIndex, int paneCount)
         }
     } else {
         // The title is checked against both forms, whichever the label shows.
-        if (!mentionsPath(pane.title, pane.cwd) && !mentionsPath(pane.title, shortenHome(pane.cwd))) {
+        if (!mentionsPath(pane.title, pane.cwd) && !mentionsPath(pane.title, config::shortenHome(pane.cwd))) {
             info.location = displayDirectory(pane.cwd);
         }
     }
@@ -161,18 +162,6 @@ protected:
         const QColor idle = theme::color(theme::kTextMuted);
         const QColor hovered = m_danger ? QColor(Qt::white) : theme::color(theme::kText);
         paintIcon(painter, rect(), m_icon, theme::kIconSize, mix(idle, hovered, hover));
-    }
-
-    void enterEvent(QEnterEvent* event) override
-    {
-        m_hover->setHovered(true);
-        QAbstractButton::enterEvent(event);
-    }
-
-    void leaveEvent(QEvent* event) override
-    {
-        m_hover->setHovered(false);
-        QAbstractButton::leaveEvent(event);
     }
 
 private:

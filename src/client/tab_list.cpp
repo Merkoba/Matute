@@ -9,9 +9,9 @@
 #include "client/popup_menu.h"
 #include "client/tab_badge.h"
 #include "client/theme.h"
+#include "config/layouts.h"
 
 #include <QApplication>
-#include <QDir>
 #include <QHelpEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -258,28 +258,13 @@ QString agentSummary(const PaneInfo& pane)
     return summary;
 }
 
-QString shortenHome(const QString& path)
-{
-    const QString home = QDir::homePath();
-
-    if (path == home) {
-        return QStringLiteral("~");
-    }
-
-    if (!home.isEmpty() && home != QLatin1String("/") && path.startsWith(home + QLatin1Char('/'))) {
-        return QLatin1Char('~') + path.sliced(home.size());
-    }
-
-    return path;
-}
-
 QString displayDirectory(const QString& path)
 {
     if (!theme::settings().shortenHome) {
         return path;
     }
 
-    const QString shortened = shortenHome(path);
+    const QString shortened = config::shortenHome(path);
     return shortened == QLatin1String("~") ? path : shortened;
 }
 
@@ -816,7 +801,7 @@ bool TabList::matchesFilter(const protocol::TabLayout& tab, const QStringList& w
         if (const auto found = m_panes.find(pane); found != m_panes.end()) {
             fields.append(found->second.title);
             fields.append(found->second.cwd);
-            fields.append(shortenHome(found->second.cwd));
+            fields.append(config::shortenHome(found->second.cwd));
         }
     }
 
@@ -989,6 +974,11 @@ void TabList::keyPressEvent(QKeyEvent* event)
 bool TabList::inMultiSelection(protocol::TabId tab) const
 {
     return m_selected.size() > 1 && m_selected.contains(tab);
+}
+
+std::vector<protocol::TabId> TabList::targetsOf(protocol::TabId tab) const
+{
+    return inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab};
 }
 
 void TabList::requestClose(protocol::TabId tab)
@@ -2121,13 +2111,7 @@ std::vector<MenuItem> TabList::colorItems(protocol::TabId tab)
 {
     const int index = indexOf(tab);
     const QString current = index >= 0 ? tabAt(index).color : QString();
-
-    // The whole selection when the tab is in one, like Close.
-    std::vector<protocol::TabId> targets = {tab};
-
-    if (inMultiSelection(tab)) {
-        targets = selectedTabs();
-    }
+    const std::vector<protocol::TabId> targets = targetsOf(tab);
 
     const auto setColor = [this, targets](const QString& color) {
         return [this, targets, color] {
@@ -2166,7 +2150,7 @@ std::vector<MenuItem> TabList::backgroundItems(protocol::TabId tab)
 {
     const int index = indexOf(tab);
     const QString current = index >= 0 ? tabAt(index).background : QString();
-    const std::vector<protocol::TabId> targets = inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab};
+    const std::vector<protocol::TabId> targets = targetsOf(tab);
 
     const auto item = [this, targets, current](const QString& label, const QString& background) {
         return MenuItem{
@@ -2221,7 +2205,7 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
                 [this, tab] {
                     // The whole selection when the tab is in one, like Color.
                     const int index = indexOf(tab);
-                    const std::vector<protocol::TabId> targets = inMultiSelection(tab) ? selectedTabs() : std::vector<protocol::TabId>{tab};
+                    const std::vector<protocol::TabId> targets = targetsOf(tab);
                     Q_EMIT iconRequested(targets, index >= 0 ? tabAt(index).icon : QString());
                 },
         },

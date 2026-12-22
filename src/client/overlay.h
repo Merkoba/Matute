@@ -83,6 +83,9 @@ protected:
 
 private:
     void press(std::size_t index);
+
+    // Presses the cancel button; false if there is none.
+    bool pressCancel();
     void layoutCard();
 
     QWidget* m_window;
@@ -98,5 +101,11 @@ private:
     int m_cardWidth = 420;
     bool m_closing = false;
 };
+
+// Asks whether to drop a window's unsaved edits as it closes: "Keep Editing",
+// or "Discard", which runs `discard` (it puts the saved state back, so that
+// the next close goes through) and closes the window. `message` says what
+// wasn't saved.
+void confirmDiscard(QWidget* window, const QString& message, std::function<void()> discard);
 
 } // namespace matute::client

@@ -813,8 +813,8 @@ void BackgroundView::applySettings(bool quickFade)
     // "random" keeps its pick through other settings changes and through
     // tabs with a background of their own (coming back shows it again, and
     // its time keeps counting), unless background.rotate-set no longer has it.
-    if (random && !rotation(settings).contains(m_randomPreset)) {
-        m_randomPreset = pickPreset(rotation(settings), m_preset);
+    if (const QStringList names = rotation(settings); random && !names.contains(m_randomPreset)) {
+        m_randomPreset = pickPreset(names, m_preset);
         m_rotateClock.start();
     }
 

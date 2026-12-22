@@ -120,9 +120,24 @@ protocol::PaneId paneOf(const QJsonObject& meta)
     return static_cast<protocol::PaneId>(meta.value(QLatin1String("pane")).toInteger());
 }
 
+// Shows a tool window (Settings, Layouts, Buttons) in front of the others.
+void bringToFront(QWidget* window)
+{
+    window->show();
+    window->raise();
+    window->activateWindow();
+}
+
 QJsonObject paneParams(protocol::PaneId pane)
 {
     return {{QStringLiteral("pane"), static_cast<qint64>(pane)}};
+}
+
+// The params of a request about one tab, with any other fields it takes.
+QJsonObject tabParams(protocol::TabId tab, QJsonObject extra = {})
+{
+    extra.insert(QStringLiteral("tab"), static_cast<qint64>(tab));
+    return extra;
 }
 
 } // namespace
@@ -278,16 +293,16 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
-        m_daemon->request(method::kTabRename, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("name"), name}});
+        m_daemon->request(method::kTabRename, tabParams(tab, {{QStringLiteral("name"), name}}));
     });
 
     connect(m_tabs, &TabList::colorRequested, this, [this](protocol::TabId tab, const QString& color) {
-        m_daemon->request(method::kTabSetColor, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("color"), color}});
+        m_daemon->request(method::kTabSetColor, tabParams(tab, {{QStringLiteral("color"), color}}));
     });
 
     connect(m_tabs, &TabList::backgroundRequested, this, [this](protocol::TabId tab, const QString& background) {
         // An older daemon doesn't know the method: the tab keeps the default.
-        m_daemon->request(method::kTabSetBackground, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("background"), background}}, [](const DaemonClient::Reply& reply) {
+        m_daemon->request(method::kTabSetBackground, tabParams(tab, {{QStringLiteral("background"), background}}), [](const DaemonClient::Reply& reply) {
             if (!reply) {
                 qCWarning(lcUi) << "tab.set_background failed:" << reply.error().message;
             }
@@ -307,7 +322,7 @@ MainWindow::MainWindow(QWidget* parent)
             }
 
             for (const protocol::TabId tab : tabs) {
-                m_daemon->request(method::kTabSetIcon, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("icon"), icon}});
+                m_daemon->request(method::kTabSetIcon, tabParams(tab, {{QStringLiteral("icon"), icon}}));
             }
         }));
     });
@@ -320,21 +335,21 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_tabs, &TabList::moveRequested, this, [this](protocol::TabId tab, int index) {
-        m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("index"), index}});
+        m_daemon->request(method::kTabMove, tabParams(tab, {{QStringLiteral("index"), index}}));
     });
 
     connect(m_tabs, &TabList::subtabRequested, this, &MainWindow::newSubtab);
 
     connect(m_tabs, &TabList::collapseRequested, this, [this](protocol::TabId tab, bool collapsed) {
-        m_daemon->request(method::kTabSetCollapsed, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("collapsed"), collapsed}});
+        m_daemon->request(method::kTabSetCollapsed, tabParams(tab, {{QStringLiteral("collapsed"), collapsed}}));
     });
 
     connect(m_tabs, &TabList::promoteRequested, this, [this](protocol::TabId tab) {
-        m_daemon->request(method::kTabPromote, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+        m_daemon->request(method::kTabPromote, tabParams(tab));
     });
 
     connect(m_tabs, &TabList::parentRequested, this, [this](protocol::TabId tab, protocol::TabId under) {
-        m_daemon->request(method::kTabSetParent, {{QStringLiteral("tab"), static_cast<qint64>(tab)}, {QStringLiteral("parent"), static_cast<qint64>(under)}});
+        m_daemon->request(method::kTabSetParent, tabParams(tab, {{QStringLiteral("parent"), static_cast<qint64>(under)}}));
     });
 
     connect(m_tabs, &TabList::splitRequested, this, [this](protocol::TabId tab, bool right) {
@@ -745,9 +760,7 @@ void MainWindow::openSettings(int line, int column)
     }
 
     m_settingsBanner->hide();
-    m_settingsWindow->show();
-    m_settingsWindow->raise();
-    m_settingsWindow->activateWindow();
+    bringToFront(m_settingsWindow);
     m_settingsWindow->showFile(line, column);
 }
 
@@ -815,9 +828,7 @@ void MainWindow::openLayouts()
         });
     }
 
-    m_layoutsWindow->show();
-    m_layoutsWindow->raise();
-    m_layoutsWindow->activateWindow();
+    bringToFront(m_layoutsWindow);
 }
 
 LayoutsWindow* MainWindow::layoutsWindow() const
@@ -832,9 +843,7 @@ void MainWindow::openButtons()
         m_buttonsWindow->setAttribute(Qt::WA_DeleteOnClose);
     }
 
-    m_buttonsWindow->show();
-    m_buttonsWindow->raise();
-    m_buttonsWindow->activateWindow();
+    bringToFront(m_buttonsWindow);
 }
 
 ButtonsWindow* MainWindow::buttonsWindow() const
@@ -1180,7 +1189,7 @@ void MainWindow::activateTab(protocol::TabId tab)
         return;
     }
 
-    m_daemon->request(method::kTabActivate, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+    m_daemon->request(method::kTabActivate, tabParams(tab));
 }
 
 Overlay* MainWindow::overlay() const
@@ -1234,6 +1243,34 @@ void MainWindow::showOverlay(Overlay* overlay, bool animate)
 
 namespace {
 
+// The programs running in a tab, from its tab.close_info reply.
+QStringList runningOf(const QJsonObject& info)
+{
+    QStringList running;
+
+    for (const auto& name : info.value(QLatin1String("running")).toArray()) {
+        running.append(name.toString());
+    }
+
+    return running;
+}
+
+// Adds the names `into` doesn't have yet.
+void mergeRunning(QStringList& into, const QStringList& running)
+{
+    for (const QString& name : running) {
+        if (!into.contains(name)) {
+            into.append(name);
+        }
+    }
+}
+
+// The name a close dialog calls a tab by.
+QString closeName(const protocol::TabLayout& tab)
+{
+    return tab.name.isEmpty() ? QStringLiteral("Terminal") : tab.name;
+}
+
 // "2 panes · running: claude, vim" for what closing tabs would end.
 QString closeDetail(qint64 panes, const QStringList& running)
 {
@@ -1274,7 +1311,7 @@ void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<prot
     group.insert(group.end(), subtabs.begin(), subtabs.end());
 
     for (const protocol::TabId member : group) {
-        const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(member)}};
+        const QJsonObject params = tabParams(member);
 
         m_daemon->request(method::kTabCloseInfo, params, [this, tab, member, pending](const DaemonClient::Reply& reply) {
             --pending->waiting;
@@ -1282,19 +1319,9 @@ void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<prot
             // Tabs that went away in the meantime are left out.
             if (reply && findTab(member) != nullptr) {
                 const QJsonObject info = reply->toObject();
-                QStringList running;
-
-                for (const auto& name : info.value(QLatin1String("running")).toArray()) {
-                    running.append(name.toString());
-                }
-
+                const QStringList running = runningOf(info);
                 pending->panes += info.value(QLatin1String("panes")).toInteger();
-
-                for (const QString& name : std::as_const(running)) {
-                    if (!pending->running.contains(name)) {
-                        pending->running.append(name);
-                    }
-                }
+                mergeRunning(pending->running, running);
 
                 if (member == tab) {
                     pending->ownPanes = info.value(QLatin1String("panes")).toInteger();
@@ -1327,20 +1354,20 @@ void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<prot
             }
 
             const auto closeOne = [this, tab] {
-                m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+                m_daemon->request(method::kTabClose, tabParams(tab));
             };
 
             // The subtabs first, so none of them is left heading the group.
             const auto closeGroup = [this, tab, closing = pending->subtabs] {
                 for (const protocol::TabId id : closing) {
-                    m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(id)}});
+                    m_daemon->request(method::kTabClose, tabParams(id));
                 }
 
-                m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(tab)}});
+                m_daemon->request(method::kTabClose, tabParams(tab));
             };
 
             showOverlay(createGroupCloseDialog(
-                found->name.isEmpty() ? QStringLiteral("Terminal") : found->name,
+                closeName(*found),
                 static_cast<qint64>(pending->subtabs.size()),
                 closeDetail(pending->ownPanes, pending->ownRunning),
                 closeDetail(pending->panes, pending->running),
@@ -1382,7 +1409,7 @@ void MainWindow::closeTab(protocol::TabId tab, bool askWhenIdle)
         return;
     }
 
-    const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
+    const QJsonObject params = tabParams(tab);
 
     m_daemon->request(method::kTabCloseInfo, params, [this, tab, params, askWhenIdle](const DaemonClient::Reply& reply) {
         const protocol::TabLayout* found = findTab(tab);
@@ -1391,18 +1418,10 @@ void MainWindow::closeTab(protocol::TabId tab, bool askWhenIdle)
             return;
         }
 
-        // "2 panes · running: claude, vim"
         const QJsonObject info = reply->toObject();
-        const auto panes = info.value(QLatin1String("panes")).toInteger();
-        QStringList running;
-
-        for (const auto& name : info.value(QLatin1String("running")).toArray()) {
-            running.append(name.toString());
-        }
-
-        QString detail = panes == 1 ? QStringLiteral("1 pane") : QStringLiteral("%1 panes").arg(panes);
-        detail += running.isEmpty() ? QStringLiteral(" · nothing running") : QStringLiteral(" · running: %1").arg(running.join(QStringLiteral(", ")));
-        const QString name = found->name.isEmpty() ? QStringLiteral("Terminal") : found->name;
+        const QStringList running = runningOf(info);
+        const QString detail = closeDetail(info.value(QLatin1String("panes")).toInteger(), running);
+        const QString name = closeName(*found);
 
         const auto close = [this, params] {
             m_daemon->request(method::kTabClose, params);
@@ -1444,7 +1463,7 @@ void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhe
     pending->waiting = tabs.size();
 
     for (const protocol::TabId tab : tabs) {
-        const QJsonObject params{{QStringLiteral("tab"), static_cast<qint64>(tab)}};
+        const QJsonObject params = tabParams(tab);
 
         m_daemon->request(method::kTabCloseInfo, params, [this, tab, pending, askWhenIdle](const DaemonClient::Reply& reply) {
             --pending->waiting;
@@ -1454,12 +1473,7 @@ void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhe
                 const QJsonObject info = reply->toObject();
                 pending->tabs.push_back(tab);
                 pending->panes += info.value(QLatin1String("panes")).toInteger();
-
-                for (const auto& name : info.value(QLatin1String("running")).toArray()) {
-                    if (!pending->running.contains(name.toString())) {
-                        pending->running.append(name.toString());
-                    }
-                }
+                mergeRunning(pending->running, runningOf(info));
             }
 
             if (pending->waiting > 0 || pending->tabs.empty()) {
@@ -1468,12 +1482,11 @@ void MainWindow::closeTabs(const std::vector<protocol::TabId>& tabs, bool askWhe
 
             const auto count = static_cast<qint64>(pending->tabs.size());
             const QString noun = count == 1 ? QStringLiteral("tab") : QStringLiteral("tabs");
-            QString detail = pending->panes == 1 ? QStringLiteral("1 pane") : QStringLiteral("%1 panes").arg(pending->panes);
-            detail += pending->running.isEmpty() ? QStringLiteral(" · nothing running") : QStringLiteral(" · running: %1").arg(pending->running.join(QStringLiteral(", ")));
+            const QString detail = closeDetail(pending->panes, pending->running);
 
             const auto close = [this, closing = pending->tabs] {
                 for (const protocol::TabId id : closing) {
-                    m_daemon->request(method::kTabClose, {{QStringLiteral("tab"), static_cast<qint64>(id)}});
+                    m_daemon->request(method::kTabClose, tabParams(id));
                 }
             };
 
@@ -1818,7 +1831,7 @@ void MainWindow::toggleGroup()
     const auto head = std::ranges::find(m_layout.tabs, protocol::groupOf(*active), &protocol::TabLayout::id);
 
     if (head != m_layout.tabs.end()) {
-        m_daemon->request(method::kTabSetCollapsed, {{QStringLiteral("tab"), static_cast<qint64>(head->id)}, {QStringLiteral("collapsed"), !head->collapsed}});
+        m_daemon->request(method::kTabSetCollapsed, tabParams(head->id, {{QStringLiteral("collapsed"), !head->collapsed}}));
     }
 }
 
@@ -2068,7 +2081,7 @@ void MainWindow::moveActiveTab(int step)
         return;
     }
 
-    m_daemon->request(method::kTabMove, {{QStringLiteral("tab"), static_cast<qint64>(current->id)}, {QStringLiteral("index"), static_cast<qint64>(index)}});
+    m_daemon->request(method::kTabMove, tabParams(current->id, {{QStringLiteral("index"), static_cast<qint64>(index)}}));
 }
 
 void MainWindow::renameActiveTab()

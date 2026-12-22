@@ -96,17 +96,7 @@ CommandPalette::CommandPalette(QWidget* window, std::vector<PaletteItem> items, 
     m_field->setFrame(false);
     m_field->installEventFilter(this);
 
-    m_field->setStyleSheet(
-        QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 0 10px; "
-                       "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-            .arg(
-                theme::color(theme::kBgSidebar).name(),
-                theme::color(theme::kText).name(),
-                theme::color(theme::kBorder).name(),
-                theme::color(theme::kSelection).name(QColor::HexArgb),
-                theme::color(theme::kAccent).name()
-            )
-    );
+    m_field->setStyleSheet(theme::fieldStyle(QStringLiteral("0 10px"), theme::kBgSidebar));
 
     connect(m_field, &QLineEdit::textChanged, this, &CommandPalette::applyFilter);
     window->installEventFilter(this);

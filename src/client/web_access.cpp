@@ -38,15 +38,6 @@ constexpr int kQuietZone = 4;
 // How long a Copy button says that it copied.
 constexpr int kCopiedMs = 1500;
 
-QLabel* label(const QString& text, int pixelSize, QFont::Weight weight, QRgb color)
-{
-    auto* widget = new QLabel(text);
-    widget->setFont(theme::uiFont(pixelSize, weight));
-    widget->setTextFormat(Qt::PlainText);
-    widget->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
-    return widget;
-}
-
 // Text to read off or copy by hand (an address, the token, a command): the
 // terminal font, selectable, on the terminal's background.
 QLabel* codeLabel(const QString& text)
@@ -85,19 +76,10 @@ TextButton* copyButton(const QString& title, const QString& text)
     return button;
 }
 
-// How a tailscale command went: its standard output on its own (the serve
-// configuration, when that was asked for) and everything it printed.
-struct TailscaleAnswer {
-    bool ok = false;
-    bool timedOut = false;
-    QByteArray output;
-    QByteArray said;
-};
-
 // Runs tailscale without blocking and calls done once: when it finished,
 // could not be started, or was killed for taking longer than timeoutMs.
 // Nothing is called if context is destroyed first.
-void runTailscale(QObject* context, const QStringList& arguments, int timeoutMs, const std::function<void(const TailscaleAnswer&)>& done)
+void runTailscale(QObject* context, const QStringList& arguments, int timeoutMs, const std::function<void(const ctl::TailscaleRun&)>& done)
 {
     auto* process = new QProcess(context);
     const auto answered = std::make_shared<bool>(false);
@@ -108,7 +90,7 @@ void runTailscale(QObject* context, const QStringList& arguments, int timeoutMs,
         }
 
         *answered = true;
-        TailscaleAnswer answer;
+        ctl::TailscaleRun answer;
         answer.ok = ok;
         answer.timedOut = timedOut;
         answer.output = process->readAllStandardOutput();
@@ -147,9 +129,9 @@ void removeForwards(QObject* context, std::vector<ctl::ServeForward> forwards, c
     const ctl::ServeForward next = forwards.back();
     forwards.pop_back();
 
-    runTailscale(context, ctl::serveStopArguments(next), ctl::kServeChangeTimeoutMs, [context, forwards, done](const TailscaleAnswer& stopped) {
+    runTailscale(context, ctl::serveStopArguments(next), ctl::kServeChangeTimeoutMs, [context, forwards, done](const ctl::TailscaleRun& stopped) {
         if (!stopped.ok) {
-            done(ctl::tailscaleFailure(stopped.said, stopped.timedOut));
+            done(ctl::tailscaleFailure(stopped));
             return;
         }
 
@@ -272,7 +254,7 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const W
               );
 
         dialog->setMessage(here + how);
-        column->addWidget(label(QStringLiteral("Access token"), theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted), 0, Qt::AlignHCenter);
+        column->addWidget(makeLabel(QStringLiteral("Access token"), theme::kTextMuted, theme::kUiSmallPx + 1), 0, Qt::AlignHCenter);
         column->addWidget(codeLabel(access.token));
 
         const Overlay::Button next = access.tailscale
@@ -292,7 +274,7 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const W
     }
 
     column->addWidget(codeLabel(*access.address));
-    column->addWidget(label(QStringLiteral("Access token"), theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted), 0, Qt::AlignHCenter);
+    column->addWidget(makeLabel(QStringLiteral("Access token"), theme::kTextMuted, theme::kUiSmallPx + 1), 0, Qt::AlignHCenter);
     column->addWidget(codeLabel(access.token));
     column->addWidget(copyButton(QStringLiteral("Copy Link"), link), 0, Qt::AlignHCenter);
 
@@ -301,7 +283,7 @@ Overlay* createWebAccessDialog(QWidget* window, const WebAccess& access, const W
         ? QStringLiteral("Read only: anyone with the token can read your panes.")
         : QStringLiteral("Anyone with the token can type into your panes.");
 
-    QLabel* note = label(reach, theme::kUiSmallPx + 1, QFont::Normal, theme::kTextMuted);
+    QLabel* note = makeLabel(reach, theme::kTextMuted, theme::kUiSmallPx + 1);
     note->setAlignment(Qt::AlignCenter);
     column->addSpacing(10);
     column->addWidget(note);
@@ -326,7 +308,7 @@ void findTailnetAddress(QObject* context, int port, const std::function<void(std
         return;
     }
 
-    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [port, done](const TailscaleAnswer& status) {
+    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [port, done](const ctl::TailscaleRun& status) {
         done(status.ok ? ctl::servedAddress(status.output, port) : std::nullopt);
     });
 }
@@ -334,37 +316,34 @@ void findTailnetAddress(QObject* context, int port, const std::function<void(std
 void putOnTailnet(QObject* context, int port, const std::function<void(const std::expected<QString, QString>&)>& done)
 {
     if (ctl::tailscaleProgram().isEmpty()) {
-        done(std::unexpected(QStringLiteral("Tailscale isn't installed on this computer (the `tailscale` command wasn't found).")));
+        done(std::unexpected(ctl::noTailscaleMessage()));
         return;
     }
 
     // The same steps as ctl::startServing: look first, so that the page is
     // never made public, a page that is there already isn't put there again
     // and nothing else is replaced.
-    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const TailscaleAnswer& before) {
+    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const ctl::TailscaleRun& before) {
         if (!before.ok) {
-            done(std::unexpected(ctl::tailscaleFailure(before.said, before.timedOut)));
+            done(std::unexpected(ctl::tailscaleFailure(before)));
             return;
         }
 
-        if (const auto site = ctl::funnelSite(before.output, port)) {
-            done(std::unexpected(ctl::funnelMessage(*site)));
+        const auto checked = ctl::checkBeforeServing(before.output, port);
+
+        if (!checked) {
+            done(std::unexpected(checked.error()));
             return;
         }
 
-        if (const auto address = ctl::servedAddress(before.output, port)) {
-            done(*address);
+        if (*checked) {
+            done(**checked);
             return;
         }
 
-        if (ctl::serveRootTaken(before.output, port)) {
-            done(std::unexpected(ctl::serveRootTakenMessage(port)));
-            return;
-        }
-
-        runTailscale(context, ctl::serveStartArguments(port), ctl::kServeChangeTimeoutMs, [context, port, done](const TailscaleAnswer& started) {
+        runTailscale(context, ctl::serveStartArguments(port), ctl::kServeChangeTimeoutMs, [context, port, done](const ctl::TailscaleRun& started) {
             if (!started.ok) {
-                done(std::unexpected(ctl::tailscaleFailure(started.said, started.timedOut)));
+                done(std::unexpected(ctl::tailscaleFailure(started)));
                 return;
             }
 
@@ -372,7 +351,7 @@ void putOnTailnet(QObject* context, int port, const std::function<void(const std
                 if (address) {
                     done(*address);
                 } else {
-                    done(std::unexpected(QStringLiteral("Tailscale took the command but doesn't list the page: see `tailscale serve status`.")));
+                    done(std::unexpected(ctl::notListedMessage()));
                 }
             });
         });
@@ -387,9 +366,9 @@ void takeOffTailnet(QObject* context, int port, const std::function<void(const s
         return;
     }
 
-    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const TailscaleAnswer& status) {
+    runTailscale(context, ctl::serveStatusArguments(), ctl::kServeStatusTimeoutMs, [context, port, done](const ctl::TailscaleRun& status) {
         if (!status.ok) {
-            done(ctl::tailscaleFailure(status.said, status.timedOut));
+            done(ctl::tailscaleFailure(status));
             return;
         }
 

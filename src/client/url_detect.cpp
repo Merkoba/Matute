@@ -147,18 +147,23 @@ std::optional<DetectedUrl> urlAtCell(const ScreenModel& model, protocol::ScreenP
         const Row* row = model.rowAt(r);
         int cursorCol = 0;
 
+        // One blank cell: a gap between runs, or padding.
+        const auto appendBlank = [&] {
+            if (r == cell.y && cursorCol == targetCol && targetIndex < 0) {
+                targetIndex = text.size();
+            }
+
+            text.append(QLatin1Char(' '));
+            map.push_back(CellLocation{.row = r, .firstColumn = cursorCol, .lastColumn = cursorCol});
+            ++cursorCol;
+        };
+
         if (row != nullptr) {
             for (const StyledRun& styled : row->runs) {
                 const int runX = styled.run.x;
 
                 while (cursorCol < runX) {
-                    if (r == cell.y && cursorCol == targetCol && targetIndex < 0) {
-                        targetIndex = text.size();
-                    }
-
-                    text.append(QLatin1Char(' '));
-                    map.push_back(CellLocation{.row = r, .firstColumn = cursorCol, .lastColumn = cursorCol});
-                    ++cursorCol;
+                    appendBlank();
                 }
 
                 const int cellWidth = std::max<int>(styled.run.width, 1);
@@ -182,13 +187,7 @@ std::optional<DetectedUrl> urlAtCell(const ScreenModel& model, protocol::ScreenP
 
         // Pad wrapped rows up to cols so trailing blanks still break URLs.
         while (r < lastRow && cursorCol < cols) {
-            if (r == cell.y && cursorCol == targetCol && targetIndex < 0) {
-                targetIndex = text.size();
-            }
-
-            text.append(QLatin1Char(' '));
-            map.push_back(CellLocation{.row = r, .firstColumn = cursorCol, .lastColumn = cursorCol});
-            ++cursorCol;
+            appendBlank();
         }
     }
 

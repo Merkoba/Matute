@@ -140,12 +140,12 @@ std::expected<std::optional<QString>, QString> optionalString(
     return *text;
 }
 
-std::expected<bool, QString> optionalBool(const QJsonObject& params, QLatin1StringView key, bool fallback)
+std::expected<std::optional<bool>, QString> optionalBool(const QJsonObject& params, QLatin1StringView key)
 {
     const QJsonValue value = params.value(key);
 
     if (value.isUndefined() || value.isNull()) {
-        return fallback;
+        return std::nullopt;
     }
 
     if (!value.isBool()) {
@@ -153,6 +153,13 @@ std::expected<bool, QString> optionalBool(const QJsonObject& params, QLatin1Stri
     }
 
     return value.toBool();
+}
+
+std::expected<bool, QString> optionalBool(const QJsonObject& params, QLatin1StringView key, bool fallback)
+{
+    return optionalBool(params, key).transform([fallback](std::optional<bool> value) {
+        return value.value_or(fallback);
+    });
 }
 
 } // namespace matute::protocol

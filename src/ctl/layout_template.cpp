@@ -4,6 +4,7 @@
 #include "ctl/layout_template.h"
 
 #include "config/layout_edit.h"
+#include "config/layouts.h"
 #include "config/settings.h"
 #include "config/tab_symbols.h"
 
@@ -160,22 +161,6 @@ QString paneName(const QString& text, std::set<QString>& used)
     return name;
 }
 
-// A directory as a layout writes it: home as "~".
-QString homeRelative(const QString& path)
-{
-    const QString home = QDir::homePath();
-
-    if (path == home) {
-        return QStringLiteral("~");
-    }
-
-    if (!home.isEmpty() && home != QLatin1String("/") && path.startsWith(home + QLatin1Char('/'))) {
-        return QLatin1Char('~') + path.sliced(home.size());
-    }
-
-    return path;
-}
-
 // The shape of a split tree; names maps each pane to the name it got.
 config::ShapeNode shapeOf(const protocol::LayoutNode& node, const std::map<protocol::PaneId, TabPane>& panes, std::set<QString>& used, std::map<protocol::PaneId, QString>& names)
 {
@@ -228,7 +213,7 @@ std::expected<config::LayoutDefinition, QString> layoutFromTab(const protocol::T
 
     const auto directoryOf = [&panes](protocol::PaneId pane) {
         const auto known = panes.find(pane);
-        return known == panes.end() ? QString() : homeRelative(known->second.cwd);
+        return known == panes.end() ? QString() : config::shortenHome(known->second.cwd);
     };
 
     const std::vector<protocol::PaneId> order = protocol::panesInOrder(tab.root);

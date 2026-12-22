@@ -242,6 +242,19 @@ void* handleOut(Handle& handle)
     return static_cast<void*>(&handle);
 }
 
+// A row a client numbered before `now - clientDropped` more rows went off the
+// top of the scrollback, in today's numbering. Nullopt if the row itself
+// went, or if the client's counter is ahead (the counter only grows: that
+// is another numbering).
+std::optional<std::uint32_t> currentRow(std::uint32_t row, std::uint64_t now, std::uint64_t clientDropped)
+{
+    if (clientDropped > now || row < now - clientDropped) {
+        return std::nullopt;
+    }
+
+    return static_cast<std::uint32_t>(row - (now - clientDropped));
+}
+
 GhosttyCellWide cellWide(GhosttyCell cell)
 {
     GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
@@ -457,30 +470,15 @@ struct VtTerminal::Impl {
         }
     }
 
-    static void onBell(GhosttyTerminal /*terminal*/, void* userdata)
+    // The events that only say something happened (bell, title, pwd): runs
+    // the VtCallbacks member `Callback`, if set.
+    template <auto Callback>
+    static void onEvent(GhosttyTerminal /*terminal*/, void* userdata)
     {
         Impl& self = from(userdata);
 
-        if (self.callbacks.bell) {
-            self.callbacks.bell();
-        }
-    }
-
-    static void onTitleChanged(GhosttyTerminal /*terminal*/, void* userdata)
-    {
-        Impl& self = from(userdata);
-
-        if (self.callbacks.titleChanged) {
-            self.callbacks.titleChanged();
-        }
-    }
-
-    static void onPwdChanged(GhosttyTerminal /*terminal*/, void* userdata)
-    {
-        Impl& self = from(userdata);
-
-        if (self.callbacks.pwdChanged) {
-            self.callbacks.pwdChanged();
+        if (self.callbacks.*Callback) {
+            (self.callbacks.*Callback)();
         }
     }
 
@@ -1256,9 +1254,9 @@ std::expected<std::unique_ptr<VtTerminal>, QString> VtTerminal::create(
         && impl.setOption(GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &imageLimit)
         && impl.setOption(GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &terminfoName)
         && impl.setOption(GHOSTTY_TERMINAL_OPT_WRITE_PTY, callbackPointer(&Guarded<&Impl::onWritePty>::call))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_BELL, callbackPointer(&Guarded<&Impl::onBell>::call))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, callbackPointer(&Guarded<&Impl::onTitleChanged>::call))
-        && impl.setOption(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, callbackPointer(&Guarded<&Impl::onPwdChanged>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_BELL, callbackPointer(&Guarded<&Impl::onEvent<&VtCallbacks::bell>>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, callbackPointer(&Guarded<&Impl::onEvent<&VtCallbacks::titleChanged>>::call))
+        && impl.setOption(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, callbackPointer(&Guarded<&Impl::onEvent<&VtCallbacks::pwdChanged>>::call))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_XTVERSION, callbackPointer(&Guarded<&Impl::onXtversion>::call))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_SIZE, callbackPointer(&Guarded<&Impl::onSize>::call))
         && impl.setOption(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, callbackPointer(&Guarded<&Impl::onDesktopNotification>::call))
@@ -2153,17 +2151,13 @@ QString VtTerminal::commandText(CommandPart part, std::optional<std::uint32_t> r
     std::optional<std::uint32_t> prompt;
 
     if (row) {
-        std::uint32_t from = *row;
+        const std::optional<std::uint32_t> from = historyDropped ? currentRow(*row, dropped, *historyDropped) : row;
 
-        if (historyDropped) {
-            if (*historyDropped > dropped || from < dropped - *historyDropped) {
-                return {};
-            }
-
-            from = static_cast<std::uint32_t>(from - (dropped - *historyDropped));
+        if (!from) {
+            return {};
         }
 
-        prompt = impl.promptAtOrAbove(std::min(from, total - 1));
+        prompt = impl.promptAtOrAbove(std::min(*from, total - 1));
     } else {
         prompt = impl.promptAtOrAbove(total - 1);
 
@@ -2304,11 +2298,13 @@ protocol::Hyperlink VtTerminal::hyperlinkAt(protocol::ScreenPoint cell, std::opt
 
     // The client's row numbers may lag behind rows dropped since.
     if (historyDropped) {
-        if (*historyDropped > link.historyDropped || cell.y < link.historyDropped - *historyDropped) {
+        const std::optional<std::uint32_t> row = currentRow(cell.y, link.historyDropped, *historyDropped);
+
+        if (!row) {
             return link;
         }
 
-        cell.y = static_cast<std::uint32_t>(cell.y - (link.historyDropped - *historyDropped));
+        cell.y = *row;
     }
 
     if (width == 0 || cell.x >= width) {

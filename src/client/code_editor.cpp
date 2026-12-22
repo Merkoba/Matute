@@ -53,20 +53,6 @@ QTextCharFormat textFormat(QRgb color, bool bold = false)
     return out;
 }
 
-QRgb severityColor(config::Severity severity)
-{
-    switch (severity) {
-    case config::Severity::Error:
-        return theme::kDanger;
-    case config::Severity::Warning:
-        return theme::kStateAttention;
-    case config::Severity::Hint:
-        break;
-    }
-
-    return theme::kTextMuted;
-}
-
 // Index of the first non-space character, or the size for a blank line.
 int firstNonSpace(const QString& text)
 {
@@ -136,6 +122,20 @@ private:
 };
 
 } // namespace
+
+QRgb severityColor(config::Severity severity)
+{
+    switch (severity) {
+    case config::Severity::Error:
+        return theme::kDanger;
+    case config::Severity::Warning:
+        return theme::kStateAttention;
+    case config::Severity::Hint:
+        break;
+    }
+
+    return theme::kTextMuted;
+}
 
 // The completion choices under the cursor: a card with up to kVisibleRows
 // rows, the highlighted one filled. It never takes the focus: the editor

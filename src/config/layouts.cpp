@@ -314,4 +314,19 @@ QString expandHome(const QString& path)
     return path;
 }
 
+QString shortenHome(const QString& path)
+{
+    const QString home = QDir::homePath();
+
+    if (path == home) {
+        return QStringLiteral("~");
+    }
+
+    if (!home.isEmpty() && home != QLatin1String("/") && path.startsWith(home + QLatin1Char('/'))) {
+        return QLatin1Char('~') + path.sliced(home.size());
+    }
+
+    return path;
+}
+
 } // namespace matute::config

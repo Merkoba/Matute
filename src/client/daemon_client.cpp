@@ -7,10 +7,10 @@
 #include "client/theme.h"
 #include "common/logging.h"
 #include "common/peer_credentials.h"
+#include "common/process_info.h"
 #include "common/runtime_paths.h"
 
 #include <QCoreApplication>
-#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLocalSocket>
@@ -50,18 +50,6 @@ QJsonObject sessionEnvironment()
     }
 
     return out;
-}
-
-// The command name of a process (/proc/<pid>/comm), empty if it's gone.
-QString processName(pid_t pid)
-{
-    QFile file(QStringLiteral("/proc/%1/comm").arg(pid));
-
-    if (!file.open(QIODevice::ReadOnly)) {
-        return {};
-    }
-
-    return QString::fromUtf8(file.readAll()).trimmed();
 }
 
 // Whether a /proc comm value names a Matute daemon: "matuted", or what the

@@ -42,17 +42,7 @@ FindBar::FindBar(QWidget* parent)
     m_field->setMaxLength(1024);
     m_field->installEventFilter(this);
 
-    m_field->setStyleSheet(
-        QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 3px 8px; "
-                       "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-            .arg(
-                theme::color(theme::kBgSidebar).name(),
-                theme::color(theme::kText).name(),
-                theme::color(theme::kBorder).name(),
-                theme::color(theme::kSelection).name(QColor::HexArgb),
-                theme::color(theme::kAccent).name()
-            )
-    );
+    m_field->setStyleSheet(theme::fieldStyle(QStringLiteral("3px 8px"), theme::kBgSidebar));
 
     m_count->setFont(theme::uiFont(theme::kUiSmallPx + 1));
     m_count->setFixedWidth(kCountWidth);

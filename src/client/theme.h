@@ -208,6 +208,15 @@ QString applicationStyleSheet();
 // TipAbove's label.
 QString toolTipStyle();
 
+// The style sheet of the GUI's text fields: a card-like box with an accent
+// border while focused. `padding` is QSS padding, `background` the fill.
+// `widgets` names the classes it applies to ("QLineEdit, QPlainTextEdit").
+QString fieldStyle(
+    const QString& padding = QStringLiteral("5px 8px"),
+    QRgb background = kBgCard,
+    const QString& widgets = QStringLiteral("QLineEdit")
+);
+
 // The terminal colors sent to the daemon with session.attach.
 protocol::TerminalTheme terminalTheme();
 

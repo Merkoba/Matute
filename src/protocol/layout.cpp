@@ -16,6 +16,27 @@ namespace matute::protocol {
 
 namespace {
 
+QString orientationName(Orientation orientation)
+{
+    return orientation == Orientation::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical");
+}
+
+// A split's "orientation" field.
+std::expected<Orientation, QString> parseOrientation(const QJsonObject& object)
+{
+    const QString orientation = object.value(QLatin1String("orientation")).toString();
+
+    if (orientation == QLatin1String("horizontal")) {
+        return Orientation::Horizontal;
+    }
+
+    if (orientation == QLatin1String("vertical")) {
+        return Orientation::Vertical;
+    }
+
+    return std::unexpected(QStringLiteral("invalid split orientation"));
+}
+
 // Scales ratios so they sum to 1; falls back to equal shares if they are unusable.
 void rescale(std::vector<double>& ratios)
 {
@@ -191,15 +212,13 @@ std::expected<LayoutNode, QString> parseNode(const QJsonObject& object, int dept
     }
 
     node.id = *id;
-    const QString orientation = object.value(QLatin1String("orientation")).toString();
+    auto orientation = parseOrientation(object);
 
-    if (orientation == QLatin1String("horizontal")) {
-        node.orientation = Orientation::Horizontal;
-    } else if (orientation == QLatin1String("vertical")) {
-        node.orientation = Orientation::Vertical;
-    } else {
-        return std::unexpected(QStringLiteral("invalid split orientation"));
+    if (!orientation) {
+        return std::unexpected(orientation.error());
     }
+
+    node.orientation = *orientation;
 
     const QJsonArray children = object.value(QLatin1String("children")).toArray();
     const QJsonArray ratios = object.value(QLatin1String("ratios")).toArray();
@@ -299,10 +318,7 @@ QJsonObject toJson(const LayoutNode& node)
     QJsonObject out{
         {QStringLiteral("type"), QStringLiteral("split")},
         {QStringLiteral("id"), static_cast<qint64>(node.id)},
-        {
-            QStringLiteral("orientation"),
-            node.orientation == Orientation::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical"),
-        },
+        {QStringLiteral("orientation"), orientationName(node.orientation)},
         {QStringLiteral("children"), children},
         {QStringLiteral("ratios"), ratios},
     };
@@ -721,11 +737,6 @@ std::optional<std::vector<double>> resetRatios(const LayoutNode& root, NodeId no
 
 namespace {
 
-QString orientationName(Orientation orientation)
-{
-    return orientation == Orientation::Horizontal ? QStringLiteral("horizontal") : QStringLiteral("vertical");
-}
-
 std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, const TemplateLimits& limits, int depth, int& panes, int& focused)
 {
     if (depth > limits.depth) {
@@ -782,15 +793,13 @@ std::expected<LayoutTemplate, QString> parseTemplate(const QJsonObject& object, 
         return std::unexpected(QStringLiteral("unknown layout node type"));
     }
 
-    const QString orientation = object.value(QLatin1String("orientation")).toString();
+    auto orientation = parseOrientation(object);
 
-    if (orientation == QLatin1String("horizontal")) {
-        node.orientation = Orientation::Horizontal;
-    } else if (orientation == QLatin1String("vertical")) {
-        node.orientation = Orientation::Vertical;
-    } else {
-        return std::unexpected(QStringLiteral("invalid split orientation"));
+    if (!orientation) {
+        return std::unexpected(orientation.error());
     }
+
+    node.orientation = *orientation;
 
     const QJsonArray children = object.value(QLatin1String("children")).toArray();
     const QJsonArray ratios = object.value(QLatin1String("ratios")).toArray();

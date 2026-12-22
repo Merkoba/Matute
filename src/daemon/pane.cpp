@@ -5,6 +5,7 @@
 
 #include "version.h"
 #include "common/logging.h"
+#include "common/process_info.h"
 
 #include <QDir>
 #include <QFileInfo>

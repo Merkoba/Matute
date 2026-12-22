@@ -9,11 +9,11 @@
 #include "client/settings_store.h"
 #include "client/theme.h"
 #include "config/config_file.h"
+#include "config/layouts.h"
 #include "config/tab_symbols.h"
 
 #include <QCloseEvent>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -46,26 +46,6 @@ constexpr int kProblemListHeight = 112;
 
 constexpr int kBarHeight = 52;
 constexpr int kSearchWidth = 240;
-
-QString shortenHomePath(const QString& path)
-{
-    const QString home = QDir::homePath();
-    return path.startsWith(home + QLatin1Char('/')) ? QLatin1Char('~') + path.mid(home.size()) : path;
-}
-
-QRgb severityColor(config::Severity severity)
-{
-    switch (severity) {
-    case config::Severity::Error:
-        return theme::kDanger;
-    case config::Severity::Warning:
-        return theme::kStateAttention;
-    case config::Severity::Hint:
-        break;
-    }
-
-    return theme::kTextMuted;
-}
 
 // A small filled circle in a severity color (problem list rows).
 QIcon dotIcon(QRgb color, qreal dpr)
@@ -156,15 +136,7 @@ QLineEdit* setUpSearchField(QLineEdit* field, const QString& placeholder, CodeEd
     field->setClearButtonEnabled(true);
     field->setFont(theme::uiFont(theme::kUiTextPx));
 
-    field->setStyleSheet(QStringLiteral("QLineEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 5px 8px; "
-                                        "selection-background-color: %4; } QLineEdit:focus { border-color: %5; }")
-                             .arg(
-                                 theme::color(theme::kBgCard).name(),
-                                 theme::color(theme::kText).name(),
-                                 theme::color(theme::kBorder).name(),
-                                 theme::color(theme::kSelection).name(QColor::HexArgb),
-                                 theme::color(theme::kAccent).name()
-                             ));
+    field->setStyleSheet(theme::fieldStyle());
 
     auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), field);
     escape->setContext(Qt::WidgetShortcut);
@@ -179,26 +151,11 @@ QLineEdit* setUpSearchField(QLineEdit* field, const QString& placeholder, CodeEd
     return field;
 }
 
-QLabel* makeLabel(QRgb color, int pixelSize = theme::kUiTextPx)
-{
-    auto* label = new QLabel();
-    label->setFont(theme::uiFont(pixelSize));
-    label->setTextFormat(Qt::PlainText);
-    label->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
-    return label;
-}
-
 // A bottom bar: sidebar background with a hairline on top.
 QWidget* makeBar()
 {
-    auto* bar = new QWidget();
-    bar->setObjectName(QStringLiteral("bar"));
-    bar->setAttribute(Qt::WA_StyledBackground);
+    QWidget* bar = makeSidebarPanel(QStringLiteral("border-top"));
     bar->setFixedHeight(kBarHeight);
-
-    bar->setStyleSheet(QStringLiteral("#bar { background: %1; border-top: 1px solid %2; }")
-                           .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
-
     return bar;
 }
 
@@ -208,20 +165,20 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
     : QWidget(parent, Qt::Window)
     , m_store(store)
     , m_tabs(new QTabBar())
-    , m_path(makeLabel(theme::kTextMuted, theme::kUiSmallPx + 1))
+    , m_path(makeLabel(QString(), theme::kTextMuted, theme::kUiSmallPx + 1))
     , m_pages(new QStackedWidget())
     , m_editor(new CodeEditor())
     , m_fileSearch(new QLineEdit())
     , m_problems(new QListWidget())
     , m_problemsToggle(new TextButton(QString(), TextButton::Kind::Flat))
-    , m_status(makeLabel(theme::kTextMuted))
+    , m_status(makeLabel(QString(), theme::kTextMuted))
     , m_fix(new TextButton(QString(), TextButton::Kind::Normal))
     , m_reload(new TextButton(QStringLiteral("Reload from Disk"), TextButton::Kind::Normal))
     , m_revert(new TextButton(QStringLiteral("Revert"), TextButton::Kind::Normal))
     , m_save(new TextButton(QStringLiteral("Save"), TextButton::Kind::Primary))
     , m_reference(new CodeEditor())
     , m_search(new QLineEdit())
-    , m_referenceStatus(makeLabel(theme::kTextMuted))
+    , m_referenceStatus(makeLabel(QString(), theme::kTextMuted))
     , m_copy(new TextButton(QStringLiteral("Copy to My Settings"), TextButton::Kind::Primary))
     , m_checkTimer(new QTimer(this))
 {
@@ -252,7 +209,7 @@ SettingsWindow::SettingsWindow(SettingsStore& store, QWidget* parent)
                                          "QTabBar::tab:selected { color: %2; border-bottom: 2px solid %3; }")
                               .arg(theme::color(theme::kTextMuted).name(), theme::color(theme::kText).name(), theme::color(theme::kAccent).name()));
 
-    m_path->setText(shortenHomePath(m_store.path()));
+    m_path->setText(config::shortenHome(m_store.path()));
     m_path->setToolTip(m_store.path());
     auto* headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(8, 0, 16, 0);
@@ -645,7 +602,7 @@ void SettingsWindow::updateProblemsToggle()
 void SettingsWindow::setStatus(const QString& text, QRgb color)
 {
     m_status->setText(text);
-    m_status->setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));
+    setLabelColor(*m_status, color);
 }
 
 void SettingsWindow::updateStatus()
@@ -991,31 +948,15 @@ void SettingsWindow::closeEvent(QCloseEvent* event)
     }
 
     event->ignore();
-    auto* confirm = new Overlay(this);
-    confirm->setTitle(QStringLiteral("Discard unsaved changes?"));
-    confirm->setMessage(QStringLiteral("Your edits to config.toml haven't been saved."));
 
-    confirm->setButtons({
-        Overlay::Button{.label = QStringLiteral("Keep Editing"), .cancel = true},
-        Overlay::Button{
-            .label = QStringLiteral("Discard"),
-            .kind = TextButton::Kind::Destructive,
-            .run =
-                [this] {
-                    // Back to the file, so the second close goes through.
-                    loadFromStore();
-                    close();
-                },
-            .accept = true,
-        },
+    confirmDiscard(this, QStringLiteral("Your edits to config.toml haven't been saved."), [this] {
+        loadFromStore();
     });
-
-    confirm->open();
 }
 
 SettingsBanner::SettingsBanner(QWidget* parent)
     : QWidget(parent)
-    , m_text(makeLabel(theme::kText))
+    , m_text(makeLabel(QString(), theme::kText))
 {
     constexpr int kWidth = 460;
     m_text->setWordWrap(true);
