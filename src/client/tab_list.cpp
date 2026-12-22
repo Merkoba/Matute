@@ -2299,29 +2299,16 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
     const std::size_t closing = inMultiSelection(tab) ? withFolded(selectedTabs()).size() : 1;
     items.push_back(MenuItem::line());
 
-    // A group's tab can close its subtabs and stay (always one confirmation
-    // for all of them, even when nothing runs in them).
-    if (grouped && !subtab) {
-        std::vector<protocol::TabId> subtabs;
+    // A group's tab alone: its card then asks what to close (the tab, its
+    // subtabs or both), so the label gives no count.
+    QString closeLabel = closing > 1 ? QStringLiteral("Close %1 Tabs").arg(closing) : QStringLiteral("Close Tab");
 
-        for (const protocol::TabLayout& other : m_layout.tabs) {
-            if (other.parent == tab) {
-                subtabs.push_back(other.id);
-            }
-        }
-
-        items.push_back(MenuItem{
-            .label = subtabs.size() == 1 ? QStringLiteral("Close Subtab") : QStringLiteral("Close %1 Subtabs").arg(subtabs.size()),
-            .run =
-                [this, subtabs] {
-                    Q_EMIT closeSubtabsRequested(subtabs);
-                },
-            .destructive = true,
-        });
+    if (closing == 1 && grouped && !subtab) {
+        closeLabel = QStringLiteral("Close Tabs");
     }
 
     items.push_back(MenuItem{
-        .label = closing > 1 ? QStringLiteral("Close %1 Tabs").arg(closing) : QStringLiteral("Close Tab"),
+        .label = closeLabel,
         .run =
             [this, tab] {
                 requestClose(tab);

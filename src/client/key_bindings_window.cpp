@@ -8,6 +8,7 @@
 #include "client/modifier_taps.h"
 #include "client/overlay.h"
 #include "client/settings_store.h"
+#include "client/shortcuts.h"
 #include "client/theme.h"
 #include "config/config_file.h"
 
@@ -303,6 +304,7 @@ KeyBindingsWindow::KeyBindingsWindow(SettingsStore& store, QWidget* parent)
     , m_enter(new CheckBox(QStringLiteral("Press Enter after typing it")))
     , m_layouts(new QListWidget())
     , m_status(makeLabel(QString(), theme::kTextMuted))
+    , m_shortcutsCard(new TextButton(QStringLiteral("Shortcuts"), TextButton::Kind::Flat))
     , m_defaults(new TextButton(QStringLiteral("Restore Defaults"), TextButton::Kind::Flat))
     , m_revert(new TextButton(QStringLiteral("Revert"), TextButton::Kind::Normal))
     , m_save(new TextButton(QStringLiteral("Save"), TextButton::Kind::Primary))
@@ -384,6 +386,10 @@ KeyBindingsWindow::KeyBindingsWindow(SettingsStore& store, QWidget* parent)
         if (!m_syncing && item != nullptr) {
             setShortcutCommand(Kind::Layout, item->text());
         }
+    });
+
+    connect(m_shortcutsCard, &TextButton::clicked, this, [this] {
+        showShortcuts();
     });
 
     connect(m_defaults, &TextButton::clicked, this, &KeyBindingsWindow::restoreDefaults);
@@ -503,6 +509,7 @@ QWidget* KeyBindingsWindow::buildBar()
     bar->setFixedHeight(kBarHeight);
 
     m_status->setWordWrap(true);
+    m_shortcutsCard->setToolTip(QStringLiteral("Every key bound now, as saved, on one card"));
     m_defaults->setToolTip(QStringLiteral("Every action's default keys back; your own shortcuts stay (nothing is written until Save)"));
     m_revert->setToolTip(QStringLiteral("Back to the key bindings of the file"));
     m_save->setToolTip(QStringLiteral("Save to config.toml and apply  Ctrl+S"));
@@ -510,10 +517,18 @@ QWidget* KeyBindingsWindow::buildBar()
     layout->setContentsMargins(16, 0, 12, 0);
     layout->setSpacing(8);
     layout->addWidget(m_status, 1);
+    layout->addWidget(m_shortcutsCard);
     layout->addWidget(m_defaults);
     layout->addWidget(m_revert);
     layout->addWidget(m_save);
     return bar;
+}
+
+void KeyBindingsWindow::showShortcuts(bool animate)
+{
+    // Over this window, without the card's Edit button (this is the editor).
+    Overlay* card = createShortcutsDialog(this, {});
+    card->open(animate);
 }
 
 const std::vector<QKeyCombination>& KeyBindingsWindow::keysOf(config::Action action) const

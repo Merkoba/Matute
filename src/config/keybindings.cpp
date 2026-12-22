@@ -304,7 +304,7 @@ constexpr std::array kActions = {
         .name = "shortcuts"_L1,
         .label = "Keyboard Shortcuts"_L1,
         .defaultKey = {},
-        .doc = "The card listing every shortcut (also in the main menu)."_L1,
+        .doc = "The card listing every shortcut (also the Shortcuts button of the Key Bindings window)."_L1,
     },
 };
 

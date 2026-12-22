@@ -796,8 +796,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   one stop), `goToTab` by group and `cycleSubtab` inside one.
   Closing a tab with subtabs (`MainWindow::closeTab`, from any path: the
   "x", the menu, a middle click, Close Tab, the last pane) always goes
-  through `closeTabWithSubtabs`: one card with Close Group and Close Only
-  This Tab, whatever `tabs.confirm-close` says.
+  through `closeTabWithSubtabs`: one card with Close This, Close Subtabs
+  and Close Group, whatever `tabs.confirm-close` says.
 - Tooltips of the sidebar's bottom row (the background switcher) go
   through `TipAbove`, which shows them centered above the button: a
   `QToolTip` placed under the cursor at the window's bottom edge runs past

@@ -304,12 +304,6 @@ MainWindow::MainWindow(QWidget* parent)
         closeTabs(tabs, theme::settings().confirmTabClose);
     });
 
-    // Closing every subtab of a group at once is too much to do unasked,
-    // whatever tabs.confirm-close says (closeTabs puts up a single card).
-    connect(m_tabs, &TabList::closeSubtabsRequested, this, [this](const std::vector<protocol::TabId>& tabs) {
-        closeTabs(tabs, true);
-    });
-
     connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
         m_daemon->request(method::kTabRename, tabParams(tab, {{QStringLiteral("name"), name}}));
     });
@@ -1404,6 +1398,13 @@ void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<prot
                 m_daemon->request(method::kTabClose, tabParams(tab));
             };
 
+            // Already asked by this card: no second confirmation.
+            const auto closeSubtabs = [this, closing = pending->subtabs] {
+                for (const protocol::TabId id : closing) {
+                    m_daemon->request(method::kTabClose, tabParams(id));
+                }
+            };
+
             // The subtabs first, so none of them is left heading the group.
             const auto closeGroup = [this, tab, closing = pending->subtabs] {
                 for (const protocol::TabId id : closing) {
@@ -1419,6 +1420,7 @@ void MainWindow::closeTabWithSubtabs(protocol::TabId tab, const std::vector<prot
                 closeDetail(pending->ownPanes, pending->ownRunning),
                 closeDetail(pending->panes, pending->running),
                 closeOne,
+                closeSubtabs,
                 closeGroup
             ));
         });
@@ -1431,17 +1433,19 @@ Overlay* MainWindow::createGroupCloseDialog(
     const QString& own,
     const QString& group,
     std::function<void()> closeOne,
+    std::function<void()> closeSubtabs,
     std::function<void()> closeGroup
 )
 {
     const QString count = subtabs == 1 ? QStringLiteral("1 subtab") : QStringLiteral("%1 subtabs").arg(subtabs);
     auto* dialog = new Overlay(this);
     dialog->setTitle(QStringLiteral("Close tab \u201C%1\u201D?").arg(name));
-    dialog->setMessage(QStringLiteral("It has %1. Close them too, or only this tab?\n\nThis tab: %2\nThe group: %3").arg(count, own, group));
+    dialog->setMessage(QStringLiteral("It has %1. Close this tab, its subtabs, or the whole group?\n\nThis tab: %2\nThe group: %3").arg(count, own, group));
 
     dialog->setButtons({
         Overlay::Button{.label = QStringLiteral("Cancel"), .cancel = true},
-        Overlay::Button{.label = QStringLiteral("Close Only This Tab"), .kind = TextButton::Kind::Normal, .run = std::move(closeOne)},
+        Overlay::Button{.label = QStringLiteral("Close This"), .kind = TextButton::Kind::Normal, .run = std::move(closeOne)},
+        Overlay::Button{.label = QStringLiteral("Close Subtabs"), .kind = TextButton::Kind::Normal, .run = std::move(closeSubtabs)},
         Overlay::Button{.label = QStringLiteral("Close Group"), .kind = TextButton::Kind::Destructive, .run = std::move(closeGroup), .accept = true},
     });
 
@@ -1900,7 +1904,7 @@ void MainWindow::closeAllSubtabs()
         return;
     }
 
-    // Always asks, like the menu's Close Subtabs: one card for all of them.
+    // Always asks, like closing a group: one card for all of them.
     closeTabs(subtabs, true);
 }
 
@@ -2217,7 +2221,6 @@ void MainWindow::openMainMenu(bool animate)
                 },
         },
         item(QStringLiteral("Settings…"), Action::Settings),
-        item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
         MenuItem{
             .label = QStringLiteral("Web Access…"),

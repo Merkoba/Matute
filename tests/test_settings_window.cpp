@@ -513,6 +513,16 @@ void TestSettingsWindow::keyBindingsWindowEdits()
     QVERIFY(!window.hasUnsavedChanges());
     QCOMPARE(window.keysOf(Action::NewTab), config::defaultKeys(Action::NewTab));
 
+    // Its Shortcuts button shows the Keyboard Shortcuts card over it, without
+    // the card's Edit Key Bindings button (this is the editor already).
+    window.showShortcuts(false);
+    auto* card = window.findChild<Overlay*>();
+    QVERIFY(card != nullptr);
+    QCOMPARE(card->title(), QStringLiteral("Keyboard Shortcuts"));
+    QVERIFY(card->button(QStringLiteral("Edit Key Bindings…")) == nullptr);
+    QVERIFY(card->button(QStringLiteral("Close")) != nullptr);
+    card->dismiss();
+
     // The search narrows the rows to the matching actions (by name or key).
     QTest::keyClicks(&window.filterField(), QStringLiteral("split right"));
     int shown = 0;

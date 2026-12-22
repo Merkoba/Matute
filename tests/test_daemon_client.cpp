@@ -1959,7 +1959,7 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(group.a).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QVERIFY(window.overlay()->button(QStringLiteral("Close Group")) != nullptr);
-    QVERIFY(window.overlay()->button(QStringLiteral("Close Only This Tab")) != nullptr);
+    QVERIFY(window.overlay()->button(QStringLiteral("Close This")) != nullptr);
     QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
     QCOMPARE(layout.tabs.size(), std::size_t{4});
@@ -1972,7 +1972,7 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
     QCOMPARE(layout.tabs.front().id, group.b);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
 
-    // Close Only This Tab: the first subtab of the tab heading the group
+    // Close This: the first subtab of the tab heading the group
     // then heads it. A subtab itself closes like any tab.
     window.runAction(Action::NewSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
@@ -1990,7 +1990,7 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
     QTest::mouseMove(&tabs, tabs.rowRect(group.b).center());
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(group.b).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
-    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Only This Tab")), Qt::LeftButton);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close This")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
     QCOMPARE(layout.tabs.at(0).id, b1);
     QCOMPARE(layout.tabs.at(0).parent, TabId{0});
@@ -2005,12 +2005,13 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
     QCOMPARE(layout.tabs.size(), std::size_t{2});
 
-    // The menu's Close Subtabs asks too, with a single card for all of them.
+    // The card's Close Subtabs closes them at once and keeps the tab.
     window.runAction(Action::NewSubtab);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
-    Q_EMIT tabs.closeSubtabsRequested({b2, layout.tabs.at(2).id});
+    QTest::mouseMove(&tabs, tabs.rowRect(b1).center());
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(b1).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
-    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close 2 Tabs")), Qt::LeftButton);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close Subtabs")), Qt::LeftButton);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
     QCOMPARE(layout.tabs.front().id, b1);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);

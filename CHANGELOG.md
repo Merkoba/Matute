@@ -12,7 +12,8 @@ were written up afterwards from the commit history.
   writing it by hand. Pick an action, Add Key and press the keys (a
   modifier tapped twice too); a key another action had moves over, keys
   the terminal needs are refused, and Save writes only what differs from
-  the defaults, leaving the rest of the file as it was.
+  the defaults, leaving the rest of the file as it was. Its **Shortcuts**
+  button shows the Keyboard Shortcuts card, which leaves the main menu.
 - **Custom shortcuts**: keys of your own that type a shell command into the
   focused pane or open a new tab with a layout, as `custom = [ { keys,
   run | layout [, enter] } ]` under `[keybindings]` or **New Shortcut** in
@@ -38,8 +39,9 @@ were written up afterwards from the commit history.
 - **New Subtab button**: the default title bar buttons gain New Subtab
   (an S), after New Tab, and drop Command Palette (still in the main menu,
   or on a key you bind). A file that lists its own `interface.buttons` keeps them.
-- **Close Subtabs**: the right-click menu of a group's tab can close its
-  subtabs (after one confirmation) and keep the tab. **Close All Subtabs**
+- **Close Subtabs**: the card asked when closing a group's tab can close
+  only its subtabs and keep the tab (its other buttons are now **Close
+  This** and **Close Group**). **Close All Subtabs**
   (`close-all-subtabs`, in the palette or on a key you bind) closes the
   subtabs of every group at once.
 

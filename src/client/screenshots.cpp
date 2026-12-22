@@ -604,9 +604,9 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += shoot(window, 1.0, dir, QStringLiteral("dialog-close-tab"));
     failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-close-tab"));
 
-    // Closing a tab that has subtabs: the group, or the tab alone.
+    // Closing a tab that has subtabs: the tab, its subtabs or the group.
     window.showOverlay(
-        window.createGroupCloseDialog(QStringLiteral("claude"), 2, QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("5 panes · running: claude, vim, make"), {}, {}),
+        window.createGroupCloseDialog(QStringLiteral("claude"), 2, QStringLiteral("3 panes · running: claude, vim"), QStringLiteral("5 panes · running: claude, vim, make"), {}, {}, {}),
         false
     );
 
@@ -876,6 +876,14 @@ int renderWindowScreenshots(const QString& dir, bool light)
         keys.selectShortcut(1);
         QCoreApplication::processEvents();
         failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window-layout"));
+        keys.showShortcuts(false);
+        QCoreApplication::processEvents();
+        failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window-shortcuts"));
+
+        if (auto* card = keys.findChild<Overlay*>(); card != nullptr) {
+            card->dismiss();
+        }
+
         keys.startCapture();
         QCoreApplication::processEvents();
         failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window-capture"));

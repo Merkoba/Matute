@@ -152,7 +152,7 @@ Overlay* createShortcutsDialog(QWidget* window, std::function<void()> edit)
     dialog->setTitle(QStringLiteral("Keyboard Shortcuts"));
     dialog->setMessage(
         QStringLiteral("These keys go to Matute, never to the program in the terminal. Everything else (find, font size, splits, "
-                       "tab switching, …) is in the command palette; Edit Key Bindings gives any of it a key, and adds your own "
+                       "tab switching, …) is in the command palette; Key Bindings gives any of it a key, and adds your own "
                        "shortcuts for shell commands and layouts.")
     );
 
@@ -210,10 +210,14 @@ Overlay* createShortcutsDialog(QWidget* window, std::function<void()> edit)
     scroll->setWidget(list);
     scroll->setFixedHeight(std::max(kRowHeight * 4, std::min(list->sizeHint().height(), window->height() - kCardChrome)));
     dialog->addContent(scroll);
-    dialog->setButtons({
-        Overlay::Button{.label = QStringLiteral("Edit Key Bindings…"), .kind = TextButton::Kind::Normal, .run = std::move(edit)},
-        Overlay::Button{.label = QStringLiteral("Close"), .cancel = true, .accept = true},
-    });
+    std::vector<Overlay::Button> buttons;
+
+    if (edit) {
+        buttons.push_back(Overlay::Button{.label = QStringLiteral("Edit Key Bindings…"), .kind = TextButton::Kind::Normal, .run = std::move(edit)});
+    }
+
+    buttons.push_back(Overlay::Button{.label = QStringLiteral("Close"), .cancel = true, .accept = true});
+    dialog->setButtons(std::move(buttons));
     return dialog;
 }
 

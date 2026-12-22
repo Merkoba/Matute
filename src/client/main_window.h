@@ -69,13 +69,15 @@ public:
 
     // The card asked before closing a tab that has subtabs (closeTab): what
     // the tab alone and the whole group hold (`own`, `group`: "2 panes ·
-    // running: vim"), with Close Group and Close Only This Tab. Not shown yet.
+    // running: vim"), with Close This, Close Subtabs and Close Group. Not
+    // shown yet.
     Overlay* createGroupCloseDialog(
         const QString& name,
         qint64 subtabs,
         const QString& own,
         const QString& group,
         std::function<void()> closeOne,
+        std::function<void()> closeSubtabs,
         std::function<void()> closeGroup
     );
 
@@ -144,7 +146,7 @@ public:
     // The open palette, if any (tests, screenshots).
     [[nodiscard]] CommandPalette* commandPalette() const;
 
-    // The Keyboard Shortcuts card (main menu or Action::Shortcuts).
+    // The Keyboard Shortcuts card (Action::Shortcuts: palette or its key).
     void showShortcuts(bool animate = true);
 
     // The settings window (one; raised if open), at a 1-based line of the
@@ -412,9 +414,9 @@ private:
     [[nodiscard]] std::vector<protocol::TabId> subtabsOf(protocol::TabId tab) const;
 
     // Closing a tab that has subtabs: one card, whatever the settings and
-    // however idle the tabs, that offers the whole group (Close Group) or
-    // the tab alone (Close Only This Tab: its first subtab then heads the
-    // group), with what runs in each.
+    // however idle the tabs, that offers the tab alone (Close This: its
+    // first subtab then heads the group), its subtabs only (Close Subtabs)
+    // or the whole group (Close Group), with what runs in each.
     void closeTabWithSubtabs(protocol::TabId tab, const std::vector<protocol::TabId>& subtabs);
 
     // Closes several tabs after one confirmation that counts them and lists

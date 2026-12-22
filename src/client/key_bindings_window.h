@@ -26,7 +26,8 @@ class SettingsStore;
 class TextButton;
 
 // The Key Bindings window (main menu, command palette, the Keyboard
-// Shortcuts card): [keybindings] without writing it by hand. On the left,
+// Shortcuts card): [keybindings] without writing it by hand. Its Shortcuts
+// button shows the Keyboard Shortcuts card over it. On the left,
 // every action by section and then the user's own shortcuts, each with its
 // keys, and a search field; on the right the selected one's keys (a click on
 // one removes it, Add Key records the next key pressed, a modifier tapped
@@ -52,6 +53,9 @@ public:
     [[nodiscard]] const std::vector<config::CustomShortcut>& shortcuts() const { return m_shortcuts; }
 
     [[nodiscard]] bool hasUnsavedChanges() const;
+
+    // The Keyboard Shortcuts card over this window (its Shortcuts button).
+    void showShortcuts(bool animate = true);
 
     // What is selected: an action, or a custom shortcut's index.
     void selectAction(config::Action action);
@@ -165,6 +169,7 @@ private:
     CheckBox* m_enter;
     QListWidget* m_layouts;
     QLabel* m_status;
+    TextButton* m_shortcutsCard;
     TextButton* m_defaults;
     TextButton* m_revert;
     TextButton* m_save;

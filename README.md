@@ -262,8 +262,9 @@ their keys (including `Ctrl+Shift+…`, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` and
 `Alt+1…9`). Every other action—find, the command palette, font size, tab
 switching, splits, pane focus, divider resize, zoom, sidebar, fullscreen,
 menu, settings—can be bound under `[keybindings]` (see
-[Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card in
-the main menu always shows the keys in use.
+[Keyboard shortcuts](#keyboard-shortcuts) below); the Keyboard Shortcuts card
+(the **Shortcuts** button of the Key Bindings window, or the command palette)
+always shows the keys in use.
 
 **Find** (command palette or `find` under `[keybindings]`) opens a small bar in the pane's top right corner.
 It searches the pane's whole history as you type (letters match in either
@@ -453,12 +454,11 @@ Of** puts a tab (with its subtabs) under another, and **Promote to Parent**
 makes a subtab the tab of its group: the two trade places, and it takes the
 old tab's color and icon if it has none of its own. Closing a tab that has
 subtabs always asks first, whatever `tabs.confirm-close` says and even
-when nothing is running: **Close Group** closes it with its subtabs,
-**Close Only This Tab** leaves them, and the first subtab takes its place.
-The menu of a group's tab also has **Close Subtabs**, which closes its
-subtabs after one confirmation and keeps the tab; **Close All Subtabs**
-(`close-all-subtabs`, in the palette or on a key you bind) does that for
-every group at once. Both always ask, like closing a group. A filter lists
+when nothing is running: **Close This** closes the tab alone and its first
+subtab takes its place, **Close Subtabs** closes its subtabs and keeps the
+tab, and **Close Group** closes it with its subtabs. **Close All Subtabs**
+(`close-all-subtabs`, in the palette or on a key you bind) closes the
+subtabs of every group at once, and always asks too. A filter lists
 subtabs like any other tab.
 
 The tab you are on never drops out of the list under you: if it stops matching (opening a `>done` tab acknowledges it), it

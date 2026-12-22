@@ -183,7 +183,10 @@ TextButton* Overlay::button(const QString& label) const
 void Overlay::layoutCard()
 {
     setGeometry(m_window->rect());
-    const int width = std::min(m_cardWidth + (2 * kCardMargin), this->width());
+    // Never narrower than its row of buttons needs (four of them overflow
+    // the default width).
+    const int width = std::min(std::max(m_cardWidth + (2 * kCardMargin), m_card->minimumSizeHint().width()), this->width());
+
     m_card->setFixedWidth(width);
 
     // Word-wrapped labels need the height for this width, not the size hint.
