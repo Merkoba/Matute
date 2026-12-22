@@ -3,6 +3,14 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.5.0 (unreleased)
+
+### Fixed
+
+- **Shift+click ranges start from the active tab**: after going to another
+  tab without clicking it (a new tab from a double-click below the list, a
+  key binding), a range still started from the last clicked tab.
+
 ## 2.3.0 (unreleased)
 
 ### Added

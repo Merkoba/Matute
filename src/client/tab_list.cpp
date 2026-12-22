@@ -376,6 +376,13 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         m_kept = indexOf(layout.activeTab) >= 0 ? layout.activeTab : 0;
     }
 
+    // Going to another tab by any means (a new tab, a key, the daemon) moves
+    // where Shift+click ranges start back to the active tab; selection clicks
+    // never change it, so a range being built keeps its anchor.
+    if (layout.activeTab != previousActive) {
+        m_anchor = 0;
+    }
+
     m_layout = layout;
 
     // Where each group was last used; groups that are gone are forgotten.

@@ -759,7 +759,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 2.4.0, protocol 5).");
+                                                "Matute (version 2.5.0, protocol 5).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();
