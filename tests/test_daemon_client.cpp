@@ -3583,18 +3583,10 @@ void TestDaemonClient::commandPaletteRunsActions()
     QVERIFY(view != nullptr);
     QVERIFY(window.sidebar().isVisible());
 
-    // Ctrl+Shift+P is left to the programs in the panes (no default key);
-    // the title bar's button opens it. Every action is listed, not itself.
-    QAbstractButton* paletteButton = nullptr;
-
-    for (auto* button : window.titleBar().actions().findChildren<matute::client::IconButton*>()) {
-        if (button->accessibleName() == QLatin1String("Command Palette")) {
-            paletteButton = button;
-        }
-    }
-
-    QVERIFY(paletteButton != nullptr);
-    QTest::mouseClick(paletteButton, Qt::LeftButton);
+    // Ctrl+Shift+P is left to the programs in the panes (no default key) and
+    // the title bar has no palette button by default; the action (main menu,
+    // a user binding or button) opens it. Every action is listed, not itself.
+    window.runAction(matute::client::Action::CommandPalette);
     matute::client::CommandPalette* palette = window.commandPalette();
     QVERIFY(palette != nullptr);
     QTRY_VERIFY_WITH_TIMEOUT(palette->field()->hasFocus(), 5000);

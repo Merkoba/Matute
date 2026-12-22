@@ -927,6 +927,7 @@ void TestClientRender::popupMenuStaysAtItsPosition()
     QWidget parent;
     matute::client::PopupMenu menu(&parent);
     std::vector<MenuItem> sub;
+    sub.reserve(20);
 
     for (int i = 0; i < 20; ++i) {
         sub.push_back(MenuItem{.label = QStringLiteral("Tab %1").arg(i)});

@@ -463,8 +463,9 @@ void TabPeek::renderScreen(QSize logicalSize)
     }
 
     const protocol::Cursor& cursor = screen->cursor();
+    const int cursorY = cursor.y;
 
-    if (cursor.visible && cursor.inViewport && cursor.y >= m_content.first && cursor.y < m_content.first + m_content.count) {
+    if (cursor.visible && cursor.inViewport && cursorY >= m_content.first && cursorY < m_content.first + m_content.count) {
         m_renderer.paintCursor(rows, cursor.y, cursor, screen->rowAt(top + cursor.y), false, colors);
     }
 }

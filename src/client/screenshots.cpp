@@ -499,7 +499,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     // The tab peek (tabs.peek on): the pointer on tab 3, whose agent asks
     // for permission.
     {
-        const config::Settings previous = theme::settings();
+        const config::Settings previous = theme::settings(); // NOLINT(performance-unnecessary-copy-initialization): a snapshot to restore; setSettings overwrites what settings() refers to
         config::Settings withPeek = previous;
         withPeek.tabPeek = true;
         theme::setSettings(withPeek);

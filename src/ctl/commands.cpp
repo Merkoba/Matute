@@ -310,7 +310,7 @@ int runNotify(const QStringList& args)
     }
 
     // Errors are deliberately ignored: notify must never disturb the agent.
-    static_cast<void>(client->call(protocol::method::kAgentNotify, params));
+    [[maybe_unused]] const auto ignored = client->call(protocol::method::kAgentNotify, params);
     return 0;
 }
 
