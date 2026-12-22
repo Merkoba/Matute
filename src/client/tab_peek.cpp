@@ -16,6 +16,8 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPolygonF>
+#include <QRegion>
 #include <QSize>
 #include <QTimer>
 #include <QVariantAnimation>
@@ -84,6 +86,39 @@ bool blankRow(const Row* row)
 
 } // namespace
 
+// The card's shadow: a sibling of the card, stacked under it, that lets
+// clicks through, so the room the shadow needs takes none from the terminal.
+class PeekShadow : public QWidget {
+public:
+    explicit PeekShadow(QWidget* parent)
+        : QWidget(parent)
+    {
+        hide();
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+    // Where the card is, in this widget, and the fade's opacity.
+    void setCard(const QRectF& card, qreal opacity)
+    {
+        m_card = card;
+        m_opacity = opacity;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setOpacity(m_opacity);
+        paintShadow(painter, m_card, theme::kRadiusCard);
+    }
+
+private:
+    QRectF m_card;
+    qreal m_opacity = 1;
+};
+
 TabPeek::TabPeek(
     DaemonClient& daemon,
     TerminalArea& area,
@@ -100,6 +135,7 @@ TabPeek::TabPeek(
     , m_openTimer(new QTimer(this))
     , m_closeTimer(new QTimer(this))
     , m_fade(new QVariantAnimation(this))
+    , m_shadow(new PeekShadow(window))
     , m_layout(layout)
     , m_panes(panes)
 {
@@ -124,8 +160,7 @@ TabPeek::TabPeek(
     });
 
     connect(m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant& value) {
-        m_opacity = value.toReal();
-        update();
+        setOpacity(value.toReal());
     });
 
     // Every update reaches the pane's view first (TerminalArea is connected
@@ -142,10 +177,9 @@ TabPeek::TabPeek(
 
 TabPeek::~TabPeek() = default;
 
-void TabPeek::hoverChanged(protocol::TabId row, protocol::TabId target)
+void TabPeek::hoverChanged(protocol::TabId row)
 {
     m_row = row;
-    m_target = target;
 
     // Off: no timers either (a card still open closes on settings changes).
     if (!theme::settings().tabPeek) {
@@ -187,15 +221,21 @@ void TabPeek::paneInfoChanged()
     }
 }
 
-void TabPeek::showFor(protocol::TabId row, protocol::TabId target)
+void TabPeek::showFor(protocol::TabId row)
 {
     m_row = row;
-    m_target = target;
     open();
 
     // Screenshots and tests look at it at once.
     m_fade->stop();
-    m_opacity = 1;
+    setOpacity(1);
+}
+
+void TabPeek::setOpacity(qreal opacity)
+{
+    m_opacity = opacity;
+    m_shadow->setCard(cardRect(), m_opacity);
+    update();
 }
 
 void TabPeek::dismiss()
@@ -210,13 +250,14 @@ void TabPeek::dismiss()
 
 void TabPeek::open()
 {
-    // The tab you are on needs no peek.
-    if (!theme::settings().tabPeek || m_row == 0 || m_target == m_layout.activeTab) {
+    if (!theme::settings().tabPeek || m_row == 0) {
         dismiss();
         return;
     }
 
-    const protocol::PaneId pane = pickPane();
+    // Asked again each time: what the row leads to changes with the agents'
+    // states and the layout (none for the active tab).
+    const protocol::PaneId pane = m_tabs.peekPane(m_row);
 
     if (pane == 0 || m_area.viewFor(pane) == nullptr) {
         dismiss();
@@ -230,39 +271,13 @@ void TabPeek::open()
         m_fade->start();
         show();
         raise();
+        m_shadow->stackUnder(this);
     }
 
     m_pane = pane;
     m_screenDirty = true;
     watch(pane);
     refresh();
-}
-
-protocol::PaneId TabPeek::pickPane() const
-{
-    const auto tab = std::ranges::find(m_layout.tabs, m_target, &protocol::TabLayout::id);
-
-    if (tab == m_layout.tabs.end()) {
-        return 0;
-    }
-
-    // The pane the row's ring is about, so the card shows what it means.
-    const protocol::PaneId urgent = mostUrgentPane(*tab, m_panes);
-
-    if (urgent != 0) {
-        const protocol::AgentState state = m_panes.at(urgent).agentState;
-
-        if (state == protocol::AgentState::NeedsInput || state == protocol::AgentState::Done || state == protocol::AgentState::Working) {
-            return urgent;
-        }
-    }
-
-    if (tab->focusedPane != 0 && protocol::containsPane(tab->root, tab->focusedPane)) {
-        return tab->focusedPane;
-    }
-
-    const std::vector<protocol::PaneId> panes = protocol::panesInOrder(tab->root);
-    return panes.empty() ? 0 : panes.front();
 }
 
 void TabPeek::watch(protocol::PaneId pane)
@@ -327,7 +342,7 @@ void TabPeek::refresh()
     const QRect row = m_tabs.rowRect(m_row);
 
     // The row scrolled out of the list or went away, or the sidebar did.
-    if (m_pane == 0 || window == nullptr || row.isNull() || !m_tabs.isVisible()) {
+    if (m_pane == 0 || window == nullptr || row.isNull() || !m_tabs.rect().contains(row.center()) || !m_tabs.isVisible()) {
         dismiss();
         return;
     }
@@ -375,6 +390,7 @@ void TabPeek::refresh()
     }
 
     setGeometry(geometry);
+    m_shadow->setGeometry(geometry);
     m_arrowY = arrowY;
     const QRectF card = cardRect();
     QPainterPath arrow;
@@ -385,6 +401,22 @@ void TabPeek::refresh()
     m_outline = QPainterPath();
     m_outline.addRoundedRect(card, theme::kRadiusCard, theme::kRadiusCard);
     m_outline = m_outline.united(arrow);
+
+    // Clicks and painting stay on the card and its arrow, grown by a couple
+    // of pixels so the antialiased border isn't cut.
+    constexpr qreal grow = 2;
+    QPainterPath body;
+    body.addRoundedRect(card.adjusted(-grow, -grow, grow, grow), theme::kRadiusCard + grow, theme::kRadiusCard + grow);
+
+    // The tip's slanted edges need more room than the card's straight ones.
+    const QPolygonF tip{
+        QPointF(card.left() + grow, m_arrowY - kArrow - (2 * grow)),
+        QPointF(card.left() - kArrow - (2 * grow), m_arrowY),
+        QPointF(card.left() + grow, m_arrowY + kArrow + (2 * grow)),
+    };
+
+    setMask(QRegion(body.toFillPolygon().toPolygon()) + QRegion(tip.toPolygon()));
+    m_shadow->setCard(card, m_opacity);
     update();
 }
 
@@ -443,16 +475,18 @@ void TabPeek::paintEvent(QPaintEvent* /*event*/)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setOpacity(m_opacity);
     const QRectF card = cardRect();
-    paintShadow(painter, card, theme::kRadiusCard);
 
     // The card and its arrow as one outline, so the border runs around both.
     painter.setPen(QPen(theme::color(theme::kBorder), 1));
     painter.setBrush(theme::color(theme::kBgCard));
     painter.drawPath(m_outline);
 
-    // Header: the tab's name, then what its pane is doing (the agent's
-    // message, else the pane's title or directory).
-    const auto tab = std::ranges::find(m_layout.tabs, m_target, &protocol::TabLayout::id);
+    // Header: the name of the pane's tab, then what the pane is doing (the
+    // agent's message, else the pane's title or directory).
+    const auto tab = std::ranges::find_if(m_layout.tabs, [this](const protocol::TabLayout& other) {
+        return protocol::containsPane(other.root, m_pane);
+    });
+
     const QString name = tab != m_layout.tabs.end() && !tab->name.isEmpty() ? tab->name : QStringLiteral("Terminal");
     QString detail;
 
@@ -516,6 +550,18 @@ void TabPeek::mousePressEvent(QMouseEvent* event)
     }
 
     dismiss();
+}
+
+void TabPeek::showEvent(QShowEvent* event)
+{
+    m_shadow->show();
+    QWidget::showEvent(event);
+}
+
+void TabPeek::hideEvent(QHideEvent* event)
+{
+    m_shadow->hide();
+    QWidget::hideEvent(event);
 }
 
 void TabPeek::enterEvent(QEnterEvent* event)

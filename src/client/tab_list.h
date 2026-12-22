@@ -59,7 +59,7 @@ QString agentSummary(const PaneInfo& pane);
 // The vertical tab list in the sidebar, painted as one widget (rows of
 // theme::kTabRowHeight). A row shows a fixed state slot with the most urgent
 // agent state of its panes (spinner: working, pulsing amber dot:
-// needs_input, green check: done; tooltip with the agent's message while tabs.peek is off; the
+// needs_input, green check: done; tooltip with the agent's message unless the tab peek shows it; the
 // animations run only while the window is visible; with tabs.icons on the
 // slot goes away and the state is a ring around the icon), the tab name with a
 // muted pane count when split (hidden with tabs.pane-count off), the
@@ -148,6 +148,12 @@ public:
     // subtabs of the other groups are rows of their own. 0: no other row.
     [[nodiscard]] protocol::TabId rowStepTarget(int step) const;
 
+    // The pane the tab peek (tabs.peek) shows for a row: the one whose agent
+    // the row's state is about (for a collapsed group, maybe in a folded
+    // subtab), else the focused pane of the tab a click on the row opens.
+    // 0 when the row isn't shown or that pane is in the active tab.
+    [[nodiscard]] protocol::PaneId peekPane(protocol::TabId row) const;
+
     // The multi-selection, in list order (empty: none).
     [[nodiscard]] std::vector<protocol::TabId> selectedTabs() const;
     void clearSelection();
@@ -220,10 +226,9 @@ Q_SIGNALS:
     // bell); also sent when the layout changed and they did not.
     void visibleTabsChanged();
 
-    // The pointer rests on another row (row 0: on none, or a press or drag
-    // started). target is the tab the row leads to: the row's own, or for a
-    // folded group the tab a click on it would open. The tab peek follows it.
-    void hoverChanged(matute::protocol::TabId row, matute::protocol::TabId target);
+    // The pointer rests on another row (0: on none, or a press or drag
+    // started). The tab peek follows it.
+    void hoverChanged(matute::protocol::TabId row);
 
     // A tab was picked while filtering and tabs.sticky-filter is off: the
     // filter field should clear (which comes back through setFilter).

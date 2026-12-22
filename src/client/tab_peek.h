@@ -13,7 +13,6 @@
 #include <QWidget>
 
 #include <map>
-#include <optional>
 
 class QTimer;
 class QVariantAnimation;
@@ -21,17 +20,21 @@ class QVariantAnimation;
 namespace matute::client {
 
 class DaemonClient;
+class PeekShadow;
 class TerminalArea;
 
 // The tab peek (tabs.peek): rest the pointer on a tab in the sidebar and a
 // card opens beside the sidebar, its arrow pointing at the row, showing the
 // bottom of one of that tab's panes live, read from the pane's own view
-// (every tab's views exist, see TerminalArea). The pane is the one whose
-// agent the row's ring is about, else the tab's focused one. While the card
+// (every tab's views exist, see TerminalArea). The pane is
+// TabList::peekPane's: the one whose agent the row's ring is about, else the
+// focused one of the tab the row leads to. While the card
 // is open the daemon is asked to send that pane's screen too
 // (session.watch), since the GUI is otherwise sent only the active tab's.
 // Clicking the card goes to the pane. A child of the main window, over the
-// terminal area: no popup window, so nothing for Wayland to place.
+// terminal area: no popup window, so nothing for Wayland to place. Masked to
+// the card and its arrow, so the clicks around it reach the terminal; its
+// shadow is a sibling under it that takes no clicks.
 class TabPeek : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(TabPeek)
@@ -43,7 +46,6 @@ public:
 
     // Grace after the pointer leaves the row, so it can travel to the card.
     static constexpr int kCloseDelayMs = 220;
-
 
     // layout and panes are the window's own, kept current by it (and
     // outliving the peek); the window says when they changed.
@@ -57,17 +59,16 @@ public:
     );
     ~TabPeek() override;
 
-    // TabList::hoverChanged: the row the pointer rests on (0: none) and the
-    // tab it leads to.
-    void hoverChanged(protocol::TabId row, protocol::TabId target);
+    // TabList::hoverChanged: the row the pointer rests on (0: none).
+    void hoverChanged(protocol::TabId row);
 
-    // The layout or the panes' state changed. A tab that closes or becomes
-    // the active one closes its card.
+    // The layout or the panes' state changed. The card follows what the row
+    // now leads to; it closes when that is the active tab or nothing.
     void layoutChanged();
     void paneInfoChanged();
 
     // Opens the card for a row at once, without the delay (screenshots, tests).
-    void showFor(protocol::TabId row, protocol::TabId target);
+    void showFor(protocol::TabId row);
 
     // Closes the card and stops watching its pane.
     void dismiss();
@@ -84,6 +85,8 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -96,15 +99,15 @@ private:
     // Opens (or moves) the card for the hovered row now.
     void open();
 
-    // The pane of the target tab to show; 0 if the tab is gone.
-    [[nodiscard]] protocol::PaneId pickPane() const;
-
     // Asks the daemon for the pane's screen updates (0: none).
     void watch(protocol::PaneId pane);
 
     // Recomputes the rows shown and the card's place, and repaints what
     // changed (the screen only, unless the card moved or resized).
     void refresh();
+
+    // The fade's opacity, for the card and its shadow.
+    void setOpacity(qreal opacity);
 
     // Paints the shown rows into m_screen, reusing its buffer.
     void renderScreen(QSize logicalSize);
@@ -124,14 +127,14 @@ private:
     QTimer* m_openTimer;
     QTimer* m_closeTimer;
     QVariantAnimation* m_fade;
+    PeekShadow* m_shadow;
     qreal m_opacity = 1;
 
     const protocol::Layout& m_layout;
     const std::map<protocol::PaneId, PaneInfo>& m_panes;
 
-    // The hovered row and the tab it leads to (0: none).
+    // The hovered row (0: none).
     protocol::TabId m_row = 0;
-    protocol::TabId m_target = 0;
 
     // The pane on the card, and the one the daemon was asked to send.
     protocol::PaneId m_pane = 0;

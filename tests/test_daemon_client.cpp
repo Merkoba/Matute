@@ -307,6 +307,7 @@ private Q_SLOTS:
     void newTabPicker();
     void agentBadgesAndAttention();
     void tabPeek();
+    void tabPeekFollowsTheRing();
     void focusedDoneIsAcknowledged();
     void stickyTabBell();
     void colorThemeMenuPreviews();
@@ -2728,19 +2729,19 @@ void TestDaemonClient::tabPeek()
     const TabId secondTab = layout.activeTab;
 
     // Off by default: resting on a row does nothing.
-    Q_EMIT tabs.hoverChanged(firstTab, firstTab);
+    Q_EMIT tabs.hoverChanged(firstTab);
     QTest::qWait(TabPeek::kOpenDelayMs + 150);
     QCOMPARE(peek.pane(), PaneId{0});
-    Q_EMIT tabs.hoverChanged(0, 0);
+    Q_EMIT tabs.hoverChanged(0);
     setTabPeek(true);
 
     // The tab you are on has nothing to peek at.
-    Q_EMIT tabs.hoverChanged(secondTab, secondTab);
+    Q_EMIT tabs.hoverChanged(secondTab);
     QTest::qWait(TabPeek::kOpenDelayMs + 150);
     QCOMPARE(peek.pane(), PaneId{0});
 
     // The other tab's row opens the card, after the delay.
-    Q_EMIT tabs.hoverChanged(firstTab, firstTab);
+    Q_EMIT tabs.hoverChanged(firstTab);
     QCOMPARE(peek.pane(), PaneId{0});
     QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), first, 2000);
     QVERIFY(peek.isVisible());
@@ -2751,7 +2752,7 @@ void TestDaemonClient::tabPeek()
 
     // Off the row it closes after a moment, and stops watching: output that
     // comes now doesn't reach the hidden view.
-    Q_EMIT tabs.hoverChanged(0, 0);
+    Q_EMIT tabs.hoverChanged(0);
     QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), PaneId{0}, 2000);
     QTest::qWait(100);
     window.daemon().request(QStringLiteral("pane.send_text"), {{QStringLiteral("pane"), static_cast<qint64>(first)}, {QStringLiteral("text"), QStringLiteral("unseen\r")}});
@@ -2759,12 +2760,82 @@ void TestDaemonClient::tabPeek()
     QVERIFY(!screenText(*area.viewFor(first)).contains(QStringLiteral("got:unseen")));
 
     // A click on the card goes to its pane and closes it.
-    Q_EMIT tabs.hoverChanged(firstTab, firstTab);
+    Q_EMIT tabs.hoverChanged(firstTab);
     QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), first, 2000);
     QTest::mouseClick(&peek, Qt::LeftButton, {}, peek.rect().center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, firstTab, 5000);
     QCOMPARE(peek.pane(), PaneId{0});
     setTabPeek(false);
+    shutdownDaemon(window.daemon());
+}
+
+// The tab peek on a collapsed group's row shows the pane its ring is about,
+// also when that agent is working in a subtab other than the one a click
+// opens, and follows the ring as the agents change; the tooltip makes way
+// for the card only where the card opens. The card takes no clicks outside
+// itself.
+void TestDaemonClient::tabPeekFollowsTheRing()
+{
+    using matute::client::TabPeek;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QTRY_VERIFY_WITH_TIMEOUT(window.daemon().state() == DaemonClient::State::Attached && window.currentLayout().tabs.size() == 1, 15000);
+    setAutoCollapse(window.tabList(), true);
+    setTabPeek(true);
+
+    const auto restore = qScopeGuard([&window] {
+        setTabPeek(false);
+        setAutoCollapse(window.tabList(), false);
+    });
+
+    SubtabGroup group;
+    openSubtabGroup(window, group);
+
+    if (QTest::currentTestFailed()) {
+        return;
+    }
+
+    const auto& layout = window.currentLayout();
+    matute::client::TabList& tabs = window.tabList();
+    TabPeek& peek = window.tabPeek();
+
+    const auto paneOf = [&layout](TabId tab) {
+        const auto found = std::ranges::find(layout.tabs, tab, &matute::protocol::TabLayout::id);
+        return found == layout.tabs.end() ? PaneId{0} : found->focusedPane;
+    };
+
+    const PaneId a1 = paneOf(group.a1);
+    const PaneId a2 = paneOf(group.a2);
+    QVERIFY(a1 != 0 && a2 != 0);
+
+    // No agents: the subtab the row opens (used last), and nothing on the
+    // active tab's row.
+    QCOMPARE(tabs.groupTarget(group.a), group.a2);
+    QCOMPARE(tabs.peekPane(group.a), a2);
+    QCOMPARE(tabs.peekPane(group.b), PaneId{0});
+    Q_EMIT tabs.hoverChanged(group.a);
+    QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), a2, 2000);
+
+    // Clicks around the card go through to what is under it.
+    QVERIFY(peek.mask().contains(peek.rect().center()));
+    QVERIFY(!peek.mask().contains(QPoint(1, 1)));
+
+    // An agent working in the other subtab: the row's spinner is about it,
+    // so the open card moves there though a click still opens A2.
+    window.daemon().request(
+        QStringLiteral("agent.notify"),
+        {{QStringLiteral("pane"), static_cast<qint64>(a1)}, {QStringLiteral("state"), QStringLiteral("working")}, {QStringLiteral("agent"), QStringLiteral("claude")}}
+    );
+
+    QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), a1, 5000);
+    QCOMPARE(tabs.peekPane(group.a), a1);
+    Q_EMIT tabs.hoverChanged(0);
+    QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), PaneId{0}, 2000);
     shutdownDaemon(window.daemon());
 }
 

@@ -506,7 +506,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         QList<QJsonObject> asking = agentPanes;
         asking[2] = sampleMeta(3, QStringLiteral("claude"), home, protocol::AgentState::NeedsInput, QStringLiteral("Permission: Edit"));
         window.preview(layout, asking);
-        window.tabPeek().showFor(3, 3);
+        window.tabPeek().showFor(3);
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-1x.png"));
         failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/window-peek-2x.png"));
@@ -518,7 +518,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
             view->applyUpdate(update);
         }
 
-        window.tabPeek().showFor(4, 4);
+        window.tabPeek().showFor(4);
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-low-1x.png"));
 
@@ -526,7 +526,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
         config::Settings small = withPeek;
         small.tabPeekSize = QStringLiteral("small");
         theme::setSettings(small);
-        window.tabPeek().showFor(4, 4);
+        window.tabPeek().showFor(4);
         QCoreApplication::processEvents();
         failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-small-1x.png"));
         theme::setSettings(previous);

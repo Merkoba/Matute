@@ -372,14 +372,12 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
     // active, even when being opened stops it matching (a ">done" agent is
     // acknowledged, a bell cleared). Checked against the rows shown before
     // this layout: a tab the filter was hiding stays hidden.
+    //
+    // Going to another tab by any means (a new tab, a key, the daemon) also
+    // moves where Shift+click ranges start back to the active tab; selection
+    // clicks never change it, so a range being built keeps its anchor.
     if (layout.activeTab != previousActive) {
         m_kept = indexOf(layout.activeTab) >= 0 ? layout.activeTab : 0;
-    }
-
-    // Going to another tab by any means (a new tab, a key, the daemon) moves
-    // where Shift+click ranges start back to the active tab; selection clicks
-    // never change it, so a range being built keeps its anchor.
-    if (layout.activeTab != previousActive) {
         m_anchor = 0;
     }
 
@@ -662,6 +660,41 @@ protocol::PaneId TabList::rowUrgentPane(const protocol::TabLayout& tab) const
     }
 
     return best;
+}
+
+protocol::PaneId TabList::peekPane(protocol::TabId row) const
+{
+    const int index = indexOf(row);
+
+    if (index < 0) {
+        return 0;
+    }
+
+    // What the row's ring or dot is about, so the card shows what it means.
+    const protocol::TabLayout& tab = tabAt(index);
+    protocol::PaneId pane = rowUrgentPane(tab);
+
+    if (pane == 0) {
+        const protocol::TabId target = foldedSubtabs(tab) > 0 ? foldedRowTarget(tab) : tab.id;
+        const auto found = std::ranges::find(m_layout.tabs, target, &protocol::TabLayout::id);
+
+        if (found == m_layout.tabs.end()) {
+            return 0;
+        }
+
+        if (found->focusedPane != 0 && protocol::containsPane(found->root, found->focusedPane)) {
+            pane = found->focusedPane;
+        } else if (const std::vector<protocol::PaneId> panes = protocol::panesInOrder(found->root); !panes.empty()) {
+            pane = panes.front();
+        }
+    }
+
+    // The tab you are on needs no peek.
+    const auto owner = std::ranges::find_if(m_layout.tabs, [pane](const protocol::TabLayout& other) {
+        return protocol::containsPane(other.root, pane);
+    });
+
+    return pane != 0 && owner != m_layout.tabs.end() && owner->id != m_layout.activeTab ? pane : 0;
 }
 
 bool TabList::rowHasBell(const protocol::TabLayout& tab) const
@@ -1703,15 +1736,21 @@ bool TabList::event(QEvent* event)
         QString text;
         QRect zone;
 
-        // With the peek on, its card says what the agent is doing.
-        if (index >= 0 && !theme::settings().tabPeek && stateRect(rowRectAt(index)).contains(help->pos())) {
+        if (index >= 0 && stateRect(rowRectAt(index)).contains(help->pos())) {
             const protocol::TabLayout& tab = tabAt(index);
             const protocol::PaneId pane = rowUrgentPane(tab);
-            text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
-            zone = stateRect(rowRectAt(index));
 
-            if (text.isEmpty() && rowHasBell(tab)) {
-                text = QStringLiteral("Bell");
+            // A peek card showing the agent's pane says what it is doing; the
+            // rows it doesn't open for (the active tab's) keep the tooltip.
+            const bool onCard = pane != 0 && theme::settings().tabPeek && peekPane(tab.id) == pane;
+
+            if (!onCard) {
+                text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
+                zone = stateRect(rowRectAt(index));
+
+                if (text.isEmpty() && rowHasBell(tab)) {
+                    text = QStringLiteral("Bell");
+                }
             }
         } else if (index >= 0 && foldRect(tabAt(index), rowRectAt(index)).contains(help->pos())) {
             text = foldedSubtabs(tabAt(index)) > 0 ? QStringLiteral("Expand Group") : QStringLiteral("Collapse Group");
@@ -1749,15 +1788,7 @@ void TabList::setHovered(protocol::TabId tab)
     }
 
     update();
-    const int index = indexOf(tab);
-
-    if (index < 0) {
-        Q_EMIT hoverChanged(0, 0);
-        return;
-    }
-
-    const protocol::TabLayout& row = tabAt(index);
-    Q_EMIT hoverChanged(row.id, foldedSubtabs(row) > 0 ? foldedRowTarget(row) : row.id);
+    Q_EMIT hoverChanged(indexOf(tab) >= 0 ? tab : 0);
 }
 
 void TabList::enterEvent(QEnterEvent* event)
@@ -1791,7 +1822,7 @@ void TabList::mousePressEvent(QMouseEvent* event)
 
     // A click goes somewhere (or drags, or opens a menu): no peek until the
     // pointer rests on another row.
-    Q_EMIT hoverChanged(0, 0);
+    Q_EMIT hoverChanged(0);
 
     if (event->button() == Qt::LeftButton && !onRowButton(tab, position) && modifiers.testFlag(Qt::ShiftModifier)) {
         selectRange(tab);
