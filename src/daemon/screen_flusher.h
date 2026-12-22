@@ -28,8 +28,9 @@ class Session;
 // (docs/architecture.md §2.5). The first change after idle goes out at once;
 // under sustained output there is at most one update per pane per
 // kFlushIntervalMs, carrying only the latest state. Each client is sent the
-// panes it sees: the active tab's for the GUI, the ones it asked for with
-// session.watch for a mirror. While a client is backpressured, its damage
+// panes it sees: the active tab's for the GUI (plus any it asked for with
+// session.watch, the tab peek's), the ones it asked for with session.watch
+// for a mirror. While a client is backpressured, its damage
 // accumulates and the union goes out once it drains; the other clients are
 // not held back. Panes in synchronized output (mode 2026) are held for up to
 // kRenderHoldTimeoutMs.
@@ -53,7 +54,7 @@ public:
 
     // Which panes a client is sent.
     enum class Follow {
-        // The panes of the active tab (the GUI).
+        // The panes of the active tab, plus the ones named with watch() (the GUI).
         ActiveTab,
 
         // The panes named with watch() (a mirror); none until then.
@@ -69,9 +70,11 @@ public:
     // Stops sending to a client and forgets what it was sent.
     void removeClient(const ClientConnection* client);
 
-    // The panes a Follow::Watched client sees from now on. Each one's next
-    // update is a full snapshot, also when it was watched before; it is sent
-    // on the next event loop turn (after the response to the request).
+    // The panes a client sees from now on besides what it follows. For a
+    // Follow::Watched client each one's next update is a full snapshot, also
+    // when it was watched before; a Follow::ActiveTab client gets one only for
+    // panes it wasn't seeing already. Sent on the next event loop turn (after
+    // the response to the request).
     void watch(const ClientConnection* client, const std::set<protocol::PaneId>& panes);
 
     // A pane's terminal contents (or size) changed.
@@ -137,6 +140,10 @@ private:
         QPointer<ClientConnection> connection;
         bool binary = false;
         Follow follow = Follow::ActiveTab;
+
+        // Named with watch().
+        std::set<protocol::PaneId> watched;
+
         std::set<protocol::PaneId> visible;
         std::map<protocol::PaneId, ClientPane> panes;
     };
@@ -156,6 +163,10 @@ private:
     [[nodiscard]] Client* findClient(const ClientConnection* connection);
     [[nodiscard]] bool anyoneSees(protocol::PaneId pane) const;
     [[nodiscard]] std::set<protocol::PaneId> activeTabPanes() const;
+
+    // What a Follow::ActiveTab client sees: the active tab's panes and the
+    // ones it watches.
+    [[nodiscard]] std::set<protocol::PaneId> followedPanes(const Client& client) const;
     [[nodiscard]] bool heldNow(const PaneState& state) const;
 
     Session& m_session;

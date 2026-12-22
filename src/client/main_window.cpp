@@ -21,6 +21,7 @@
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/tab_badge.h"
+#include "client/tab_peek.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
@@ -415,6 +416,17 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_daemon, &DaemonClient::layoutChanged, this, &MainWindow::applyLayout);
     connect(m_daemon, &DaemonClient::screenUpdate, m_area, &TerminalArea::applyUpdate);
 
+    // After the area's connection: the peek reads the views' screens.
+    m_peek = new TabPeek(*m_daemon, *m_area, *m_tabs, m_layout, m_panes, this);
+    connect(m_tabs, &TabList::hoverChanged, m_peek, &TabPeek::hoverChanged);
+
+    connect(m_peek, &TabPeek::paneRequested, this, [this](protocol::PaneId pane) {
+        m_daemon->request(method::kPaneFocus, paneParams(pane));
+    });
+
+    // A new attach starts with nothing watched.
+    connect(m_daemon, &DaemonClient::stateChanged, m_peek, &TabPeek::dismiss);
+
     connect(m_daemon, &DaemonClient::paneMeta, this, [this](const QJsonObject& meta) {
         storePaneMeta(meta, true);
         updateTitle();
@@ -480,6 +492,10 @@ void MainWindow::applyUserSettings(const config::Settings& settings)
     updateCustomButtons();
     m_area->applySettings();
     m_tabs->settingsChanged();
+
+    if (m_peek != nullptr) {
+        m_peek->dismiss();
+    }
     m_sidebar->backgroundSwitcher()->refresh();
 
     if (settings.tabBell != QLatin1String("sticky")) {
@@ -1120,6 +1136,10 @@ void MainWindow::paneInfoChanged()
     }
 
     m_tabs->setPaneInfo(m_panes);
+
+    if (m_peek != nullptr) {
+        m_peek->paneInfoChanged();
+    }
     std::set<protocol::PaneId> attention;
     std::map<protocol::PaneId, std::pair<QString, QString>> labels;
 
@@ -3087,6 +3107,10 @@ void MainWindow::applyLayout(const protocol::Layout& layout)
     const bool backgroundChanged = storeTabBackground();
     m_tabs->setSessionLayout(layout);
     m_area->applyLayout(layout);
+
+    if (m_peek != nullptr) {
+        m_peek->layoutChanged();
+    }
 
     if (backgroundChanged) {
         m_area->tabBackgroundChanged();

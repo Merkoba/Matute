@@ -920,6 +920,20 @@ void TestIntegration::screenUpdates()
     QVERIFY(waitForDump(1, QStringLiteral("got:while-hidden")));
     QVERIFY(!gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:while-hidden")), 200).has_value());
 
+    // The GUI may watch a pane of another tab as well (the tab peek): a full
+    // snapshot at once, then its output, until it stops watching.
+    const QJsonObject watchFirst{{QStringLiteral("panes"), QJsonArray{1}}};
+    QVERIFY(gui.call(QStringLiteral("session.watch"), watchFirst).has_value());
+    auto peeked = gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:while-hidden")));
+    QVERIFY(peeked.has_value());
+    QVERIFY(decode(*peeked).full);
+    gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("while-peeked\n")}.toJson(true));
+    QVERIFY(gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:while-peeked"))).has_value());
+    QVERIFY(gui.call(QStringLiteral("session.watch"), {{QStringLiteral("panes"), QJsonArray()}}).has_value());
+    gui.notify(QStringLiteral("pane.input.paste"), TextInput{1, QStringLiteral("after-peek\n")}.toJson(true));
+    QVERIFY(waitForDump(1, QStringLiteral("got:after-peek")));
+    QVERIFY(!gui.waitForNotification(QStringLiteral("screen.update"), showsText(QStringLiteral("got:after-peek")), 200).has_value());
+
     // The first tab's id: the one in the layout that isn't the new tab.
     const QJsonArray tabs = listJson().value(QLatin1String("layout")).toObject().value(QLatin1String("tabs")).toArray();
     qint64 firstTab = 0;

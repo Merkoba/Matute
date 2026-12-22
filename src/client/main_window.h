@@ -29,6 +29,7 @@ class CommandPalette;
 class Overlay;
 class PopupMenu;
 class SettingsBanner;
+class TabPeek;
 class SettingsStore;
 class ButtonsWindow;
 class LayoutsWindow;
@@ -217,6 +218,7 @@ public:
     [[nodiscard]] Sidebar& sidebar() const { return *m_sidebar; }
     [[nodiscard]] TitleBar& titleBar() const { return *m_titleBar; }
     [[nodiscard]] TabList& tabList() const { return *m_tabs; }
+    [[nodiscard]] TabPeek& tabPeek() const { return *m_peek; }
     [[nodiscard]] PopupMenu& mainMenu() const { return *m_menu; }
     [[nodiscard]] PopupMenu& paneMenu() const { return *m_paneMenu; }
     [[nodiscard]] const protocol::Layout& currentLayout() const { return m_layout; }
@@ -469,6 +471,9 @@ private:
     PopupMenu* m_paneMenu;
     SettingsStore* m_settings;
     SettingsBanner* m_settingsBanner;
+
+    // Created once the area gets screen updates (it must get them first).
+    TabPeek* m_peek = nullptr;
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<LayoutsWindow> m_layoutsWindow;
     QPointer<ButtonsWindow> m_buttonsWindow;

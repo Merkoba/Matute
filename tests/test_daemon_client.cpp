@@ -22,6 +22,7 @@
 #include "client/sidebar.h"
 #include "client/splitter.h"
 #include "client/tab_list.h"
+#include "client/tab_peek.h"
 #include "client/terminal_area.h"
 #include "client/terminal_view.h"
 #include "client/theme.h"
@@ -237,6 +238,14 @@ void setStickyFilter(bool on)
     matute::client::theme::setSettings(settings);
 }
 
+// Sets tabs.peek (off by default); after MainWindow::start.
+void setTabPeek(bool on)
+{
+    matute::config::Settings settings = matute::client::theme::settings();
+    settings.tabPeek = on;
+    matute::client::theme::setSettings(settings);
+}
+
 // Sets tabs.auto-collapse: whether the sidebar folds groups by itself.
 void setAutoCollapse(matute::client::TabList& tabs, bool on)
 {
@@ -297,6 +306,7 @@ private Q_SLOTS:
     void tabSelectionAndClose();
     void newTabPicker();
     void agentBadgesAndAttention();
+    void tabPeek();
     void focusedDoneIsAcknowledged();
     void stickyTabBell();
     void colorThemeMenuPreviews();
@@ -2688,6 +2698,73 @@ void TestDaemonClient::agentBadgesAndAttention()
     // SessionEnd: back to nothing.
     notify(second, "none");
     QTRY_VERIFY_WITH_TIMEOUT(!tabs.isAnimating(), 5000);
+    shutdownDaemon(window.daemon());
+}
+
+// The tab peek against a real daemon: resting on another tab's row opens the
+// card on its pane after the delay, the card follows that pane's output
+// though its tab isn't shown, and a click on it goes there.
+void TestDaemonClient::tabPeek()
+{
+    using matute::client::Action;
+    using matute::client::TabList;
+    using matute::client::TabPeek;
+    using matute::protocol::PaneId;
+    using matute::protocol::TabId;
+
+    matute::client::MainWindow window;
+    window.resize(1000, 600);
+    window.show();
+    window.start();
+    QVERIFY(waitForFocusedView(window) != nullptr);
+    const auto& layout = window.currentLayout();
+    const auto& area = window.terminalArea();
+    TabList& tabs = window.tabList();
+    TabPeek& peek = window.tabPeek();
+    const PaneId first = area.focusedPane();
+    const TabId firstTab = layout.activeTab;
+    window.runAction(Action::NewTab);
+    QTRY_VERIFY_WITH_TIMEOUT(area.focusedPane() != first && area.focusedPane() != 0, 10000);
+    const TabId secondTab = layout.activeTab;
+
+    // Off by default: resting on a row does nothing.
+    Q_EMIT tabs.hoverChanged(firstTab, firstTab);
+    QTest::qWait(TabPeek::kOpenDelayMs + 150);
+    QCOMPARE(peek.pane(), PaneId{0});
+    Q_EMIT tabs.hoverChanged(0, 0);
+    setTabPeek(true);
+
+    // The tab you are on has nothing to peek at.
+    Q_EMIT tabs.hoverChanged(secondTab, secondTab);
+    QTest::qWait(TabPeek::kOpenDelayMs + 150);
+    QCOMPARE(peek.pane(), PaneId{0});
+
+    // The other tab's row opens the card, after the delay.
+    Q_EMIT tabs.hoverChanged(firstTab, firstTab);
+    QCOMPARE(peek.pane(), PaneId{0});
+    QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), first, 2000);
+    QVERIFY(peek.isVisible());
+
+    // Its pane's output arrives while the card is open (session.watch).
+    window.daemon().request(QStringLiteral("pane.send_text"), {{QStringLiteral("pane"), static_cast<qint64>(first)}, {QStringLiteral("text"), QStringLiteral("peeked\r")}});
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*area.viewFor(first)).contains(QStringLiteral("got:peeked")), 10000);
+
+    // Off the row it closes after a moment, and stops watching: output that
+    // comes now doesn't reach the hidden view.
+    Q_EMIT tabs.hoverChanged(0, 0);
+    QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), PaneId{0}, 2000);
+    QTest::qWait(100);
+    window.daemon().request(QStringLiteral("pane.send_text"), {{QStringLiteral("pane"), static_cast<qint64>(first)}, {QStringLiteral("text"), QStringLiteral("unseen\r")}});
+    QTest::qWait(500);
+    QVERIFY(!screenText(*area.viewFor(first)).contains(QStringLiteral("got:unseen")));
+
+    // A click on the card goes to its pane and closes it.
+    Q_EMIT tabs.hoverChanged(firstTab, firstTab);
+    QTRY_COMPARE_WITH_TIMEOUT(peek.pane(), first, 2000);
+    QTest::mouseClick(&peek, Qt::LeftButton, {}, peek.rect().center());
+    QTRY_COMPARE_WITH_TIMEOUT(layout.activeTab, firstTab, 5000);
+    QCOMPARE(peek.pane(), PaneId{0});
+    setTabPeek(false);
     shutdownDaemon(window.daemon());
 }
 

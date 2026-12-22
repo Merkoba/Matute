@@ -1703,7 +1703,8 @@ bool TabList::event(QEvent* event)
         QString text;
         QRect zone;
 
-        if (index >= 0 && stateRect(rowRectAt(index)).contains(help->pos())) {
+        // With the peek on, its card says what the agent is doing.
+        if (index >= 0 && !theme::settings().tabPeek && stateRect(rowRectAt(index)).contains(help->pos())) {
             const protocol::TabLayout& tab = tabAt(index);
             const protocol::PaneId pane = rowUrgentPane(tab);
             text = pane != 0 ? agentSummary(m_panes.at(pane)) : QString();
@@ -1748,6 +1749,15 @@ void TabList::setHovered(protocol::TabId tab)
     }
 
     update();
+    const int index = indexOf(tab);
+
+    if (index < 0) {
+        Q_EMIT hoverChanged(0, 0);
+        return;
+    }
+
+    const protocol::TabLayout& row = tabAt(index);
+    Q_EMIT hoverChanged(row.id, foldedSubtabs(row) > 0 ? foldedRowTarget(row) : row.id);
 }
 
 void TabList::enterEvent(QEnterEvent* event)
@@ -1778,6 +1788,10 @@ void TabList::mousePressEvent(QMouseEvent* event)
 
     const protocol::TabId tab = tabAt(index).id;
     const Qt::KeyboardModifiers modifiers = event->modifiers();
+
+    // A click goes somewhere (or drags, or opens a menu): no peek until the
+    // pointer rests on another row.
+    Q_EMIT hoverChanged(0, 0);
 
     if (event->button() == Qt::LeftButton && !onRowButton(tab, position) && modifiers.testFlag(Qt::ShiftModifier)) {
         selectRange(tab);

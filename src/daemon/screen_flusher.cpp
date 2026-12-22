@@ -46,6 +46,7 @@ void ScreenFlusher::addClient(ClientConnection* client, bool binary, Follow foll
     entry->binary = binary;
     entry->follow = follow;
     entry->panes.clear();
+    entry->watched.clear();
     entry->visible = follow == Follow::ActiveTab ? activeTabPanes() : std::set<protocol::PaneId>();
 
     for (const protocol::PaneId pane : entry->visible) {
@@ -71,20 +72,36 @@ void ScreenFlusher::watch(const ClientConnection* client, const std::set<protoco
 {
     Client* entry = findClient(client);
 
-    if (entry == nullptr || entry->follow != Follow::Watched) {
+    if (entry == nullptr) {
         return;
     }
 
-    // What it has of the panes it stops watching is of no use once it
-    // watches them again: that starts with a full snapshot.
-    std::erase_if(entry->panes, [&panes](const auto& item) {
-        return !panes.contains(item.first);
-    });
+    entry->watched = panes;
 
-    entry->visible = panes;
+    if (entry->follow == Follow::Watched) {
+        // What it has of the panes it stops watching is of no use once it
+        // watches them again: that starts with a full snapshot.
+        std::erase_if(entry->panes, [&panes](const auto& item) {
+            return !panes.contains(item.first);
+        });
 
-    for (const protocol::PaneId pane : panes) {
-        requireFull(*entry, pane);
+        entry->visible = panes;
+
+        for (const protocol::PaneId pane : panes) {
+            requireFull(*entry, pane);
+        }
+    } else {
+        // The GUI keeps the screens of panes it stops seeing (their views
+        // stay), so only a pane it wasn't seeing needs a full snapshot.
+        const std::set<protocol::PaneId> visible = followedPanes(*entry);
+
+        for (const protocol::PaneId pane : visible) {
+            if (!entry->visible.contains(pane)) {
+                requireFull(*entry, pane);
+            }
+        }
+
+        entry->visible = visible;
     }
 
     // The answer to session.watch must reach the client before the snapshots.
@@ -120,6 +137,7 @@ void ScreenFlusher::paneRemoved(protocol::PaneId pane)
     m_panes.erase(pane);
 
     for (Client& client : m_clients) {
+        client.watched.erase(pane);
         client.visible.erase(pane);
         client.panes.erase(pane);
     }
@@ -127,13 +145,14 @@ void ScreenFlusher::paneRemoved(protocol::PaneId pane)
 
 void ScreenFlusher::updateVisibility()
 {
-    const std::set<protocol::PaneId> visible = activeTabPanes();
     bool newlyVisible = false;
 
     for (Client& client : m_clients) {
         if (client.follow != Follow::ActiveTab) {
             continue;
         }
+
+        const std::set<protocol::PaneId> visible = followedPanes(client);
 
         for (const protocol::PaneId pane : visible) {
             if (!client.visible.contains(pane)) {
@@ -209,6 +228,13 @@ std::set<protocol::PaneId> ScreenFlusher::activeTabPanes() const
 {
     const std::vector<protocol::PaneId> panes = m_session.panesOfTab(m_session.activeTab());
     return {panes.begin(), panes.end()};
+}
+
+std::set<protocol::PaneId> ScreenFlusher::followedPanes(const Client& client) const
+{
+    std::set<protocol::PaneId> panes = activeTabPanes();
+    panes.insert(client.watched.begin(), client.watched.end());
+    return panes;
 }
 
 bool ScreenFlusher::heldNow(const PaneState& state) const

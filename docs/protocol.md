@@ -215,7 +215,7 @@ they attach again and get the new one. Off until a client says otherwise;
 daemons from before it ignore the field and send no `read_only` (absent
 means input is taken).
 
-### `session.watch` (mirror → daemon, request)
+### `session.watch` (mirror / gui → daemon, request)
 
 ```jsonc
 params: {"panes": [12]}            // at most 64 ids; [] stops the updates
@@ -227,7 +227,14 @@ the previous list. Each named pane's next update is a full snapshot, also
 when it was watched already (a mirror asks again to start over); it follows
 the response. An unknown
 pane fails with `-32003` and leaves the list as it was; a connection that
-isn't a mirror gets `-32005`. A watched pane that closes just drops out.
+is neither a mirror nor the attached GUI gets `-32005`. A watched pane that
+closes just drops out.
+
+The GUI uses it for its tab peek: it is sent the named panes on top of the
+active tab's, at the GUI's pace, and a full snapshot only of a pane it
+wasn't being sent already (it keeps the screens of the panes it stops
+being sent). An attach starts with none. Daemons before 2.5 answer the GUI
+`-32005` (the protocol version didn't change, §7).
 
 ### `session.configure` (gui / ctl → daemon, request)
 

@@ -282,6 +282,14 @@ After them it walks the tabs as usual. A filter hiding such a tab is
 cleared; with `tabs.sticky-filter = true` Go Back stays among the tabs
 shown.
 
+**Peek**: rest the pointer on a tab in the sidebar and a card opens
+beside it, pointing at the row, with the bottom of that tab's pane, live.
+You can read what an agent is asking, or how a build is going, without
+leaving the tab you are on. It shows the pane the tab's ring is about
+(an agent waiting, working or done), else the tab's focused pane. Moving
+down the list switches the card from tab to tab; click the card to go
+there. It is off by default: turn it on with `tabs.peek = true`.
+
 **Commands**: when the shell marks its prompts (see below), **Previous
 Command** marks the last command you ran in the pane (its prompt line
 lights up), and pressing it again goes to the one before, scrolling there
@@ -699,6 +707,15 @@ tabs):
 tabs.auto-collapse = true
 ```
 
+To peek at a tab by resting the pointer on it (see
+[Using the GUI](#using-the-gui)), and to pick the card's size (`small`,
+`medium`, the default, or `large`):
+
+```toml
+tabs.peek = true
+tabs.peek-size = "large"
+```
+
 Each tab has a small colored icon in front of its name, to find it at a
 glance. The icon comes from the tab's own name, or from the last part of its
 directory while the name is automatic. A word it recognizes gets a symbol;
@@ -1056,7 +1073,8 @@ ring when it needs your input (and an amber line on top of that pane when the
 tab is split), a green ring when it is done. With `tabs.icons = false` the
 same states get a slot of their own: a spinner, a pulsing amber dot and a
 green check. A tab shows the most urgent state of its panes; hover the icon
-for the agent's message. The green ring stays until you are on the pane:
+for the agent's message (with `tabs.peek = true`, rest the pointer on the
+tab to peek at the agent's pane, message included). The green ring stays until you are on the pane:
 an agent that finishes in the pane you are on, with Matute's window active,
 shows no ring at all; one that finishes elsewhere (another tab, the other
 side of a split, or while you are in another window) keeps it until you go

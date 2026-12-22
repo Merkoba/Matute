@@ -59,7 +59,7 @@ QString agentSummary(const PaneInfo& pane);
 // The vertical tab list in the sidebar, painted as one widget (rows of
 // theme::kTabRowHeight). A row shows a fixed state slot with the most urgent
 // agent state of its panes (spinner: working, pulsing amber dot:
-// needs_input, green check: done; tooltip with the agent's message; the
+// needs_input, green check: done; tooltip with the agent's message while tabs.peek is off; the
 // animations run only while the window is visible; with tabs.icons on the
 // slot goes away and the state is a ring around the icon), the tab name with a
 // muted pane count when split (hidden with tabs.pane-count off), the
@@ -219,6 +219,11 @@ Q_SIGNALS:
     // The tabs shown may have changed (a new layout, filter, pane state or
     // bell); also sent when the layout changed and they did not.
     void visibleTabsChanged();
+
+    // The pointer rests on another row (row 0: on none, or a press or drag
+    // started). target is the tab the row leads to: the row's own, or for a
+    // folded group the tab a click on it would open. The tab peek follows it.
+    void hoverChanged(matute::protocol::TabId row, matute::protocol::TabId target);
 
     // A tab was picked while filtering and tabs.sticky-filter is off: the
     // filter field should clear (which comes back through setFilter).

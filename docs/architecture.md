@@ -367,7 +367,9 @@ for at most 1 s.
 accumulate pending state but are not
 sent until their tab becomes visible (then they go out as a full snapshot).
 A mirror is sent the panes it named with `session.watch` instead, whatever
-tab they are in (a full snapshot each time it names them).
+tab they are in (a full snapshot each time it names them). The GUI may name
+panes too (the tab peek, one pane while its card is open): it is sent them
+as well as the active tab's.
 Metadata (title, cwd, agent state, bell) is sent for all panes regardless.
 A program can produce it as fast as it prints (a title or a bell in a
 loop), so it is coalesced too: the first change goes out at once, then a

@@ -5,6 +5,19 @@ were written up afterwards from the commit history.
 
 ## 2.5.0 (unreleased)
 
+### Added
+
+- **Tab peek**: rest the pointer on a tab in the sidebar and a card opens
+  beside it, its arrow on the row, showing the bottom of that tab's pane
+  live: what an agent is asking, how a build is going, without leaving
+  the tab you are on. It shows the pane the tab's ring is about, else the
+  focused one; a click on the card goes there. Off by default
+  (`tabs.peek = true`); `tabs.peek-size` picks `small`, `medium` or
+  `large`. While it is on, the agent's tooltip on the row gives way to
+  the card. The GUI may now send `session.watch` too, for panes it wants on
+  top of the active tab's (protocol unchanged; an older daemon refuses
+  it, and the card then shows the pane as it was last seen).
+
 ### Fixed
 
 - **Shift+click ranges start from the active tab**: after going to another

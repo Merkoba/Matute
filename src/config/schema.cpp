@@ -310,6 +310,23 @@ constexpr std::array kSpecs = {
                "from its directory while the name is automatic. Right-click a tab to pick its color. false "
                "hides the icons."_L1,
     },
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "peek"_L1,
+        .field = &Settings::tabPeek,
+        .doc = "Rest the pointer on a tab in the sidebar to peek at it: a card beside the sidebar shows the "
+               "bottom of its pane, live, without leaving the tab you are on (the pane that needs you when an "
+               "agent waits, else the tab's focused one). Click the card to go there. Off by default."_L1,
+    },
+    SettingSpec{
+        .table = "tabs"_L1,
+        .key = "peek-size"_L1,
+        .field = &Settings::tabPeekSize,
+        .choices = kTabPeekSizes,
+        .doc = "How big the tab peek's card is (tabs.peek): \"small\" shows 12 rows of 70 columns, "
+               "\"medium\" 20 rows of 100 and \"large\" 30 rows of 140, or what of it fits in the window. "
+               "A wider pane is cut on the right."_L1,
+    },
     // [panes]
     SettingSpec{
         .table = "panes"_L1,

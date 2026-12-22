@@ -67,6 +67,8 @@ add_library(matute_client STATIC
     tab_badge.h
     tab_list.cpp
     tab_list.h
+    tab_peek.cpp
+    tab_peek.h
     terminal_area.cpp
     terminal_area.h
     terminal_renderer.cpp

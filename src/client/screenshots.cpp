@@ -24,6 +24,7 @@
 #include "client/settings_window.h"
 #include "client/shortcuts.h"
 #include "client/tab_list.h"
+#include "client/tab_peek.h"
 #include "client/screen_model.h"
 #include "client/sidebar.h"
 #include "client/terminal_area.h"
@@ -283,6 +284,49 @@ void fillViews(MainWindow& window, const protocol::Layout& layout, std::uint32_t
     QCoreApplication::processEvents();
 }
 
+// An agent asking for permission at the bottom of its pane (the tab peek's
+// sample), on a grid of `cols` columns.
+protocol::ScreenUpdate peekScreen(std::uint16_t cols)
+{
+    protocol::ScreenUpdate update;
+    update.full = true;
+    update.cols = cols;
+    update.rows = 30;
+    update.colors = protocol::ScreenColors{rgb(theme::settings().foreground), rgb(theme::settings().background), std::nullopt};
+    update.cursor.visible = false;
+    std::uint32_t y = 0;
+    const QString rule = QString(cols - 2, QChar(0x2500));
+
+    // A box row: the text, padded to the box's width.
+    const auto boxed = [&update, cols](std::uint32_t row, const QString& text, const Style& style = {}) {
+        LineBuilder line(update, row);
+        line.text(QStringLiteral("\u2502 "), fg(8)).text(text, style);
+        line.gap(cols - 3 - static_cast<int>(text.size()));
+        line.text(QStringLiteral("\u2502"), fg(8));
+        line.finish();
+    };
+
+    LineBuilder(update, y++).text(QStringLiteral("\u25CF "), fg(2)).text(QStringLiteral("Read"), fg(15, flag::kBold)).text(QStringLiteral("(src/daemon/screen_flusher.cpp)")).finish();
+    LineBuilder(update, y++).text(QStringLiteral("  \u23BF  Read 341 lines"), fg(8)).finish();
+    ++y;
+    LineBuilder(update, y++).text(QStringLiteral("\u25CF "), fg(2)).text(QStringLiteral("Update"), fg(15, flag::kBold)).text(QStringLiteral("(src/daemon/screen_flusher.cpp)")).finish();
+    LineBuilder(update, y++).text(QStringLiteral("  \u23BF  1 addition, 1 removal"), fg(8)).finish();
+    LineBuilder(update, y++).text(QStringLiteral("      84   "), fg(8)).text(QStringLiteral("    Client* entry = findClient(client);")).finish();
+    LineBuilder(update, y++).text(QStringLiteral("      85 - "), fg(1)).text(QStringLiteral("    if (entry == nullptr || entry->follow != Follow::Watched) {"), bg(Rgb{0x4a, 0x22, 0x26})).finish();
+    LineBuilder(update, y++).text(QStringLiteral("      85 + "), fg(2)).text(QStringLiteral("    if (entry == nullptr) {"), bg(Rgb{0x1f, 0x3d, 0x2a})).finish();
+    LineBuilder(update, y++).text(QStringLiteral("      86   "), fg(8)).text(QStringLiteral("        return;")).finish();
+    ++y;
+    LineBuilder(update, y++).text(QStringLiteral("\u256D") + rule + QStringLiteral("\u256E"), fg(8)).finish();
+    boxed(y++, QStringLiteral("Edit file"), fg(12, flag::kBold));
+    boxed(y++, QString());
+    boxed(y++, QStringLiteral("Do you want to make this edit to screen_flusher.cpp?"));
+    boxed(y++, QStringLiteral("\u276F 1. Yes"), fg(12));
+    boxed(y++, QStringLiteral("  2. Yes, allow all edits during this session"));
+    boxed(y++, QStringLiteral("  3. No, and say what to do differently (esc)"));
+    LineBuilder(update, y++).text(QStringLiteral("\u2570") + rule + QStringLiteral("\u256F"), fg(8)).finish();
+    return update;
+}
+
 // The main window with a canned session (no daemon), at 1x: the terminal
 // views keep their own backing images at the screen's scale.
 int renderWindowScreenshots(const QString& dir, bool light)
@@ -444,6 +488,51 @@ int renderWindowScreenshots(const QString& dir, bool light)
     failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-agents-1x.png"));
     failures += saveImage(grabWidget(window.sidebar(), 2.0), dir + QStringLiteral("/sidebar-agents-2x.png"));
     failures += saveImage(grabWidget(window.titleBar(), 2.0), dir + QStringLiteral("/titlebar-agents-2x.png"));
+
+    // The tab peek (tabs.peek on): the pointer on tab 3, whose agent asks
+    // for permission.
+    {
+        const config::Settings previous = theme::settings();
+        config::Settings withPeek = previous;
+        withPeek.tabPeek = true;
+        theme::setSettings(withPeek);
+
+        if (TerminalView* view = window.terminalArea().viewFor(3)) {
+            protocol::ScreenUpdate update = peekScreen(78);
+            update.pane = 3;
+            view->applyUpdate(update);
+        }
+
+        QList<QJsonObject> asking = agentPanes;
+        asking[2] = sampleMeta(3, QStringLiteral("claude"), home, protocol::AgentState::NeedsInput, QStringLiteral("Permission: Edit"));
+        window.preview(layout, asking);
+        window.tabPeek().showFor(3, 3);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-1x.png"));
+        failures += saveImage(grabWidget(window, 2.0), dir + QStringLiteral("/window-peek-2x.png"));
+
+        // The last tab: the same card, with its arrow lower down its edge.
+        if (TerminalView* view = window.terminalArea().viewFor(4)) {
+            protocol::ScreenUpdate update = peekScreen(78);
+            update.pane = 4;
+            view->applyUpdate(update);
+        }
+
+        window.tabPeek().showFor(4, 4);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-low-1x.png"));
+
+        // tabs.peek-size = "small", on the same tab.
+        config::Settings small = withPeek;
+        small.tabPeekSize = QStringLiteral("small");
+        theme::setSettings(small);
+        window.tabPeek().showFor(4, 4);
+        QCoreApplication::processEvents();
+        failures += saveImage(grabWidget(window, 1.0), dir + QStringLiteral("/window-peek-small-1x.png"));
+        theme::setSettings(previous);
+        window.tabPeek().dismiss();
+        window.preview(layout, agentPanes);
+    }
 
     // Buttons of the user's own (interface.buttons) after two of the
     // default ones.

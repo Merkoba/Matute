@@ -116,6 +116,7 @@ src/client/   (library matute_client + executable matute; links matute_ctl)
   tab_list              TabList: painted tab rows, subtab groups and folding, agent state, filter,
                         selection, drag, rename, context menu.
   tab_badge             The icon and color a tab shows.
+  tab_peek              TabPeek: the card beside the sidebar showing a hovered tab's pane live (tabs.peek).
   action_buttons        ActionButtons: interface.buttons as icon buttons (title bar and sidebar header).
   terminal_area         TerminalArea: a page per tab, splitter trees built from the layout, zoom,
                         divider moves, pane drop zones, the shared background.
@@ -193,7 +194,7 @@ Callers: C = GUI, T = matutectl, W = matute-web (a mirror relaying a browser).
   hello               C/T/W  Server::handleHello                  DaemonClient::onConnected, RpcClient::connect, WebSession
   session.attach      C      Server::handleAttach -> applySessionSettings   DaemonClient::onConnected
   session.attach      W      {"mirror"} -> Server::attachMirror   WebSession::handleDaemonFrame
-  session.watch       W      Server::handleWatch                  app.js selectPane
+  session.watch       C/W    Server::handleWatch                  TabPeek::watch, app.js selectPane
   session.configure   C/T    lambda -> applySessionSettings       MainWindow::applyUserSettings, matutectl web
   session.list        T      Server::handleList                   runList
   daemon.shutdown     C/T    lambda -> Server::shutdown           MainWindow::confirmQuitAll, runShutdown

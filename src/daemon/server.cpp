@@ -1098,8 +1098,9 @@ Server::Result Server::attachMirror(ClientConnection& connection, bool binary)
 
 Server::Result Server::handleWatch(ClientConnection& connection, const QJsonObject& params)
 {
-    if (!isMirror(connection)) {
-        return std::unexpected(RpcError::make(ErrorCode::NotAttached, QStringLiteral("session.watch is for mirrors: attach with \"mirror\" first")));
+    // The GUI watches the pane its tab peek shows, on top of the active tab's.
+    if (!isMirror(connection) && &connection != m_attached) {
+        return std::unexpected(RpcError::make(ErrorCode::NotAttached, QStringLiteral("session.watch needs an attached connection")));
     }
 
     const QJsonValue value = params.value(QLatin1String("panes"));

@@ -122,6 +122,8 @@ struct Settings {
     bool tabPaneCount = true;
     bool tabAutoCollapse = false;
     bool tabIcons = true;
+    bool tabPeek = false;
+    QString tabPeekSize = QStringLiteral("medium");
 
     // [panes]
     double unfocusedDim = 0.12;
@@ -206,6 +208,13 @@ inline constexpr std::array kTabBellModes = {
     QLatin1StringView("off"),
     QLatin1StringView("flash"),
     QLatin1StringView("sticky"),
+};
+
+// The tabs.peek-size values: the tab peek's card, small to large.
+inline constexpr std::array kTabPeekSizes = {
+    QLatin1StringView("small"),
+    QLatin1StringView("medium"),
+    QLatin1StringView("large"),
 };
 
 // The background.animation values: "off", "random" (one of the presets,
