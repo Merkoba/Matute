@@ -241,6 +241,7 @@ std::vector<HelpSection> helpSections()
         row(Action::PreviousSubtab),
         row(Action::NextSubtab),
         row(Action::ToggleGroup),
+        row(Action::CloseAllSubtabs),
     };
 
     addGroup(

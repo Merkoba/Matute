@@ -59,6 +59,7 @@ enum class Action {
     PreviousSubtab,
     NextSubtab,
     ToggleGroup,
+    CloseAllSubtabs,
 
     // GoToTab1..8 go to that tab, GoToLastTab to the last one; kept consecutive
     // (tabNumber relies on it).

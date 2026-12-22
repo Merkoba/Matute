@@ -219,7 +219,8 @@ Q_SIGNALS:
     // Middle-click: close without asking when nothing is running in it.
     void quickCloseRequested(protocol::TabId tab);
 
-    // "x" or the menu on a tab of a selection of two or more.
+    // "x" or the menu on a tab of a selection of two or more, or the menu's
+    // Close Subtabs on a group's tab (its subtabs).
     void closeSelectedRequested(const std::vector<protocol::TabId>& tabs);
 
     // The tabs shown may have changed (a new layout, filter, pane state or

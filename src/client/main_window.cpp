@@ -1660,6 +1660,9 @@ void MainWindow::runAction(Action action)
     case Action::ToggleGroup:
         toggleGroup();
         break;
+    case Action::CloseAllSubtabs:
+        closeAllSubtabs();
+        break;
     case Action::GoToTab1:
     case Action::GoToTab2:
     case Action::GoToTab3:
@@ -1817,6 +1820,27 @@ void MainWindow::toggleGroup()
     if (head != m_layout.tabs.end()) {
         m_daemon->request(method::kTabSetCollapsed, {{QStringLiteral("tab"), static_cast<qint64>(head->id)}, {QStringLiteral("collapsed"), !head->collapsed}});
     }
+}
+
+void MainWindow::closeAllSubtabs()
+{
+    std::vector<protocol::TabId> subtabs;
+
+    for (const protocol::TabLayout& tab : m_layout.tabs) {
+        if (tab.parent != 0) {
+            subtabs.push_back(tab.id);
+        }
+    }
+
+    if (subtabs.empty()) {
+        if (m_layout.activeTab != 0) {
+            m_tabs->flashBell(m_layout.activeTab);
+        }
+
+        return;
+    }
+
+    closeTabs(subtabs, theme::settings().confirmTabClose);
 }
 
 void MainWindow::newSubtab(protocol::TabId tab)
@@ -2391,6 +2415,16 @@ void MainWindow::openPaneContextMenu(protocol::PaneId pane, QPoint globalPositio
                     }
                 },
             .enabled = hasClipboard,
+        },
+        MenuItem{
+            .label = QStringLiteral("Find"),
+            .shortcut = shortcutText(Action::Find),
+            .run =
+                [target] {
+                    if (!target.isNull()) {
+                        target->openFind();
+                    }
+                },
         },
         MenuItem::line(),
         // The last command's, or scrolled back, those of the command at the

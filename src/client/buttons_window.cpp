@@ -385,7 +385,7 @@ QWidget* ButtonsWindow::buildBar()
                            .arg(theme::color(theme::kBgSidebar).name(), theme::color(theme::kBorder).name()));
 
     m_status->setWordWrap(true);
-    m_defaults->setToolTip(QStringLiteral("The buttons Matute starts with: Go Back, New Tab, Command Palette, Split Down and Split Right (nothing is written until Save)"));
+    m_defaults->setToolTip(QStringLiteral("The buttons Matute starts with: Go Back, New Tab, New Subtab, Split Down and Split Right (nothing is written until Save)"));
     m_revert->setToolTip(QStringLiteral("Back to the buttons of the file"));
     m_save->setToolTip(QStringLiteral("Save to config.toml and apply  Ctrl+S"));
     auto* layout = new QHBoxLayout(bar);

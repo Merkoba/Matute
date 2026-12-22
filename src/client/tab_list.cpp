@@ -120,6 +120,7 @@ enum class FilterMode : std::uint8_t {
     Split,
     Remote,
     Bell,
+    Groups,
 };
 
 struct FilterModeName {
@@ -138,6 +139,7 @@ constexpr std::array kFilterModes = {
     FilterModeName{.name = QLatin1StringView("split"), .mode = FilterMode::Split},
     FilterModeName{.name = QLatin1StringView("remote"), .mode = FilterMode::Remote},
     FilterModeName{.name = QLatin1StringView("bell"), .mode = FilterMode::Bell},
+    FilterModeName{.name = QLatin1StringView("groups"), .mode = FilterMode::Groups},
 };
 
 // The mode `name` (the word after ">", possibly still being typed) stands
@@ -170,14 +172,21 @@ bool stateMatchesMode(protocol::AgentState state, FilterMode mode)
     case FilterMode::Split:
     case FilterMode::Remote:
     case FilterMode::Bell:
+    case FilterMode::Groups:
         return false;
     }
 
     return false;
 }
 
-// Whether `mode` keeps the tab (every mode but Bell, which the list itself
-// answers from its sticky bells). The agent modes look at every pane, not
+// Whether `tab` belongs to a group: it is a subtab, or a tab with subtabs.
+bool inGroup(const protocol::TabLayout& tab, const std::vector<protocol::TabLayout>& tabs)
+{
+    return tab.parent != 0 || std::ranges::contains(tabs, tab.id, &protocol::TabLayout::parent);
+}
+
+// Whether `mode` keeps the tab (every mode but Bell and Groups, which the
+// list itself answers from its sticky bells and its tabs). The agent modes look at every pane, not
 // just the one whose state the row shows: a tab with one agent done and
 // another still working is in both ">done" and ">working".
 bool tabMatchesMode(const protocol::TabLayout& tab, const std::map<protocol::PaneId, PaneInfo>& panes, FilterMode mode)
@@ -544,8 +553,20 @@ void TabList::applyFilter()
             continue;
         }
 
-        if (mode && !(*mode == FilterMode::Bell ? m_bells.contains(tab.id) : tabMatchesMode(tab, m_panes, *mode))) {
-            continue;
+        if (mode) {
+            bool keeps = false;
+
+            if (*mode == FilterMode::Bell) {
+                keeps = m_bells.contains(tab.id);
+            } else if (*mode == FilterMode::Groups) {
+                keeps = inGroup(tab, m_layout.tabs);
+            } else {
+                keeps = tabMatchesMode(tab, m_panes, *mode);
+            }
+
+            if (!keeps) {
+                continue;
+            }
         }
 
         if (words.isEmpty() || matchesFilter(tab, words)) {
@@ -2293,6 +2314,27 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
     // into its rows), or the tab.
     const std::size_t closing = inMultiSelection(tab) ? withFolded(selectedTabs()).size() : 1;
     items.push_back(MenuItem::line());
+
+    // A group's tab can close its subtabs and stay (one confirmation for
+    // all of them, like a selection's).
+    if (grouped && !subtab) {
+        std::vector<protocol::TabId> subtabs;
+
+        for (const protocol::TabLayout& other : m_layout.tabs) {
+            if (other.parent == tab) {
+                subtabs.push_back(other.id);
+            }
+        }
+
+        items.push_back(MenuItem{
+            .label = subtabs.size() == 1 ? QStringLiteral("Close Subtab") : QStringLiteral("Close %1 Subtabs").arg(subtabs.size()),
+            .run =
+                [this, subtabs] {
+                    Q_EMIT closeSelectedRequested(subtabs);
+                },
+            .destructive = true,
+        });
+    }
 
     items.push_back(MenuItem{
         .label = closing > 1 ? QStringLiteral("Close %1 Tabs").arg(closing) : QStringLiteral("Close Tab"),

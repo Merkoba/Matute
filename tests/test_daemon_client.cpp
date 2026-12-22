@@ -1925,6 +1925,11 @@ void verifySubtabMovesAndBell(matute::client::MainWindow& window, const SubtabGr
     tabs.setFilter({});
     QVERIFY(tabs.rowRect(group.a2).isNull());
 
+    // ">groups" keeps the group's tabs and leaves B, a tab alone.
+    tabs.setFilter(QStringLiteral(">groups"));
+    QCOMPARE(tabs.visibleTabs(), (std::vector<TabId>{group.a, group.a2, group.a1}));
+    tabs.setFilter({});
+
     // A bell in a folded subtab shows on the group's row, and a click on
     // the row goes to that subtab rather than the tab used last.
     QCOMPARE(tabs.groupTarget(group.a), group.a);

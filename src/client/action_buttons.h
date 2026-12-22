@@ -21,7 +21,7 @@ class IconButton;
 QString buttonCommandLabel(const QString& command);
 
 // The window's buttons, as icon buttons: the settings' interface.buttons,
-// which by default are Go Back, New Tab, Command Palette, Split Down and
+// which by default are Go Back, New Tab, New Subtab, Split Down and
 // Split Right. None is built in: a settings file that lists buttons shows
 // those and no others. They sit right of the main menu button: in the title
 // bar, or with interface.titlebar off at the top of the sidebar. MainWindow

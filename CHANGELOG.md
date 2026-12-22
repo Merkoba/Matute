@@ -20,6 +20,17 @@ were written up afterwards from the commit history.
   top of the active tab's (protocol unchanged; an older daemon refuses
   it, and the card then shows the pane as it was last seen).
 
+- **Find in the pane menu**: a right click on a pane offers Find, under
+  Copy and Paste, so the find bar no longer needs a key binding or the
+  palette.
+- **New Subtab button**: the default title bar buttons gain New Subtab
+  (an S), after New Tab, and drop Command Palette (still in the main menu,
+  or on a key you bind). A file that lists its own `interface.buttons` keeps them.
+- **Close Subtabs**: the right-click menu of a group's tab can close its
+  subtabs (after one confirmation) and keep the tab. **Close All Subtabs**
+  (`close-all-subtabs`, in the palette or on a key you bind) closes the
+  subtabs of every group at once.
+
 ### Fixed
 
 - **Shift+click ranges start from the active tab**: after going to another

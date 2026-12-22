@@ -307,6 +307,11 @@ private:
     // sidebar (tab.set_collapsed).
     void toggleGroup();
 
+    // Action::CloseAllSubtabs: the subtabs of every group, after one
+    // confirmation (see closeTabs); the row of the active tab flashes when
+    // there are none.
+    void closeAllSubtabs();
+
     // Action::NewSubtab, the tab menu's New Subtab: a subtab in `tab`'s
     // group, in the directory of `tab`'s focused pane.
     void newSubtab(protocol::TabId tab);

@@ -70,6 +70,7 @@ constexpr std::array kFilterChoices = {
     FilterChoice{.label = QLatin1StringView("Agents"), .mode = QLatin1StringView("agents")},
     FilterChoice{.label = {}, .mode = {}},
     FilterChoice{.label = QLatin1StringView("Split"), .mode = QLatin1StringView("split")},
+    FilterChoice{.label = QLatin1StringView("Groups"), .mode = QLatin1StringView("groups")},
     FilterChoice{.label = QLatin1StringView("Remote"), .mode = QLatin1StringView("remote")},
     FilterChoice{.label = QLatin1StringView("Bell"), .mode = QLatin1StringView("bell")},
 };

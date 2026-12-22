@@ -95,6 +95,13 @@ constexpr std::array kActions = {
         .defaultKey = {},
         .doc = "Folds the subtabs of the active tab's group into one row in the sidebar, or shows them again. Does nothing with tabs.auto-collapse on."_L1,
     },
+    ActionSpec{
+        .action = Action::CloseAllSubtabs,
+        .name = "close-all-subtabs"_L1,
+        .label = "Close All Subtabs"_L1,
+        .defaultKey = {},
+        .doc = "Closes the subtabs of every group after one confirmation; their tabs stay."_L1,
+    },
     ActionSpec{.action = Action::GoToTab1, .name = "go-to-tab-1"_L1, .label = "Go to Tab 1"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{.action = Action::GoToTab2, .name = "go-to-tab-2"_L1, .label = "Go to Tab 2"_L1, .defaultKey = {}, .doc = {}},
     ActionSpec{.action = Action::GoToTab3, .name = "go-to-tab-3"_L1, .label = "Go to Tab 3"_L1, .defaultKey = {}, .doc = {}},
@@ -267,7 +274,7 @@ constexpr std::array kActions = {
         .label = "Command Palette"_L1,
         .defaultKey = {},
         .doc = "A list of every action, your tabs and your layouts to type into and run, with or without a "
-               "shortcut (also in the main menu and the title bar)."_L1,
+               "shortcut (also in the main menu)."_L1,
     },
     ActionSpec{
         .action = Action::ColorTheme,
@@ -297,7 +304,7 @@ constexpr std::array kActions = {
         .name = "shortcuts"_L1,
         .label = "Keyboard Shortcuts"_L1,
         .defaultKey = {},
-        .doc = "The card listing every shortcut (also in the main menu and the title bar)."_L1,
+        .doc = "The card listing every shortcut (also in the main menu)."_L1,
     },
 };
 

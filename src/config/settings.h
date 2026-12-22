@@ -40,7 +40,7 @@ struct Settings {
     std::vector<ButtonDefinition> buttons = {
         ButtonDefinition{.icon = QStringLiteral("cod-reply"), .kind = ButtonKind::Action, .command = QStringLiteral("go-back"), .enter = true, .middle = {}},
         ButtonDefinition{.icon = QStringLiteral("cod-add"), .kind = ButtonKind::Action, .command = QStringLiteral("new-tab"), .enter = true, .middle = {}},
-        ButtonDefinition{.icon = QStringLiteral("cod-list_selection"), .kind = ButtonKind::Action, .command = QStringLiteral("command-palette"), .enter = true, .middle = {}},
+        ButtonDefinition{.icon = QStringLiteral("md-alpha_s"), .kind = ButtonKind::Action, .command = QStringLiteral("new-subtab"), .enter = true, .middle = {}},
         ButtonDefinition{
             .icon = QStringLiteral("cod-split_vertical"),
             .kind = ButtonKind::Action,

@@ -320,7 +320,7 @@ no prompts to go to: these are for the shell's own history. The same goes
 for history restored after a restart, which comes back as plain text:
 only commands run since then can be marked.
 
-The **command palette** (the title bar's list button, **Command Palette…** in
+The **command palette** (**Command Palette…** in
 the main menu, or `command-palette` under `[keybindings]`) lists every action with its shortcut, your other tabs (`Go to Tab:
 api`) and your layouts (`New Tab: dev`). Type a few letters of any of its
 words, pick with Up and Down, run with Enter. It is the quick way to
@@ -354,7 +354,7 @@ and pull.
 without touching a file: add, reorder and remove buttons, pick each icon
 from the thousands in the icon picker, choose its command from a searchable
 list or type a shell command, and say what the middle click does. Nothing in
-the row is fixed: Go Back, New Tab, Command Palette and the two splits are
+the row is fixed: Go Back, New Tab, New Subtab and the two splits are
 just the buttons Matute starts with, so you can move them, swap their icons
 or drop the ones you never click. **Restore Defaults** brings them back, and
 saving them takes the setting out of the file again, so you keep getting
@@ -399,7 +399,7 @@ split (`2/3`, `2/3 · zoomed` while zoomed) and its agent status.
 
 Mouse: drag the title bar to move the window (double-click maximizes; the
 **Matute** button on its left opens the menu, the icons next to it are Go
-Back, New Tab, the Command Palette, Split Down and Split Right unless you chose other buttons, the buttons on its right
+Back, New Tab, New Subtab, Split Down and Split Right unless you chose other buttons, the buttons on its right
 minimize, maximize and close), the window edges to resize it, the sidebar's edge or
 a split divider to resize those (double-clicking the sidebar's edge restores
 its default width; double-clicking a split divider evens that split out again,
@@ -453,7 +453,11 @@ makes a subtab the tab of its group: the two trade places, and it takes the
 old tab's color and icon if it has none of its own. Closing a tab that has
 subtabs always asks first, whatever `tabs.confirm-close` says and even
 when nothing is running: **Close Group** closes it with its subtabs,
-**Close Only This Tab** leaves them, and the first subtab takes its place. A filter lists
+**Close Only This Tab** leaves them, and the first subtab takes its place.
+The menu of a group's tab also has **Close Subtabs**, which closes its
+subtabs after one confirmation and keeps the tab; **Close All Subtabs**
+(`close-all-subtabs`, in the palette or on a key you bind) does that for
+every group at once. A filter lists
 subtabs like any other tab.
 
 The tab you are on never drops out of the list under you: if it stops matching (opening a `>done` tab acknowledges it), it
@@ -462,11 +466,11 @@ starts with `>` picks tabs by what is going on in them instead: `>working`
 (an agent is working, the running ring), `>done` (an agent finished, the green ring),
 `>input` (an agent waits for you), `>tasks` (any of those three), `>idle`
 (an agent with nothing to do), `>agents` (any agent at all), `>split` (more
-than one pane), `>remote` (a pane on another machine) and `>bell` (an unread
+than one pane), `>groups` (tabs with subtabs, and those subtabs), `>remote` (a pane on another machine) and `>bell` (an unread
 bell). The first letters
 are enough (`>w`), more words narrow it further (`>tasks api`), and the list
 keeps up as agents start and finish. The button to the right of the field opens a
-menu of these filters (Working, Done, Needs Input, …, and Clear Filter). Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste,
+menu of these filters (Working, Done, Needs Input, …, and Clear Filter). Clicking a pane focuses it; right-clicking opens a pane menu (Copy, Paste, Find,
 Copy Command, Copy Command Output, Split, Zoom, Close; hold Shift over mouse-tracking apps), and Ctrl+clicking a
 URL opens it in your browser. The same goes for links a program attaches to
 its text (OSC 8, as `ls --hyperlink` and many tools do): holding Ctrl over

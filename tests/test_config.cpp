@@ -880,8 +880,8 @@ void TestConfig::customButtons()
         "shape = \"a | b\"\n"
     );
 
-    // Without the setting: Go Back, New Tab, Command Palette and the two
-    // splits, each an action with an icon the bundled font has.
+    // Without the setting: Go Back, New Tab, New Subtab and the two splits,
+    // each an action with an icon the bundled font has.
     const Settings defaults;
     QCOMPARE(defaults.buttons.size(), std::size_t{5});
     QCOMPARE(defaults.buttons.front().command, QStringLiteral("go-back"));

@@ -465,7 +465,7 @@ See `docs/protocol.md`.
 MainWindow (frameless QWidget)                        main_window.cpp
  ├─ TitleBar (interface.titlebar)                     title_bar.cpp
  │   ├─ AppHeader (app icon + "Matute" → main menu)
- │   ├─ ActionButtons: interface.buttons (default: Go Back | New Tab | Command Palette | Split Down | Split Right) (IconButton)  action_buttons.cpp
+ │   ├─ ActionButtons: interface.buttons (default: Go Back | New Tab | New Subtab | Split Down | Split Right) (IconButton)  action_buttons.cpp
  │   ├─ focused pane's title (centered)
  │   └─ minimize | maximize/restore | close
  ├─ Splitter (1px divider + invisible 6px grab strip)  splitter.cpp
@@ -836,7 +836,7 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 - The window's buttons (`interface.buttons`, `config/buttons.h`): a list of
   `{ icon, action | layout | run [, enter] [, middle = { the same } ] }` checked by `config_file.cpp` (a
   button that can't work is a warning and is left out). None is built in: the
-  setting's default is Go Back, New Tab, Command Palette, Split Down and
+  setting's default is Go Back, New Tab, New Subtab, Split Down and
   Split Right, and a file that lists buttons shows only those.
   `ActionButtons::setButtons` builds them (both sets; a bare `ActionButtons`
   starts with `theme::settings().buttons`) and gives some actions' buttons
