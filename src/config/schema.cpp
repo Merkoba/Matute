@@ -833,7 +833,9 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         "([\"ctrl+shift+t\", \"f2\"]) or \"\" for none. Modifiers: ctrl, alt, shift, super. Keys: a to z, 0 to 9, "
         "f1 to f24, punctuation as itself (\"ctrl+=\", \"ctrl+shift+?\"), left, right, up, down, home, end, pageup, "
         "pagedown, insert, delete, backspace, tab, enter, escape, space. A bound key never reaches the terminal, so "
-        "letters, digits and Enter need ctrl, alt or super. A key can run one action only. Applies at once.")
+        "letters, digits and Enter need ctrl, alt or super. A modifier written twice with a space (\"ctrl ctrl\", "
+        "\"shift shift\", \"alt alt\", \"super super\") is a double tap: the modifier pressed and released twice "
+        "quickly, with no other key in between. A key can run one action only. Applies at once.")
     );
 
     for (const ActionSpec& action : actionSpecs()) {
@@ -849,6 +851,21 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         entry.lastLine = static_cast<int>(lines.size()) - 1;
         entries.push_back(entry);
     }
+
+    // Custom shortcuts have no defaults: a commented-out example.
+    lines.append(QString());
+    appendComment(
+        lines,
+        QStringLiteral("Your own shortcuts: keys that type a shell command into the focused pane (run, with enter = false "
+        "to leave it at the prompt) or open a new tab with one of your layouts (layout). keys takes a key or a list, "
+        "like an action, and a key can run one thing only. \"Key Bindings…\" in the main menu edits these and the "
+        "actions' keys without writing them by hand.")
+    );
+    lines.append(QStringLiteral("# custom = ["));
+    lines.append(QStringLiteral("#     { keys = \"ctrl+alt+g\", run = \"git status\" },"));
+    lines.append(QStringLiteral("#     { keys = \"ctrl+alt+e\", run = \"nano \", enter = false },"));
+    lines.append(QStringLiteral("#     { keys = \"ctrl+alt+d\", layout = \"dev\" },"));
+    lines.append(QStringLiteral("# ]"));
 
     // Layouts have no defaults, so they are documented with a commented-out
     // example.

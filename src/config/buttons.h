@@ -10,6 +10,8 @@
 #include <optional>
 #include <vector>
 
+class QRegularExpression;
+
 namespace matute::config {
 
 // The user's own buttons after the window's action buttons
@@ -100,5 +102,11 @@ struct ButtonCompletion {
 };
 
 std::optional<ButtonCompletion> buttonCompletionAt(QStringView text, qsizetype position);
+
+// True if the line starting at lineStart is inside a list of inline tables
+// whose first line matches `opening` ("buttons = ["): it is that line, or
+// only lines of the list's tables, blank lines and comments lie between it
+// and that line. For completing values typed in such a list.
+bool insideInlineTableList(QStringView text, qsizetype lineStart, const QRegularExpression& opening);
 
 } // namespace matute::config

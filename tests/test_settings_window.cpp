@@ -7,6 +7,7 @@
 #include "client/code_editor.h"
 #include "client/controls.h"
 #include "client/icon_picker.h"
+#include "client/key_bindings_window.h"
 #include "client/layouts_window.h"
 #include "client/main_window.h"
 #include "client/overlay.h"
@@ -58,6 +59,7 @@ private Q_SLOTS:
     void lineCommands();
     void tabSymbolNamesComplete();
     void buttonsWindowEdits();
+    void keyBindingsWindowEdits();
     void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
     void restartSettingsAreNamedOnSave();
@@ -495,6 +497,131 @@ void TestSettingsWindow::buttonsWindowEdits()
     QTest::keyClick(&editor, Qt::Key_Return);
     QTest::keyClicks(&editor, QStringLiteral(", action = \"split-r"));
     QCOMPARE(editor.completionItems().front().insert, QStringLiteral("split-right"));
+}
+
+void TestSettingsWindow::keyBindingsWindowEdits()
+{
+    using config::Action;
+    using Kind = config::ButtonKind;
+    const QKeyCombination f2(Qt::NoModifier, Qt::Key_F2);
+    const QKeyCombination newTabKey(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_T);
+    write(QStringLiteral("# mine\nfont.size = 13\n\n[layouts.dev]\nshape = \"a | b\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    KeyBindingsWindow window(store);
+    window.show();
+    QVERIFY(!window.hasUnsavedChanges());
+    QCOMPARE(window.keysOf(Action::NewTab), config::defaultKeys(Action::NewTab));
+
+    // The search narrows the rows to the matching actions (by name or key).
+    QTest::keyClicks(&window.filterField(), QStringLiteral("split right"));
+    int shown = 0;
+
+    for (int row = 0; row < window.list().count(); ++row) {
+        shown += !window.list().item(row)->isHidden() && (window.list().item(row)->flags() & Qt::ItemIsSelectable) ? 1 : 0;
+    }
+
+    QCOMPARE(shown, 1);
+
+    // Keys match as shown or as the file writes them.
+    const auto shownRows = [&window] {
+        QStringList labels;
+
+        for (int row = 0; row < window.list().count(); ++row) {
+            const QListWidgetItem* item = window.list().item(row);
+
+            if (!item->isHidden() && (item->flags() & Qt::ItemIsSelectable)) {
+                labels.append(item->text());
+            }
+        }
+
+        return labels;
+    };
+
+    window.filterField().setText(QStringLiteral("shift+pagedown"));
+    QCOMPARE(shownRows(), QStringList{QStringLiteral("Scroll Page Down")});
+    window.filterField().setText(QStringLiteral("PgDn"));
+    QCOMPARE(shownRows(), QStringList{QStringLiteral("Scroll Page Down")});
+    window.filterField().clear();
+
+    // A key the terminal needs is refused; a free one is added.
+    window.selectAction(Action::SplitUp);
+    QVERIFY(!window.addKey(QKeyCombination(Qt::NoModifier, Qt::Key_A)));
+    QVERIFY(window.keysOf(Action::SplitUp).empty());
+    QVERIFY(window.addKey(f2));
+    QCOMPARE(window.keysOf(Action::SplitUp), std::vector{f2});
+
+    // A key another action has moves here, and the status says from where.
+    QVERIFY(window.addKey(newTabKey));
+    QVERIFY(window.keysOf(Action::NewTab).empty());
+    QVERIFY(window.status().contains(QStringLiteral("New Tab")));
+
+    // Reset to Default takes the default key back.
+    window.selectAction(Action::NewTab);
+    window.resetKeys();
+    QCOMPARE(window.keysOf(Action::NewTab), config::defaultKeys(Action::NewTab));
+    QCOMPARE(window.keysOf(Action::SplitUp), std::vector{f2});
+
+    // A shortcut of one's own: not saved without a key and a command.
+    window.addShortcut();
+    QCOMPARE(window.selectedShortcut(), std::optional(0));
+    QVERIFY(!window.save());
+    QVERIFY(window.status().contains(QStringLiteral("Shortcut 1")));
+    QTest::keyClicks(&window.shellField(), QStringLiteral("git status"));
+    QCOMPARE(window.shortcuts().front().command.command, QStringLiteral("git status"));
+
+    // Keys are recorded from the capture field: Ctrl+Alt+G.
+    window.startCapture();
+    QVERIFY(window.capture().isVisible());
+    QTest::keyClick(&window.capture(), Qt::Key_G, Qt::ControlModifier | Qt::AltModifier);
+    QVERIFY(!window.capture().isVisible());
+    QCOMPARE(window.shortcuts().front().keys, std::vector{QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_G)});
+
+    // Escape cancels a recording.
+    window.startCapture();
+    QTest::keyClick(&window.capture(), Qt::Key_Escape);
+    QVERIFY(!window.capture().isVisible());
+    QCOMPARE(window.shortcuts().front().keys.size(), std::size_t{1});
+
+    // Another opens a layout.
+    window.addShortcut();
+    window.setShortcutCommand(Kind::Layout, QStringLiteral("dev"));
+    QVERIFY(window.addKey(QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_D)));
+
+    // Saved: only what differs from the defaults is written, under [keybindings].
+    QVERIFY(window.save());
+    QVERIFY(!window.hasUnsavedChanges());
+    QCOMPARE(store.settings().keysFor(Action::SplitUp), std::vector{f2});
+    QCOMPARE(store.settings().customShortcuts.size(), std::size_t{2});
+    QCOMPARE(store.settings().customShortcuts.back().command.kind, Kind::Layout);
+    QVERIFY(read().startsWith(QStringLiteral("# mine\nfont.size = 13\n")));
+    QVERIFY(read().contains(QStringLiteral("[keybindings]\nsplit-up = \"f2\"\ncustom = [\n")));
+    QVERIFY(!read().contains(QStringLiteral("new-tab")));
+
+    // Removing and reverting.
+    window.selectShortcut(0);
+    window.removeShortcut();
+    QCOMPARE(window.shortcuts().size(), std::size_t{1});
+    window.revert();
+    QCOMPARE(window.shortcuts().size(), std::size_t{2});
+
+    // Restore Defaults: the actions' keys only; the shortcuts stay.
+    window.restoreDefaults();
+    QVERIFY(window.keysOf(Action::SplitUp).empty());
+    QCOMPARE(window.shortcuts().size(), std::size_t{2});
+    QVERIFY(window.save());
+    QVERIFY(!read().contains(QStringLiteral("split-up")));
+    QCOMPARE(store.settings().customShortcuts.size(), std::size_t{2});
+
+    // The settings editor completes a shortcut's layout from the file's layouts.
+    SettingsWindow settings(store);
+    settings.show();
+    CodeEditor& editor = settings.fileEditor();
+    editor.setPlainText(QStringLiteral("[layouts.dev]\nshape = \"a | b\"\n\n[keybindings]\ncustom = [\n"));
+    editor.moveCursor(QTextCursor::End);
+    QTest::keyClicks(&editor, QStringLiteral("{ keys = \"f8\", layout = \"d"));
+    QVERIFY(!editor.completionItems().empty());
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("dev"));
 }
 
 void TestSettingsWindow::ctrlSlashTogglesComments()

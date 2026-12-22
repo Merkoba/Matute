@@ -103,10 +103,29 @@ std::vector<CompletionItem> actionCompletions(const QString& typed)
     return starting;
 }
 
+// The file's layout ids that complete `typed`: those that start with it,
+// then those that only contain it.
+std::vector<CompletionItem> layoutCompletions(const QString& text, const QString& typed)
+{
+    std::vector<CompletionItem> starting;
+    std::vector<CompletionItem> containing;
+
+    for (const QString& id : config::layoutIdsIn(text)) {
+        if (id.startsWith(typed, Qt::CaseInsensitive)) {
+            starting.push_back(CompletionItem{.label = id, .insert = id});
+        } else if (id.contains(typed, Qt::CaseInsensitive)) {
+            containing.push_back(CompletionItem{.label = id, .insert = id});
+        }
+    }
+
+    starting.insert(starting.end(), std::make_move_iterator(containing.begin()), std::make_move_iterator(containing.end()));
+    return starting;
+}
+
 // The settings editor's completion: Nerd Font names for an icon being typed
-// (a [tabs.symbols] value, a layout's icon, a button's icon) and action
-// names for a button's action. Something typed first, unless asked with
-// Ctrl+Space.
+// (a [tabs.symbols] value, a layout's icon, a button's icon), action names
+// for a button's action, and the file's layouts for a custom shortcut's
+// layout. Something typed first, unless asked with Ctrl+Space.
 std::optional<Completion> settingsCompletion(const QString& text, int position, bool explicitly)
 {
     if (const auto symbol = config::tabSymbolCompletionAt(text, position)) {
@@ -115,6 +134,14 @@ std::optional<Completion> settingsCompletion(const QString& text, int position, 
         }
 
         return Completion{.start = static_cast<int>(symbol->start), .items = glyphCompletions(symbol->typed)};
+    }
+
+    if (const auto shortcut = config::customShortcutCompletionAt(text, position)) {
+        if (shortcut->typed.isEmpty() && !explicitly) {
+            return std::nullopt;
+        }
+
+        return Completion{.start = static_cast<int>(shortcut->start), .items = layoutCompletions(text, shortcut->typed)};
     }
 
     const auto button = config::buttonCompletionAt(text, position);

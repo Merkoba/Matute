@@ -322,7 +322,8 @@ only commands run since then can be marked.
 
 The **command palette** (**Command Palette…** in
 the main menu, or `command-palette` under `[keybindings]`) lists every action with its shortcut, your other tabs (`Go to Tab:
-api`) and your layouts (`New Tab: dev`). Type a few letters of any of its
+api`), your layouts (`New Tab: dev`) and the shell commands of your
+buttons and custom shortcuts (`Run: git status`). Type a few letters of any of its
 words, pick with Up and Down, run with Enter. It is the quick way to
 everything that has no key by default. The commands you ran last lead the
 list, the most recent first, so repeating one is the palette and Enter.
@@ -457,7 +458,7 @@ when nothing is running: **Close Group** closes it with its subtabs,
 The menu of a group's tab also has **Close Subtabs**, which closes its
 subtabs after one confirmation and keeps the tab; **Close All Subtabs**
 (`close-all-subtabs`, in the palette or on a key you bind) does that for
-every group at once. A filter lists
+every group at once. Both always ask, like closing a group. A filter lists
 subtabs like any other tab.
 
 The tab you are on never drops out of the list under you: if it stops matching (opening a `>done` tab acknowledges it), it
@@ -791,6 +792,14 @@ nix = "blue"
 
 #### Keyboard shortcuts
 
+**Key Bindings…** in the main menu (or the command palette, or the Edit
+button of the Keyboard Shortcuts card) does all of this without writing
+it by hand: pick an action, click Add Key and press the keys (or tap a
+modifier twice); a key another action had moves over, and keys the
+terminal needs are refused. **New Shortcut** there makes a key of your
+own that types a shell command into the focused pane or opens a new tab
+with one of your layouts.
+
 Every shortcut can be changed, removed or doubled up under `[keybindings]`;
 the Reference tab lists every action with its default key:
 
@@ -799,6 +808,7 @@ the Reference tab lists every action with its default key:
 rename-tab = "f2"                         # a single key
 split-left = ["ctrl+alt+left", "alt+h"]   # several keys
 close-pane = ""                           # no key (also [])
+command-palette = "ctrl ctrl"             # tap Ctrl twice
 ```
 
 Keys are modifiers (`ctrl`, `alt`, `shift`, `super`) and one key joined with
@@ -810,6 +820,29 @@ refuses keys that would stop you typing (`shift+a`, a bare `enter`) and a
 key that another action already has; free it there first (`new-tab = ""`),
 or swap the two. Bindings also work on non-Latin layouts: Ctrl+Shift+T is
 the key where T sits on a US keyboard.
+
+A modifier written twice with a space (`"ctrl ctrl"`, `"shift shift"`,
+`"alt alt"`, `"super super"`) is a double tap: press and release it twice
+quickly with nothing else in between. Holding it, using it in a chord
+(Ctrl+C Ctrl+C) or clicking in between doesn't count, and only the second
+tap of a run fires, so tapping on (like Sticky Keys' five Shifts) does
+nothing more. None are bound by default. Shift Shift is the easiest to set
+off by accident, and your desktop may take Super taps for itself.
+
+Your own shortcuts go in the same section, as `custom`: each has `keys`
+(one or a list, as above) and either `run` (typed into the focused pane,
+then Enter unless `enter = false`) or `layout` (a new tab with that
+layout; the settings editor completes your layouts' names there). A key
+still runs one thing only:
+
+```toml
+[keybindings]
+custom = [
+    { keys = "ctrl+alt+g", run = "git status" },
+    { keys = "ctrl+alt+e", run = "nano ", enter = false },
+    { keys = ["ctrl+alt+d", "shift shift"], layout = "dev" },
+]
+```
 
 #### Animated background
 

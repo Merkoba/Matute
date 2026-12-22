@@ -133,6 +133,9 @@ Q_SIGNALS:
     // view handles only Copy and Paste itself.
     void actionRequested(matute::client::Action action);
 
+    // A bound key of a custom shortcut ([keybindings] custom), by index.
+    void customShortcutRequested(int index);
+
     // The user clicked into this view (keyboard focus by mouse).
     void clickedToFocus(matute::protocol::PaneId pane);
 

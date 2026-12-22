@@ -9,9 +9,11 @@
 #include "client/background_switcher.h"
 #include "client/background_view.h"
 #include "client/buttons_window.h"
+#include "client/key_bindings_window.h"
 #include "client/command_palette.h"
 #include "client/icon_picker.h"
 #include "client/layouts_window.h"
+#include "client/modifier_taps.h"
 #include "client/notifier.h"
 #include "client/overlay.h"
 #include "client/popup_menu.h"
@@ -151,6 +153,7 @@ MainWindow::MainWindow(QWidget* parent)
     , m_tabs(new TabList(m_sidebar))
     , m_area(new TerminalArea(*m_daemon, m_splitter))
     , m_frame(new WindowFrame(this))
+    , m_taps(new ModifierTaps(this))
     , m_menu(new PopupMenu(this))
     , m_paneMenu(new PopupMenu(this))
     , m_settings(new SettingsStore(config::configFilePath(), this))
@@ -185,6 +188,15 @@ MainWindow::MainWindow(QWidget* parent)
 
     // The settings banner follows the terminal area's top-right corner.
     m_area->installEventFilter(this);
+
+    connect(m_taps, &ModifierTaps::doubleTapped, this, [this](Qt::Key key) {
+        if (const auto action = actionForDoubleTap(key)) {
+            runActionInFocus(*action);
+        } else if (const auto shortcut = customShortcutForDoubleTap(key)) {
+            runCustomShortcut(*shortcut);
+        }
+    });
+
     connect(m_settings, &SettingsStore::settingsChanged, this, &MainWindow::applyUserSettings);
     connect(m_settings, &SettingsStore::fileReloaded, this, &MainWindow::updateSettingsBanner);
 
@@ -292,6 +304,12 @@ MainWindow::MainWindow(QWidget* parent)
         closeTabs(tabs, theme::settings().confirmTabClose);
     });
 
+    // Closing every subtab of a group at once is too much to do unasked,
+    // whatever tabs.confirm-close says (closeTabs puts up a single card).
+    connect(m_tabs, &TabList::closeSubtabsRequested, this, [this](const std::vector<protocol::TabId>& tabs) {
+        closeTabs(tabs, true);
+    });
+
     connect(m_tabs, &TabList::renameRequested, this, [this](protocol::TabId tab, const QString& name) {
         m_daemon->request(method::kTabRename, tabParams(tab, {{QStringLiteral("name"), name}}));
     });
@@ -359,6 +377,7 @@ MainWindow::MainWindow(QWidget* parent)
     });
 
     connect(m_area, &TerminalArea::actionRequested, this, &MainWindow::runAction);
+    connect(m_area, &TerminalArea::customShortcutRequested, this, &MainWindow::runCustomShortcut);
     connect(m_area, &TerminalArea::closeRequested, this, &MainWindow::closePane);
     connect(m_area, &TerminalArea::zoomChanged, this, &MainWindow::updateTitle);
 
@@ -851,6 +870,21 @@ ButtonsWindow* MainWindow::buttonsWindow() const
     return m_buttonsWindow;
 }
 
+void MainWindow::openKeyBindings()
+{
+    if (m_keyBindingsWindow == nullptr) {
+        m_keyBindingsWindow = new KeyBindingsWindow(*m_settings, this);
+        m_keyBindingsWindow->setAttribute(Qt::WA_DeleteOnClose);
+    }
+
+    bringToFront(m_keyBindingsWindow);
+}
+
+KeyBindingsWindow* MainWindow::keyBindingsWindow() const
+{
+    return m_keyBindingsWindow;
+}
+
 void MainWindow::updateCustomButtons()
 {
     m_titleBar->actions().setButtons(theme::settings().buttons);
@@ -879,16 +913,29 @@ void MainWindow::runCustomButton(int index, bool middle)
 
     // A copy: running it may change the settings (and so the buttons).
     const config::ButtonDefinition definition = buttons.at(static_cast<std::size_t>(index));
-    const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
 
     // A middle click runs the button's middle command, if it has one.
-    const std::optional<config::ButtonCommand> chosen = middle ? definition.middle : definition.click();
+    if (const std::optional<config::ButtonCommand> chosen = middle ? definition.middle : definition.click()) {
+        runButtonCommand(*chosen);
+    }
+}
 
-    if (!chosen) {
+void MainWindow::runCustomShortcut(int index)
+{
+    const std::vector<config::CustomShortcut>& shortcuts = theme::settings().customShortcuts;
+
+    if (index < 0 || std::cmp_greater_equal(index, shortcuts.size())) {
         return;
     }
 
-    const config::ButtonCommand& button = *chosen;
+    // A copy, as for a button.
+    const config::ButtonCommand command = shortcuts.at(static_cast<std::size_t>(index)).command;
+    runButtonCommand(command);
+}
+
+void MainWindow::runButtonCommand(const config::ButtonCommand& button)
+{
+    const bool attached = m_preview || m_daemon->state() == DaemonClient::State::Attached;
 
     switch (button.kind) {
     case config::ButtonDefinition::Kind::Action:
@@ -1853,7 +1900,8 @@ void MainWindow::closeAllSubtabs()
         return;
     }
 
-    closeTabs(subtabs, theme::settings().confirmTabClose);
+    // Always asks, like the menu's Close Subtabs: one card for all of them.
+    closeTabs(subtabs, true);
 }
 
 void MainWindow::newSubtab(protocol::TabId tab)
@@ -2161,6 +2209,13 @@ void MainWindow::openMainMenu(bool animate)
                     openButtons();
                 },
         },
+        MenuItem{
+            .label = QStringLiteral("Key Bindings…"),
+            .run =
+                [this] {
+                    openKeyBindings();
+                },
+        },
         item(QStringLiteral("Settings…"), Action::Settings),
         item(QStringLiteral("Keyboard Shortcuts"), Action::Shortcuts),
         MenuItem::line(),
@@ -2317,6 +2372,32 @@ void MainWindow::openCommandPalette()
                     },
             });
         }
+
+        // And those of the custom shortcuts, with their key (their layouts
+        // are already there as New Tab rows).
+        const std::vector<config::CustomShortcut>& shortcuts = theme::settings().customShortcuts;
+
+        for (std::size_t i = 0; i < shortcuts.size(); ++i) {
+            const config::CustomShortcut& shortcut = shortcuts.at(i);
+
+            // A button that types the same is already a row.
+            const bool listed = std::ranges::any_of(buttons, [&shortcut](const config::ButtonDefinition& button) {
+                return button.kind == config::ButtonKind::Run && button.click() == shortcut.command;
+            });
+
+            if (shortcut.command.kind != config::ButtonKind::Run || listed || m_area->focusedPane() == 0) {
+                continue;
+            }
+
+            items.push_back(PaletteItem{
+                .label = QStringLiteral("Run: %1").arg(buttonCommandLabel(shortcut.command.command)),
+                .detail = shortcut.keys.empty() ? QStringLiteral("Shortcut") : config::displayKey(shortcut.keys.front()),
+                .run =
+                    [this, index = static_cast<int>(i)] {
+                        runCustomShortcut(index);
+                    },
+            });
+        }
     }
 
     items.push_back(PaletteItem{
@@ -2325,6 +2406,15 @@ void MainWindow::openCommandPalette()
         .run =
             [this] {
                 openButtons();
+            },
+    });
+
+    items.push_back(PaletteItem{
+        .label = QStringLiteral("Key Bindings\u2026"),
+        .detail = {},
+        .run =
+            [this] {
+                openKeyBindings();
             },
     });
 
@@ -2816,7 +2906,12 @@ void MainWindow::putWebAccessOnTailnet()
 
 void MainWindow::showShortcuts(bool animate)
 {
-    showOverlay(createShortcutsDialog(this), animate);
+    showOverlay(
+        createShortcutsDialog(this, [this] {
+            openKeyBindings();
+        }),
+        animate
+    );
 }
 
 void MainWindow::confirmQuitAll()
@@ -2908,11 +3003,26 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // Once per press, as in TerminalView.
+    if (const auto shortcut = customShortcutForKey(*event)) {
+        if (!event->isAutoRepeat()) {
+            runCustomShortcut(*shortcut);
+        }
+
+        return;
+    }
+
     QWidget::keyPressEvent(event);
 }
 
 bool MainWindow::event(QEvent* event)
 {
+    // Double taps are watched on the native window, which exists only once
+    // the window is shown and can be recreated.
+    if (event->type() == QEvent::Show || event->type() == QEvent::WinIdChange) {
+        m_taps->watch(windowHandle());
+    }
+
     // Coming back to the window: what is on screen now has been seen.
     if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
         withdrawSeenNotifications();
@@ -2922,7 +3032,7 @@ bool MainWindow::event(QEvent* event)
     // Bound keys must not be eaten by any Qt shortcut first.
     const auto* key = event->type() == QEvent::ShortcutOverride ? dynamic_cast<QKeyEvent*>(event) : nullptr;
 
-    if (key != nullptr && actionForKey(*key)) {
+    if (key != nullptr && isBoundKey(*key)) {
         event->accept();
         return true;
     }

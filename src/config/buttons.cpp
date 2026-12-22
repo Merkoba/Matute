@@ -9,14 +9,8 @@
 
 namespace matute::config {
 
-namespace {
-
-// True if the line starting at lineStart is inside the interface.buttons
-// list: it opens the list itself, or only button lines, blank lines and
-// comments lie between it and the line that does.
-bool insideButtonsList(QStringView text, qsizetype lineStart)
+bool insideInlineTableList(QStringView text, qsizetype lineStart, const QRegularExpression& opening)
 {
-    static const QRegularExpression opening(QStringLiteral(R"(^\s*(?:interface\s*\.\s*)?buttons\s*=\s*\[)"));
     qsizetype begin = lineStart;
     qsizetype end = text.indexOf(QLatin1Char('\n'), lineStart);
 
@@ -38,8 +32,6 @@ bool insideButtonsList(QStringView text, qsizetype lineStart)
         begin = text.left(end).lastIndexOf(QLatin1Char('\n')) + 1;
     }
 }
-
-} // namespace
 
 QLatin1StringView buttonKindKey(ButtonDefinition::Kind kind)
 {
@@ -98,7 +90,10 @@ std::optional<ButtonCompletion> buttonCompletionAt(QStringView text, qsizetype p
     static const QRegularExpression entry(QStringLiteral(R"([{,]\s*(icon|action)\s*=\s*"([^"\\]*)$)"));
     const QRegularExpressionMatch match = entry.match(before);
 
-    if (!match.hasMatch() || !insideButtonsList(text, lineStart)) {
+    // The interface.buttons list (under [interface] too).
+    static const QRegularExpression opening(QStringLiteral(R"(^\s*(?:interface\s*\.\s*)?buttons\s*=\s*\[)"));
+
+    if (!match.hasMatch() || !insideInlineTableList(text, lineStart, opening)) {
         return std::nullopt;
     }
 

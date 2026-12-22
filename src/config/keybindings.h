@@ -125,13 +125,19 @@ const ActionSpec* findAction(QStringView name);
 // Parses a key in file syntax: modifiers (ctrl, alt, shift, super; case
 // doesn't matter) and one key joined by "+": "ctrl+shift+t", "alt+1",
 // "shift+pageup", "f11", "ctrl+=", "ctrl+shift+?". Fails with a message for
-// the user (with a suggestion for a misspelled name).
+// the user (with a suggestion for a misspelled name). A modifier written twice
+// with a space ("ctrl ctrl", "shift shift") is a double tap: the modifier's
+// own key with no modifiers (QKeyCombination(Qt::Key_Control)).
 std::expected<QKeyCombination, QString> parseKey(QStringView text);
+
+// The modifier key of a double tap ("ctrl ctrl" is Qt::Key_Control), or
+// nullopt for an ordinary key.
+std::optional<Qt::Key> doubleTapKey(QKeyCombination key);
 
 // A key in file syntax ("ctrl+shift+pageup"), parseKey's inverse.
 QString formatKey(QKeyCombination key);
 
-// A key as shown in menus ("Ctrl+Shift+PgUp").
+// A key as shown in menus ("Ctrl+Shift+PgUp", "Ctrl Ctrl").
 QString displayKey(QKeyCombination key);
 
 // A key as separate keycaps ({"Ctrl", "Shift", "PgUp"}).

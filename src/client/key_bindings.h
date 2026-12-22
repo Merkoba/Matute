@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "config/custom_shortcuts.h"
 #include "config/keybindings.h"
 
 #include <QKeyCombination>
@@ -48,6 +49,29 @@ void setKeyBindings(const config::Settings& settings);
 // ASCII punctuation are taken as typed).
 std::optional<Action> actionForKey(const QKeyEvent& event);
 
+// A key press as a binding is written (Ctrl+Shift+T; keypad Enter as Enter,
+// a letter of another layout as the US key at its place), or nullopt for a
+// lone modifier. What the Key Bindings window records.
+std::optional<QKeyCombination> boundKeyOf(const QKeyEvent& event);
+
+// The custom shortcut ([keybindings] custom) a key press runs, as its
+// index in the settings' customShortcuts; matched like actionForKey.
+std::optional<int> customShortcutForKey(const QKeyEvent& event);
+
+// Whether a key press runs anything (an action or a custom shortcut), so it
+// must not reach the terminal or a Qt shortcut.
+bool isBoundKey(const QKeyEvent& event);
+
+// The action bound to tapping a modifier twice ("ctrl ctrl"), given the
+// modifier's key (Qt::Key_Control), if any.
+std::optional<Action> actionForDoubleTap(Qt::Key key);
+
+// The custom shortcut bound to tapping a modifier twice, if any.
+std::optional<int> customShortcutForDoubleTap(Qt::Key key);
+
+// The custom shortcuts as of the last setKeyBindings (none before it).
+std::span<const config::CustomShortcut> customShortcuts();
+
 // The action's name in menus ("New Tab").
 QString actionLabel(Action action);
 
@@ -74,7 +98,7 @@ struct HelpSection {
 };
 
 // Every action grouped for the Keyboard Shortcuts card (each exactly once;
-// checked by test_key_map), plus the mouse gestures.
+// checked by test_key_map), the custom shortcuts, and the mouse gestures.
 std::vector<HelpSection> helpSections();
 
 } // namespace matute::client

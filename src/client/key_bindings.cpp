@@ -9,6 +9,8 @@
 #include <QKeyEvent>
 
 #include <algorithm>
+#include <iterator>
+#include <variant>
 
 namespace matute::client {
 
@@ -36,6 +38,13 @@ std::vector<KeyBinding>& table()
 {
     static std::vector<KeyBinding> bindings = buildTable(config::Settings{});
     return bindings;
+}
+
+// The custom shortcuts of the settings ([keybindings] custom), by index.
+std::vector<config::CustomShortcut>& customTable()
+{
+    static std::vector<config::CustomShortcut> shortcuts;
+    return shortcuts;
 }
 
 // Keypad Enter and Shift+Tab (Backtab) match the plain keys' bindings.
@@ -150,14 +159,27 @@ std::span<const KeyBinding> keyBindings()
 void setKeyBindings(const config::Settings& settings)
 {
     table() = buildTable(settings);
+    customTable() = settings.customShortcuts;
 }
 
-std::optional<Action> actionForKey(const QKeyEvent& event)
+namespace {
+
+// The keys a press can match, best first: as Qt reports it, then (for some
+// keys) as the US layout's key at its position. Empty for a lone modifier.
+std::vector<QKeyCombination> candidateKeys(const QKeyEvent& event)
 {
     // Keypad and group-switch state don't distinguish bindings.
     const Qt::KeyboardModifiers relevant = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
     const Qt::KeyboardModifiers modifiers = event.modifiers() & relevant;
     const Qt::Key key = normalizedKey(event.key());
+
+    // A lone modifier is never a binding of its own: double taps
+    // ("ctrl ctrl") are bound to the modifier's key but go through
+    // actionForDoubleTap, and its press and release must still reach the
+    // terminal.
+    if (isModifierKey(key)) {
+        return {};
+    }
 
     // A Latin letter is already the key the user means. Otherwise the US
     // position is a second chance, but only where the typed key can't be
@@ -180,26 +202,108 @@ std::optional<Action> actionForKey(const QKeyEvent& event)
 
     // Keypad "+" has no US-row position of its own; match it against the
     // "=" key that types "+" on the main row, so Ctrl+KP_Add is Ctrl+=
-    // (Bigger Font). A binding on "plus" itself still wins below.
+    // (Bigger Font). A binding on "plus" itself still wins.
     if (key == Qt::Key_Plus && event.modifiers().testFlag(Qt::KeypadModifier)) {
         fallback = Qt::Key_Equal;
     }
 
-    for (const KeyBinding& binding : table()) {
-        if (binding.keys == QKeyCombination(modifiers, key)) {
-            return binding.action;
-        }
-    }
+    std::vector<QKeyCombination> keys = {QKeyCombination(modifiers, key)};
 
     if (fallback && *fallback != key) {
+        keys.emplace_back(modifiers, *fallback);
+    }
+
+    return keys;
+}
+
+// What a key press runs: an action or a custom shortcut's index. A key is
+// one or the other (the settings check refuses both), and the key as typed
+// wins over its US position.
+std::optional<std::variant<Action, int>> bindingForKey(const QKeyEvent& event)
+{
+    for (const QKeyCombination candidate : candidateKeys(event)) {
         for (const KeyBinding& binding : table()) {
-            if (binding.keys == QKeyCombination(modifiers, *fallback)) {
+            if (binding.keys == candidate) {
                 return binding.action;
+            }
+        }
+
+        const std::vector<config::CustomShortcut>& shortcuts = customTable();
+
+        for (std::size_t i = 0; i < shortcuts.size(); ++i) {
+            if (std::ranges::find(shortcuts.at(i).keys, candidate) != shortcuts.at(i).keys.end()) {
+                return static_cast<int>(i);
             }
         }
     }
 
     return std::nullopt;
+}
+
+} // namespace
+
+std::optional<Action> actionForKey(const QKeyEvent& event)
+{
+    const auto binding = bindingForKey(event);
+    return binding && std::holds_alternative<Action>(*binding) ? std::optional(std::get<Action>(*binding)) : std::nullopt;
+}
+
+std::optional<int> customShortcutForKey(const QKeyEvent& event)
+{
+    const auto binding = bindingForKey(event);
+    return binding && std::holds_alternative<int>(*binding) ? std::optional(std::get<int>(*binding)) : std::nullopt;
+}
+
+std::optional<QKeyCombination> boundKeyOf(const QKeyEvent& event)
+{
+    const std::vector<QKeyCombination> keys = candidateKeys(event);
+
+    if (keys.empty()) {
+        return std::nullopt;
+    }
+
+    // Only ASCII keys can be written in the file: another layout's letter
+    // is taken as the US key at its place, which is what it matches.
+    const bool ascii = keys.front().key() < 0x7F || keys.front().key() >= Qt::Key_Escape;
+    return ascii || keys.size() == 1 ? keys.front() : keys.back();
+}
+
+bool isBoundKey(const QKeyEvent& event)
+{
+    return bindingForKey(event).has_value();
+}
+
+std::optional<Action> actionForDoubleTap(Qt::Key key)
+{
+    for (const KeyBinding& binding : table()) {
+        if (config::doubleTapKey(binding.keys) == key) {
+            return binding.action;
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::optional<int> customShortcutForDoubleTap(Qt::Key key)
+{
+    const std::vector<config::CustomShortcut>& shortcuts = customTable();
+
+    for (std::size_t i = 0; i < shortcuts.size(); ++i) {
+        const bool tapped = std::ranges::any_of(shortcuts.at(i).keys, [key](QKeyCombination bound) {
+            return config::doubleTapKey(bound) == key;
+        });
+
+        if (tapped) {
+            return static_cast<int>(i);
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::span<const config::CustomShortcut> customShortcuts()
+{
+    return customTable();
 }
 
 QString actionLabel(Action action)
@@ -295,7 +399,20 @@ std::vector<HelpSection> helpSections()
     );
     panes.push_back(row(Action::ToggleZoom));
 
-    return {
+    // The user's own shortcuts: no actions, so the card lists them as they are.
+    std::vector<HelpRow> custom;
+
+    for (const config::CustomShortcut& shortcut : customTable()) {
+        HelpRow line{.label = config::describeCustomShortcut(shortcut), .keys = {}, .actions = {}};
+
+        for (const QKeyCombination key : shortcut.keys) {
+            line.keys.push_back(config::displayKeyCaps(key));
+        }
+
+        custom.push_back(std::move(line));
+    }
+
+    std::vector<HelpSection> sections = {
         HelpSection{.title = QStringLiteral("Tabs"), .rows = std::move(tabs)},
         HelpSection{.title = QStringLiteral("Panes"), .rows = std::move(panes)},
         HelpSection{
@@ -348,6 +465,13 @@ std::vector<HelpSection> helpSections()
             },
         },
     };
+
+    // The user's shortcuts before the mouse gestures; no section without any.
+    if (!custom.empty()) {
+        sections.insert(std::prev(sections.end()), HelpSection{.title = QStringLiteral("Custom"), .rows = std::move(custom)});
+    }
+
+    return sections;
 }
 
 } // namespace matute::client

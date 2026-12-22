@@ -243,6 +243,19 @@ public:
             });
         }
 
+        // Nor a shortcut of one.
+        for (const ShortcutLayout& named : m_shortcutLayouts) {
+            if (std::ranges::find(result.settings.layouts, named.id, &LayoutDefinition::id) != result.settings.layouts.end()) {
+                continue;
+            }
+
+            add(Severity::Warning, named.where, QStringLiteral("keybindings.custom: there is no layout “%1”, so the shortcut is ignored").arg(named.id));
+
+            std::erase_if(result.settings.customShortcuts, [&named](const CustomShortcut& shortcut) {
+                return shortcut.command.kind == ButtonKind::Layout && shortcut.command.command == named.id;
+            });
+        }
+
         std::ranges::sort(result.present, std::less{});
 
         std::ranges::stable_sort(result.diagnostics, [](const Diagnostic& a, const Diagnostic& b) {
@@ -286,9 +299,17 @@ private:
         }
 
         std::map<Action, std::vector<BoundKey>> bound;
+        const toml::node* custom = nullptr;
 
         for (auto&& [key, value] : *table) {
             const QString name = fromToml(key.str());
+
+            // The user's own shortcuts sit beside the actions (no action has this name).
+            if (name == QLatin1String("custom")) {
+                custom = &value;
+                continue;
+            }
+
             const ActionSpec* spec = findAction(name);
 
             if (spec == nullptr) {
@@ -317,6 +338,12 @@ private:
         }
 
         checkKeyConflicts(bound);
+
+        // After the actions' conflicts, so the shortcuts are checked against
+        // the keys the actions end up with.
+        if (custom != nullptr) {
+            checkCustomShortcuts(*custom);
+        }
     }
 
     void unknownAction(const QString& name, const toml::source_region& where)
@@ -339,7 +366,19 @@ private:
     // The keys of one action, or nullopt (with errors) if any is bad.
     std::optional<std::vector<BoundKey>> checkActionKeys(const ActionSpec& spec, const toml::node& value)
     {
-        const QString what = QStringLiteral("keybindings.") + spec.name;
+        auto keys = checkKeys(QStringLiteral("keybindings.") + spec.name, value);
+
+        if (keys && std::ranges::equal(*keys, defaultKeys(spec.action), {}, &BoundKey::key)) {
+            add(Severity::Hint, value.source(), QStringLiteral("Same as the default; this line can be removed"));
+        }
+
+        return keys;
+    }
+
+    // A key, a list of keys or "" (none), or nullopt (with errors) if any is
+    // bad. `what` names the value in messages ("keybindings.new-tab").
+    std::optional<std::vector<BoundKey>> checkKeys(const QString& what, const toml::node& value)
+    {
         std::vector<const toml::node*> items;
 
         if (value.is_string()) {
@@ -413,13 +452,116 @@ private:
             return std::nullopt;
         }
 
-        const bool sameAsDefault = std::ranges::equal(keys, defaultKeys(spec.action), {}, &BoundKey::key);
+        return keys;
+    }
 
-        if (sameAsDefault) {
-            add(Severity::Hint, value.source(), QStringLiteral("Same as the default; this line can be removed"));
+    // [keybindings] custom: a list of { keys, run | layout [, enter] }. A
+    // shortcut that can't work is left out with a warning; a key that an
+    // action or an earlier shortcut already has is an error and is dropped.
+    void checkCustomShortcuts(const toml::node& node)
+    {
+        const toml::array* list = node.as_array();
+
+        if (list == nullptr) {
+            add(Severity::Error, node.source(), QStringLiteral("keybindings.custom must be a list, like [ { keys = \"ctrl+alt+g\", run = \"git status\" } ]"));
+            return;
         }
 
-        return keys;
+        if (std::cmp_greater(list->size(), kMaxCustomShortcuts)) {
+            add(Severity::Error, node.source(), QStringLiteral("keybindings.custom has %1 shortcuts; %2 at most").arg(list->size()).arg(kMaxCustomShortcuts));
+            return;
+        }
+
+        // Who has each key so far: the actions, then each shortcut kept.
+        std::map<int, QString> owners;
+
+        for (const ActionSpec& spec : actionSpecs()) {
+            for (const QKeyCombination key : result.settings.keysFor(spec.action)) {
+                owners.emplace(key.toCombined(), QString(spec.name));
+            }
+        }
+
+        for (const toml::node& item : *list) {
+            if (const toml::table* table = item.as_table()) {
+                checkCustomShortcut(*table, item.source(), owners);
+            } else {
+                add(Severity::Error, item.source(), QStringLiteral("A custom shortcut must be a table, like { keys = \"ctrl+alt+g\", run = \"git status\" }"));
+            }
+        }
+    }
+
+    // One custom shortcut, added to the settings when it can work.
+    void checkCustomShortcut(const toml::table& table, const toml::source_region& where, std::map<int, QString>& owners)
+    {
+        static const QStringList keys = {
+            QStringLiteral("keys"),
+            QStringLiteral("run"),
+            QStringLiteral("layout"),
+            QStringLiteral("enter"),
+        };
+
+        std::optional<std::vector<BoundKey>> bound;
+        CommandCheck command;
+
+        for (auto&& [key, value] : table) {
+            const QString name = fromToml(key.str());
+
+            if (name == QLatin1String("action")) {
+                add(Severity::Warning, key.source(), QStringLiteral("A custom shortcut doesn't run actions: bind the action by its name in [keybindings] instead"));
+                command.usable = false;
+            } else if (!keys.contains(name)) {
+                unknownLayoutKey(QStringLiteral("“%1” in a custom shortcut").arg(name), name, keys, key.source());
+            } else if (name == QLatin1String("keys")) {
+                bound = checkKeys(QStringLiteral("keybindings.custom"), value);
+
+                if (!bound) {
+                    return;
+                }
+            } else if (!checkCommandKey(QStringLiteral("The shortcut's"), name, value, command)) {
+                return;
+            }
+        }
+
+        if (!bound || bound->empty()) {
+            add(Severity::Warning, where, QStringLiteral("A custom shortcut needs keys, like keys = \"ctrl+alt+g\", so this one is ignored"));
+            return;
+        }
+
+        if (command.commands != 1) {
+            add(Severity::Warning, where, QStringLiteral("A custom shortcut needs one of run or layout, so this one is ignored"));
+            return;
+        }
+
+        if (!command.usable) {
+            return;
+        }
+
+        CustomShortcut shortcut;
+        shortcut.command = command.command;
+        shortcut.command.enter = shortcut.command.enter || shortcut.command.kind != ButtonKind::Run;
+        const QString label = QStringLiteral("the custom shortcut “%1”").arg(describeCustomShortcut(shortcut));
+
+        // A key may run one thing only.
+        for (const BoundKey& entry : *bound) {
+            const auto [owner, added] = owners.emplace(entry.key.toCombined(), label);
+
+            if (added) {
+                shortcut.keys.push_back(entry.key);
+            } else {
+                add(Severity::Error, entry.where, QStringLiteral("keybindings.custom: %1 is already bound to %2; pick another key or unbind it there").arg(displayKey(entry.key), owner->second));
+            }
+        }
+
+        if (shortcut.keys.empty()) {
+            return;
+        }
+
+        // Whether a layout exists is known once the whole file is read (finish).
+        if (command.layoutSource) {
+            m_shortcutLayouts.push_back(ShortcutLayout{.where = *command.layoutSource, .id = shortcut.command.command});
+        }
+
+        result.settings.customShortcuts.push_back(std::move(shortcut));
     }
 
     // A key may run one action only. Each key the file binds that another
@@ -1595,6 +1737,14 @@ private:
 
     std::vector<ButtonLayout> m_buttonLayouts;
 
+    // The layouts named by the custom shortcuts kept so far.
+    struct ShortcutLayout {
+        toml::source_region where;
+        QString id;
+    };
+
+    std::vector<ShortcutLayout> m_shortcutLayouts;
+
     // A name in a layout's subtabs, checked in finish().
     struct LayoutSubtab {
         toml::source_region where;
@@ -2102,6 +2252,199 @@ const LayoutDefinition* findLayoutById(const std::vector<LayoutDefinition>& layo
 }
 
 } // namespace
+
+std::expected<QString, QString> setKeyBindings(const QString& text, const std::map<Action, std::vector<QKeyCombination>>& keys, const std::vector<CustomShortcut>& custom)
+{
+    const ParseResult before = parseSettings(text);
+
+    if (before.hasErrors()) {
+        return std::unexpected(QStringLiteral("Fix the errors in the settings file first."));
+    }
+
+    // What the file should read as: only keys that differ from the defaults,
+    // and shortcuts as the parser keeps them (only a typed command waits).
+    std::map<Action, std::vector<QKeyCombination>> wanted;
+
+    for (const auto& [action, list] : keys) {
+        if (list != defaultKeys(action)) {
+            wanted.emplace(action, list);
+        }
+    }
+
+    std::vector<CustomShortcut> shortcuts = custom;
+
+    for (CustomShortcut& shortcut : shortcuts) {
+        shortcut.command.enter = shortcut.command.enter || shortcut.command.kind != ButtonKind::Run;
+    }
+
+    const toml::parse_result parsed = parseToml(text);
+
+    // parseSettings found no errors, so it parses; checked all the same.
+    if (!parsed) {
+        return std::unexpected(QStringLiteral("Fix the errors in the settings file first."));
+    }
+
+    const Lines lines(text);
+    const toml::node* node = parsed.table().get("keybindings");
+    const toml::table* table = node != nullptr ? node->as_table() : nullptr;
+
+    // Replacements of [begin, end) spans; an empty text removes the span.
+    struct Edit {
+        qsizetype begin = 0;
+        qsizetype end = 0;
+        QString text;
+    };
+
+    std::vector<Edit> edits;
+    std::vector<Action> present;
+    bool customPresent = false;
+    int lastLine = 0;
+
+    if (table != nullptr) {
+        const int header = static_cast<int>(table->source().begin.line);
+
+        // Its own header: a file with only [keybindings.x] sections has the
+        // table start there, and lines added below would belong to that one.
+        const bool ownHeader = isHeaderLine(lines, header) && QString(lines.text(header)).remove(QLatin1Char(' ')).remove(QLatin1Char('\t')).startsWith(QStringLiteral("[keybindings]"));
+
+        if (table->is_inline() || !ownHeader) {
+            return std::unexpected(QStringLiteral("[keybindings] isn't written as a section here (an inline table or dotted keys), so it can't be rewritten. Edit it in Settings."));
+        }
+
+        lastLine = header;
+
+        for (auto&& [key, value] : *table) {
+            const toml::table* sub = value.as_table();
+
+            // A [keybindings.x] section further down isn't among the lines here.
+            if (sub != nullptr && !sub->is_inline()) {
+                continue;
+            }
+
+            const QString name = fromToml(key.str());
+            const toml::source_region& where = value.source();
+            const int first = static_cast<int>(key.source().begin.line);
+            const int last = static_cast<int>(where.end.line);
+            lastLine = std::max(lastLine, last);
+
+            // The value as it should be written; nullopt: as the default
+            // (the line goes).
+            std::optional<QString> replacement;
+            QString fallback;
+
+            if (name == QLatin1String("custom")) {
+                customPresent = true;
+
+                if (before.settings.customShortcuts == shortcuts) {
+                    continue;
+                }
+
+                if (!shortcuts.empty()) {
+                    replacement = formatCustomShortcuts(shortcuts);
+                }
+
+                fallback = QStringLiteral("[]");
+            } else if (const ActionSpec* spec = findAction(name)) {
+                present.push_back(spec->action);
+                const auto found = wanted.find(spec->action);
+                const std::vector<QKeyCombination> target = found != wanted.end() ? found->second : defaultKeys(spec->action);
+
+                if (before.settings.keysFor(spec->action) == target) {
+                    continue;
+                }
+
+                if (found != wanted.end()) {
+                    replacement = formatKeysValue(target);
+                }
+
+                fallback = formatKeysValue(target);
+            } else {
+                // Not an action (a warning already): left as written.
+                continue;
+            }
+
+            const qsizetype valueBegin = lines.offset(where.begin);
+            const qsizetype valueEnd = lines.offset(where.end);
+
+            if (replacement) {
+                edits.push_back(Edit{.begin = valueBegin, .end = valueEnd, .text = *replacement});
+                continue;
+            }
+
+            // The line goes only when it holds nothing else: the key at its
+            // start and at most a comment after the value. Otherwise the
+            // value is written out as the default instead.
+            const qsizetype lineBegin = lines.offset(first, 1);
+            const qsizetype lineEnd = lines.lineEnd(last);
+            const QStringView lead = QStringView(text).mid(lineBegin, lines.offset(key.source().begin) - lineBegin).trimmed();
+            const QStringView tail = QStringView(text).mid(valueEnd, lineEnd - valueEnd).trimmed();
+
+            if (lead.isEmpty() && (tail.isEmpty() || tail.startsWith(QLatin1Char('#')))) {
+                edits.push_back(Edit{.begin = lineBegin, .end = lineEnd, .text = {}});
+            } else {
+                edits.push_back(Edit{.begin = valueBegin, .end = valueEnd, .text = fallback});
+            }
+        }
+    }
+
+    // The lines the section doesn't have yet, in reference order.
+    QStringList added;
+
+    for (const auto& [action, list] : wanted) {
+        if (std::ranges::find(present, action) == present.end()) {
+            added.append(formatKeyBinding(action, list));
+        }
+    }
+
+    if (!customPresent && !shortcuts.empty()) {
+        added.append(QStringLiteral("custom = ") + formatCustomShortcuts(shortcuts));
+    }
+
+    QString out = text;
+
+    // Added after the section's last value (the highest offset of all the
+    // edits, so it goes first), or as a new section at the end.
+    if (!added.isEmpty()) {
+        QString block = added.join(QLatin1Char('\n')) + QLatin1Char('\n');
+        qsizetype at = out.size();
+
+        if (table != nullptr) {
+            at = lines.lineEnd(lastLine);
+        } else {
+            block.prepend(QStringLiteral("[keybindings]\n"));
+
+            if (!out.isEmpty() && !out.endsWith(QStringLiteral("\n\n"))) {
+                block.prepend(QLatin1Char('\n'));
+            }
+        }
+
+        // The last line of a file may lack its newline.
+        if (at == out.size() && !out.isEmpty() && !out.endsWith(QLatin1Char('\n'))) {
+            block.prepend(QLatin1Char('\n'));
+        }
+
+        out.insert(at, block);
+    }
+
+    std::ranges::sort(edits, std::greater{}, &Edit::begin);
+
+    for (const Edit& edit : edits) {
+        out.replace(edit.begin, edit.end - edit.begin, edit.text);
+    }
+
+    // The safety net: the new text must read as exactly these bindings and
+    // the same settings as before, or the file is left alone.
+    const ParseResult after = parseSettings(out);
+    Settings expected = before.settings;
+    expected.keyBindings = wanted;
+    expected.customShortcuts = shortcuts;
+
+    if (after.hasErrors() || after.settings != expected) {
+        return std::unexpected(QStringLiteral("The settings file is laid out in a way the key bindings can't be rewritten in safely. Edit them in Settings."));
+    }
+
+    return out;
+}
 
 std::expected<QString, QString> setLayouts(const QString& text, const std::vector<LayoutDefinition>& layouts)
 {

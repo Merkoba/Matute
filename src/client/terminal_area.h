@@ -181,6 +181,9 @@ public:
 Q_SIGNALS:
     void actionRequested(matute::client::Action action);
 
+    // A pane's view saw a custom shortcut's key (TerminalView).
+    void customShortcutRequested(int index);
+
     // The animated background draws another preset (empty: there is none).
     void backgroundPresetChanged(const QString& preset);
 

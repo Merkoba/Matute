@@ -373,6 +373,19 @@ constexpr std::array kModifierAliases = {
     Modifier{"meta"_L1, Qt::MetaModifier},
 };
 
+// The key a modifier itself sends, for double taps ("ctrl ctrl").
+struct TapKey {
+    Qt::KeyboardModifier modifier{};
+    Qt::Key key{};
+};
+
+constexpr std::array kTapKeys = {
+    TapKey{Qt::ControlModifier, Qt::Key_Control},
+    TapKey{Qt::AltModifier, Qt::Key_Alt},
+    TapKey{Qt::ShiftModifier, Qt::Key_Shift},
+    TapKey{Qt::MetaModifier, Qt::Key_Meta},
+};
+
 std::optional<Qt::KeyboardModifier> modifierNamed(QStringView name)
 {
     for (const auto& table : {std::span<const Modifier>(kModifiers), std::span<const Modifier>(kModifierAliases)}) {
@@ -488,6 +501,14 @@ bool isNavigationKey(Qt::Key key)
     }
 }
 
+// The modifier's name in the file ("ctrl") for a double tap's key.
+QLatin1StringView tapName(Qt::Key key)
+{
+    const auto* tap = std::ranges::find(kTapKeys, key, &TapKey::key);
+    const auto* modifier = std::ranges::find(kModifiers, tap->modifier, &Modifier::modifier);
+    return modifier->name;
+}
+
 } // namespace
 
 std::optional<int> tabNumber(Action action)
@@ -528,12 +549,41 @@ const ActionSpec* findAction(QStringView name)
     return found != kActions.end() ? found : nullptr;
 }
 
+std::optional<Qt::Key> doubleTapKey(QKeyCombination key)
+{
+    if (key.keyboardModifiers() != Qt::NoModifier) {
+        return std::nullopt;
+    }
+
+    const auto* found = std::ranges::find(kTapKeys, key.key(), &TapKey::key);
+    return found != kTapKeys.end() ? std::optional(found->key) : std::nullopt;
+}
+
 std::expected<QKeyCombination, QString> parseKey(QStringView text)
 {
     const QStringView trimmed = text.trimmed();
 
     if (trimmed.isEmpty()) {
         return std::unexpected(QStringLiteral("an empty key"));
+    }
+
+    // A double tap: the same modifier twice, apart ("ctrl ctrl").
+    const QList<QStringView> words = trimmed.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+
+    if (words.size() > 1 && !trimmed.contains(QLatin1Char('+'))) {
+        const auto first = modifierNamed(words.front());
+        const auto second = modifierNamed(words.back());
+
+        if (words.size() != 2 || !first || !second || *first != *second) {
+            return std::unexpected(
+                QStringLiteral("“%1”: join a key to its modifiers with “+” (“ctrl+t”); a double tap is one modifier twice, "
+                               "like “ctrl ctrl”")
+                    .arg(trimmed)
+            );
+        }
+
+        const auto* tap = std::ranges::find(kTapKeys, *first, &TapKey::modifier);
+        return QKeyCombination(tap->key);
     }
 
     // The last part is the key; "+" itself ends the text as "++" ("ctrl++").
@@ -598,7 +648,9 @@ std::expected<QKeyCombination, QString> parseKey(QStringView text)
 
     if (!key) {
         if (modifierNamed(keyText)) {
-            return std::unexpected(QStringLiteral("“%1” has only modifiers; add a key, like %1+t").arg(trimmed));
+            return std::unexpected(
+                QStringLiteral("“%1” has only modifiers; add a key, like %1+t, or write a double tap like “ctrl ctrl”").arg(trimmed)
+            );
         }
 
         const QString guess = closestMatch(keyText, keyNames());
@@ -611,6 +663,11 @@ std::expected<QKeyCombination, QString> parseKey(QStringView text)
 
 QString formatKey(QKeyCombination key)
 {
+    if (const auto tap = doubleTapKey(key)) {
+        const QString name = tapName(*tap);
+        return name + QLatin1Char(' ') + name;
+    }
+
     QStringList parts;
 
     for (const Modifier& entry : kModifiers) {
@@ -625,6 +682,12 @@ QString formatKey(QKeyCombination key)
 
 QStringList displayKeyCaps(QKeyCombination key)
 {
+    if (const auto tap = doubleTapKey(key)) {
+        QString name = tapName(*tap);
+        name[0] = name[0].toUpper();
+        return {name, name};
+    }
+
     QStringList caps;
 
     for (const Modifier& entry : kModifiers) {
@@ -641,7 +704,7 @@ QStringList displayKeyCaps(QKeyCombination key)
 
 QString displayKey(QKeyCombination key)
 {
-    return displayKeyCaps(key).join(QLatin1Char('+'));
+    return displayKeyCaps(key).join(doubleTapKey(key) ? QLatin1Char(' ') : QLatin1Char('+'));
 }
 
 QString formatKeysValue(const std::vector<QKeyCombination>& keys)
@@ -695,6 +758,11 @@ QString unsuitableKey(QKeyCombination key)
     const Qt::KeyboardModifiers modifiers = key.keyboardModifiers();
     const bool strong = (modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) != Qt::NoModifier;
     const Qt::Key code = key.key();
+
+    // A lone modifier types nothing, so tapping one twice is free to take.
+    if (doubleTapKey(key)) {
+        return {};
+    }
 
     if (strong || (code >= Qt::Key_F1 && code < Qt::Key_F1 + kMaxFunctionKey)) {
         return {};

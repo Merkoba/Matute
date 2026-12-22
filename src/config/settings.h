@@ -4,6 +4,7 @@
 #pragma once
 
 #include "config/buttons.h"
+#include "config/custom_shortcuts.h"
 #include "config/keybindings.h"
 #include "config/layouts.h"
 
@@ -40,7 +41,7 @@ struct Settings {
     std::vector<ButtonDefinition> buttons = {
         ButtonDefinition{.icon = QStringLiteral("cod-reply"), .kind = ButtonKind::Action, .command = QStringLiteral("go-back"), .enter = true, .middle = {}},
         ButtonDefinition{.icon = QStringLiteral("cod-add"), .kind = ButtonKind::Action, .command = QStringLiteral("new-tab"), .enter = true, .middle = {}},
-        ButtonDefinition{.icon = QStringLiteral("md-alpha_s"), .kind = ButtonKind::Action, .command = QStringLiteral("new-subtab"), .enter = true, .middle = {}},
+        ButtonDefinition{.icon = QStringLiteral("oct-stack"), .kind = ButtonKind::Action, .command = QStringLiteral("new-subtab"), .enter = true, .middle = {}},
         ButtonDefinition{
             .icon = QStringLiteral("cod-split_vertical"),
             .kind = ButtonKind::Action,
@@ -171,6 +172,10 @@ struct Settings {
     // unbinds one); every other action keeps its default keys. Not in the
     // schema table either: keybindings.cpp has the actions.
     std::map<Action, std::vector<QKeyCombination>> keyBindings;
+
+    // [keybindings] custom: the user's own shortcuts (a shell command or a
+    // layout), in file order. Checked by config_file.cpp.
+    std::vector<CustomShortcut> customShortcuts;
 
     // The keys an action has with these settings: its own list, or its
     // default.

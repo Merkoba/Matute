@@ -570,7 +570,21 @@ MainWindow (frameless QWidget)                        main_window.cpp
   shows only bound actions plus the mouse gestures. `TerminalView::event`
   accepts every `ShortcutOverride` (no Qt shortcut takes a key first) and
   `keyPressEvent` checks the table before sending anything to the daemon; Tab
-  never moves focus.
+  never moves focus. A double tap (`"ctrl ctrl"`) is stored as the bare
+  modifier key (`QKeyCombination(Qt::Key_Control)`), which `actionForKey`
+  never matches; `ModifierTaps` watches the window's `QWindow` (every key
+  once, whatever has focus) without consuming anything, so the terminal still
+  sees the modifier, and fires on the second clean tap of a run.
+  Custom shortcuts (`[keybindings] custom`, `config/custom_shortcuts.h`) are
+  keys that run a `ButtonCommand` (a shell command or a layout); the live
+  table keeps them beside the actions and matches them the same way
+  (`customShortcutForKey`), and the checker refuses a key that an action or
+  an earlier shortcut already has. `MainWindow::runButtonCommand` runs them,
+  as it runs the title bar buttons. The Key Bindings window
+  (`key_bindings_window.h`) edits both and writes the section back with
+  `config::setKeyBindings`, which keeps unchanged lines (and comments) as
+  written, writes only keys that differ from the defaults, and re-parses the
+  result to check it reads as intended before saving.
 - `KeyMap` (`key_map.cpp`): physical key from `nativeScanCode() - 8` (evdev)
   with a `Qt::Key` fallback; the unshifted codepoint is a heuristic (a typed
   letter's lowercase form, else the US layout's character for the key), so

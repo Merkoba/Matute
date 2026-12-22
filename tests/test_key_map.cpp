@@ -3,12 +3,15 @@
 
 #include "client/key_bindings.h"
 #include "client/key_map.h"
+#include "client/modifier_taps.h"
 #include "config/settings.h"
 
 #include <QKeyEvent>
 #include <QSet>
+#include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 
 using namespace matute;
@@ -32,6 +35,9 @@ private Q_SLOTS:
     void bindings();
     void configuredBindings();
     void helpCoversEveryAction();
+    void doubleTapBindings();
+    void customShortcutBindings();
+    void modifierTaps();
 
 private:
     // A key event as Wayland delivers it: evdev code + 8 as the scan code.
@@ -376,6 +382,139 @@ void TestKeyMap::helpCoversEveryAction()
     setKeyBindings(settings);
     QCOMPARE(rowCount(), grouped);
     setKeyBindings(matute::config::Settings{});
+}
+
+void TestKeyMap::doubleTapBindings()
+{
+    matute::config::Settings settings;
+    settings.keyBindings[Action::CommandPalette] = {QKeyCombination(Qt::Key_Control)};
+    setKeyBindings(settings);
+
+    QCOMPARE(actionForDoubleTap(Qt::Key_Control), std::optional(Action::CommandPalette));
+    QVERIFY(!actionForDoubleTap(Qt::Key_Shift).has_value());
+    QCOMPARE(shortcutText(Action::CommandPalette), QStringLiteral("Ctrl Ctrl"));
+
+    // The lone Ctrl press and release stay terminal keys.
+    const auto ctrl = press(Qt::Key_Control, Qt::ControlModifier, 29, QString());
+    QVERIFY(!actionForKey(*ctrl).has_value());
+    const QKeyEvent release(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier);
+    QVERIFY(!actionForKey(release).has_value());
+
+    setKeyBindings(matute::config::Settings{});
+}
+
+void TestKeyMap::customShortcutBindings()
+{
+    using matute::config::ButtonKind;
+    using matute::config::CustomShortcut;
+
+    matute::config::Settings settings;
+
+    settings.customShortcuts = {
+        CustomShortcut{.keys = {QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_G)}, .command = {.kind = ButtonKind::Run, .command = QStringLiteral("git status"), .enter = true}},
+        CustomShortcut{.keys = {QKeyCombination(Qt::Key_Shift)}, .command = {.kind = ButtonKind::Layout, .command = QStringLiteral("dev"), .enter = true}},
+    };
+
+    setKeyBindings(settings);
+
+    // Matched like an action's key, other layouts included; never an action.
+    const auto git = press(Qt::Key_G, Qt::ControlModifier | Qt::AltModifier, 34, QString());
+    QCOMPARE(customShortcutForKey(*git), std::optional(0));
+    QVERIFY(!actionForKey(*git).has_value());
+    QVERIFY(isBoundKey(*git));
+    const auto cyrillic = press(0x41F, Qt::ControlModifier | Qt::AltModifier, 34, QString());
+    QCOMPARE(customShortcutForKey(*cyrillic), std::optional(0));
+
+    // Actions aren't shortcuts.
+    const auto newTab = press(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier, 20, QString());
+    QVERIFY(!customShortcutForKey(*newTab).has_value());
+    QVERIFY(isBoundKey(*newTab));
+    QVERIFY(!isBoundKey(*press(Qt::Key_G, Qt::ControlModifier, 34, QString())));
+
+    // Double taps, and the Keyboard Shortcuts card's Custom section.
+    QCOMPARE(customShortcutForDoubleTap(Qt::Key_Shift), std::optional(1));
+    QVERIFY(!customShortcutForDoubleTap(Qt::Key_Control).has_value());
+    const std::vector<HelpSection> sections = helpSections();
+
+    const auto custom = std::ranges::find_if(sections, [](const HelpSection& section) {
+        return section.title == QStringLiteral("Custom");
+    });
+
+    QVERIFY(custom != sections.end());
+    QCOMPARE(custom->rows.size(), std::size_t{2});
+    QCOMPARE(custom->rows.front().label, QStringLiteral("git status"));
+    QCOMPARE(custom->rows.back().label, QStringLiteral("New Tab: dev"));
+
+    // What the Key Bindings window records: the key as written, a letter of
+    // another layout as the US key at its place, nothing for a lone modifier.
+    QCOMPARE(boundKeyOf(*cyrillic), std::optional(QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_G)));
+    QCOMPARE(boundKeyOf(*newTab), std::optional(QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_T)));
+    QVERIFY(!boundKeyOf(*press(Qt::Key_Control, Qt::ControlModifier, 29, QString())).has_value());
+
+    setKeyBindings(matute::config::Settings{});
+}
+
+void TestKeyMap::modifierTaps()
+{
+    QObject window;
+    ModifierTaps taps;
+    taps.watch(&window);
+    QSignalSpy spy(&taps, &ModifierTaps::doubleTapped);
+
+    const auto send = [&window](QEvent::Type type, int key, Qt::KeyboardModifiers modifiers) {
+        QKeyEvent event(type, key, modifiers);
+        QCoreApplication::sendEvent(&window, &event);
+    };
+
+    const auto tap = [&send](int key, Qt::KeyboardModifier flag) {
+        send(QEvent::KeyPress, key, flag);
+        send(QEvent::KeyRelease, key, Qt::NoModifier);
+    };
+
+    // Two quick taps fire once; a third in the same run doesn't.
+    tap(Qt::Key_Control, Qt::ControlModifier);
+    QCOMPARE(spy.count(), 0);
+    tap(Qt::Key_Control, Qt::ControlModifier);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).value<Qt::Key>(), Qt::Key_Control);
+    tap(Qt::Key_Control, Qt::ControlModifier);
+    QCOMPARE(spy.count(), 1);
+
+    // A chord in between (Ctrl+C Ctrl+C) never counts.
+    QTest::qWait(400);
+    spy.clear();
+    send(QEvent::KeyPress, Qt::Key_Control, Qt::ControlModifier);
+    send(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
+    send(QEvent::KeyRelease, Qt::Key_C, Qt::ControlModifier);
+    send(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier);
+    send(QEvent::KeyPress, Qt::Key_Control, Qt::ControlModifier);
+    send(QEvent::KeyPress, Qt::Key_C, Qt::ControlModifier);
+    send(QEvent::KeyRelease, Qt::Key_C, Qt::ControlModifier);
+    send(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier);
+    QCOMPARE(spy.count(), 0);
+
+    // Different modifiers, or one held with another, don't pair up.
+    tap(Qt::Key_Control, Qt::ControlModifier);
+    tap(Qt::Key_Shift, Qt::ShiftModifier);
+    QCOMPARE(spy.count(), 0);
+    send(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier | Qt::ControlModifier);
+    send(QEvent::KeyRelease, Qt::Key_Shift, Qt::ControlModifier);
+    QCOMPARE(spy.count(), 0);
+
+    // Too slow between taps, or held too long, starts over.
+    QTest::qWait(400);
+    tap(Qt::Key_Shift, Qt::ShiftModifier);
+    QTest::qWait(400);
+    tap(Qt::Key_Shift, Qt::ShiftModifier);
+    QCOMPARE(spy.count(), 0);
+    QTest::qWait(400);
+    send(QEvent::KeyPress, Qt::Key_Alt, Qt::AltModifier);
+    QTest::qWait(300);
+    send(QEvent::KeyRelease, Qt::Key_Alt, Qt::NoModifier);
+    tap(Qt::Key_Alt, Qt::AltModifier);
+    QCOMPARE(spy.count(), 0);
+    tap(Qt::Key_Alt, Qt::AltModifier);
+    QCOMPARE(spy.count(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestKeyMap)

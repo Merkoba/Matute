@@ -11,6 +11,8 @@ add_library(matute_config STATIC
     color_themes.h
     config_file.cpp
     config_file.h
+    custom_shortcuts.cpp
+    custom_shortcuts.h
     keybindings.cpp
     keybindings.h
     layout_edit.cpp

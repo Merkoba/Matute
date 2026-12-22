@@ -493,6 +493,15 @@ void TerminalView::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // A held shortcut runs its command once, not again on every repeat.
+    if (const auto shortcut = customShortcutForKey(*event)) {
+        if (!event->isAutoRepeat()) {
+            Q_EMIT customShortcutRequested(*shortcut);
+        }
+
+        return;
+    }
+
     // A key the find bar's field had no use for arrives here, as its parent:
     // app bindings (above) still work from the field, but what is typed
     // there is never terminal input.
@@ -516,7 +525,7 @@ void TerminalView::keyReleaseEvent(QKeyEvent* event)
     }
 
     // Auto-repeat arrives as repeated presses; bound keys never reach the terminal.
-    if (event->isAutoRepeat() || actionForKey(*event) || (findBar() != nullptr && m_findBar->field()->hasFocus())) {
+    if (event->isAutoRepeat() || isBoundKey(*event) || (findBar() != nullptr && m_findBar->field()->hasFocus())) {
         return;
     }
 

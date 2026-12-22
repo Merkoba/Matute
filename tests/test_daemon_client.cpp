@@ -1997,6 +1997,23 @@ void verifySubtabGroupClose(matute::client::MainWindow& window, const SubtabGrou
     QCOMPARE(layout.tabs.at(1).id, b2);
     QCOMPARE(layout.tabs.at(1).parent, b1);
     QCOMPARE(layout.activeTab, b2);
+
+    // Close All Subtabs always asks, though nothing runs; Cancel keeps them.
+    window.runAction(Action::CloseAllSubtabs);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
+    QCOMPARE(layout.tabs.size(), std::size_t{2});
+
+    // The menu's Close Subtabs asks too, with a single card for all of them.
+    window.runAction(Action::NewSubtab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    Q_EMIT tabs.closeSubtabsRequested({b2, layout.tabs.at(2).id});
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
+    QTest::mouseClick(window.overlay()->button(QStringLiteral("Close 2 Tabs")), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
+    QCOMPARE(layout.tabs.front().id, b1);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
 }
 
 } // namespace

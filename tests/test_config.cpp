@@ -93,6 +93,8 @@ private Q_SLOTS:
     void keyBindingsApply();
     void keyBindingDiagnostics();
     void insertKeyBindingUsesDefault();
+    void customShortcuts();
+    void setKeyBindingsRewritesSection();
 
     // Files.
     void pathHonorsConfigDir();
@@ -2070,6 +2072,22 @@ void TestConfig::keyParsing()
     QVERIFY(!parsed("ctrl+é").has_value());
     QVERIFY(!parsed("").has_value());
 
+    // A modifier twice with a space is a double tap.
+    QCOMPARE(*parsed("ctrl ctrl"), QKeyCombination(Qt::Key_Control));
+    QCOMPARE(*parsed(" Shift  shift "), QKeyCombination(Qt::Key_Shift));
+    QCOMPARE(*parsed("control ctrl"), QKeyCombination(Qt::Key_Control));
+    QCOMPARE(*parsed("meta super"), QKeyCombination(Qt::Key_Meta));
+    QCOMPARE(doubleTapKey(*parsed("alt alt")), std::optional(Qt::Key_Alt));
+    QVERIFY(!doubleTapKey(*parsed("ctrl+shift+t")).has_value());
+    QCOMPARE(formatKey(*parsed("Control Ctrl")), QStringLiteral("ctrl ctrl"));
+    QCOMPARE(displayKey(*parsed("shift shift")), QStringLiteral("Shift Shift"));
+    QCOMPARE(displayKeyCaps(*parsed("alt alt")), (QStringList{QStringLiteral("Alt"), QStringLiteral("Alt")}));
+    QVERIFY(unsuitableKey(*parsed("shift shift")).isEmpty());
+    QVERIFY(parsed("ctrl shift").error().contains(QStringLiteral("double tap")));
+    QVERIFY(parsed("ctrl ctrl ctrl").error().contains(QStringLiteral("double tap")));
+    QVERIFY(parsed("ctrl t").error().contains(QStringLiteral("double tap")));
+    QVERIFY(parsed("ctrl+shift").error().contains(QStringLiteral("ctrl ctrl")));
+
     // Keys the terminal needs can't be shortcuts on their own.
     QVERIFY(!unsuitableKey(*parsed("a")).isEmpty());
     QVERIFY(!unsuitableKey(*parsed("shift+a")).isEmpty());
@@ -2194,6 +2212,154 @@ void TestConfig::insertKeyBindingUsesDefault()
     Settings mine;
     mine.keyBindings[Action::NewTab] = {QKeyCombination(Qt::NoModifier, Qt::Key_F2)};
     QVERIFY(buildReference(&mine).text.contains(QStringLiteral("# Yours: \"f2\"")));
+}
+
+void TestConfig::customShortcuts()
+{
+    const ParseResult result = parseSettings(QStringLiteral(
+        "[keybindings]\n"
+        "custom = [\n"
+        "    { keys = \"ctrl+alt+g\", run = \"git status\" },\n"
+        "    { keys = [\"ctrl+alt+e\", \"f9\"], run = \"nano \", enter = false },\n"
+        "    { keys = \"ctrl+alt+d\", layout = \"dev\" },\n"
+        "]\n\n"
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+    ));
+
+    QCOMPARE(result.count(Severity::Error), 0);
+    QCOMPARE(result.count(Severity::Warning), 0);
+    QCOMPARE(result.settings.customShortcuts.size(), std::size_t{3});
+    const CustomShortcut& git = result.settings.customShortcuts.at(0);
+    QCOMPARE(git.keys, std::vector{QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_G)});
+    QCOMPARE(git.command, (ButtonCommand{.kind = ButtonKind::Run, .command = QStringLiteral("git status"), .enter = true}));
+    QCOMPARE(result.settings.customShortcuts.at(1).keys.size(), std::size_t{2});
+    QVERIFY(!result.settings.customShortcuts.at(1).command.enter);
+    QCOMPARE(result.settings.customShortcuts.at(2).command.kind, ButtonKind::Layout);
+
+    // Formatting reads back the same.
+    const QString written = QStringLiteral("[keybindings]\ncustom = ") + formatCustomShortcuts(result.settings.customShortcuts)
+        + QStringLiteral("\n\n[layouts.dev]\nshape = \"a | b\"\n");
+    QCOMPARE(parseSettings(written).settings.customShortcuts, result.settings.customShortcuts);
+
+    // A layout the file doesn't have: a warning, the shortcut left out.
+    const ParseResult missing = parseSettings(QStringLiteral("[keybindings]\ncustom = [ { keys = \"ctrl+alt+d\", layout = \"nope\" } ]\n"));
+    QCOMPARE(missing.count(Severity::Warning), 1);
+    QVERIFY(missing.settings.customShortcuts.empty());
+
+    // No keys, no command, an action: warnings, left out.
+    QCOMPARE(parseSettings(QStringLiteral("[keybindings]\ncustom = [ { run = \"ls\" } ]\n")).count(Severity::Warning), 1);
+    QCOMPARE(parseSettings(QStringLiteral("[keybindings]\ncustom = [ { keys = \"f9\" } ]\n")).count(Severity::Warning), 1);
+    const ParseResult action = parseSettings(QStringLiteral("[keybindings]\ncustom = [ { keys = \"f9\", action = \"new-tab\" } ]\n"));
+    QVERIFY(action.count(Severity::Warning) >= 1);
+    QVERIFY(action.settings.customShortcuts.empty());
+
+    // Wrong types: errors.
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\ncustom = 5\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\ncustom = [ 5 ]\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\ncustom = [ { keys = \"shift+t\", run = \"ls\" } ]\n")).hasErrors());
+
+    // A key an action has (by default or from the file), or an earlier
+    // shortcut: an error, and the key dropped.
+    const ParseResult taken = parseSettings(QStringLiteral(
+        "[keybindings]\n"
+        "split-up = \"f2\"\n"
+        "custom = [\n"
+        "    { keys = \"ctrl+shift+t\", run = \"ls\" },\n"
+        "    { keys = [\"f2\", \"f3\"], run = \"pwd\" },\n"
+        "    { keys = \"f3\", run = \"top\" },\n"
+        "]\n"
+    ));
+
+    QCOMPARE(taken.count(Severity::Error), 3);
+    QCOMPARE(taken.settings.customShortcuts.size(), std::size_t{1});
+    QCOMPARE(taken.settings.customShortcuts.front().keys, std::vector{QKeyCombination(Qt::NoModifier, Qt::Key_F3)});
+    QCOMPARE(taken.settings.keysFor(Action::NewTab), defaultKeys(Action::NewTab));
+
+    // Double taps work for shortcuts too.
+    const ParseResult tap = parseSettings(QStringLiteral("[keybindings]\ncustom = [ { keys = \"ctrl ctrl\", run = \"ls\" } ]\n"));
+    QVERIFY(!tap.hasErrors());
+    QCOMPARE(doubleTapKey(tap.settings.customShortcuts.front().keys.front()), std::optional(Qt::Key_Control));
+
+    // The reference documents it without setting it.
+    QVERIFY(buildReference(nullptr).text.contains(QStringLiteral("# custom = [")));
+
+    // Completion: a shortcut's layout being typed, on the list's own line or
+    // below it, in the dotted form too; nowhere else.
+    const QString typing = QStringLiteral("[keybindings]\ncustom = [\n    { keys = \"f9\", run = \"ls\" },\n    { keys = \"f8\", layout = \"de");
+    const auto layout = customShortcutCompletionAt(typing, typing.size());
+    QVERIFY(layout.has_value());
+    QCOMPARE(layout->typed, QStringLiteral("de"));
+    QCOMPARE(layout->start, typing.size() - 2);
+    const QString dotted = QStringLiteral("keybindings.custom = [{ keys = \"f8\", layout = \"");
+    QVERIFY(customShortcutCompletionAt(dotted, dotted.size()).has_value());
+    const QString run = QStringLiteral("[keybindings]\ncustom = [\n    { keys = \"f9\", run = \"l");
+    QVERIFY(!customShortcutCompletionAt(run, run.size()).has_value());
+    const QString button = QStringLiteral("interface.buttons = [\n    { icon = \"a\", layout = \"d");
+    QVERIFY(!customShortcutCompletionAt(button, button.size()).has_value());
+
+    // The layouts it offers: the file's sections, read even while it doesn't parse.
+    const QString file = QStringLiteral("[layouts.dev]\nshape = \"a\"\n[layouts.dev.panes]\n[layouts.\"two words\"]  # x\n") + typing;
+    QCOMPARE(layoutIdsIn(file), (QStringList{QStringLiteral("dev"), QStringLiteral("two words")}));
+}
+
+void TestConfig::setKeyBindingsRewritesSection()
+{
+    const QKeyCombination f2(Qt::NoModifier, Qt::Key_F2);
+    const QKeyCombination f3(Qt::NoModifier, Qt::Key_F3);
+    const std::vector<CustomShortcut> git = {
+        CustomShortcut{.keys = {QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_G)}, .command = {.kind = ButtonKind::Run, .command = QStringLiteral("git status"), .enter = true}},
+    };
+
+    // No file: a new section, only what differs from the defaults.
+    const auto fresh = setKeyBindings(QString(), {{Action::NewTab, {f2}}, {Action::Copy, defaultKeys(Action::Copy)}}, git);
+    QVERIFY2(fresh, qPrintable(fresh.error()));
+    QCOMPARE(*fresh, QStringLiteral("[keybindings]\nnew-tab = \"f2\"\ncustom = [\n    { keys = \"ctrl+alt+g\", run = \"git status\" },\n]\n"));
+
+    // An existing section: unchanged lines and comments stay, a changed one
+    // gets its value, one back to its default goes, new ones go at its end,
+    // and the rest of the file is left alone.
+    const QString file = QStringLiteral(
+        "font.size = 13.0\n\n"
+        "[keybindings]\n"
+        "# mine\n"
+        "split-up = \"f3\"  # handy\n"
+        "new-tab = \"f2\"\n"
+        "paste = \"\"\n\n"
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+    );
+
+    const auto edited = setKeyBindings(file, {{Action::SplitUp, {f3}}, {Action::NewTab, {f2, QKeyCombination(Qt::NoModifier, Qt::Key_F4)}}, {Action::Copy, {}}}, {});
+    QVERIFY2(edited, qPrintable(edited.error()));
+
+    QCOMPARE(
+        *edited,
+        QStringLiteral(
+            "font.size = 13.0\n\n"
+            "[keybindings]\n"
+            "# mine\n"
+            "split-up = \"f3\"  # handy\n"
+            "new-tab = [\"f2\", \"f4\"]\n"
+            "copy = \"\"\n\n"
+            "[layouts.dev]\n"
+            "shape = \"a | b\"\n"
+        )
+    );
+
+    // Shortcuts replaced in place, and removed.
+    const auto withGit = setKeyBindings(*edited, {}, git);
+    QVERIFY(withGit);
+    QCOMPARE(parseSettings(*withGit).settings.customShortcuts, git);
+    QVERIFY(withGit->contains(QStringLiteral("[layouts.dev]")));
+    const auto without = setKeyBindings(*withGit, {}, {});
+    QVERIFY(without);
+    QVERIFY(!without->contains(QStringLiteral("custom")));
+    QVERIFY(parseSettings(*without).settings.keyBindings.empty());
+
+    // A file with errors, or keybindings written another way, is left alone.
+    QVERIFY(!setKeyBindings(QStringLiteral("font.size = \"x\"\n"), {}, git));
+    QVERIFY(!setKeyBindings(QStringLiteral("keybindings = { new-tab = \"f2\" }\n"), {}, git));
 }
 
 void TestConfig::insertAddsDottedLine()

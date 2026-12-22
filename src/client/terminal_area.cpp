@@ -159,6 +159,7 @@ PaneFrame* TerminalArea::ensureFrame(protocol::PaneId pane)
         frame = new PaneFrame(m_daemon, pane, m_parking);
         TerminalView* view = frame->view();
         connect(view, &TerminalView::actionRequested, this, &TerminalArea::actionRequested);
+        connect(view, &TerminalView::customShortcutRequested, this, &TerminalArea::customShortcutRequested);
         connect(view, &TerminalView::urlActivated, this, &TerminalArea::urlActivated);
         connect(view, &TerminalView::contextMenuRequested, this, &TerminalArea::contextMenuRequested);
         connect(frame, &PaneFrame::closeRequested, this, &TerminalArea::closeRequested);

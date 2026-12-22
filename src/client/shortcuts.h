@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <functional>
+
 class QWidget;
 
 namespace matute::client {
@@ -11,8 +13,9 @@ class Overlay;
 
 // The Keyboard Shortcuts card: every key binding and mouse gesture from
 // helpSections() in two columns of titled sections, each shortcut drawn as
-// keycaps; scrolls when the window is too short. Not shown yet; pass it to
+// keycaps; scrolls when the window is too short. Its Edit button closes it
+// and calls `edit` (the Key Bindings window). Not shown yet; pass it to
 // MainWindow::showOverlay.
-Overlay* createShortcutsDialog(QWidget* window);
+Overlay* createShortcutsDialog(QWidget* window, std::function<void()> edit);
 
 } // namespace matute::client

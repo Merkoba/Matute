@@ -9,6 +9,7 @@
 #include <QString>
 
 #include <expected>
+#include <map>
 #include <vector>
 
 namespace matute::config {
@@ -123,6 +124,17 @@ std::expected<QString, QString> setSetting(const QString& text, const SettingSpe
 // user) when the text doesn't parse or the value doesn't stand on lines of
 // its own (inside an inline table, or a list written as [[sections]]).
 std::expected<QString, QString> unsetSetting(const QString& text, const SettingSpec& spec);
+
+// The user's text with its [keybindings] set to these (the Key Bindings
+// window): `keys` holds the actions to bind otherwise than by default (an
+// empty list unbinds one; an entry equal to the default is the same as none),
+// `custom` the user's own shortcuts. A line that already reads that way stays
+// as written, comments included; a changed one gets its value replaced, an
+// action back to its default loses its line, and new lines go at the end of
+// the section (started at the end of the file when missing). Names that
+// aren't actions stay. Fails (with a message for the user) when the file has
+// errors or [keybindings] isn't written as a section.
+std::expected<QString, QString> setKeyBindings(const QString& text, const std::map<Action, std::vector<QKeyCombination>>& keys, const std::vector<CustomShortcut>& custom);
 
 // The user's text with its tab layouts replaced by layouts, in that order
 // (the Layouts window). A layout the file already has unchanged keeps its text

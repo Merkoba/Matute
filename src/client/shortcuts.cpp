@@ -145,14 +145,15 @@ void addSection(QVBoxLayout& column, const HelpSection& section)
 
 } // namespace
 
-Overlay* createShortcutsDialog(QWidget* window)
+Overlay* createShortcutsDialog(QWidget* window, std::function<void()> edit)
 {
     auto* dialog = new Overlay(window);
     dialog->setCardWidth(kCardWidth);
     dialog->setTitle(QStringLiteral("Keyboard Shortcuts"));
     dialog->setMessage(
         QStringLiteral("These keys go to Matute, never to the program in the terminal. Everything else (find, font size, splits, "
-                       "tab switching, …) is in the command palette and can get a key under [keybindings] in Settings.")
+                       "tab switching, …) is in the command palette; Edit Key Bindings gives any of it a key, and adds your own "
+                       "shortcuts for shell commands and layouts.")
     );
 
     // Show only bound shortcuts (and mouse gestures); unbound actions stay out
@@ -209,7 +210,10 @@ Overlay* createShortcutsDialog(QWidget* window)
     scroll->setWidget(list);
     scroll->setFixedHeight(std::max(kRowHeight * 4, std::min(list->sizeHint().height(), window->height() - kCardChrome)));
     dialog->addContent(scroll);
-    dialog->setButtons({Overlay::Button{.label = QStringLiteral("Close"), .cancel = true, .accept = true}});
+    dialog->setButtons({
+        Overlay::Button{.label = QStringLiteral("Edit Key Bindings…"), .kind = TextButton::Kind::Normal, .run = std::move(edit)},
+        Overlay::Button{.label = QStringLiteral("Close"), .cancel = true, .accept = true},
+    });
     return dialog;
 }
 

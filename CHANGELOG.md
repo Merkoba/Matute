@@ -7,6 +7,18 @@ were written up afterwards from the commit history.
 
 ### Added
 
+- **Key Bindings window**: **Key Bindings…** in the main menu, the command
+  palette or the Keyboard Shortcuts card edits `[keybindings]` without
+  writing it by hand. Pick an action, Add Key and press the keys (a
+  modifier tapped twice too); a key another action had moves over, keys
+  the terminal needs are refused, and Save writes only what differs from
+  the defaults, leaving the rest of the file as it was.
+- **Custom shortcuts**: keys of your own that type a shell command into the
+  focused pane or open a new tab with a layout, as `custom = [ { keys,
+  run | layout [, enter] } ]` under `[keybindings]` or **New Shortcut** in
+  the Key Bindings window. The Keyboard Shortcuts card lists them, the
+  command palette offers their shell commands (with their key), and the
+  settings editor completes a shortcut's layout.
 - **Tab peek**: rest the pointer on a tab in the sidebar and a card opens
   beside it, its arrow on the row, showing the bottom of that tab's pane
   live: what an agent is asking, how a build is going, without leaving

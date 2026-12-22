@@ -32,6 +32,7 @@ class SettingsBanner;
 class TabPeek;
 class SettingsStore;
 class ButtonsWindow;
+class KeyBindingsWindow;
 class LayoutsWindow;
 class SettingsWindow;
 class Sidebar;
@@ -39,6 +40,7 @@ class Splitter;
 class TabList;
 class TitleBar;
 class WindowFrame;
+class ModifierTaps;
 
 // The top-level, frameless window: the sidebar (header = drag handle and
 // main menu button) and the terminal area, separated by a draggable 1px
@@ -165,6 +167,15 @@ public:
     // middle command instead and does nothing on a button without one.
     void runCustomButton(int index, bool middle = false);
 
+    // The Key Bindings window (main menu, command palette, the Keyboard
+    // Shortcuts card): [keybindings] without writing it by hand.
+    void openKeyBindings();
+    [[nodiscard]] KeyBindingsWindow* keyBindingsWindow() const;
+
+    // What the custom shortcut at `index` of [keybindings] custom runs: a
+    // new tab with its layout, or its command typed into the focused pane.
+    void runCustomShortcut(int index);
+
     // Shows the settings' interface.buttons (theme::settings()) in both
     // sets of action buttons.
     void updateCustomButtons();
@@ -281,6 +292,10 @@ private:
     // view takes it first (Copy, Find and the like are its own).
     void runActionInFocus(Action action);
 
+    // Runs one command of a button or custom shortcut: its action, a new
+    // tab with its layout, or its command typed into the focused pane.
+    void runButtonCommand(const config::ButtonCommand& command);
+
     // The visible main menu button (title bar or sidebar), or null.
     [[nodiscard]] AppHeader* menuButton() const;
 
@@ -308,7 +323,7 @@ private:
     void toggleGroup();
 
     // Action::CloseAllSubtabs: the subtabs of every group, after one
-    // confirmation (see closeTabs); the row of the active tab flashes when
+    // confirmation that is always shown (see closeTabs); the row of the active tab flashes when
     // there are none.
     void closeAllSubtabs();
 
@@ -468,6 +483,10 @@ private:
     TabList* m_tabs;
     TerminalArea* m_area;
     WindowFrame* m_frame;
+
+    // Double-tapped modifiers ("ctrl ctrl" in [keybindings]).
+    ModifierTaps* m_taps;
+
     PopupMenu* m_menu;
 
     // m_menu is showing the color themes (openColorThemeMenu): its
@@ -482,6 +501,7 @@ private:
     QPointer<SettingsWindow> m_settingsWindow;
     QPointer<LayoutsWindow> m_layoutsWindow;
     QPointer<ButtonsWindow> m_buttonsWindow;
+    QPointer<KeyBindingsWindow> m_keyBindingsWindow;
 
     // A settings file was applied at least once (errors keep "previous"
     // settings rather than the defaults).

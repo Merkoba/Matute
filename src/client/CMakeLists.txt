@@ -35,12 +35,16 @@ add_library(matute_client STATIC
     icons.h
     key_bindings.cpp
     key_bindings.h
+    key_bindings_window.cpp
+    key_bindings_window.h
     key_map.cpp
     key_map.h
     layouts_window.cpp
     layouts_window.h
     main_window.cpp
     main_window.h
+    modifier_taps.cpp
+    modifier_taps.h
     notifier.cpp
     notifier.h
     overlay.cpp

@@ -14,6 +14,7 @@
 #include "client/controls.h"
 #include "client/find_bar.h"
 #include "client/icon_picker.h"
+#include "client/key_bindings_window.h"
 #include "client/icons.h"
 #include "client/layouts_window.h"
 #include "client/main_window.h"
@@ -634,7 +635,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     QCoreApplication::processEvents();
     failures += shoot(window, 1.0, dir, QStringLiteral("dialog-about"));
     failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-about"));
-    show(createShortcutsDialog(&window));
+    show(createShortcutsDialog(&window, [] {}));
     QCoreApplication::processEvents();
     failures += shoot(window, 1.0, dir, QStringLiteral("dialog-shortcuts"));
     failures += shoot(*window.overlay(), 2.0, dir, QStringLiteral("dialog-shortcuts"));
@@ -845,6 +846,40 @@ int renderWindowScreenshots(const QString& dir, bool light)
         QCoreApplication::processEvents();
         failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window-middle"));
         buttons.close();
+
+        // The Key Bindings window, on the same file plus a rebound action
+        // and shortcuts of its own: an action, then a shortcut, then a key
+        // being recorded.
+        const QString withKeys = QStringLiteral(
+            "[keybindings]\n"
+            "split-up = \"ctrl+shift+u\"\n"
+            "custom = [\n"
+            "    { keys = \"ctrl+alt+g\", run = \"git status\" },\n"
+            "    { keys = [\"ctrl+alt+d\", \"shift shift\"], layout = \"dev\" },\n"
+            "]\n\n"
+        );
+
+        if (auto saved = store.save(withKeys + sample); !saved) {
+            qWarning().noquote() << "screenshots: cannot write the sample key bindings:" << saved.error();
+            ++failures;
+        }
+
+        KeyBindingsWindow keys(store);
+        keys.show();
+        keys.selectAction(config::Action::SplitUp);
+        QCoreApplication::processEvents();
+        failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window"));
+        failures += shoot(keys, 2.0, dir, QStringLiteral("key-bindings-window"));
+        keys.selectShortcut(0);
+        QCoreApplication::processEvents();
+        failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window-shortcut"));
+        keys.selectShortcut(1);
+        QCoreApplication::processEvents();
+        failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window-layout"));
+        keys.startCapture();
+        QCoreApplication::processEvents();
+        failures += shoot(keys, 1.0, dir, QStringLiteral("key-bindings-window-capture"));
+        keys.close();
     }
 
     // The connection cards (the window keeps its last terminals behind them).

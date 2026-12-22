@@ -2299,8 +2299,8 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
     const std::size_t closing = inMultiSelection(tab) ? withFolded(selectedTabs()).size() : 1;
     items.push_back(MenuItem::line());
 
-    // A group's tab can close its subtabs and stay (one confirmation for
-    // all of them, like a selection's).
+    // A group's tab can close its subtabs and stay (always one confirmation
+    // for all of them, even when nothing runs in them).
     if (grouped && !subtab) {
         std::vector<protocol::TabId> subtabs;
 
@@ -2314,7 +2314,7 @@ void TabList::openContextMenu(protocol::TabId tab, QPoint globalPosition, bool a
             .label = subtabs.size() == 1 ? QStringLiteral("Close Subtab") : QStringLiteral("Close %1 Subtabs").arg(subtabs.size()),
             .run =
                 [this, subtabs] {
-                    Q_EMIT closeSelectedRequested(subtabs);
+                    Q_EMIT closeSubtabsRequested(subtabs);
                 },
             .destructive = true,
         });
