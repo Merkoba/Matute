@@ -4,6 +4,7 @@
 #pragma once
 
 #include "client/key_bindings.h"
+#include "client/mouse_gestures.h"
 #include "client/screen_model.h"
 #include "client/terminal_renderer.h"
 #include "client/url_detect.h"
@@ -38,7 +39,9 @@ class FindBar;
 // the program while it tracks the mouse (unless Shift is held); otherwise it
 // selects (drag, double-click word, triple-click line, Alt for a rectangle),
 // middle-click pastes the primary selection and the wheel scrolls history,
-// fetched on demand with pane.read_rows. Dropped files paste their paths.
+// fetched on demand with pane.read_rows. With a middle-button gesture bound
+// ("middle up"), a middle drag runs it instead and a still click pastes on
+// release. Dropped files paste their paths.
 // Action::Find opens a find bar over the pane: the daemon searches
 // (pane.search), the view highlights the matches and scrolls to them.
 // Ctrl+hover underlines a link: a URL in the text, or one a program attached
@@ -340,6 +343,10 @@ private:
     // (what a command action did, or why it did nothing).
     void showNote(const QString& text);
 
+    // The middle button went up after a gesture press: paste for a still
+    // click, else run what the gesture is bound to.
+    void finishGesture();
+
     // Rows marked dirty when the selection or the scroll position changes.
     void repaintAll();
 
@@ -374,6 +381,10 @@ private:
 
     // Mouse buttons the program saw pressed (to report releases and drags).
     Qt::MouseButtons m_reportedButtons;
+
+    // A middle press that may be a gesture, and its path so far.
+    bool m_gesturing = false;
+    GestureTracker m_gesture;
 
     // A read_rows request is in flight; another one follows if needed.
     bool m_fetching = false;

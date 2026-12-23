@@ -45,6 +45,8 @@ add_library(matute_client STATIC
     main_window.h
     modifier_taps.cpp
     modifier_taps.h
+    mouse_gestures.cpp
+    mouse_gestures.h
     notifier.cpp
     notifier.h
     overlay.cpp

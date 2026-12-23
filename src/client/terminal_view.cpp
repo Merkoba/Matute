@@ -214,6 +214,7 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_sentGrid = QSize();
     m_selecting = false;
     m_reportedButtons = Qt::NoButton;
+    m_gesturing = false;
     m_fetching = false;
     m_fetchAgain = false;
     m_pressedUrl.reset();
@@ -878,6 +879,14 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
         return;
     }
 
+    // With a gesture bound, a middle press waits for the release to tell a
+    // gesture from a click (which still pastes then).
+    if (event->button() == Qt::MiddleButton && hasGestureBindings()) {
+        m_gesturing = true;
+        m_gesture.start(event->position());
+        return;
+    }
+
     if (event->button() == Qt::LeftButton) {
         handleSelectionPress(*event);
     } else if (event->button() == Qt::MiddleButton && QGuiApplication::clipboard()->supportsSelection()) {
@@ -922,6 +931,17 @@ void TerminalView::handleSelectionPress(const QMouseEvent& event)
 
 void TerminalView::mouseMoveEvent(QMouseEvent* event)
 {
+    // A gesture's path. Without the button its release never arrived (the
+    // window lost the pointer): the gesture is dropped.
+    if (m_gesturing) {
+        if (event->buttons().testFlag(Qt::MiddleButton)) {
+            m_gesture.move(event->position());
+            return;
+        }
+
+        m_gesturing = false;
+    }
+
     if (m_scrollbarGrab && event->buttons().testFlag(Qt::LeftButton)) {
         dragScrollbar(event->position().y());
         return;
@@ -996,6 +1016,12 @@ void TerminalView::mouseReleaseEvent(QMouseEvent* event)
         }
     }
 
+    if (event->button() == Qt::MiddleButton && m_gesturing) {
+        m_gesture.move(event->position());
+        finishGesture();
+        return;
+    }
+
     // Report releases of buttons the program saw pressed, even if Shift is
     // now held or tracking just ended.
     if (m_reportedButtons.testFlag(event->button())) {
@@ -1023,6 +1049,32 @@ void TerminalView::mouseReleaseEvent(QMouseEvent* event)
 
     if (copyPrimary || copyClipboard) {
         copySelection(copyClipboard, copyPrimary);
+    }
+}
+
+void TerminalView::finishGesture()
+{
+    m_gesturing = false;
+
+    if (!m_gesture.hasMoved()) {
+        if (QGuiApplication::clipboard()->supportsSelection()) {
+            pasteText(QGuiApplication::clipboard()->text(QClipboard::Selection), true);
+        }
+
+        return;
+    }
+
+    // A drag that is no gesture (a turn, a zigzag) does nothing.
+    const auto gesture = m_gesture.gesture();
+
+    if (!gesture) {
+        return;
+    }
+
+    if (const auto action = actionForGesture(*gesture)) {
+        runAction(*action);
+    } else if (const auto shortcut = customShortcutForGesture(*gesture)) {
+        Q_EMIT customShortcutRequested(*shortcut);
     }
 }
 

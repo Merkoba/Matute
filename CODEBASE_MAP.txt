@@ -132,6 +132,7 @@ src/client/   (library matute_client + executable matute; links matute_ctl)
   key_map               QKeyEvent -> protocol::KeyInput.
   key_bindings          The live binding table (actionForKey) and the shortcuts card's rows.
   modifier_taps         ModifierTaps: spots a modifier tapped twice ("ctrl ctrl" bindings).
+  mouse_gestures        GestureTracker: recognizes a middle-button drag ("middle up" bindings).
   url_detect            Plain-text URL under a cell.
   drop_text             Shell-quoted text for dropped files.
   find_bar              The find bar's widgets (TerminalView does the searching).
@@ -266,7 +267,9 @@ MainWindow::keyPressEvent does the same. Double taps ("ctrl ctrl"): ModifierTaps
 QWindow -> doubleTapped -> actionForDoubleTap -> MainWindow::runActionInFocus. Custom shortcuts:
 customShortcutForKey -> TerminalView::customShortcutRequested -> TerminalArea ->
 MainWindow::runCustomShortcut -> runButtonCommand (shared with the title bar buttons); double taps via
-customShortcutForDoubleTap. Buttons, menus and the palette go through MainWindow::runActionInFocus.
+customShortcutForDoubleTap. Middle gestures ("middle up"): TerminalView mouse*Event -> GestureTracker
+-> finishGesture -> actionForGesture -> runAction | customShortcutForGesture -> customShortcutRequested.
+Buttons, menus and the palette go through MainWindow::runActionInFocus.
 Bound by default: Copy (Ctrl+Shift+C), Paste (Ctrl+Shift+V), NewTab (Ctrl+Shift+T), ClosePane
 (Ctrl+Shift+W), ScrollPageUp/Down (Shift+PgUp/PgDn). Every other action is unbound.
   Handled in TerminalView::runAction:

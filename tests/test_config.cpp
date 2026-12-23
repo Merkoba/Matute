@@ -2091,6 +2091,30 @@ void TestConfig::keyParsing()
     QVERIFY(parsed("ctrl t").error().contains(QStringLiteral("double tap")));
     QVERIFY(parsed("ctrl+shift").error().contains(QStringLiteral("ctrl ctrl")));
 
+    // "middle" and a direction is a mouse gesture.
+    QCOMPARE(*parsed("middle up"), gestureKey(Gesture::Up));
+    QCOMPARE(*parsed(" Middle  Right-Left "), gestureKey(Gesture::RightLeft));
+    QCOMPARE(gestureOf(*parsed("middle down-up")), std::optional(Gesture::DownUp));
+    QVERIFY(!gestureOf(*parsed("ctrl+shift+t")).has_value());
+    QVERIFY(!gestureOf(*parsed("ctrl ctrl")).has_value());
+    QVERIFY(!doubleTapKey(*parsed("middle left")).has_value());
+    QCOMPARE(formatKey(*parsed("MIDDLE UP-DOWN")), QStringLiteral("middle up-down"));
+    QCOMPARE(displayKey(*parsed("middle left-right")), QStringLiteral("Middle Left-Right"));
+    QCOMPARE(displayKeyCaps(*parsed("middle down")), (QStringList{QStringLiteral("Middle"), QStringLiteral("Down")}));
+    QVERIFY(unsuitableKey(*parsed("middle up")).isEmpty());
+    QVERIFY(!withNeededShift(*parsed("middle up")).has_value());
+    QVERIFY(parsed("middle").error().contains(QStringLiteral("direction")));
+    QVERIFY(parsed("middle up down").error().contains(QStringLiteral("direction")));
+    QVERIFY(parsed("middle upp").error().contains(QStringLiteral("did you mean “up”")));
+    QVERIFY(parsed("middle diagonal").error().contains(QStringLiteral("isn't a gesture direction")));
+
+    // Every gesture formats back to what parses to it.
+    for (int index = 0; index <= static_cast<int>(Gesture::RightLeft); ++index) {
+        const QKeyCombination key = gestureKey(static_cast<Gesture>(index));
+        QCOMPARE(gestureOf(key), std::optional(static_cast<Gesture>(index)));
+        QCOMPARE(*parseKey(formatKey(key)), key);
+    }
+
     // Keys the terminal needs can't be shortcuts on their own.
     QVERIFY(!unsuitableKey(*parsed("a")).isEmpty());
     QVERIFY(!unsuitableKey(*parsed("shift+a")).isEmpty());
@@ -2283,6 +2307,21 @@ void TestConfig::customShortcuts()
     const ParseResult tap = parseSettings(QStringLiteral("[keybindings]\ncustom = [ { keys = \"ctrl ctrl\", run = \"ls\" } ]\n"));
     QVERIFY(!tap.hasErrors());
     QCOMPARE(doubleTapKey(tap.settings.customShortcuts.front().keys.front()), std::optional(Qt::Key_Control));
+
+    // So do gestures, for actions and shortcuts, and they conflict like keys.
+    const ParseResult gestures = parseSettings(QStringLiteral(
+        "[keybindings]\n"
+        "scroll-to-top = \"middle up\"\n"
+        "scroll-to-bottom = [\"middle down\", \"f9\"]\n"
+        "custom = [ { keys = \"middle left-right\", run = \"ls\" } ]\n"
+    ));
+
+    QVERIFY(!gestures.hasErrors());
+    QCOMPARE(gestures.settings.keysFor(Action::ScrollToTop), std::vector{gestureKey(Gesture::Up)});
+    QCOMPARE(gestures.settings.keysFor(Action::ScrollToBottom).front(), gestureKey(Gesture::Down));
+    QCOMPARE(gestures.settings.customShortcuts.front().keys, std::vector{gestureKey(Gesture::LeftRight)});
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\nnew-tab = \"middle up\"\nclose-tab = \"middle up\"\n")).hasErrors());
+    QVERIFY(parseSettings(QStringLiteral("[keybindings]\nnew-tab = \"middle sideways\"\n")).hasErrors());
 
     // The reference documents it without setting it.
     QVERIFY(buildReference(nullptr).text.contains(QStringLiteral("# custom = [")));

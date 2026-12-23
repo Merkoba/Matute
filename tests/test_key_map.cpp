@@ -4,6 +4,7 @@
 #include "client/key_bindings.h"
 #include "client/key_map.h"
 #include "client/modifier_taps.h"
+#include "client/mouse_gestures.h"
 #include "config/settings.h"
 
 #include <QKeyEvent>
@@ -38,6 +39,8 @@ private Q_SLOTS:
     void doubleTapBindings();
     void customShortcutBindings();
     void modifierTaps();
+    void gestureBindings();
+    void gestureTracker();
 
 private:
     // A key event as Wayland delivers it: evdev code + 8 as the scan code.
@@ -518,4 +521,86 @@ void TestKeyMap::modifierTaps()
 }
 
 QTEST_GUILESS_MAIN(TestKeyMap)
+void TestKeyMap::gestureBindings()
+{
+    using matute::config::Gesture;
+    using matute::config::gestureKey;
+
+    // Nothing bound by default, so the middle button stays a plain paste.
+    QVERIFY(!hasGestureBindings());
+    QVERIFY(!actionForGesture(Gesture::Up).has_value());
+
+    matute::config::Settings settings;
+    settings.keyBindings[Action::ScrollToTop] = {gestureKey(Gesture::Up)};
+
+    settings.customShortcuts = {
+        matute::config::CustomShortcut{
+            .keys = {gestureKey(Gesture::DownUp)},
+            .command = {.kind = matute::config::ButtonKind::Run, .command = QStringLiteral("ls"), .enter = true},
+        },
+    };
+
+    setKeyBindings(settings);
+    QVERIFY(hasGestureBindings());
+    QCOMPARE(actionForGesture(Gesture::Up), std::optional(Action::ScrollToTop));
+    QVERIFY(!actionForGesture(Gesture::Down).has_value());
+    QVERIFY(!customShortcutForGesture(Gesture::Up).has_value());
+    QCOMPARE(customShortcutForGesture(Gesture::DownUp), std::optional(0));
+    QVERIFY(!actionForGesture(Gesture::DownUp).has_value());
+    QCOMPARE(shortcutText(Action::ScrollToTop), QStringLiteral("Middle Up"));
+
+    // A shortcut's gesture alone is enough to hold the middle press back.
+    settings.keyBindings.clear();
+    setKeyBindings(settings);
+    QVERIFY(hasGestureBindings());
+
+    setKeyBindings(matute::config::Settings{});
+    QVERIFY(!hasGestureBindings());
+}
+
+void TestKeyMap::gestureTracker()
+{
+    using matute::config::Gesture;
+
+    // Moves a fresh tracker from (100, 100) through `points`.
+    const auto track = [](std::initializer_list<QPointF> points) {
+        GestureTracker tracker;
+        tracker.start(QPointF(100, 100));
+
+        for (const QPointF point : points) {
+            tracker.move(point);
+        }
+
+        return tracker;
+    };
+
+    // A click's wobble isn't a stroke.
+    const GestureTracker still = track({QPointF(103, 98), QPointF(110, 105)});
+    QVERIFY(!still.hasMoved());
+    QVERIFY(!still.gesture().has_value());
+
+    // Straight strokes, a little off axis, in many small steps.
+    QCOMPARE(track({QPointF(102, 80), QPointF(104, 60), QPointF(105, 20)}).gesture(), std::optional(Gesture::Up));
+    QCOMPARE(track({QPointF(95, 160)}).gesture(), std::optional(Gesture::Down));
+    QCOMPARE(track({QPointF(40, 108)}).gesture(), std::optional(Gesture::Left));
+    QCOMPARE(track({QPointF(140, 100), QPointF(200, 95)}).gesture(), std::optional(Gesture::Right));
+
+    // One way and back.
+    QCOMPARE(track({QPointF(100, 50), QPointF(100, 110)}).gesture(), std::optional(Gesture::UpDown));
+    QCOMPARE(track({QPointF(100, 150), QPointF(100, 90)}).gesture(), std::optional(Gesture::DownUp));
+    QCOMPARE(track({QPointF(50, 100), QPointF(110, 100)}).gesture(), std::optional(Gesture::LeftRight));
+    QCOMPARE(track({QPointF(150, 100), QPointF(90, 100)}).gesture(), std::optional(Gesture::RightLeft));
+
+    // A turn or a zigzag moved but is no gesture.
+    const GestureTracker turn = track({QPointF(100, 50), QPointF(50, 50)});
+    QVERIFY(turn.hasMoved());
+    QVERIFY(!turn.gesture().has_value());
+    QVERIFY(!track({QPointF(100, 50), QPointF(100, 110), QPointF(100, 50)}).gesture().has_value());
+
+    // start() forgets the last path.
+    GestureTracker reused = track({QPointF(100, 50)});
+    reused.start(QPointF(0, 0));
+    QVERIFY(!reused.hasMoved());
+}
+
 #include "test_key_map.moc"

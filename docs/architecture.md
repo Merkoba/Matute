@@ -575,6 +575,13 @@ MainWindow (frameless QWidget)                        main_window.cpp
   never matches; `ModifierTaps` watches the window's `QWindow` (every key
   once, whatever has focus) without consuming anything, so the terminal still
   sees the modifier, and fires on the second clean tap of a run.
+  Middle-button gestures (`"middle up"`) are stored as key codes no keyboard
+  sends (`config::gestureKey`), so conflicts, formatting and the Key Bindings
+  window handle them as keys. `TerminalView` holds a middle press back only
+  while some gesture is bound (`hasGestureBindings`): `GestureTracker`
+  (`mouse_gestures.h`) follows the drag and the release runs the gesture's
+  action or shortcut, or pastes when the pointer didn't move. A program
+  tracking the mouse gets the button as before unless Shift is held.
   Custom shortcuts (`[keybindings] custom`, `config/custom_shortcuts.h`) are
   keys that run a `ButtonCommand` (a shell command or a layout); the live
   table keeps them beside the actions and matches them the same way

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace matute::config {
 
@@ -386,6 +387,63 @@ constexpr std::array kTapKeys = {
     TapKey{Qt::MetaModifier, Qt::Key_Meta},
 };
 
+// The button word of a gesture ("middle up").
+constexpr QLatin1StringView kGestureButton = "middle"_L1;
+
+// Gesture key codes: inside Qt's key range (below Qt::Key_unknown) but in a
+// block no keyboard or Qt key uses, one per Gesture.
+constexpr int kGestureKeyBase = 0x01fffe00;
+
+struct GestureName {
+    Gesture gesture{};
+
+    // In the file ("up-down") and as shown ("Up-Down").
+    QLatin1StringView name;
+    QLatin1StringView display;
+};
+
+constexpr std::array kGestureNames = {
+    GestureName{Gesture::Up, "up"_L1, "Up"_L1},
+    GestureName{Gesture::Down, "down"_L1, "Down"_L1},
+    GestureName{Gesture::Left, "left"_L1, "Left"_L1},
+    GestureName{Gesture::Right, "right"_L1, "Right"_L1},
+    GestureName{Gesture::UpDown, "up-down"_L1, "Up-Down"_L1},
+    GestureName{Gesture::DownUp, "down-up"_L1, "Down-Up"_L1},
+    GestureName{Gesture::LeftRight, "left-right"_L1, "Left-Right"_L1},
+    GestureName{Gesture::RightLeft, "right-left"_L1, "Right-Left"_L1},
+};
+
+const GestureName& gestureName(Gesture gesture)
+{
+    return *std::ranges::find(kGestureNames, gesture, &GestureName::gesture);
+}
+
+// "middle <direction>": the gesture, or why the text isn't one.
+std::expected<QKeyCombination, QString> parseGesture(QStringView text, const QList<QStringView>& words)
+{
+    QStringList names;
+
+    for (const GestureName& entry : kGestureNames) {
+        names.append(entry.name);
+    }
+
+    const QString usage = QStringLiteral("a gesture is “middle” and a direction: %1").arg(names.join(QStringLiteral(", ")));
+
+    if (words.size() != 2) {
+        return std::unexpected(QStringLiteral("“%1”: %2").arg(text, usage));
+    }
+
+    for (const GestureName& entry : kGestureNames) {
+        if (words.back().compare(entry.name, Qt::CaseInsensitive) == 0) {
+            return gestureKey(entry.gesture);
+        }
+    }
+
+    const QString guess = closestMatch(words.back(), names);
+    const QString message = QStringLiteral("“%1” isn't a gesture direction (%2)").arg(words.back(), names.join(QStringLiteral(", ")));
+    return std::unexpected(guess.isEmpty() ? message : message + QStringLiteral("; did you mean “%1”?").arg(guess));
+}
+
 std::optional<Qt::KeyboardModifier> modifierNamed(QStringView name)
 {
     for (const auto& table : {std::span<const Modifier>(kModifiers), std::span<const Modifier>(kModifierAliases)}) {
@@ -559,6 +617,22 @@ std::optional<Qt::Key> doubleTapKey(QKeyCombination key)
     return found != kTapKeys.end() ? std::optional(found->key) : std::nullopt;
 }
 
+QKeyCombination gestureKey(Gesture gesture)
+{
+    return QKeyCombination(static_cast<Qt::Key>(kGestureKeyBase + static_cast<int>(gesture)));
+}
+
+std::optional<Gesture> gestureOf(QKeyCombination key)
+{
+    const int index = static_cast<int>(key.key()) - kGestureKeyBase;
+
+    if (key.keyboardModifiers() != Qt::NoModifier || index < 0 || std::cmp_greater_equal(index, kGestureNames.size())) {
+        return std::nullopt;
+    }
+
+    return static_cast<Gesture>(index);
+}
+
 std::expected<QKeyCombination, QString> parseKey(QStringView text)
 {
     const QStringView trimmed = text.trimmed();
@@ -569,6 +643,11 @@ std::expected<QKeyCombination, QString> parseKey(QStringView text)
 
     // A double tap: the same modifier twice, apart ("ctrl ctrl").
     const QList<QStringView> words = trimmed.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+
+    // A mouse gesture: "middle up". A lone "middle" asks for its direction.
+    if (!words.isEmpty() && words.front().compare(kGestureButton, Qt::CaseInsensitive) == 0 && !trimmed.contains(QLatin1Char('+'))) {
+        return parseGesture(trimmed, words);
+    }
 
     if (words.size() > 1 && !trimmed.contains(QLatin1Char('+'))) {
         const auto first = modifierNamed(words.front());
@@ -668,6 +747,10 @@ QString formatKey(QKeyCombination key)
         return name + QLatin1Char(' ') + name;
     }
 
+    if (const auto gesture = gestureOf(key)) {
+        return kGestureButton + QLatin1Char(' ') + gestureName(*gesture).name;
+    }
+
     QStringList parts;
 
     for (const Modifier& entry : kModifiers) {
@@ -688,6 +771,10 @@ QStringList displayKeyCaps(QKeyCombination key)
         return {name, name};
     }
 
+    if (const auto gesture = gestureOf(key)) {
+        return {QStringLiteral("Middle"), gestureName(*gesture).display};
+    }
+
     QStringList caps;
 
     for (const Modifier& entry : kModifiers) {
@@ -704,7 +791,7 @@ QStringList displayKeyCaps(QKeyCombination key)
 
 QString displayKey(QKeyCombination key)
 {
-    return displayKeyCaps(key).join(doubleTapKey(key) ? QLatin1Char(' ') : QLatin1Char('+'));
+    return displayKeyCaps(key).join(doubleTapKey(key) || gestureOf(key) ? QLatin1Char(' ') : QLatin1Char('+'));
 }
 
 QString formatKeysValue(const std::vector<QKeyCombination>& keys)
@@ -759,8 +846,9 @@ QString unsuitableKey(QKeyCombination key)
     const bool strong = (modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) != Qt::NoModifier;
     const Qt::Key code = key.key();
 
-    // A lone modifier types nothing, so tapping one twice is free to take.
-    if (doubleTapKey(key)) {
+    // A lone modifier types nothing, so tapping one twice is free to take;
+    // a gesture isn't a key at all.
+    if (doubleTapKey(key) || gestureOf(key)) {
         return {};
     }
 

@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QShortcut>
 #include <QStackedWidget>
@@ -200,7 +201,8 @@ KeyCapture::KeyCapture(QWidget* parent)
 {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_InputMethodEnabled, false);
-    setToolTip(QStringLiteral("Press the keys to bind, or tap Ctrl, Shift, Alt or Super twice. Escape cancels."));
+    setToolTip(QStringLiteral("Press the keys to bind, tap Ctrl, Shift, Alt or Super twice, or hold the middle button here and move "
+                               "up, down, left or right (or one way and back). Escape cancels."));
 
     // A modifier tapped twice ("ctrl ctrl") is spotted the way the main
     // window spots it, on this field's own key events.
@@ -278,7 +280,44 @@ void KeyCapture::paintEvent(QPaintEvent* /*event*/)
     painter.drawRoundedRect(box, 6, 6);
     painter.setFont(theme::uiFont(theme::kUiTextPx));
     painter.setPen(theme::color(theme::kTextMuted));
-    painter.drawText(rect().adjusted(12, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Press a key…  (Escape cancels)"));
+    painter.drawText(rect().adjusted(12, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("Press a key or middle-drag…  (Escape cancels)"));
+}
+
+void KeyCapture::mousePressEvent(QMouseEvent* event)
+{
+    event->accept();
+
+    if (event->button() == Qt::MiddleButton) {
+        m_gesturing = true;
+        m_gesture.start(event->position());
+    }
+}
+
+void KeyCapture::mouseMoveEvent(QMouseEvent* event)
+{
+    event->accept();
+
+    // The press grabs the pointer, so the drag may leave the field.
+    if (m_gesturing && event->buttons().testFlag(Qt::MiddleButton)) {
+        m_gesture.move(event->position());
+    }
+}
+
+void KeyCapture::mouseReleaseEvent(QMouseEvent* event)
+{
+    event->accept();
+
+    if (event->button() != Qt::MiddleButton || !m_gesturing) {
+        return;
+    }
+
+    m_gesturing = false;
+    m_gesture.move(event->position());
+
+    // A click or a path that is no gesture keeps waiting.
+    if (const auto gesture = m_gesture.gesture()) {
+        Q_EMIT captured(config::gestureKey(*gesture));
+    }
 }
 
 KeyBindingsWindow::KeyBindingsWindow(SettingsStore& store, QWidget* parent)
@@ -442,7 +481,7 @@ QWidget* KeyBindingsWindow::buildEditor()
     m_doc->setWordWrap(true);
     m_chipRow->setContentsMargins(0, 0, 0, 0);
     m_chipRow->setSpacing(6);
-    m_addKey->setToolTip(QStringLiteral("Records the next key you press (or a modifier tapped twice)"));
+    m_addKey->setToolTip(QStringLiteral("Records the next key you press (or a modifier tapped twice, or a middle-button gesture)"));
     m_capture->hide();
     auto* keyRow = new QHBoxLayout();
     keyRow->setSpacing(6);

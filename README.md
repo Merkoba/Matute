@@ -797,7 +797,7 @@ nix = "blue"
 **Key Bindings…** in the main menu (or the command palette, or the Edit
 button of the Keyboard Shortcuts card) does all of this without writing
 it by hand: pick an action, click Add Key and press the keys (or tap a
-modifier twice); a key another action had moves over, and keys the
+modifier twice, or middle-drag on the field for a gesture); a key another action had moves over, and keys the
 terminal needs are refused. **New Shortcut** there makes a key of your
 own that types a shell command into the focused pane or opens a new tab
 with one of your layouts.
@@ -811,6 +811,7 @@ rename-tab = "f2"                         # a single key
 split-left = ["ctrl+alt+left", "alt+h"]   # several keys
 close-pane = ""                           # no key (also [])
 command-palette = "ctrl ctrl"             # tap Ctrl twice
+scroll-to-top = "middle up"               # middle-drag up
 ```
 
 Keys are modifiers (`ctrl`, `alt`, `shift`, `super`) and one key joined with
@@ -830,6 +831,16 @@ quickly with nothing else in between. Holding it, using it in a chord
 tap of a run fires, so tapping on (like Sticky Keys' five Shifts) does
 nothing more. None are bound by default. Shift Shift is the easiest to set
 off by accident, and your desktop may take Super taps for itself.
+
+`"middle"` and a direction is a **mouse gesture** in the terminal: hold the
+middle button, move one way (`middle up`, `middle down`, `middle left`,
+`middle right`) or one way and back (`middle up-down`, `middle down-up`,
+`middle left-right`, `middle right-left`), and let go. None are bound by
+default, and until one is the middle button only pastes, as before. With
+gestures bound a middle click that doesn't move still pastes (on release),
+and a drag that is no gesture does nothing. Over a program that uses the
+mouse (vim, tmux, htop) the middle button is the program's; hold Shift to
+make a gesture there.
 
 Your own shortcuts go in the same section, as `custom`: each has `keys`
 (one or a list, as above) and either `run` (typed into the focused pane,

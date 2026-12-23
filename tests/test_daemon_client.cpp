@@ -39,6 +39,7 @@
 #include <QPushButton>
 #include <QGuiApplication>
 #include <QWheelEvent>
+#include <QMouseEvent>
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QLabel>
@@ -322,6 +323,7 @@ private Q_SLOTS:
     void commandMarksAndCopies();
     void commandPaletteRunsActions();
     void customButtonsRunCommands();
+    void middleGestures();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
     void silentDaemonTimesOut();
@@ -3703,6 +3705,62 @@ void TestDaemonClient::commandPaletteRunsActions()
     // The sidebar's visibility is remembered: put it back for the next test.
     window.runAction(matute::client::Action::ToggleSidebar);
     QVERIFY(window.sidebar().isVisible());
+}
+
+// A middle drag over a pane runs the action or custom shortcut its gesture
+// is bound to; a still middle click or a turn runs nothing.
+void TestDaemonClient::middleGestures()
+{
+    matute::client::MainWindow window;
+    startWindow(window, QSize(900, 500));
+    auto* view = waitForFocusedView(window);
+    QVERIFY(view != nullptr);
+    QVERIFY(window.sidebar().isVisible());
+
+    const QString bindings = QStringLiteral(
+        "[keybindings]\n"
+        "toggle-sidebar = \"middle up\"\n"
+        "custom = [ { keys = \"middle left-right\", run = \"echo gesture-ran\" } ]\n"
+    );
+
+    QVERIFY(window.settingsStore().save(bindings));
+
+    // Presses, moves through `path` and releases the middle button.
+    const auto drag = [view](QPointF from, std::initializer_list<QPointF> path) {
+        const auto send = [view](QEvent::Type type, QPointF at, Qt::MouseButtons held) {
+            QMouseEvent event(type, at, view->mapToGlobal(at), Qt::MiddleButton, held, Qt::NoModifier);
+            QCoreApplication::sendEvent(view, &event);
+        };
+
+        send(QEvent::MouseButtonPress, from, Qt::MiddleButton);
+        QPointF last = from;
+
+        for (const QPointF point : path) {
+            send(QEvent::MouseMove, point, Qt::MiddleButton);
+            last = point;
+        }
+
+        send(QEvent::MouseButtonRelease, last, Qt::NoButton);
+    };
+
+    const QPointF middle = QRectF(view->rect()).center();
+
+    // A still click and a turn do nothing.
+    drag(middle, {middle + QPointF(3, -2)});
+    drag(middle, {middle + QPointF(0, -60), middle + QPointF(-60, -60)});
+    QVERIFY(window.sidebar().isVisible());
+
+    // Up runs the action.
+    drag(middle, {middle + QPointF(0, -30), middle + QPointF(2, -80)});
+    QTRY_VERIFY_WITH_TIMEOUT(!window.sidebar().isVisible(), 5000);
+
+    // Left and back right runs the shortcut.
+    drag(middle, {middle + QPointF(-60, 0), middle + QPointF(10, 0)});
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("gesture-ran")) >= 2, 10000);
+
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(!matute::client::hasGestureBindings(), 5000);
+    shutdownDaemon(window.daemon());
 }
 
 void TestDaemonClient::customButtonsRunCommands()

@@ -301,6 +301,42 @@ std::optional<int> customShortcutForDoubleTap(Qt::Key key)
     return std::nullopt;
 }
 
+std::optional<Action> actionForGesture(config::Gesture gesture)
+{
+    const QKeyCombination key = config::gestureKey(gesture);
+    const auto found = std::ranges::find(table(), key, &KeyBinding::keys);
+    return found != table().end() ? std::optional(found->action) : std::nullopt;
+}
+
+std::optional<int> customShortcutForGesture(config::Gesture gesture)
+{
+    const QKeyCombination key = config::gestureKey(gesture);
+    const std::vector<config::CustomShortcut>& shortcuts = customTable();
+
+    for (std::size_t i = 0; i < shortcuts.size(); ++i) {
+        if (std::ranges::find(shortcuts.at(i).keys, key) != shortcuts.at(i).keys.end()) {
+            return static_cast<int>(i);
+        }
+    }
+
+    return std::nullopt;
+}
+
+bool hasGestureBindings()
+{
+    const auto isGesture = [](QKeyCombination key) {
+        return config::gestureOf(key).has_value();
+    };
+
+    if (std::ranges::any_of(table(), isGesture, &KeyBinding::keys)) {
+        return true;
+    }
+
+    return std::ranges::any_of(customTable(), [&isGesture](const config::CustomShortcut& shortcut) {
+        return std::ranges::any_of(shortcut.keys, isGesture);
+    });
+}
+
 std::span<const config::CustomShortcut> customShortcuts()
 {
     return customTable();

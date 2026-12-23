@@ -842,7 +842,11 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
         "pagedown, insert, delete, backspace, tab, enter, escape, space. A bound key never reaches the terminal, so "
         "letters, digits and Enter need ctrl, alt or super. A modifier written twice with a space (\"ctrl ctrl\", "
         "\"shift shift\", \"alt alt\", \"super super\") is a double tap: the modifier pressed and released twice "
-        "quickly, with no other key in between. A key can run one action only. Applies at once.")
+        "quickly, with no other key in between. \"middle\" and a direction (\"middle up\", \"middle down\", "
+        "\"middle left\", \"middle right\", \"middle up-down\", \"middle down-up\", \"middle left-right\", "
+        "\"middle right-left\") is a mouse gesture in the terminal: hold the middle button and move one way, or one "
+        "way and back, then let go. A middle click that doesn't move still pastes; over a program that uses the "
+        "mouse, hold Shift. A key can run one action only. Applies at once.")
     );
 
     for (const ActionSpec& action : actionSpecs()) {

@@ -69,6 +69,15 @@ std::optional<Action> actionForDoubleTap(Qt::Key key);
 // The custom shortcut bound to tapping a modifier twice, if any.
 std::optional<int> customShortcutForDoubleTap(Qt::Key key);
 
+// The action or custom shortcut bound to a middle-button gesture ("middle
+// up"), if any.
+std::optional<Action> actionForGesture(config::Gesture gesture);
+std::optional<int> customShortcutForGesture(config::Gesture gesture);
+
+// Whether any gesture is bound. Without one the middle button is left alone
+// (a middle click pastes at once on press).
+bool hasGestureBindings();
+
 // The custom shortcuts as of the last setKeyBindings (none before it).
 std::span<const config::CustomShortcut> customShortcuts();
 

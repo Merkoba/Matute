@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "client/mouse_gestures.h"
 #include "config/custom_shortcuts.h"
 #include "config/keybindings.h"
 
@@ -31,7 +32,7 @@ class TextButton;
 // every action by section and then the user's own shortcuts, each with its
 // keys, and a search field; on the right the selected one's keys (a click on
 // one removes it, Add Key records the next key pressed, a modifier tapped
-// twice included) and, for a custom shortcut, what it runs: a shell command
+// twice or a middle-button gesture included) and, for a custom shortcut, what it runs: a shell command
 // typed into the focused pane or a new tab with one of the layouts.
 //
 // A key runs one thing only, so a key taken from another action or
@@ -176,7 +177,8 @@ private:
 };
 
 // The field Add Key shows: records the next key pressed (Escape cancels),
-// or a modifier tapped twice, and grabs every key while it has focus.
+// a modifier tapped twice or a middle-button gesture started on it, and
+// grabs every key while it has focus.
 class KeyCapture : public QWidget {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(KeyCapture)
@@ -198,7 +200,14 @@ protected:
     void focusOutEvent(QFocusEvent* event) override;
     bool focusNextPrevChild(bool next) override;
     void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
 
+private:
+    // A middle press on the field and its path, for recording a gesture.
+    bool m_gesturing = false;
+    GestureTracker m_gesture;
 };
 
 } // namespace matute::client

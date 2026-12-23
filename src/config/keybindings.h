@@ -127,17 +127,40 @@ const ActionSpec* findAction(QStringView name);
 // "shift+pageup", "f11", "ctrl+=", "ctrl+shift+?". Fails with a message for
 // the user (with a suggestion for a misspelled name). A modifier written twice
 // with a space ("ctrl ctrl", "shift shift") is a double tap: the modifier's
-// own key with no modifiers (QKeyCombination(Qt::Key_Control)).
+// own key with no modifiers (QKeyCombination(Qt::Key_Control)). "middle"
+// and a direction ("middle up", "middle left-right") is a mouse gesture
+// (gestureKey).
 std::expected<QKeyCombination, QString> parseKey(QStringView text);
 
 // The modifier key of a double tap ("ctrl ctrl" is Qt::Key_Control), or
 // nullopt for an ordinary key.
 std::optional<Qt::Key> doubleTapKey(QKeyCombination key);
 
+// Middle-button mouse gestures ("middle up", "middle up-down"): the button
+// held while the pointer moves one way, or one way and back.
+enum class Gesture {
+    Up,
+    Down,
+    Left,
+    Right,
+    UpDown,
+    DownUp,
+    LeftRight,
+    RightLeft,
+};
+
+// A gesture bound like a key: parseKey gives this for "middle up". It is a
+// key code no keyboard sends, so bindings, conflicts and the Key Bindings
+// window treat gestures like any other key.
+QKeyCombination gestureKey(Gesture gesture);
+
+// The gesture a bound key stands for, or nullopt for a real key.
+std::optional<Gesture> gestureOf(QKeyCombination key);
+
 // A key in file syntax ("ctrl+shift+pageup"), parseKey's inverse.
 QString formatKey(QKeyCombination key);
 
-// A key as shown in menus ("Ctrl+Shift+PgUp", "Ctrl Ctrl").
+// A key as shown in menus ("Ctrl+Shift+PgUp", "Ctrl Ctrl", "Middle Up-Down").
 QString displayKey(QKeyCombination key);
 
 // A key as separate keycaps ({"Ctrl", "Shift", "PgUp"}).
