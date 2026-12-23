@@ -3,6 +3,17 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.6.0 (unreleased)
+
+### Added
+
+- **Bottom button**: while you are scrolled back in a pane's history, a
+  **↓ Bottom** button in its lower right corner returns to the live
+  output. Never shown in a full-screen program; `terminal.jump-to-bottom =
+  false` hides it. The web page shows the same pill when a pane taller
+  than the screen is scrolled away from its cursor; in its history view
+  the pill still reads **Back to live**.
+
 ## 2.5.0 (unreleased)
 
 ### Added

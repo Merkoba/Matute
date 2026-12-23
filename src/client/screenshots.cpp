@@ -466,6 +466,17 @@ int renderWindowScreenshots(const QString& dir, bool light)
         fillViews(window, layout);
     }
 
+    // A pane scrolled back a page in its history: the Bottom button shows in
+    // its corner (the rows above have no daemon to come from and stay blank).
+    if (TerminalView* view = window.terminalArea().viewFor(1); view != nullptr) {
+        fillViews(window, layout, 120);
+        view->runAction(config::Action::ScrollPageUp);
+        QCoreApplication::processEvents();
+        failures += shoot(window, 1.0, dir, QStringLiteral("window-jump-to-bottom"));
+        view->runAction(config::Action::ScrollToBottom);
+        fillViews(window, layout);
+    }
+
     // The command palette, unfiltered and narrowed to the split actions.
     window.openCommandPalette();
     QCoreApplication::processEvents();
@@ -898,7 +909,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 2.5.0, protocol 5).");
+                                                "Matute (version 2.6.0, protocol 5).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();

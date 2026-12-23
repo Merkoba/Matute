@@ -62,7 +62,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 2.5.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+Version 2.6.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
 brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
@@ -479,7 +479,8 @@ one underlines it and shows where it leads, since its text doesn't say.
 Matute follows `http`, `https`, `mailto` and local `file` links only. Scrolling back into history shows a thin
 scrollbar on the pane's right edge; move the pointer to it and it gets wider: drag it, or click above or below it to
 jump there (hold Shift to select text under it instead). `terminal.scrollbar = "always"` gives it a strip of its own
-next to the text, always visible, and `"off"` removes it. In a split tab every pane has a
+next to the text, always visible, and `"off"` removes it. While you are scrolled back, a ↓ Bottom button in the
+pane's lower right corner returns to the live output (`terminal.jump-to-bottom = false` hides it). In a split tab every pane has a
 slim header with its title and a ✕ that closes that pane. Dragging a header
 moves the pane: onto another pane's edge it takes that half, onto its middle
 the two trade places, onto another tab's row in the sidebar it joins that
@@ -666,6 +667,7 @@ The scrollbar of a pane's history:
 terminal.scrollbar = "overlay"   # overlay (default): over the right edge, shown while scrolling or under the pointer
                                  # always: always visible, in its own strip next to the text
                                  # off: no scrollbar
+terminal.jump-to-bottom = true   # a Bottom button while scrolled back in history
 ```
 
 Desktop notifications can be narrowed down to the kinds you want:

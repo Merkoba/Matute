@@ -20,6 +20,7 @@
 #include <vector>
 
 class QLabel;
+class QPushButton;
 class QTimer;
 class QVariantAnimation;
 
@@ -108,6 +109,9 @@ public:
 
     // The text of the note showing now (empty: none; tests).
     [[nodiscard]] QString noteText() const;
+
+    // The Bottom button while it shows (scrolled back), else null (tests).
+    [[nodiscard]] QPushButton* jumpButton() const;
 
     // The matches of the find bar's text (oldest first) and the one the bar
     // is on, if any.
@@ -224,6 +228,12 @@ private:
 
     // Keeps the find bar in the top right corner.
     void placeFindBar();
+
+    // Shows the Bottom button while the view is scrolled back in history
+    // (terminal.jump-to-bottom), hides it otherwise; placeJumpButton keeps
+    // it in the bottom right corner, clear of the scrollbar.
+    void updateJumpButton();
+    void placeJumpButton();
 
     // Shows the scrollback indicator, then fades to resting opacity (or 0 at
     // bottom); hideScrollIndicator fades it out immediately when back at live.
@@ -423,6 +433,9 @@ private:
     // showNote's label (created on first use) and the timer that hides it.
     QLabel* m_note = nullptr;
     QTimer* m_noteTimer;
+
+    // updateJumpButton's button, created the first time it shows.
+    QPushButton* m_jumpButton = nullptr;
 
     // The grid size and cell size last sent with pane.resize.
     QSize m_sentGrid;

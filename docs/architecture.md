@@ -723,6 +723,11 @@ MainWindow (frameless QWidget)                        main_window.cpp
     sends, so the pane is a column or two narrower). The strip is reserved
     whether or not there is history: a bar that came and went would resize
     the PTY each time. `off`: nothing painted, nothing grabbed.
+  - Bottom button (`terminal.jump-to-bottom`, on by default): a child
+    `QPushButton` in the lower right corner, left of the scrollbar's strip,
+    shown only while the view is scrolled back (never on the alternate
+    screen). It takes no focus; a click is `returnToBottom`, the same as
+    typing or ScrollToBottom.
   - Alt+drag makes a rectangular selection. Qt 6 delivers a double click as
     press, release, press, double-click, release; clicks are counted on the
     presses.

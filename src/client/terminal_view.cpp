@@ -27,6 +27,7 @@
 #include <QPainter>
 #include <QPaintEvent>
 #include <QPointer>
+#include <QPushButton>
 #include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
@@ -225,6 +226,7 @@ void TerminalView::setPane(protocol::PaneId pane)
     m_scrollIndicator->setStartValue(0.0);
     m_scrollIndicator->setEndValue(0.0);
     markAllDirty();
+    updateJumpButton();
 
     if (pane != 0) {
         scheduleResize();
@@ -245,6 +247,8 @@ void TerminalView::applyUpdate(const protocol::ScreenUpdate& screen)
     if (!wasFollowing && m_model.following()) {
         hideScrollIndicator();
     }
+
+    updateJumpButton();
 
     // The pointer may rest on the overlay scrollbar while the screen under it
     // changes to one it doesn't serve (a full-screen program started, the
@@ -312,6 +316,7 @@ void TerminalView::applySettings()
     updateBlink();
     scheduleResize();
     placeFindBar();
+    updateJumpButton();
     update();
 }
 
@@ -405,6 +410,7 @@ void TerminalView::resizeEvent(QResizeEvent* /*event*/)
     markAllDirty();
     scheduleResize();
     placeFindBar();
+    placeJumpButton();
 }
 
 bool TerminalView::event(QEvent* event)
@@ -755,6 +761,7 @@ void TerminalView::returnToBottom()
     if (!m_model.following()) {
         m_model.scrollToBottom();
         hideScrollIndicator();
+        updateJumpButton();
         repaintAll();
     }
 }
@@ -1076,6 +1083,7 @@ void TerminalView::scrollView(int rows)
     if (m_model.scrollBy(rows)) {
         clearHoveredUrl();
         pokeScrollIndicator();
+        updateJumpButton();
         fetchHistory();
         repaintAll();
     }
@@ -1432,6 +1440,67 @@ void TerminalView::placeFindBar()
     if (m_findBar != nullptr) {
         m_findBar->move(std::max(kFindBarMargin, width() - scrollbarGutter() - m_findBar->width() - kFindBarMargin), kFindBarMargin);
     }
+}
+
+QPushButton* TerminalView::jumpButton() const
+{
+    return m_jumpButton != nullptr && !m_jumpButton->isHidden() ? m_jumpButton : nullptr;
+}
+
+void TerminalView::updateJumpButton()
+{
+    // Full-screen programs have no history of their own to be scrolled back in.
+    const bool wanted = theme::settings().jumpToBottom && m_pane != 0 && m_model.ready() && !m_model.following() && !m_model.modes().altScreen;
+
+    if (!wanted) {
+        if (m_jumpButton != nullptr) {
+            m_jumpButton->hide();
+        }
+
+        return;
+    }
+
+    if (m_jumpButton == nullptr) {
+        m_jumpButton = new QPushButton(QStringLiteral("\u2193  Bottom"), this);
+
+        m_jumpButton->setCursor(Qt::PointingHandCursor);
+        m_jumpButton->setFont(theme::uiFont(theme::kUiSmallPx + 1));
+
+        // Clicking it must not take the keyboard from the terminal.
+        m_jumpButton->setFocusPolicy(Qt::NoFocus);
+
+        m_jumpButton->setStyleSheet(
+            QStringLiteral("QPushButton { %1 } QPushButton:hover { border-color: %2; }")
+                .arg(theme::toolTipStyle(), theme::color(theme::kAccent).name())
+        );
+
+        connect(m_jumpButton, &QPushButton::clicked, this, [this] {
+            setFocus(Qt::MouseFocusReason);
+            returnToBottom();
+        });
+    }
+
+    // Placed again each time: the font or the scrollbar mode may have changed.
+    m_jumpButton->adjustSize();
+    placeJumpButton();
+
+    if (m_jumpButton->isHidden()) {
+        m_jumpButton->show();
+        m_jumpButton->raise();
+    }
+}
+
+void TerminalView::placeJumpButton()
+{
+    if (m_jumpButton == nullptr) {
+        return;
+    }
+
+    // Left of the scrollbar's strip, which takes presses while scrolled back.
+    const int right = m_scrollbarMode == ScrollbarMode::Off ? 0 : kScrollbarWidth;
+    const int x = std::max(kFindBarMargin, width() - right - m_jumpButton->width() - kFindBarMargin);
+    const int y = std::max(kFindBarMargin, height() - m_jumpButton->height() - kFindBarMargin);
+    m_jumpButton->move(x, y);
 }
 
 void TerminalView::runSearch(bool jump)

@@ -36,6 +36,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QPushButton>
 #include <QGuiApplication>
 #include <QWheelEvent>
 #include <QInputMethodEvent>
@@ -767,7 +768,30 @@ void TestDaemonClient::scrollbackSelectionAndClipboard()
     QVERIFY(window.settingsStore().save(QString()));
     QTRY_VERIFY_WITH_TIMEOUT(!matute::client::theme::settings().copyOnSelect, 5000);
 
-    // Typing returns to the live output.
+    // Scrolled back, the Bottom button shows.
+    QVERIFY(view->jumpButton() != nullptr);
+
+    // Typing returns to the live output, and the button goes.
+    QTest::keyClick(view, Qt::Key_A);
+    QVERIFY(model.following());
+    QVERIFY(view->jumpButton() == nullptr);
+
+    // Clicking the Bottom button returns to the live output too, and
+    // terminal.jump-to-bottom = false keeps it hidden.
+    QCoreApplication::sendEvent(view, &wheel);
+    QVERIFY(!model.following());
+    QVERIFY(view->jumpButton() != nullptr);
+    QTest::mouseClick(view->jumpButton(), Qt::LeftButton);
+    QVERIFY(model.following());
+    QVERIFY(view->jumpButton() == nullptr);
+    QVERIFY(window.settingsStore().save(QStringLiteral("terminal.jump-to-bottom = false\n")));
+    QTRY_VERIFY_WITH_TIMEOUT(!matute::client::theme::settings().jumpToBottom, 5000);
+    QCoreApplication::sendEvent(view, &wheel);
+    QVERIFY(!model.following());
+    QVERIFY(view->jumpButton() == nullptr);
+    QVERIFY(window.settingsStore().save(QString()));
+    QTRY_VERIFY_WITH_TIMEOUT(matute::client::theme::settings().jumpToBottom, 5000);
+    QVERIFY(view->jumpButton() != nullptr);
     QTest::keyClick(view, Qt::Key_A);
     QVERIFY(model.following());
 

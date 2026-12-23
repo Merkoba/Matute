@@ -95,7 +95,8 @@ again (ones that are connected within half a minute).
   width. Text never gets smaller than 6 px: a wide pane scrolls sideways
   instead. `A-` / `A+` pick a size, the frame button goes back to fitting.
   A pane taller than the screen keeps its cursor in view until you scroll
-  away from it; scrolling back to the cursor, or typing, picks that up again.
+  away from it; scrolling back to the cursor, typing, or **↓ Bottom** in the
+  lower right corner picks that up again.
 - **Typing.** The text field with **Send** types the text and presses Enter;
   **Type** types it without Enter (answers that are one key, like `y` or `2`).
   The key row has Esc, Tab, Shift+Tab, the arrows, Enter and `^C`

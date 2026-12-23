@@ -920,6 +920,7 @@
         state.follow = true;
         el.rows.replaceChildren();
         el.cursor.hidden = true;
+        updateLiveButton();
     }
 
     function blankRow() {
@@ -1143,7 +1144,16 @@
     // the history.
     function resumeFollowing() {
         state.follow = true;
+        updateLiveButton();
         followCursor();
+    }
+
+    // The pill in the lower right corner: back to live from the history, or
+    // back down to the cursor of a pane scrolled away from it (as the
+    // window's Bottom button).
+    function updateLiveButton() {
+        el.live.hidden = !state.history && state.follow;
+        el.live.textContent = state.history ? 'Back to live' : '↓ Bottom';
     }
 
     // Following stops when a scroll leaves the cursor's row out of view and
@@ -1161,6 +1171,7 @@
         const box = el.term.getBoundingClientRect();
         const rect = row.getBoundingClientRect();
         state.follow = rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
+        updateLiveButton();
     }, { passive: true });
 
     // ---------------------------------------------------------------- text size
@@ -1274,7 +1285,7 @@
         el.history.replaceChildren();
         el.history.hidden = false;
         el.grid.hidden = true;
-        el.live.hidden = false;
+        updateLiveButton();
         el.historyButton.setAttribute('aria-pressed', 'true');
         updateTouchMode();
 
@@ -1292,7 +1303,7 @@
         el.history.hidden = true;
         el.history.replaceChildren();
         el.grid.hidden = false;
-        el.live.hidden = true;
+        updateLiveButton();
         el.historyButton.setAttribute('aria-pressed', 'false');
         updateTouchMode();
         el.term.scrollTop = el.term.scrollHeight;
@@ -1525,7 +1536,13 @@
         }
     });
 
-    el.live.addEventListener('click', closeHistory);
+    el.live.addEventListener('click', () => {
+        if (state.history) {
+            closeHistory();
+        } else {
+            resumeFollowing();
+        }
+    });
 
     // ---------------------------------------------------------------- input
 

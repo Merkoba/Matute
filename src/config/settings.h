@@ -75,6 +75,7 @@ struct Settings {
     QString shell;
     bool copyOnSelect = false;
     QString scrollbar = QStringLiteral("overlay");
+    bool jumpToBottom = true;
 
     // [session]
     bool restoreSession = true;

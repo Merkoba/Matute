@@ -1420,6 +1420,7 @@ void TestConfig::validValuesApply()
         "shell = \"fish\"\n"
         "copy-on-select = true\n"
         "scrollbar = \"always\"\n"
+        "jump-to-bottom = false\n"
         "\n"
         "[session]\n"
         "restore = false\n"
@@ -1467,6 +1468,8 @@ void TestConfig::validValuesApply()
     QCOMPARE(result.settings.copyOnSelect, true);
     QCOMPARE(result.settings.scrollbar, QStringLiteral("always"));
     QCOMPARE(Settings{}.scrollbar, QStringLiteral("overlay"));
+    QCOMPARE(result.settings.jumpToBottom, false);
+    QCOMPARE(Settings{}.jumpToBottom, true);
     QCOMPARE(result.settings.restoreSession, false);
     QCOMPARE(Settings{}.restoreSession, true);
     QCOMPARE(result.settings.background, Rgba{0xFF000000});

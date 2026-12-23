@@ -172,6 +172,13 @@ constexpr std::array kSpecs = {
                "\"always\": a bar that is always there, in a strip of its own next to the text (the pane loses a "
                "column or two). \"off\": none; the wheel and the keys still scroll."_L1,
     },
+    SettingSpec{
+        .table = "terminal"_L1,
+        .key = "jump-to-bottom"_L1,
+        .field = &Settings::jumpToBottom,
+        .doc = "Show a Bottom button in a pane's lower right corner while you are scrolled back in its history; "
+               "clicking it returns to the live output."_L1,
+    },
     // [session]
     SettingSpec{
         .table = "session"_L1,
