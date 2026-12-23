@@ -317,6 +317,7 @@ void TerminalView::applySettings()
     updateBlink();
     scheduleResize();
     placeFindBar();
+    placeJumpButton();
     updateJumpButton();
     update();
 }
@@ -1533,11 +1534,10 @@ void TerminalView::updateJumpButton()
         });
     }
 
-    // Placed again each time: the font or the scrollbar mode may have changed.
-    m_jumpButton->adjustSize();
-    placeJumpButton();
-
+    // Runs on every screen update: only placed as it appears (resizes and
+    // settings changes place it again themselves).
     if (m_jumpButton->isHidden()) {
+        placeJumpButton();
         m_jumpButton->show();
         m_jumpButton->raise();
     }
@@ -1548,6 +1548,8 @@ void TerminalView::placeJumpButton()
     if (m_jumpButton == nullptr) {
         return;
     }
+
+    m_jumpButton->adjustSize();
 
     // Left of the scrollbar's strip, which takes presses while scrolled back.
     const int right = m_scrollbarMode == ScrollbarMode::Off ? 0 : kScrollbarWidth;

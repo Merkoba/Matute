@@ -1129,6 +1129,14 @@
     // Keeps the cursor's row in view when the pane is taller than the
     // screen, unless the user scrolled away from it.
     function followCursor() {
+        // A pane that now fits the screen (it got shorter, the text smaller)
+        // can't be scrolled away from its cursor, and may not scroll again
+        // to say so.
+        if (!state.history && !state.follow && el.term.scrollHeight <= el.term.clientHeight) {
+            state.follow = true;
+            updateLiveButton();
+        }
+
         if (state.history || !state.follow || !term.cursor) {
             return;
         }
@@ -1151,9 +1159,15 @@
     // The pill in the lower right corner: back to live from the history, or
     // back down to the cursor of a pane scrolled away from it (as the
     // window's Bottom button).
+    // Runs on every scroll event: the text is only written when it changes,
+    // as writing it lays the page out again.
     function updateLiveButton() {
+        const text = state.history ? 'Back to live' : '↓ Bottom';
         el.live.hidden = !state.history && state.follow;
-        el.live.textContent = state.history ? 'Back to live' : '↓ Bottom';
+
+        if (el.live.textContent !== text) {
+            el.live.textContent = text;
+        }
     }
 
     // Following stops when a scroll leaves the cursor's row out of view and
@@ -1219,6 +1233,9 @@
         el.history.style.width = `${cell * cols}px`;
         el.fit.setAttribute('aria-pressed', String(!state.fontPx));
         updateTouchMode();
+
+        // A new size may leave the cursor out of view, or the whole pane in it.
+        followCursor();
     }
 
     // While the whole pane fits there is nothing for a finger to pan, and a
