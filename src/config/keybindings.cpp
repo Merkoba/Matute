@@ -649,6 +649,17 @@ std::expected<QKeyCombination, QString> parseKey(QStringView text)
         return parseGesture(trimmed, words);
     }
 
+    // "middle+up" or "middle-up": a gesture written like a key.
+    if (trimmed.startsWith(kGestureButton, Qt::CaseInsensitive) && trimmed.size() > kGestureButton.size()) {
+        const QChar joiner = trimmed.at(kGestureButton.size());
+
+        if (joiner == QLatin1Char('+') || joiner == QLatin1Char('-')) {
+            return std::unexpected(
+                QStringLiteral("“%1”: write a gesture with a space, like “middle %2”").arg(trimmed, trimmed.mid(kGestureButton.size() + 1).trimmed())
+            );
+        }
+    }
+
     if (words.size() > 1 && !trimmed.contains(QLatin1Char('+'))) {
         const auto first = modifierNamed(words.front());
         const auto second = modifierNamed(words.back());

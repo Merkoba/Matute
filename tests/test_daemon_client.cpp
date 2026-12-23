@@ -3728,7 +3728,8 @@ void TestDaemonClient::middleGestures()
     // Presses, moves through `path` and releases the middle button.
     const auto drag = [view](QPointF from, std::initializer_list<QPointF> path) {
         const auto send = [view](QEvent::Type type, QPointF at, Qt::MouseButtons held) {
-            QMouseEvent event(type, at, view->mapToGlobal(at), Qt::MiddleButton, held, Qt::NoModifier);
+            const Qt::MouseButton button = type == QEvent::MouseMove ? Qt::NoButton : Qt::MiddleButton;
+            QMouseEvent event(type, at, view->mapToGlobal(at), button, held, Qt::NoModifier);
             QCoreApplication::sendEvent(view, &event);
         };
 
@@ -3745,18 +3746,20 @@ void TestDaemonClient::middleGestures()
 
     const QPointF middle = QRectF(view->rect()).center();
 
-    // A still click and a turn do nothing.
-    drag(middle, {middle + QPointF(3, -2)});
-    drag(middle, {middle + QPointF(0, -60), middle + QPointF(-60, -60)});
-    QVERIFY(window.sidebar().isVisible());
-
     // Up runs the action.
     drag(middle, {middle + QPointF(0, -30), middle + QPointF(2, -80)});
     QTRY_VERIFY_WITH_TIMEOUT(!window.sidebar().isVisible(), 5000);
 
-    // Left and back right runs the shortcut.
+    // Left and back right runs the shortcut (before any still click, whose
+    // paste would land in its command line).
     drag(middle, {middle + QPointF(-60, 0), middle + QPointF(10, 0)});
     QTRY_VERIFY_WITH_TIMEOUT(screenText(*view).count(QStringLiteral("gesture-ran")) >= 2, 10000);
+
+    // A still click and a turn run nothing.
+    drag(middle, {middle + QPointF(3, -2)});
+    drag(middle, {middle + QPointF(0, -60), middle + QPointF(-60, -60)});
+    QVERIFY(!window.sidebar().isVisible());
+    window.runAction(matute::client::Action::ToggleSidebar);
 
     QVERIFY(window.settingsStore().save(QString()));
     QTRY_VERIFY_WITH_TIMEOUT(!matute::client::hasGestureBindings(), 5000);

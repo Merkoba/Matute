@@ -828,6 +828,7 @@ void TerminalView::sendMouse(protocol::MouseAction action, protocol::MouseButton
 void TerminalView::mousePressEvent(QMouseEvent* event)
 {
     setFocus(Qt::MouseFocusReason);
+    m_buttonsDown |= event->button();
 
     // While the scrollbar is dragged the other buttons do nothing: a menu or
     // a paste in the middle of a drag would take the release away.
@@ -836,8 +837,6 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
     }
 
     if (event->button() == Qt::LeftButton) {
-        m_leftDown = true;
-
         // A new press starts over: a grab whose release never arrived is gone.
         m_scrollbarGrab.reset();
 
@@ -899,9 +898,11 @@ void TerminalView::mousePressEvent(QMouseEvent* event)
 void TerminalView::mouseDoubleClickEvent(QMouseEvent* event)
 {
     // Platforms deliver the second press as well, then this event; presses
-    // are counted (and reported) there. A double-click without a press in
-    // progress (synthesized events) counts as the press itself.
-    if (!m_leftDown) {
+    // are counted (and reported) there. A double-click without a press of
+    // its button in progress (synthesized events) counts as the press
+    // itself. Any button: a middle double-click must not paste a third time
+    // or report a press the program never sees released.
+    if (!m_buttonsDown.testFlag(event->button())) {
         mousePressEvent(event);
     }
 
@@ -996,9 +997,9 @@ void TerminalView::mouseMoveEvent(QMouseEvent* event)
 
 void TerminalView::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton) {
-        m_leftDown = false;
+    m_buttonsDown &= ~event->button();
 
+    if (event->button() == Qt::LeftButton) {
         if (m_scrollbarGrab) {
             endScrollbarDrag(event->position(), event->modifiers());
             return;

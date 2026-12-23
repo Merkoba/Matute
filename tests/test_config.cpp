@@ -2107,6 +2107,8 @@ void TestConfig::keyParsing()
     QVERIFY(parsed("middle up down").error().contains(QStringLiteral("direction")));
     QVERIFY(parsed("middle upp").error().contains(QStringLiteral("did you mean “up”")));
     QVERIFY(parsed("middle diagonal").error().contains(QStringLiteral("isn't a gesture direction")));
+    QVERIFY(parsed("middle+up").error().contains(QStringLiteral("“middle up”")));
+    QVERIFY(parsed("Middle-Up-Down").error().contains(QStringLiteral("“middle Up-Down”")));
 
     // Every gesture formats back to what parses to it.
     for (int index = 0; index <= static_cast<int>(Gesture::RightLeft); ++index) {

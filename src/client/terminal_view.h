@@ -373,8 +373,8 @@ private:
     protocol::ScreenPoint m_lastClickCell;
     bool m_selecting = false;
 
-    // The left button is down (a press arrived without its release yet).
-    bool m_leftDown = false;
+    // Buttons down (a press arrived without its release yet).
+    Qt::MouseButtons m_buttonsDown;
 
     // Wheel deltas below one step (touchpads), in eighths of a degree.
     QPoint m_wheelRemainder;
