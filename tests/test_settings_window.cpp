@@ -59,6 +59,7 @@ private Q_SLOTS:
     void lineCommands();
     void tabSymbolNamesComplete();
     void buttonsWindowEdits();
+    void buttonsWindowCombo();
     void keyBindingsWindowEdits();
     void searchFollowsTheShownTab();
     void missingFileStartsFromTemplate();
@@ -389,6 +390,68 @@ void TestSettingsWindow::tabSymbolNamesComplete()
     QVERIFY(!editor.completionItems().empty());
 }
 
+void TestSettingsWindow::buttonsWindowCombo()
+{
+    using Kind = config::ButtonDefinition::Kind;
+    write(QStringLiteral("[layouts.dev]\nshape = \"a | b\"\n"));
+    SettingsStore store(m_path);
+    store.load();
+    ButtonsWindow window(store);
+    window.show();
+
+    // A combo is typed as one line of steps; one that can't run isn't saved.
+    window.addButton();
+    window.setCommand(Kind::Combo, QString());
+    QVERIFY(!window.save());
+    QVERIFY(window.status().contains(QStringLiteral("needs its steps")));
+    QTest::keyClicks(&window.comboField(), QStringLiteral("new-subtab => run"));
+    QCOMPARE(window.buttons().back().kind, Kind::Combo);
+    QVERIFY(!window.save());
+    QVERIFY(window.status().contains(QStringLiteral("step 2")));
+    QTest::keyClicks(&window.comboField(), QStringLiteral(" claude => layout nope"));
+    QVERIFY(window.status().contains(QStringLiteral("no layout “nope”")));
+
+    for (int i = 0; i < 4; ++i) {
+        QTest::keyClick(&window.comboField(), Qt::Key_Backspace);
+    }
+
+    QTest::keyClicks(&window.comboField(), QStringLiteral("dev"));
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().buttons.back().click(), (config::ButtonCommand{.kind = Kind::Combo, .command = QStringLiteral("new-subtab => run claude => layout dev"), .enter = true}));
+    QVERIFY(read().contains(QStringLiteral("combo = \"new-subtab => run claude => layout dev\" },")));
+
+    // The field completes a step being typed: action names and keywords,
+    // then the layouts after "layout ". A choice is taken like typed text.
+    ComboField& field = window.comboField();
+    QTest::keyClicks(&field, QStringLiteral(" => split-r"));
+    QVERIFY(!field.completionItems().empty());
+    QCOMPARE(field.completionItems().front().insert, QStringLiteral("split-right"));
+    QTest::keyClick(&field, Qt::Key_Return);
+    QVERIFY(field.completionItems().empty());
+    QCOMPARE(window.buttons().back().command, QStringLiteral("new-subtab => run claude => layout dev => split-right"));
+    QTest::keyClicks(&field, QStringLiteral(" => l"));
+    QCOMPARE(field.completionItems().front().insert, QStringLiteral("layout "));
+    QTest::keyClick(&field, Qt::Key_Tab);
+    QCOMPARE(field.completionItems().front().insert, QStringLiteral("dev"));
+    QTest::keyClick(&field, Qt::Key_Escape);
+    QVERIFY(field.completionItems().empty());
+    QTest::keyClicks(&field, QStringLiteral("dev => run l"));
+    QVERIFY(field.completionItems().empty());
+
+    for (int i = 0; i < 38; ++i) {
+        QTest::keyClick(&field, Qt::Key_Backspace);
+    }
+
+    QCOMPARE(window.buttons().back().command, QStringLiteral("new-subtab => run claude => layout dev"));
+
+    // A middle click can be one too.
+    window.setEditingMiddle(true);
+    window.setCommand(Kind::Combo, QStringLiteral("split-right => run htop"));
+    QCOMPARE(window.comboField().text(), QStringLiteral("split-right => run htop"));
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().buttons.back().middle, (config::ButtonCommand{.kind = Kind::Combo, .command = QStringLiteral("split-right => run htop"), .enter = true}));
+}
+
 void TestSettingsWindow::buttonsWindowEdits()
 {
     using Kind = config::ButtonDefinition::Kind;
@@ -623,6 +686,19 @@ void TestSettingsWindow::keyBindingsWindowEdits()
     QVERIFY(!read().contains(QStringLiteral("split-up")));
     QCOMPARE(store.settings().customShortcuts.size(), std::size_t{2});
 
+    // A third runs a combo: its steps typed as one line, checked before saving.
+    window.addShortcut();
+    QVERIFY(window.addKey(QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_C)));
+    window.setShortcutCommand(Kind::Combo, QStringLiteral("new-subtab => run"));
+    QCOMPARE(window.comboField().text(), QStringLiteral("new-subtab => run"));
+    QVERIFY(!window.save());
+    QVERIFY(window.status().contains(QStringLiteral("step 2")));
+    QTest::keyClicks(&window.comboField(), QStringLiteral(" claude"));
+    QVERIFY(window.save());
+    QCOMPARE(store.settings().customShortcuts.size(), std::size_t{3});
+    QCOMPARE(store.settings().customShortcuts.back().command, (config::ButtonCommand{.kind = Kind::Combo, .command = QStringLiteral("new-subtab => run claude"), .enter = true}));
+    QVERIFY(read().contains(QStringLiteral("combo = \"new-subtab => run claude\" },")));
+
     // The settings editor completes a shortcut's layout from the file's layouts.
     SettingsWindow settings(store);
     settings.show();
@@ -632,6 +708,30 @@ void TestSettingsWindow::keyBindingsWindowEdits()
     QTest::keyClicks(&editor, QStringLiteral("{ keys = \"f8\", layout = \"d"));
     QVERIFY(!editor.completionItems().empty());
     QCOMPARE(editor.completionItems().front().insert, QStringLiteral("dev"));
+
+    // And a combo's steps: a keyword (with its space) before the actions,
+    // an action's name, then the layout after "layout ".
+    editor.setPlainText(QStringLiteral("[layouts.dev]\nshape = \"a | b\"\n\n[keybindings]\ncustom = [\n"));
+    editor.moveCursor(QTextCursor::End);
+    QTest::keyClicks(&editor, QStringLiteral("{ keys = \"f8\", combo = \"r"));
+    QVERIFY(!editor.completionItems().empty());
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("run "));
+    QTest::keyClicks(&editor, QStringLiteral("un ls"));
+    QVERIFY(editor.completionItems().empty());
+    QTest::keyClicks(&editor, QStringLiteral(" => new-su"));
+    QVERIFY(!editor.completionItems().empty());
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("new-subtab"));
+    QTest::keyClicks(&editor, QStringLiteral("btab => layout d"));
+    QVERIFY(!editor.completionItems().empty());
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("dev"));
+
+    // A step taken leaves the string open for the next one, which is
+    // offered right after "=>".
+    editor.acceptCompletion(0);
+    QVERIFY(editor.toPlainText().endsWith(QStringLiteral("combo = \"run ls => new-subtab => layout dev")));
+    QTest::keyClicks(&editor, QStringLiteral(" => "));
+    QVERIFY(editor.completionItems().size() > 10);
+    QCOMPARE(editor.completionItems().front().insert, QStringLiteral("run "));
 }
 
 void TestSettingsWindow::ctrlSlashTogglesComments()

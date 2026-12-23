@@ -16,15 +16,17 @@
 namespace matute::config {
 
 // The user's own shortcuts ([keybindings] custom in config.toml): keys that
-// type a shell command into the focused pane, or open a new tab with one of
-// the user's layouts. The actions themselves are bound by name in the same
-// section; these are for what has no action.
+// type a shell command into the focused pane, open a new tab with one of
+// the user's layouts, or run a combo of several commands. The actions
+// themselves are bound by name in the same section; these are for what has
+// no action.
 //
 //   [keybindings]
 //   custom = [
 //       { keys = "ctrl+alt+g", run = "git status" },
 //       { keys = ["ctrl+alt+e", "f9"], run = "nano ", enter = false },
 //       { keys = "ctrl+alt+d", layout = "dev" },
+//       { keys = "ctrl+alt+c", combo = "new-subtab => run claude" },
 //   ]
 
 // Shortcuts the file can list.
@@ -34,8 +36,8 @@ struct CustomShortcut {
     // Its keys (as many as an action may have, kMaxKeysPerAction).
     std::vector<QKeyCombination> keys;
 
-    // What it runs: ButtonKind::Run or ButtonKind::Layout (never an action:
-    // those are bound by name).
+    // What it runs: ButtonKind::Run, Layout or Combo (never a single
+    // action: those are bound by name).
     ButtonCommand command{.kind = ButtonKind::Run, .command = {}, .enter = true};
 
     friend bool operator==(const CustomShortcut&, const CustomShortcut&) = default;

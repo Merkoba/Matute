@@ -108,6 +108,10 @@ public:
     // Requests made while not connected fail immediately.
     void request(QAnyStringView method, const QJsonObject& params, Callback callback = {});
 
+    // How many requests have been sent so far (callback or not): two equal
+    // readings mean none went out in between.
+    [[nodiscard]] protocol::RpcId requestsSent() const { return m_nextId - 1; }
+
     // Sends a notification (input events). Dropped while not attached.
     void notify(QAnyStringView method, const QJsonObject& params);
 

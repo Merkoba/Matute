@@ -69,9 +69,11 @@ src/config/   (library matute_config: QtCore + toml++)
                         fixes), reads/writes the file, edits it in place (setSetting, unsetSetting,
                         insertSetting, setLayouts).
   keybindings           Action enum + kActions (name, label, default key, doc); key parsing/formatting.
-  custom_shortcuts      The user's own shortcuts ([keybindings] custom: a key -> shell command or layout).
+  custom_shortcuts      The user's own shortcuts ([keybindings] custom: a key -> shell command, layout
+                        or combo).
   color_themes          The terminal color themes (colors.theme), by group.
   buttons               The user's title bar buttons (interface.buttons).
+  combo                 Combos: the step syntax ("new-subtab => run claude") of buttons and shortcuts.
   tab_symbols           Tab icons: Nerd Font glyph names, built-in words, [tabs.symbols] values.
   nerd_font_glyphs.inc  Generated glyph table (tools/gen_nerd_font_names.py).
   layouts               Tab layouts: the shape syntax parser, LayoutDefinition.
@@ -119,6 +121,8 @@ src/client/   (library matute_client + executable matute; links matute_ctl)
                         selection, drag, rename, context menu.
   tab_badge             The icon and color a tab shows.
   tab_peek              TabPeek: the card beside the sidebar showing a hovered tab's pane live (tabs.peek).
+  combo_runner          ComboRunner: runs a combo's steps in order, each once the daemon is done with
+                        the one before.
   action_buttons        ActionButtons: interface.buttons as icon buttons (title bar and sidebar header).
   terminal_area         TerminalArea: a page per tab, splitter trees built from the layout, zoom,
                         divider moves, pane drop zones, the shared background.
@@ -144,6 +148,8 @@ src/client/   (library matute_client + executable matute; links matute_ctl)
   fonts                 Bundled font loading.
   settings_window       SettingsWindow (My Settings | Reference) + SettingsBanner.
   code_editor           CodeEditor: TOML highlighting, diagnostics, completion, line commands, find.
+  completion_list       CompletionList: the popup of choices under a cursor (CodeEditor, ComboField).
+  combo_field           ComboField: the line field for a combo, completing its steps; the steps' choices.
   layouts_window        LayoutsWindow + ShapeDiagram.
   buttons_window        ButtonsWindow (editor for interface.buttons).
   key_bindings_window   KeyBindingsWindow (editor for [keybindings], custom shortcuts included) + KeyCapture.
@@ -201,7 +207,7 @@ Callers: C = GUI, T = matutectl, W = matute-web (a mirror relaying a browser).
   session.attach      W      {"mirror"} -> Server::attachMirror   WebSession::handleDaemonFrame
   session.watch       C/W    Server::handleWatch                  TabPeek::watch, app.js selectPane
   session.configure   C/T    lambda -> applySessionSettings       MainWindow::applyUserSettings, matutectl web
-  session.list        T      Server::handleList                   runList
+  session.list        C/T    Server::handleList                   runList, ComboRunner::settle
   daemon.shutdown     C/T    lambda -> Server::shutdown           MainWindow::confirmQuitAll, runShutdown
   tab.create          C/T    Server::handleTabCreate -> Session::createTab   MainWindow (NewTab, newTabWithLayout, newSubtab), runNewTab
   tab.close           C      lambda -> Session::closeTab          MainWindow::closeTab
@@ -267,7 +273,8 @@ MainWindow::keyPressEvent does the same. Double taps ("ctrl ctrl"): ModifierTaps
 QWindow -> doubleTapped -> actionForDoubleTap -> MainWindow::runActionInFocus. Custom shortcuts:
 customShortcutForKey -> TerminalView::customShortcutRequested -> TerminalArea ->
 MainWindow::runCustomShortcut -> runButtonCommand (shared with the title bar buttons); double taps via
-customShortcutForDoubleTap. Middle gestures ("middle up"): TerminalView mouse*Event -> GestureTracker
+customShortcutForDoubleTap. A combo: runButtonCommand -> ComboRunner::start -> MainWindow::runComboStep
+per step, then session.list round trips until the daemon has nothing left to answer. Middle gestures ("middle up"): TerminalView mouse*Event -> GestureTracker
 -> finishGesture -> actionForGesture -> runAction | customShortcutForGesture -> customShortcutRequested.
 Buttons, menus and the palette go through MainWindow::runActionInFocus.
 Bound by default: Copy (Ctrl+Shift+C), Paste (Ctrl+Shift+V), NewTab (Ctrl+Shift+T), ClosePane

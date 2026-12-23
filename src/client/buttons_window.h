@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "client/combo_field.h"
 #include "config/buttons.h"
 
 #include <QWidget>
@@ -82,6 +83,7 @@ public:
     [[nodiscard]] QLineEdit& commandFilter() const { return *m_filter; }
     [[nodiscard]] QLineEdit& shellField() const { return *m_shell; }
     [[nodiscard]] CheckBox& enterBox() const { return *m_enter; }
+    [[nodiscard]] ComboField& comboField() const { return *m_comboField; }
     [[nodiscard]] QString status() const;
 
 protected:
@@ -111,6 +113,9 @@ private:
     // Why the buttons can't be saved as they are, or empty.
     [[nodiscard]] QString problem() const;
 
+    // The ids of the layouts there are (what a combo's "layout" step may name).
+    [[nodiscard]] QStringList layoutIds() const;
+
     SettingsStore& m_store;
     std::vector<config::ButtonDefinition> m_buttons;
 
@@ -139,11 +144,13 @@ private:
     CheckBox* m_none;
     CheckBox* m_matute;
     CheckBox* m_run;
+    CheckBox* m_combo;
     QStackedWidget* m_kindPages;
     QLineEdit* m_filter;
     QListWidget* m_commands;
     QLineEdit* m_shell;
     CheckBox* m_enter;
+    ComboField* m_comboField;
     QLabel* m_status;
     TextButton* m_defaults;
     TextButton* m_revert;

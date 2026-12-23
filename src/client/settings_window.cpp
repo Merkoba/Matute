@@ -4,6 +4,7 @@
 #include "client/settings_window.h"
 
 #include "client/code_editor.h"
+#include "client/combo_field.h"
 #include "client/controls.h"
 #include "client/overlay.h"
 #include "client/settings_store.h"
@@ -124,8 +125,10 @@ std::vector<CompletionItem> layoutCompletions(const QString& text, const QString
 
 // The settings editor's completion: Nerd Font names for an icon being typed
 // (a [tabs.symbols] value, a layout's icon, a button's icon), action names
-// for a button's action, and the file's layouts for a custom shortcut's
-// layout. Something typed first, unless asked with Ctrl+Space.
+// for a button's action, the file's layouts for a custom shortcut's layout,
+// and the steps of a combo (keywords, action names, the layout after
+// "layout "). Something typed first, unless asked with Ctrl+Space or in a
+// combo.
 std::optional<Completion> settingsCompletion(const QString& text, int position, bool explicitly)
 {
     if (const auto symbol = config::tabSymbolCompletionAt(text, position)) {
@@ -142,6 +145,12 @@ std::optional<Completion> settingsCompletion(const QString& text, int position, 
         }
 
         return Completion{.start = static_cast<int>(shortcut->start), .items = layoutCompletions(text, shortcut->typed)};
+    }
+
+    if (const auto combo = config::comboCompletionAt(text, position)) {
+        // A step is offered before a letter of it is typed (right after the
+        // quote or "=>"), and accepting one leaves the string open for the next.
+        return Completion{.start = static_cast<int>(combo->start), .items = comboCompletionItems(*combo, config::layoutIdsIn(text)), .closesString = false};
     }
 
     const auto button = config::buttonCompletionAt(text, position);

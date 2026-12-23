@@ -856,6 +856,21 @@ int renderWindowScreenshots(const QString& dir, bool light)
         buttons.setEditingMiddle(true);
         QCoreApplication::processEvents();
         failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window-middle"));
+
+        // And as a combo (not saved: the window closes with its edits).
+        buttons.setCommand(config::ButtonKind::Combo, QStringLiteral("new-subtab => run claude"));
+        QCoreApplication::processEvents();
+        failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window-combo"));
+
+        // With the choices for its next step (Ctrl+Space in the field).
+        buttons.setCommand(config::ButtonKind::Combo, QStringLiteral("new-subtab => "));
+        buttons.comboField().setFocus();
+        buttons.comboField().end(false);
+        QKeyEvent ask(QEvent::KeyPress, Qt::Key_Space, Qt::ControlModifier);
+        QCoreApplication::sendEvent(&buttons.comboField(), &ask);
+        QCoreApplication::processEvents();
+        failures += shoot(buttons, 1.0, dir, QStringLiteral("buttons-window-combo-list"));
+        buttons.revert();
         buttons.close();
 
         // The Key Bindings window, on the same file plus a rebound action
@@ -909,7 +924,7 @@ int renderWindowScreenshots(const QString& dir, bool light)
     };
 
     const QString incompatible = QStringLiteral("The running Matute daemon (version 0.1.0, protocol 2) is not compatible with this "
-                                                "Matute (version 2.6.0, protocol 5).");
+                                                "Matute (version 2.7.0, protocol 5).");
 
     for (const auto& [state, name] : cards) {
         const QString detail = state == DaemonClient::State::Incompatible ? incompatible : QString();

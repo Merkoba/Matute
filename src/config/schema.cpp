@@ -70,7 +70,9 @@ constexpr std::array kSpecs = {
                "\"md-rocket\", action = \"split-right\" } runs an action (the names under [keybindings]), { icon = "
                "\"md-hammer\", layout = \"dev\" } opens a new tab with one of your layouts, and { icon = \"md-git\", "
                "run = \"git status\" } types a command into the focused pane and presses Enter (add enter = false to "
-               "leave it at the prompt). Icons take the same values as [tabs.symbols]. Some actions' buttons do a "
+               "leave it at the prompt). { icon = \"md-robot\", combo = \"new-subtab => run claude\" } runs several "
+               "of these in order, each once the one before it is done: steps separated by =>, each an action's name, "
+               "\"layout dev\", \"run make\", \"type nano \" (no Enter) or \"wait 500ms\". Icons take the same values as [tabs.symbols]. Some actions' buttons do a "
                "little more: new-tab offers your layouts, go-back dims when there is no tab to go back to, and middle = { ... } gives a button a "
                "second command for a middle click, written the same way: { icon = \"md-rocket\", action = \"split-right\", "
                "middle = { action = \"split-left\" } }. Write one button per line between the brackets; "
@@ -868,7 +870,9 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     appendComment(
         lines,
         QStringLiteral("Your own shortcuts: keys that type a shell command into the focused pane (run, with enter = false "
-        "to leave it at the prompt) or open a new tab with one of your layouts (layout). keys takes a key or a list, "
+        "to leave it at the prompt), open a new tab with one of your layouts (layout) or run several commands in order "
+        "(combo: steps separated by =>, each an action's name, \"layout dev\", \"run make\", \"type nano \" or "
+        "\"wait 500ms\"). keys takes a key or a list, "
         "like an action, and a key can run one thing only. \"Key Bindings…\" in the main menu edits these and the "
         "actions' keys without writing them by hand.")
     );
@@ -876,6 +880,7 @@ Reference buildReference(const Settings* user, std::span<const SettingSpec* cons
     lines.append(QStringLiteral("#     { keys = \"ctrl+alt+g\", run = \"git status\" },"));
     lines.append(QStringLiteral("#     { keys = \"ctrl+alt+e\", run = \"nano \", enter = false },"));
     lines.append(QStringLiteral("#     { keys = \"ctrl+alt+d\", layout = \"dev\" },"));
+    lines.append(QStringLiteral("#     { keys = \"ctrl+alt+c\", combo = \"new-subtab => run claude\" },"));
     lines.append(QStringLiteral("# ]"));
 
     // Layouts have no defaults, so they are documented with a commented-out

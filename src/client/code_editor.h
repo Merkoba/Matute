@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "client/completion_list.h"
 #include "config/config_file.h"
 
 #include <QPlainTextEdit>
@@ -19,22 +20,6 @@
 class QTimer;
 
 namespace matute::client {
-
-class CompletionList;
-
-// One completion choice: what the list shows (in the editor's font, which
-// falls back to the bundled Nerd Font symbols) and what replaces the typed
-// text.
-struct CompletionItem {
-    QString label;
-    QString insert;
-};
-
-// The choices for the text being typed: they replace [start, cursor).
-struct Completion {
-    int start = 0;
-    std::vector<CompletionItem> items;
-};
 
 // Asked after each edit, and on Ctrl+Space (`explicitly`): the choices at a
 // cursor position of the text, or nullopt for none.
@@ -180,6 +165,9 @@ private:
     CompletionProvider m_completionProvider;
     CompletionList* m_completion;
     int m_completionStart = 0;
+
+    // Whether accepting a choice closes the string it is typed in.
+    bool m_completionClosesString = true;
 
     // Opened with Ctrl+Space: stays open with nothing typed yet.
     bool m_completionExplicit = false;

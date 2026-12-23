@@ -112,6 +112,13 @@ QLabel* makeLabel(const QString& text, QRgb color, int pixelSize, QFont::Weight 
     return label;
 }
 
+QFont withoutLigatures(QFont font)
+{
+    font.setFeature(QFont::Tag("calt"), 0);
+    font.setFeature(QFont::Tag("liga"), 0);
+    return font;
+}
+
 void setLabelColor(QLabel& label, QRgb color)
 {
     label.setStyleSheet(QStringLiteral("color: %1; background: transparent;").arg(theme::color(color).name()));

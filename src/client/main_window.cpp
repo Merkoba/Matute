@@ -10,6 +10,7 @@
 #include "client/background_view.h"
 #include "client/buttons_window.h"
 #include "client/key_bindings_window.h"
+#include "client/combo_runner.h"
 #include "client/command_palette.h"
 #include "client/icon_picker.h"
 #include "client/layouts_window.h"
@@ -159,6 +160,7 @@ MainWindow::MainWindow(QWidget* parent)
     , m_settings(new SettingsStore(config::configFilePath(), this))
     , m_settingsBanner(new SettingsBanner(m_area))
     , m_visitTimer(new QTimer(this))
+    , m_combos(new ComboRunner(m_daemon, [this](const config::ComboStep& step) { runComboStep(step); }, this))
 {
     m_visitTimer->setSingleShot(true);
     m_visitTimer->setInterval(kTabVisitDelay);
@@ -966,6 +968,42 @@ void MainWindow::runButtonCommand(const config::ButtonCommand& button)
             m_area->focusTerminal();
         }
 
+        break;
+    case config::ButtonDefinition::Kind::Combo:
+        // Its steps wait for the daemon's answers, so it needs a real one
+        // (not the screenshots' preview). The settings only keep combos
+        // that parse.
+        if (const auto steps = config::parseCombo(button.command); steps && m_daemon->state() == DaemonClient::State::Attached) {
+            m_combos->start(*steps);
+        }
+
+        break;
+    }
+}
+
+void MainWindow::runComboStep(const config::ComboStep& step)
+{
+    using Kind = config::ComboStep::Kind;
+
+    switch (step.kind) {
+    case Kind::Action:
+        // A plain new tab: the layout picker of the New Tab button would
+        // leave the next steps without the tab they are for.
+        if (const config::ActionSpec* spec = config::findAction(step.text); spec != nullptr && spec->action == Action::NewTab) {
+            runAction(Action::NewTab);
+        } else {
+            runButtonCommand(config::ButtonCommand{.kind = config::ButtonKind::Action, .command = step.text, .enter = true});
+        }
+
+        break;
+    case Kind::Layout:
+        runButtonCommand(config::ButtonCommand{.kind = config::ButtonKind::Layout, .command = step.text, .enter = true});
+        break;
+    case Kind::Run:
+    case Kind::Type:
+        runButtonCommand(config::ButtonCommand{.kind = config::ButtonKind::Run, .command = step.text, .enter = step.kind == Kind::Run});
+        break;
+    case Kind::Wait:
         break;
     }
 }
@@ -2357,17 +2395,19 @@ void MainWindow::openCommandPalette()
                 },
         });
 
-        // The shell commands of the user's buttons, so they can be run (and
-        // repeated) from here too.
+        // The shell commands and combos of the user's buttons, so they can
+        // be run (and repeated) from here too.
         const std::vector<config::ButtonDefinition>& buttons = theme::settings().buttons;
 
         for (std::size_t i = 0; i < buttons.size(); ++i) {
-            if (buttons.at(i).kind != config::ButtonDefinition::Kind::Run || m_area->focusedPane() == 0) {
+            const bool combo = buttons.at(i).kind == config::ButtonKind::Combo;
+
+            if ((buttons.at(i).kind != config::ButtonKind::Run && !combo) || m_area->focusedPane() == 0) {
                 continue;
             }
 
             items.push_back(PaletteItem{
-                .label = QStringLiteral("Run: %1").arg(buttonCommandLabel(buttons.at(i).command)),
+                .label = (combo ? QStringLiteral("Combo: %1") : QStringLiteral("Run: %1")).arg(buttonCommandLabel(buttons.at(i).command)),
                 .detail = QStringLiteral("Button"),
                 .run =
                     [this, index = static_cast<int>(i)] {
@@ -2385,15 +2425,17 @@ void MainWindow::openCommandPalette()
 
             // A button that types the same is already a row.
             const bool listed = std::ranges::any_of(buttons, [&shortcut](const config::ButtonDefinition& button) {
-                return button.kind == config::ButtonKind::Run && button.click() == shortcut.command;
+                return button.click() == shortcut.command;
             });
 
-            if (shortcut.command.kind != config::ButtonKind::Run || listed || m_area->focusedPane() == 0) {
+            const bool combo = shortcut.command.kind == config::ButtonKind::Combo;
+
+            if ((shortcut.command.kind != config::ButtonKind::Run && !combo) || listed || m_area->focusedPane() == 0) {
                 continue;
             }
 
             items.push_back(PaletteItem{
-                .label = QStringLiteral("Run: %1").arg(buttonCommandLabel(shortcut.command.command)),
+                .label = (combo ? QStringLiteral("Combo: %1") : QStringLiteral("Run: %1")).arg(buttonCommandLabel(shortcut.command.command)),
                 .detail = shortcut.keys.empty() ? QStringLiteral("Shortcut") : config::displayKey(shortcut.keys.front()),
                 .run =
                     [this, index = static_cast<int>(i)] {

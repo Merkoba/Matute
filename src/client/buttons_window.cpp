@@ -9,6 +9,7 @@
 #include "client/settings_store.h"
 #include "client/tab_badge.h"
 #include "client/theme.h"
+#include "config/combo.h"
 #include "config/config_file.h"
 #include "config/tab_symbols.h"
 
@@ -45,9 +46,15 @@ constexpr int kCommandRole = Qt::UserRole + 1;
 // The icon a new button starts with.
 const QString kNewIcon = QStringLiteral("fa-play");
 
-QLineEdit* makeField(const QString& placeholder, const QString& toolTip)
+// No tooltip (an empty one) for a field with its explanation below it: one
+// would cover what is being typed.
+QLineEdit* makeField(const QString& placeholder, const QString& toolTip, QLineEdit* field = nullptr)
 {
-    auto* field = new QLineEdit();
+    // A plain field unless the caller made its own kind.
+    if (field == nullptr) {
+        field = new QLineEdit();
+    }
+
     field->setPlaceholderText(placeholder);
     field->setToolTip(toolTip);
     field->setMaxLength(static_cast<int>(config::kMaxButtonCommand));
@@ -108,6 +115,7 @@ QString describe(const config::ButtonCommand& command)
 
         break;
     case Kind::Run:
+    case Kind::Combo:
         if (!command.command.trimmed().isEmpty()) {
             return command.command.simplified();
         }
@@ -144,11 +152,13 @@ ButtonsWindow::ButtonsWindow(SettingsStore& store, QWidget* parent)
     , m_none(new CheckBox(QStringLiteral("Nothing")))
     , m_matute(new CheckBox(QStringLiteral("A Matute command")))
     , m_run(new CheckBox(QStringLiteral("A shell command")))
+    , m_combo(new CheckBox(QStringLiteral("A combo")))
     , m_kindPages(new QStackedWidget())
     , m_filter(makeField(QStringLiteral("Search commands"), QStringLiteral("Every action, and New Tab with each of your layouts")))
     , m_commands(new QListWidget())
-    , m_shell(makeField(QStringLiteral("git status"), QStringLiteral("Typed into the focused pane, as if you had typed it")))
+    , m_shell(makeField(QStringLiteral("git status"), QString()))
     , m_enter(new CheckBox(QStringLiteral("Press Enter after typing it")))
+    , m_comboField(new ComboField([this] { return layoutIds(); }))
     , m_status(makeLabel(QString(), theme::kTextMuted))
     , m_defaults(new TextButton(QStringLiteral("Restore Defaults"), TextButton::Kind::Flat))
     , m_revert(new TextButton(QStringLiteral("Revert"), TextButton::Kind::Normal))
@@ -204,14 +214,25 @@ ButtonsWindow::ButtonsWindow(SettingsStore& store, QWidget* parent)
         setEditingMiddle(true);
     });
 
-    // The kinds: a shell command keeps what the field holds, a Matute
-    // command starts with none chosen, and a middle click may run nothing.
+    // The kinds: a shell command or a combo keeps what its field holds, a
+    // Matute command starts with none chosen, and a middle click may run
+    // nothing.
     connect(m_none, &CheckBox::clicked, this, &ButtonsWindow::clearMiddle);
 
     connect(m_matute, &CheckBox::clicked, this, [this] {
-        if (const auto command = edited(); !command || command->kind == Kind::Run) {
+        if (const auto command = edited(); !command || (command->kind != Kind::Action && command->kind != Kind::Layout)) {
             setCommand(Kind::Action, QString());
         }
+    });
+
+    connect(m_combo, &CheckBox::clicked, this, [this] {
+        if (const auto command = edited(); !command || command->kind != Kind::Combo) {
+            setCommand(Kind::Combo, m_comboField->text());
+        }
+    });
+
+    connect(m_comboField, &QLineEdit::textEdited, this, [this](const QString& text) {
+        setCommand(Kind::Combo, text);
     });
 
     connect(m_run, &CheckBox::clicked, this, [this] {
@@ -287,10 +308,12 @@ QWidget* ButtonsWindow::buildEditor()
     QFont shellFont = theme::terminalFont();
     shellFont.setPixelSize(theme::kUiTextPx);
     m_shell->setFont(shellFont);
+    makeField(QStringLiteral("new-subtab => run claude"), QString(), m_comboField);
+    m_comboField->setFont(withoutLigatures(shellFont));
     styleList(m_commands, true);
 
     // One of each row is always checked (each row has its own parent).
-    for (CheckBox* box : {m_onClick, m_onMiddle, m_none, m_matute, m_run}) {
+    for (CheckBox* box : {m_onClick, m_onMiddle, m_none, m_matute, m_run, m_combo}) {
         box->setAutoExclusive(true);
     }
 
@@ -313,6 +336,7 @@ QWidget* ButtonsWindow::buildEditor()
     kindRow->setSpacing(20);
     kindRow->addWidget(m_run);
     kindRow->addWidget(m_matute);
+    kindRow->addWidget(m_combo);
     kindRow->addWidget(m_none);
     kindRow->addStretch(1);
     m_enter->setToolTip(QStringLiteral("Off: the command waits at the prompt, for you to finish it or press Enter yourself"));
@@ -337,6 +361,19 @@ QWidget* ButtonsWindow::buildEditor()
 
     // A middle click that runs nothing has nothing to set.
     m_kindPages->addWidget(new QWidget());
+    m_combo->setToolTip(QStringLiteral("Several commands in a row, like a new subtab and then a program in it"));
+
+    auto* comboHint = makeLabel(config::comboHelp(), theme::kTextMuted, theme::kUiSmallPx + 1);
+    comboHint->setFont(withoutLigatures(comboHint->font()));
+    comboHint->setWordWrap(true);
+    auto* comboPage = new QWidget();
+    auto* comboLayout = new QVBoxLayout(comboPage);
+    comboLayout->setContentsMargins(0, 0, 0, 0);
+    comboLayout->setSpacing(8);
+    comboLayout->addWidget(m_comboField);
+    comboLayout->addWidget(comboHint);
+    comboLayout->addStretch(1);
+    m_kindPages->addWidget(comboPage);
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(20, 18, 20, 16);
     layout->setSpacing(8);
@@ -532,13 +569,34 @@ void ButtonsWindow::restoreDefaults()
     setCurrentRow(0);
 }
 
+QStringList ButtonsWindow::layoutIds() const
+{
+    QStringList ids;
+
+    for (const config::LayoutDefinition& layout : m_store.settings().layouts) {
+        ids.append(layout.id);
+    }
+
+    return ids;
+}
+
 QString ButtonsWindow::problem() const
 {
     const std::vector<config::LayoutDefinition>& layouts = m_store.settings().layouts;
+    const QStringList ids = layoutIds();
 
     // What is wrong with a command, after `which` ("Button 2", "Button 2's
     // middle click"), or empty.
-    const auto wrong = [&layouts](const QString& which, const config::ButtonCommand& command) -> QString {
+    const auto wrong = [&layouts, &ids](const QString& which, const config::ButtonCommand& command) -> QString {
+        if (command.kind == Kind::Combo) {
+            if (command.command.trimmed().isEmpty()) {
+                return which + QStringLiteral(" needs its steps, like “new-subtab => run claude”.");
+            }
+
+            const QString problem = config::comboProblem(command.command, ids);
+            return problem.isEmpty() ? QString() : QStringLiteral("%1: %2.").arg(which, problem);
+        }
+
         if (command.command.trimmed().isEmpty()) {
             return which + (command.kind == Kind::Run ? QStringLiteral(" needs a command to run.") : QStringLiteral(" needs a command: pick one from the list."));
         }
@@ -713,6 +771,7 @@ void ButtonsWindow::refresh()
         // The command shown: the click's, or the middle click's (maybe none).
         const std::optional<config::ButtonCommand> command = edited();
         const bool run = command && command->kind == Kind::Run;
+        const bool combo = command && command->kind == Kind::Combo;
         m_icon->setTabIcon(button->icon, QString());
         m_iconName->setText(button->icon);
         m_onClick->setChecked(!m_editMiddle);
@@ -720,12 +779,15 @@ void ButtonsWindow::refresh()
         m_none->setVisible(m_editMiddle);
         m_none->setChecked(!command);
         m_run->setChecked(run);
-        m_matute->setChecked(command && !run);
+        m_combo->setChecked(combo);
+        m_matute->setChecked(command && !run && !combo);
 
-        // Pages: 0 = shell run, 1 = Matute action, 2 = none.
+        // Pages: 0 = shell run, 1 = Matute action, 2 = none, 3 = combo.
         int page = 2;
 
-        if (command) {
+        if (combo) {
+            page = 3;
+        } else if (command) {
             page = run ? 0 : 1;
         }
 
@@ -734,6 +796,10 @@ void ButtonsWindow::refresh()
         if (run) {
             setFieldText(m_shell, command->command);
             m_enter->setChecked(command->enter);
+        }
+
+        if (combo) {
+            setFieldText(m_comboField, command->command);
         }
 
         fillCommands();

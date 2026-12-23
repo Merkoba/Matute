@@ -10,6 +10,7 @@
 #include "client/settings_store.h"
 #include "client/shortcuts.h"
 #include "client/theme.h"
+#include "config/combo.h"
 #include "config/config_file.h"
 
 #include <QCloseEvent>
@@ -63,9 +64,15 @@ enum class RowKind {
     Shortcut,
 };
 
-QLineEdit* makeField(const QString& placeholder, const QString& toolTip)
+// No tooltip (an empty one) for a field with its explanation below it: one
+// would cover what is being typed.
+QLineEdit* makeField(const QString& placeholder, const QString& toolTip, QLineEdit* field = nullptr)
 {
-    auto* field = new QLineEdit();
+    // A plain field unless the caller made its own kind.
+    if (field == nullptr) {
+        field = new QLineEdit();
+    }
+
     field->setPlaceholderText(placeholder);
     field->setToolTip(toolTip);
     field->setMaxLength(static_cast<int>(config::kMaxButtonCommand));
@@ -338,10 +345,12 @@ KeyBindingsWindow::KeyBindingsWindow(SettingsStore& store, QWidget* parent)
     , m_commandPanel(new QWidget())
     , m_run(new CheckBox(QStringLiteral("A shell command")))
     , m_layout(new CheckBox(QStringLiteral("A new tab with a layout")))
+    , m_combo(new CheckBox(QStringLiteral("A combo")))
     , m_kindPages(new QStackedWidget())
-    , m_shell(makeField(QStringLiteral("git status"), QStringLiteral("Typed into the focused pane, as if you had typed it")))
+    , m_shell(makeField(QStringLiteral("git status"), QString()))
     , m_enter(new CheckBox(QStringLiteral("Press Enter after typing it")))
     , m_layouts(new QListWidget())
+    , m_comboField(new ComboField([this] { return layoutIds(); }))
     , m_status(makeLabel(QString(), theme::kTextMuted))
     , m_shortcutsCard(new TextButton(QStringLiteral("Shortcuts"), TextButton::Kind::Flat))
     , m_defaults(new TextButton(QStringLiteral("Restore Defaults"), TextButton::Kind::Flat))
@@ -401,8 +410,8 @@ KeyBindingsWindow::KeyBindingsWindow(SettingsStore& store, QWidget* parent)
 
     connect(m_capture, &KeyCapture::cancelled, this, &KeyBindingsWindow::finishCapture);
 
-    // The kinds: a shell command keeps what the field holds, a layout starts
-    // with none chosen.
+    // The kinds: a shell command or a combo keeps what its field holds, a
+    // layout starts with none chosen.
     connect(m_run, &CheckBox::clicked, this, [this] {
         if (const config::CustomShortcut* shortcut = currentShortcut(); shortcut != nullptr && shortcut->command.kind != Kind::Run) {
             setShortcutCommand(Kind::Run, m_shell->text());
@@ -415,8 +424,18 @@ KeyBindingsWindow::KeyBindingsWindow(SettingsStore& store, QWidget* parent)
         }
     });
 
+    connect(m_combo, &CheckBox::clicked, this, [this] {
+        if (const config::CustomShortcut* shortcut = currentShortcut(); shortcut != nullptr && shortcut->command.kind != Kind::Combo) {
+            setShortcutCommand(Kind::Combo, m_comboField->text());
+        }
+    });
+
     connect(m_shell, &QLineEdit::textEdited, this, [this](const QString& text) {
         setShortcutCommand(Kind::Run, text);
+    });
+
+    connect(m_comboField, &QLineEdit::textEdited, this, [this](const QString& text) {
+        setShortcutCommand(Kind::Combo, text);
     });
 
     connect(m_enter, &CheckBox::clicked, this, &KeyBindingsWindow::setShortcutEnter);
@@ -492,13 +511,15 @@ QWidget* KeyBindingsWindow::buildEditor()
     auto* keysHint = makeLabel(QStringLiteral("Click a key to remove it. A key taken from another action moves here."), theme::kTextMuted, theme::kUiSmallPx + 1);
     keysHint->setWordWrap(true);
 
-    // What a custom shortcut runs: a shell command, or a layout.
+    // What a custom shortcut runs: a shell command, a layout, or a combo.
     QFont shellFont = theme::terminalFont();
     shellFont.setPixelSize(theme::kUiTextPx);
     m_shell->setFont(shellFont);
+    makeField(QStringLiteral("new-subtab => run claude"), QString(), m_comboField);
+    m_comboField->setFont(withoutLigatures(shellFont));
     styleList(m_layouts, true);
 
-    for (CheckBox* box : {m_run, m_layout}) {
+    for (CheckBox* box : {m_run, m_layout, m_combo}) {
         box->setAutoExclusive(true);
     }
 
@@ -507,7 +528,9 @@ QWidget* KeyBindingsWindow::buildEditor()
     kinds->setSpacing(20);
     kinds->addWidget(m_run);
     kinds->addWidget(m_layout);
+    kinds->addWidget(m_combo);
     kinds->addStretch(1);
+    m_combo->setToolTip(QStringLiteral("Several commands in a row, like a new subtab and then a program in it"));
     m_enter->setToolTip(QStringLiteral("Off: the command waits at the prompt, for you to finish it or press Enter yourself"));
     auto* shellHint = makeLabel(QStringLiteral("Typed into the focused pane, as if you had typed it."), theme::kTextMuted, theme::kUiSmallPx + 1);
     shellHint->setWordWrap(true);
@@ -519,8 +542,19 @@ QWidget* KeyBindingsWindow::buildEditor()
     shellLayout->addWidget(shellHint);
     shellLayout->addWidget(m_enter);
     shellLayout->addStretch(1);
+    auto* comboHint = makeLabel(config::comboHelp(), theme::kTextMuted, theme::kUiSmallPx + 1);
+    comboHint->setFont(withoutLigatures(comboHint->font()));
+    comboHint->setWordWrap(true);
+    auto* comboPage = new QWidget();
+    auto* comboLayout = new QVBoxLayout(comboPage);
+    comboLayout->setContentsMargins(0, 0, 0, 0);
+    comboLayout->setSpacing(8);
+    comboLayout->addWidget(m_comboField);
+    comboLayout->addWidget(comboHint);
+    comboLayout->addStretch(1);
     m_kindPages->addWidget(shellPage);
     m_kindPages->addWidget(m_layouts);
+    m_kindPages->addWidget(comboPage);
     auto* commandLayout = new QVBoxLayout(m_commandPanel);
     commandLayout->setContentsMargins(0, 10, 0, 0);
     commandLayout->setSpacing(8);
@@ -752,7 +786,7 @@ void KeyBindingsWindow::setShortcutCommand(Kind kind, const QString& command)
 {
     config::CustomShortcut* shortcut = currentShortcut();
 
-    if (shortcut == nullptr || (kind != Kind::Run && kind != Kind::Layout)) {
+    if (shortcut == nullptr || kind == Kind::Action) {
         return;
     }
 
@@ -851,6 +885,17 @@ void KeyBindingsWindow::restoreDefaults()
     refresh();
 }
 
+QStringList KeyBindingsWindow::layoutIds() const
+{
+    QStringList ids;
+
+    for (const config::LayoutDefinition& layout : m_store.settings().layouts) {
+        ids.append(layout.id);
+    }
+
+    return ids;
+}
+
 QString KeyBindingsWindow::problem() const
 {
     const std::vector<config::LayoutDefinition>& layouts = m_store.settings().layouts;
@@ -861,6 +906,18 @@ QString KeyBindingsWindow::problem() const
 
         if (shortcut.keys.empty()) {
             return which + QStringLiteral(" needs a key: Add Key.");
+        }
+
+        if (shortcut.command.kind == Kind::Combo) {
+            if (shortcut.command.command.trimmed().isEmpty()) {
+                return which + QStringLiteral(" needs its steps, like “new-subtab => run claude”.");
+            }
+
+            if (const QString wrong = config::comboProblem(shortcut.command.command, layoutIds()); !wrong.isEmpty()) {
+                return QStringLiteral("%1: %2.").arg(which, wrong);
+            }
+
+            continue;
         }
 
         if (shortcut.command.command.trimmed().isEmpty()) {
@@ -1148,7 +1205,7 @@ void KeyBindingsWindow::refresh()
             m_reset->setToolTip(defaults.empty() ? QStringLiteral("No key by default") : QStringLiteral("Back to %1").arg(keysText(defaults)));
         } else {
             m_title->setText(QStringLiteral("Your Shortcut"));
-            m_doc->setText(QStringLiteral("Types a shell command into the focused pane, or opens a new tab with one of your layouts."));
+            m_doc->setText(QStringLiteral("Types a shell command into the focused pane, opens a new tab with one of your layouts, or runs a combo of several commands."));
             m_reset->setVisible(false);
         }
 
@@ -1173,15 +1230,27 @@ void KeyBindingsWindow::refresh()
 
     if (shortcut != nullptr) {
         const bool run = shortcut->command.kind == Kind::Run;
+        const bool layout = shortcut->command.kind == Kind::Layout;
         m_run->setChecked(run);
-        m_layout->setChecked(!run);
-        m_layout->setEnabled(!m_store.settings().layouts.empty() || !run);
+        m_layout->setChecked(layout);
+        m_combo->setChecked(!run && !layout);
+        m_layout->setEnabled(!m_store.settings().layouts.empty() || layout);
         m_layout->setToolTip(m_store.settings().layouts.empty() ? QStringLiteral("You have no layouts yet (Layouts… in the main menu)") : QString());
-        m_kindPages->setCurrentIndex(run ? 0 : 1);
+
+        // Pages: 0 = shell command, 1 = layouts, 2 = combo.
+        int page = 2;
+
+        if (run || layout) {
+            page = run ? 0 : 1;
+        }
+
+        m_kindPages->setCurrentIndex(page);
 
         if (run) {
             setFieldText(m_shell, shortcut->command.command);
             m_enter->setChecked(shortcut->command.enter);
+        } else if (!layout) {
+            setFieldText(m_comboField, shortcut->command.command);
         }
 
         fillLayouts();

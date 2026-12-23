@@ -57,6 +57,10 @@ void paintCard(QPainter& painter, const QRectF& rect);
 // transparent background.
 QLabel* makeLabel(const QString& text, QRgb color, int pixelSize = theme::kUiTextPx, QFont::Weight weight = QFont::Normal);
 
+// A font with its ligatures off, for text that must read as typed (the
+// bundled fonts draw "=>" as one arrow).
+QFont withoutLigatures(QFont font);
+
 // Sets a label's text color (transparent background), as makeLabel does.
 void setLabelColor(QLabel& label, QRgb color);
 

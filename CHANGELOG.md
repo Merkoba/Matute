@@ -3,6 +3,22 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.7.0 (unreleased)
+
+### Added
+
+- **Combos**: a button or a custom shortcut can run several commands in a
+  row, written as `combo = "new-subtab => run claude"` where `action`,
+  `layout` or `run` would go, or picked as **A combo** in the Buttons and
+  Key Bindings windows. Steps are separated by `=>`: an action's name,
+  `layout dev`, `run make` (typed, then Enter), `type nano ` (left at the
+  prompt) or `wait 500ms`. Each step starts once the one before it has
+  taken effect, so a command after `new-subtab` or `split-right` lands in
+  the new pane without a delay to tune. The command palette lists them as
+  `Combo: …` rows, and the combo field of both windows and the settings
+  editor complete each step as you type it (keywords, action names, your
+  layouts after `layout `).
+
 ## 2.6.0 (unreleased)
 
 ### Added

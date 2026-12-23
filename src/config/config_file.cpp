@@ -4,6 +4,7 @@
 #include "config/config_file.h"
 
 #include "config/color_themes.h"
+#include "config/combo.h"
 #include "config/layout_edit.h"
 #include "config/tab_symbols.h"
 #include "protocol/layout.h"
@@ -228,7 +229,7 @@ public:
                 add(Severity::Warning, named.where, QStringLiteral("interface.buttons: there is no layout “%1”, so the middle click is ignored").arg(named.id));
 
                 for (ButtonDefinition& button : result.settings.buttons) {
-                    if (button.middle && button.middle->kind == ButtonKind::Layout && button.middle->command == named.id) {
+                    if (button.middle && button.middle->kind == named.kind && button.middle->command == named.command) {
                         button.middle.reset();
                     }
                 }
@@ -239,7 +240,7 @@ public:
             add(Severity::Warning, named.where, QStringLiteral("interface.buttons: there is no layout “%1”, so the button is ignored").arg(named.id));
 
             std::erase_if(result.settings.buttons, [&named](const ButtonDefinition& button) {
-                return button.kind == ButtonKind::Layout && button.command == named.id;
+                return button.kind == named.kind && button.command == named.command;
             });
         }
 
@@ -252,7 +253,7 @@ public:
             add(Severity::Warning, named.where, QStringLiteral("keybindings.custom: there is no layout “%1”, so the shortcut is ignored").arg(named.id));
 
             std::erase_if(result.settings.customShortcuts, [&named](const CustomShortcut& shortcut) {
-                return shortcut.command.kind == ButtonKind::Layout && shortcut.command.command == named.id;
+                return shortcut.command.kind == named.kind && shortcut.command.command == named.command;
             });
         }
 
@@ -455,7 +456,7 @@ private:
         return keys;
     }
 
-    // [keybindings] custom: a list of { keys, run | layout [, enter] }. A
+    // [keybindings] custom: a list of { keys, run | layout | combo [, enter] }. A
     // shortcut that can't work is left out with a warning; a key that an
     // action or an earlier shortcut already has is an error and is dropped.
     void checkCustomShortcuts(const toml::node& node)
@@ -497,6 +498,7 @@ private:
             QStringLiteral("keys"),
             QStringLiteral("run"),
             QStringLiteral("layout"),
+            QStringLiteral("combo"),
             QStringLiteral("enter"),
         };
 
@@ -507,7 +509,7 @@ private:
             const QString name = fromToml(key.str());
 
             if (name == QLatin1String("action")) {
-                add(Severity::Warning, key.source(), QStringLiteral("A custom shortcut doesn't run actions: bind the action by its name in [keybindings] instead"));
+                add(Severity::Warning, key.source(), QStringLiteral("A custom shortcut doesn't run a single action: bind the action by its name in [keybindings] instead"));
                 command.usable = false;
             } else if (!keys.contains(name)) {
                 unknownLayoutKey(QStringLiteral("“%1” in a custom shortcut").arg(name), name, keys, key.source());
@@ -528,7 +530,7 @@ private:
         }
 
         if (command.commands != 1) {
-            add(Severity::Warning, where, QStringLiteral("A custom shortcut needs one of run or layout, so this one is ignored"));
+            add(Severity::Warning, where, QStringLiteral("A custom shortcut needs one of run, layout or combo, so this one is ignored"));
             return;
         }
 
@@ -557,8 +559,8 @@ private:
         }
 
         // Whether a layout exists is known once the whole file is read (finish).
-        if (command.layoutSource) {
-            m_shortcutLayouts.push_back(ShortcutLayout{.where = *command.layoutSource, .id = shortcut.command.command});
+        for (const QString& id : std::as_const(command.layouts)) {
+            m_shortcutLayouts.push_back(ShortcutLayout{.where = command.layoutSource, .id = id, .kind = shortcut.command.kind, .command = shortcut.command.command});
         }
 
         result.settings.customShortcuts.push_back(std::move(shortcut));
@@ -1474,16 +1476,19 @@ private:
         return true;
     }
 
-    // One of a button's command keys (action, layout, run, enter) read into
-    // command: `commands` counts the action / layout / run keys seen, usable
-    // goes false (with a warning) for a value that can't work, and
-    // layoutSource is where a layout is named. False (with an error) only
-    // for a value of the wrong type. `whose`: "The button's", "The middle click's".
+    // One of a button's command keys (action, layout, run, combo, enter)
+    // read into command: `commands` counts the action / layout / run / combo
+    // keys seen, usable goes false (with a warning) for a value that can't
+    // work, and layoutSource is where layouts are named (`layouts`: the one
+    // of a layout command, those of a combo's steps). False (with an error)
+    // only for a value of the wrong type. `whose`: "The button's", "The
+    // middle click's".
     struct CommandCheck {
         ButtonCommand command;
         int commands = 0;
         bool usable = true;
-        std::optional<toml::source_region> layoutSource;
+        toml::source_region layoutSource;
+        QStringList layouts;
     };
 
     bool checkCommandKey(const QString& whose, const QString& name, const toml::node& value, CommandCheck& check)
@@ -1516,6 +1521,20 @@ private:
         } else if (name == QLatin1String("layout")) {
             check.command.kind = ButtonKind::Layout;
             check.layoutSource = value.source();
+            check.layouts = {*text};
+        } else if (name == QLatin1String("combo")) {
+            check.command.kind = ButtonKind::Combo;
+
+            if (const auto steps = parseCombo(*text)) {
+                check.layoutSource = value.source();
+                check.layouts = comboLayouts(*steps);
+
+                // One warning for a missing layout, however many steps name it.
+                check.layouts.removeDuplicates();
+            } else {
+                add(Severity::Warning, value.source(), QStringLiteral("%1 combo can't run, so it is ignored: %2").arg(whose, steps.error()));
+                check.usable = false;
+            }
         } else {
             check.command.kind = ButtonKind::Run;
         }
@@ -1523,7 +1542,7 @@ private:
         return true;
     }
 
-    // A button's `middle = { action | layout | run [, enter] }`: what a
+    // A button's `middle = { action | layout | run | combo [, enter] }`: what a
     // middle click runs. One that can't work is ignored with a warning (the
     // button stays); false (with an error) only for a wrong type.
     bool checkButtonMiddle(const toml::node& node, CommandCheck& check)
@@ -1532,6 +1551,7 @@ private:
             QStringLiteral("action"),
             QStringLiteral("layout"),
             QStringLiteral("run"),
+            QStringLiteral("combo"),
             QStringLiteral("enter"),
         };
 
@@ -1553,7 +1573,7 @@ private:
         }
 
         if (check.commands != 1) {
-            add(Severity::Warning, node.source(), QStringLiteral("A button's middle needs one of action, layout or run, so it is ignored"));
+            add(Severity::Warning, node.source(), QStringLiteral("A button's middle needs one of action, layout, run or combo, so it is ignored"));
             check.usable = false;
         }
 
@@ -1569,6 +1589,7 @@ private:
             QStringLiteral("action"),
             QStringLiteral("layout"),
             QStringLiteral("run"),
+            QStringLiteral("combo"),
             QStringLiteral("enter"),
             QStringLiteral("middle"),
         };
@@ -1625,7 +1646,7 @@ private:
         }
 
         if (click.commands != 1) {
-            add(Severity::Warning, where, QStringLiteral("A button needs one of action, layout or run, so this one is ignored"));
+            add(Severity::Warning, where, QStringLiteral("A button needs one of action, layout, run or combo, so this one is ignored"));
             usable = false;
         }
 
@@ -1645,15 +1666,15 @@ private:
         button.enter = command.enter;
 
         // Whether a layout exists is known once the whole file is read (finish).
-        if (click.layoutSource) {
-            m_buttonLayouts.push_back(ButtonLayout{.where = *click.layoutSource, .id = button.command, .middle = false});
+        for (const QString& id : std::as_const(click.layouts)) {
+            m_buttonLayouts.push_back(ButtonLayout{.where = click.layoutSource, .id = id, .middle = false, .kind = command.kind, .command = command.command});
         }
 
         if (middle && middle->usable) {
             button.middle = settled(middle->command);
 
-            if (middle->layoutSource) {
-                m_buttonLayouts.push_back(ButtonLayout{.where = *middle->layoutSource, .id = button.middle->command, .middle = true});
+            for (const QString& id : std::as_const(middle->layouts)) {
+                m_buttonLayouts.push_back(ButtonLayout{.where = middle->layoutSource, .id = id, .middle = true, .kind = button.middle->kind, .command = button.middle->command});
             }
         }
 
@@ -1733,6 +1754,10 @@ private:
         toml::source_region where;
         QString id;
         bool middle = false;
+
+        // The command that names it: a layout, or a combo with a layout step.
+        ButtonKind kind = ButtonKind::Layout;
+        QString command;
     };
 
     std::vector<ButtonLayout> m_buttonLayouts;
@@ -1741,6 +1766,10 @@ private:
     struct ShortcutLayout {
         toml::source_region where;
         QString id;
+
+        // The command that names it, as for a button.
+        ButtonKind kind = ButtonKind::Layout;
+        QString command;
     };
 
     std::vector<ShortcutLayout> m_shortcutLayouts;

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Merkoba
 
 #include "config/color_themes.h"
+#include "config/combo.h"
 #include "config/config_file.h"
 #include "config/layout_edit.h"
 #include "config/layouts.h"
@@ -94,6 +95,7 @@ private Q_SLOTS:
     void keyBindingDiagnostics();
     void insertKeyBindingUsesDefault();
     void customShortcuts();
+    void combos();
     void setKeyBindingsRewritesSection();
 
     // Files.
@@ -2241,6 +2243,151 @@ void TestConfig::insertKeyBindingUsesDefault()
     Settings mine;
     mine.keyBindings[Action::NewTab] = {QKeyCombination(Qt::NoModifier, Qt::Key_F2)};
     QVERIFY(buildReference(&mine).text.contains(QStringLiteral("# Yours: \"f2\"")));
+}
+
+void TestConfig::combos()
+{
+    using Kind = ComboStep::Kind;
+
+    // The steps, in order: actions by name, and the four keywords.
+    const auto steps = parseCombo(u"new-subtab => run claude");
+    QVERIFY(steps.has_value());
+
+    const std::vector<ComboStep> claude = {
+        ComboStep{.kind = Kind::Action, .text = QStringLiteral("new-subtab"), .waitMs = 0},
+        ComboStep{.kind = Kind::Run, .text = QStringLiteral("claude"), .waitMs = 0},
+    };
+
+    QCOMPARE(*steps, claude);
+    const auto longer = parseCombo(u"layout dev=>wait 500ms =>  type nano  => wait 1.5s => layouts => type ls ");
+    QVERIFY(longer.has_value());
+    QCOMPARE(longer->size(), std::size_t{6});
+    QCOMPARE(longer->at(0), (ComboStep{.kind = Kind::Layout, .text = QStringLiteral("dev"), .waitMs = 0}));
+    QCOMPARE(longer->at(1), (ComboStep{.kind = Kind::Wait, .text = {}, .waitMs = 500}));
+
+    // What is typed keeps its own trailing space; only the one before "=>" goes.
+    QCOMPARE(longer->at(2), (ComboStep{.kind = Kind::Type, .text = QStringLiteral("nano "), .waitMs = 0}));
+    QCOMPARE(longer->at(3).waitMs, 1500);
+
+    // "layouts" is an action, "layout dev" a layout.
+    QCOMPARE(longer->at(4).kind, Kind::Action);
+    QCOMPARE(longer->at(5).text, QStringLiteral("ls "));
+    QCOMPARE(comboLayouts(*longer), QStringList{QStringLiteral("dev")});
+
+    // A shell command keeps its own operators.
+    const auto shell = parseCombo(u"run make && ./app | tee log; echo done > out");
+    QVERIFY(shell.has_value());
+    QCOMPARE(shell->front().text, QStringLiteral("make && ./app | tee log; echo done > out"));
+
+    // What can't run says which step and why.
+    QVERIFY(parseCombo(u"new-subtab => splt-right").error().startsWith(QStringLiteral("step 2: there is no action “splt-right”")));
+    QVERIFY(parseCombo(u"new-subtab => splt-right").error().contains(QStringLiteral("split-right")));
+    QVERIFY(!parseCombo(u"").has_value());
+    QVERIFY(!parseCombo(u"new-tab =>").has_value());
+    QVERIFY(!parseCombo(u"run").has_value());
+    QVERIFY(!parseCombo(u"wait soon").has_value());
+    QVERIFY(!parseCombo(u"wait 0ms").has_value());
+    QVERIFY(!parseCombo(u"wait 11s").has_value());
+    QVERIFY(parseCombo(u"wait 10s").has_value());
+    QVERIFY(!parseCombo(QStringList(kMaxComboSteps + 1, QStringLiteral("new-tab")).join(QStringLiteral(" => "))).has_value());
+    QVERIFY(parseCombo(QStringList(kMaxComboSteps, QStringLiteral("new-tab")).join(QStringLiteral(" => "))).has_value());
+    QVERIFY(comboProblem(u"layout dev => run ls", {QStringLiteral("dev")}).isEmpty());
+    QVERIFY(comboProblem(u"layout dev => run ls", {}).contains(QStringLiteral("no layout “dev”")));
+
+    // In the file: a button's click and middle click, and a custom shortcut.
+    const QString text = QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"C\", combo = \"new-subtab => run claude\", middle = { combo = \"layout dev => run make\" } },\n"
+        "]\n"
+        "\n"
+        "[keybindings]\n"
+        "custom = [\n"
+        "    { keys = \"ctrl+alt+c\", combo = \"split-right => run htop\" },\n"
+        "]\n"
+        "\n"
+        "[layouts.dev]\n"
+        "shape = \"a | b\"\n"
+    );
+
+    const ParseResult result = parseSettings(text);
+    QCOMPARE(result.count(Severity::Error), 0);
+    QCOMPARE(result.count(Severity::Warning), 0);
+    QCOMPARE(result.settings.buttons.size(), std::size_t{1});
+    QCOMPARE(result.settings.buttons.front().click(), (ButtonCommand{.kind = ButtonKind::Combo, .command = QStringLiteral("new-subtab => run claude"), .enter = true}));
+    QCOMPARE(result.settings.buttons.front().middle, (ButtonCommand{.kind = ButtonKind::Combo, .command = QStringLiteral("layout dev => run make"), .enter = true}));
+    QCOMPARE(result.settings.customShortcuts.size(), std::size_t{1});
+    QCOMPARE(result.settings.customShortcuts.front().command.kind, ButtonKind::Combo);
+
+    // Both write back as they were read.
+    QVERIFY(formatButtons(result.settings.buttons).contains(QStringLiteral("{ icon = \"C\", combo = \"new-subtab => run claude\", middle = { combo = \"layout dev => run make\" } },")));
+    QVERIFY(formatCustomShortcuts(result.settings.customShortcuts).contains(QStringLiteral("combo = \"split-right => run htop\" },")));
+
+    // A combo that can't run is a warning, and what it was for is left out:
+    // a bad step, a layout the file doesn't have, two commands at once.
+    const ParseResult broken = parseSettings(QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"A\", combo = \"new-subtab => nope\" },\n"
+        "    { icon = \"B\", combo = \"layout nope => run ls\" },\n"
+        "    { icon = \"C\", run = \"ls\", middle = { combo = \"layout nope\" } },\n"
+        "    { icon = \"D\", run = \"ls\", combo = \"new-tab\" },\n"
+        "]\n"
+        "\n"
+        "[keybindings]\n"
+        "custom = [\n"
+        "    { keys = \"ctrl+alt+c\", combo = \"wait forever\" },\n"
+        "    { keys = \"ctrl+alt+d\", combo = \"layout nope\" },\n"
+        "]\n"
+    ));
+
+    QCOMPARE(broken.count(Severity::Error), 0);
+    QCOMPARE(broken.count(Severity::Warning), 6);
+    QCOMPARE(broken.settings.buttons.size(), std::size_t{1});
+    QCOMPARE(broken.settings.buttons.front().icon, QStringLiteral("C"));
+    QVERIFY(!broken.settings.buttons.front().middle.has_value());
+    QVERIFY(broken.settings.customShortcuts.empty());
+    QVERIFY(parseSettings(QStringLiteral("interface.buttons = [{ icon = \"N\", combo = 4 }]\n")).hasErrors());
+
+    // Completion: the first word of a step, in a button's combo, its
+    // middle's and a shortcut's.
+    const QString first = QStringLiteral("interface.buttons = [\n    { icon = \"a\", combo = \"new-s");
+    const auto step = comboCompletionAt(first, first.size());
+    QVERIFY(step.has_value());
+    QCOMPARE(step->field, ComboCompletion::Field::Step);
+    QCOMPARE(step->typed, QStringLiteral("new-s"));
+    QCOMPARE(step->start, first.size() - 5);
+    const QString second = QStringLiteral("[keybindings]\ncustom = [\n    { keys = \"f9\", combo = \"new-subtab => ru");
+    const auto later = comboCompletionAt(second, second.size());
+    QVERIFY(later.has_value());
+    QCOMPARE(later->typed, QStringLiteral("ru"));
+    QCOMPARE(later->start, second.size() - 2);
+    const QString middle = QStringLiteral("interface.buttons = [{ icon = \"a\", run = \"ls\", middle = { combo = \"split-right =>");
+    QVERIFY(comboCompletionAt(middle, middle.size()).has_value());
+    QVERIFY(comboCompletionAt(middle, middle.size())->typed.isEmpty());
+
+    // The layout after "layout ", right after the space too.
+    const QString named = QStringLiteral("interface.buttons = [\n    { icon = \"a\", combo = \"new-tab => layout de");
+    const auto layout = comboCompletionAt(named, named.size());
+    QVERIFY(layout.has_value());
+    QCOMPARE(layout->field, ComboCompletion::Field::Layout);
+    QCOMPARE(layout->typed, QStringLiteral("de"));
+    QCOMPARE(layout->start, named.size() - 2);
+    const QString unnamed = QStringLiteral("keybindings.custom = [{ keys = \"f9\", combo = \"layout ");
+    QVERIFY(comboCompletionAt(unnamed, unnamed.size()).has_value());
+    QCOMPARE(comboCompletionAt(unnamed, unnamed.size())->field, ComboCompletion::Field::Layout);
+
+    // Not in the text of run, type or wait, in a closed string, another key
+    // or another list.
+    const QString command = QStringLiteral("interface.buttons = [\n    { icon = \"a\", combo = \"new-subtab => run cl");
+    QVERIFY(!comboCompletionAt(command, command.size()).has_value());
+    const QString pause = QStringLiteral("interface.buttons = [\n    { icon = \"a\", combo = \"wait 5");
+    QVERIFY(!comboCompletionAt(pause, pause.size()).has_value());
+    const QString closed = QStringLiteral("interface.buttons = [\n    { icon = \"a\", combo = \"new-tab\"");
+    QVERIFY(!comboCompletionAt(closed, closed.size()).has_value());
+    const QString other = QStringLiteral("interface.buttons = [\n    { icon = \"a\", run = \"new-s");
+    QVERIFY(!comboCompletionAt(other, other.size()).has_value());
+    const QString elsewhere = QStringLiteral("[font]\nfamily = [\n    { combo = \"new-s");
+    QVERIFY(!comboCompletionAt(elsewhere, elsewhere.size()).has_value());
+    QCOMPARE(comboKeywords().size(), std::size_t{4});
 }
 
 void TestConfig::customShortcuts()

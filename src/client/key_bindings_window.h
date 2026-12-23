@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "client/combo_field.h"
 #include "client/mouse_gestures.h"
 #include "config/custom_shortcuts.h"
 #include "config/keybindings.h"
@@ -81,7 +82,8 @@ public:
     void removeShortcut();
 
     // What the selected custom shortcut runs: ButtonKind::Run with the
-    // command line, or ButtonKind::Layout with a layout's id.
+    // command line, ButtonKind::Layout with a layout's id, or
+    // ButtonKind::Combo with its steps.
     void setShortcutCommand(config::ButtonKind kind, const QString& command);
     void setShortcutEnter(bool enter);
 
@@ -97,6 +99,7 @@ public:
     [[nodiscard]] QLineEdit& filterField() const { return *m_filter; }
     [[nodiscard]] KeyCapture& capture() const { return *m_capture; }
     [[nodiscard]] QLineEdit& shellField() const { return *m_shell; }
+    [[nodiscard]] ComboField& comboField() const { return *m_comboField; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -129,6 +132,9 @@ private:
 
     // Why the bindings can't be saved as they are, or empty.
     [[nodiscard]] QString problem() const;
+
+    // The ids of the layouts there are (what a combo's "layout" step may name).
+    [[nodiscard]] QStringList layoutIds() const;
 
     SettingsStore& m_store;
 
@@ -165,10 +171,12 @@ private:
     QWidget* m_commandPanel;
     CheckBox* m_run;
     CheckBox* m_layout;
+    CheckBox* m_combo;
     QStackedWidget* m_kindPages;
     QLineEdit* m_shell;
     CheckBox* m_enter;
     QListWidget* m_layouts;
+    ComboField* m_comboField;
     QLabel* m_status;
     TextButton* m_shortcutsCard;
     TextButton* m_defaults;

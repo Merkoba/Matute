@@ -860,7 +860,7 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   rows come first, the most recent one leading, so an empty filter starts
   with the commands used last.
 - The window's buttons (`interface.buttons`, `config/buttons.h`): a list of
-  `{ icon, action | layout | run [, enter] [, middle = { the same } ] }` checked by `config_file.cpp` (a
+  `{ icon, action | layout | run | combo [, enter] [, middle = { the same } ] }` checked by `config_file.cpp` (a
   button that can't work is a warning and is left out). None is built in: the
   setting's default is Go Back, New Tab, New Subtab, Split Down and
   Split Right, and a file that lists buttons shows only those.
@@ -874,7 +874,17 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   has the focused `TerminalView` type the command (`runCommand`: each line as
   `pane.input.text`, then Enter as a `pane.input.key` press and release,
   since the daemon drops control characters from text; `enter = false`
-  leaves the last line at the prompt). The Buttons window (`buttons_window.h`, main menu and
+  leaves the last line at the prompt). A `combo` (`config/combo.h`: steps
+  separated by `=>`, parsed by `parseCombo`, checked when the file is read)
+  goes to `ComboRunner`, which runs a step through
+  `MainWindow::runComboStep` and starts the next once the daemon has
+  answered everything that step asked for: it sends `session.list` as a
+  marker after the step and repeats it until a round trip goes by with no
+  other request sent (`DaemonClient::requestsSent`), since replies come in
+  order and a layout change is sent before the reply to what caused it. So
+  `new-subtab => run claude` types into the new pane with no timer; `wait`
+  steps are the only delays. Custom shortcuts (`[keybindings] custom`) take
+  `run`, `layout` and `combo` the same way. The Buttons window (`buttons_window.h`, main menu and
   palette) edits the list and saves it with `config::setSetting`. The
   default buttons are not written: saving them takes `interface.buttons` out
   of the file (`config::unsetSetting`), so the row follows the defaults of

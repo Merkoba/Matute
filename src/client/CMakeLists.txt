@@ -19,6 +19,12 @@ add_library(matute_client STATIC
     code_editor.h
     command_palette.cpp
     command_palette.h
+    combo_field.cpp
+    combo_field.h
+    completion_list.cpp
+    completion_list.h
+    combo_runner.cpp
+    combo_runner.h
     controls.cpp
     controls.h
     daemon_client.cpp

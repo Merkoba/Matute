@@ -323,6 +323,7 @@ private Q_SLOTS:
     void commandMarksAndCopies();
     void commandPaletteRunsActions();
     void customButtonsRunCommands();
+    void combosRunInOrder();
     void middleGestures();
     void mainMenuAboutAndQuitAll();
     void disconnectedAndTakenOverCards();
@@ -3764,6 +3765,73 @@ void TestDaemonClient::middleGestures()
     QVERIFY(window.settingsStore().save(QString()));
     QTRY_VERIFY_WITH_TIMEOUT(!matute::client::hasGestureBindings(), 5000);
     shutdownDaemon(window.daemon());
+}
+
+void TestDaemonClient::combosRunInOrder()
+{
+    matute::client::MainWindow window;
+    startWindow(window, QSize(900, 500));
+    auto* first = waitForFocusedView(window);
+    QVERIFY(first != nullptr);
+    const auto& layout = window.currentLayout();
+    const matute::protocol::PaneId firstPane = window.terminalArea().focusedPane();
+
+    const QString settings = QStringLiteral(
+        "interface.buttons = [\n"
+        "    { icon = \"C\", combo = \"new-subtab => run echo combo-in-subtab\" },\n"
+        "    { icon = \"S\", run = \"ls\", middle = { combo = \"split-right => wait 50ms => type echo combo-waits => focus-left\" } },\n"
+        "]\n"
+        "\n"
+        "[keybindings]\n"
+        "custom = [\n"
+        "    { keys = \"f9\", combo = \"new-tab => run echo combo-by-key\" },\n"
+        "]\n"
+    );
+
+    QVERIFY(window.settingsStore().save(settings));
+    const auto& buttons = window.titleBar().actions().buttons();
+    QCOMPARE(buttons.size(), std::size_t{2});
+    QCOMPARE(buttons.front()->accessibleName(), QStringLiteral("new-subtab => run echo combo-in-subtab"));
+
+    // The command is typed into the subtab the step before it opened, not
+    // into the pane the click found focused.
+    QTest::mouseClick(buttons.front(), Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+    QCOMPARE(layout.tabs.at(1).parent, layout.tabs.at(0).id);
+    auto* subtab = waitForFocusedView(window);
+    QVERIFY(subtab != nullptr && subtab != first);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*subtab).count(QStringLiteral("combo-in-subtab")) >= 2, 10000);
+    QVERIFY(!screenText(*first).contains(QStringLiteral("combo-in-subtab")));
+
+    // A middle click's combo: the split's new pane gets the text (left at
+    // its prompt), then the focus goes back to the pane on its left.
+    const matute::protocol::PaneId subtabPane = window.terminalArea().focusedPane();
+    QVERIFY(subtabPane != firstPane);
+    QTest::mouseClick(buttons.back(), Qt::MiddleButton);
+
+    // Focus back on the left pane, with the new one on its right.
+    QTRY_VERIFY_WITH_TIMEOUT(
+        window.terminalArea().focusedPane() == subtabPane && window.terminalArea().neighbor(matute::client::TerminalArea::Direction::Right).has_value(),
+        10000
+    );
+
+    const matute::protocol::PaneId rightPane = window.terminalArea().neighbor(matute::client::TerminalArea::Direction::Right).value_or(0);
+    auto* right = window.terminalArea().viewFor(rightPane);
+    QVERIFY(right != nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(screenText(*right).count(QStringLiteral("combo-waits")), 1, 10000);
+    QVERIFY(!screenText(*subtab).contains(QStringLiteral("combo-waits")));
+
+    // A custom shortcut's combo, from the palette's row.
+    window.openCommandPalette();
+    QVERIFY(window.commandPalette() != nullptr);
+    QVERIFY(window.commandPalette()->shownLabels().contains(QStringLiteral("Combo: new-subtab => run echo combo-in-subtab")));
+    QVERIFY(window.commandPalette()->shownLabels().contains(QStringLiteral("Combo: new-tab => run echo combo-by-key")));
+    QTest::keyClick(window.commandPalette()->field(), Qt::Key_Escape);
+    window.runCustomShortcut(0);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{3}, 10000);
+    auto* keyed = waitForFocusedView(window);
+    QVERIFY(keyed != nullptr && keyed != subtab);
+    QTRY_VERIFY_WITH_TIMEOUT(screenText(*keyed).count(QStringLiteral("combo-by-key")) >= 2, 10000);
 }
 
 void TestDaemonClient::customButtonsRunCommands()

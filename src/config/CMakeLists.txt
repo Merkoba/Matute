@@ -9,6 +9,8 @@ add_library(matute_config STATIC
     buttons.h
     color_themes.cpp
     color_themes.h
+    combo.cpp
+    combo.h
     config_file.cpp
     config_file.h
     custom_shortcuts.cpp

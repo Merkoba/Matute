@@ -23,6 +23,7 @@ namespace matute::config {
 //       { icon = "md-git", run = "git status" },
 //       { icon = "md-pencil", run = "nano ", enter = false },
 //       { icon = "md-arrow-right", action = "split-right", middle = { action = "split-left" } },
+//       { icon = "md-robot", combo = "new-subtab => run claude" },
 //   ]
 
 // Buttons the file can list, and the longest shell command of one.
@@ -37,14 +38,16 @@ enum class ButtonKind {
     Layout,
     // Types a shell command into the focused pane and presses Enter.
     Run,
+    // Runs several of the above in order (combo.h has the syntax).
+    Combo,
 };
 
-// What a middle click on a button runs (`middle = { ... }`): the same three
+// What a middle click on a button runs (`middle = { ... }`): the same
 // choices as the click itself.
 struct ButtonCommand {
     ButtonKind kind = ButtonKind::Action;
 
-    // The action's name, the layout's id or the command line.
+    // The action's name, the layout's id, the command line or the combo.
     QString command;
 
     // Run: press Enter after typing the command.
@@ -62,7 +65,7 @@ struct ButtonDefinition {
 
     Kind kind = Kind::Action;
 
-    // The action's name, the layout's id or the command line.
+    // The action's name, the layout's id, the command line or the combo.
     QString command;
 
     // Run: press Enter after typing the command (false leaves it at the
@@ -78,7 +81,8 @@ struct ButtonDefinition {
     friend bool operator==(const ButtonDefinition&, const ButtonDefinition&) = default;
 };
 
-// The key a button's command is written under: "action", "layout" or "run".
+// The key a button's command is written under: "action", "layout", "run" or
+// "combo".
 QLatin1StringView buttonKindKey(ButtonDefinition::Kind kind);
 
 // The buttons as the TOML value of interface.buttons: "[]", or one inline

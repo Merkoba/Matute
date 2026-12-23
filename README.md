@@ -62,7 +62,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 2.6.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+Version 2.7.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
 brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing
@@ -346,7 +346,9 @@ A button is an icon and what a click runs:
 - **a new tab from one of your layouts**: your whole dev setup, editor,
   logs and tests running, from one icon;
 - **any Matute action**: everything you can bind a key to under
-  `[keybindings]`, from Split Right to Zoom Pane to Settings.
+  `[keybindings]`, from Split Right to Zoom Pane to Settings;
+- **a combo**: several of the above in a row, like a new subtab with
+  `claude` started in it (see [Combos](#combos)).
 
 Each button can carry **a second command on a middle click**, so one icon
 does two related things: test and clean, split right and split left, push
@@ -363,7 +365,7 @@ saving them takes the setting out of the file again, so you keep getting
 Matute's default buttons if a later version changes them.
 
 It is one setting in the file, if you prefer to write it (the settings
-editor completes icon and action names as you type):
+editor completes icon and action names, and the steps of a combo, as you type):
 
 ```toml
 interface.buttons = [
@@ -375,6 +377,7 @@ interface.buttons = [
     { icon = "fa-play", run = "make test", middle = { run = "make clean" } },
     { icon = "fa-git", run = "git commit -m ", enter = false },
     { icon = "md-rocket", layout = "dev" },
+    { icon = "md-robot", combo = "new-subtab => run claude" },
 ]
 ```
 
@@ -843,9 +846,10 @@ mouse (vim, tmux, htop) the middle button is the program's; hold Shift to
 make a gesture there.
 
 Your own shortcuts go in the same section, as `custom`: each has `keys`
-(one or a list, as above) and either `run` (typed into the focused pane,
-then Enter unless `enter = false`) or `layout` (a new tab with that
-layout; the settings editor completes your layouts' names there). A key
+(one or a list, as above) and one of `run` (typed into the focused pane,
+then Enter unless `enter = false`), `layout` (a new tab with that
+layout; the settings editor completes your layouts' names there) or
+`combo` (several commands in a row, see [Combos](#combos)). A key
 still runs one thing only:
 
 ```toml
@@ -854,8 +858,52 @@ custom = [
     { keys = "ctrl+alt+g", run = "git status" },
     { keys = "ctrl+alt+e", run = "nano ", enter = false },
     { keys = ["ctrl+alt+d", "shift shift"], layout = "dev" },
+    { keys = "ctrl+alt+c", combo = "new-subtab => run claude" },
 ]
 ```
+
+#### Combos
+
+A combo is several commands run in order by one button or one key: open a
+subtab and start a program in it, split and run the tests on the right,
+open a layout and go back to the pane you were in. Write it as `combo`
+where `action`, `layout` or `run` would go, with `=>` between the steps
+(or pick **A combo** in the Buttons and Key Bindings windows):
+
+```toml
+interface.buttons = [
+    { icon = "md-robot", combo = "new-subtab => run claude" },
+    { icon = "fa-play", combo = "split-right => run make test => focus-left" },
+]
+
+[keybindings]
+custom = [
+    { keys = "f9", combo = "layout dev => wait 500ms => run make" },
+]
+```
+
+A step is one of:
+
+- an action's name, as under `[keybindings]`: `new-subtab`, `split-right`,
+  `focus-left`, `toggle-zoom`…;
+- `layout dev`: a new tab with that layout;
+- `run claude`: the command typed into the focused pane, then Enter;
+- `type git commit -m `: the same without Enter, left at the prompt;
+- `wait 500ms` or `wait 2s`: a pause, 10 seconds at most.
+
+Each step starts once the one before it has taken effect, so `run` after
+`new-subtab` types into the new subtab, with no delay to tune. A new
+pane's shell reads what was typed as soon as it is up; `wait` is only for
+the odd program that must be running before the next step types into it.
+A combo has up to 16 steps, `new-tab` in one opens a plain tab (no layout
+picker), and starting a combo while another runs drops the rest of the
+first. One that can't run (an unknown action or layout, a step that isn't
+one of the above) is a warning in the settings editor and is left out.
+The command palette lists your combos as `Combo: …` rows. Both the combo
+field of the Buttons and Key Bindings windows and the settings editor
+complete a step as you type it: the keywords, the action names and, after
+`layout `, your layouts. The list opens by itself after `=>` (Ctrl+Space
+asks for it anywhere); Up and Down pick, Enter or Tab inserts.
 
 #### Animated background
 

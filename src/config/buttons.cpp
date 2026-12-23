@@ -42,6 +42,8 @@ QLatin1StringView buttonKindKey(ButtonDefinition::Kind kind)
         return QLatin1StringView("layout");
     case ButtonDefinition::Kind::Run:
         return QLatin1StringView("run");
+    case ButtonDefinition::Kind::Combo:
+        return QLatin1StringView("combo");
     }
 
     return QLatin1StringView("action");

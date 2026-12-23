@@ -8,6 +8,7 @@
 #include "client/tab_list.h"
 #include "client/terminal_area.h"
 #include "client/theme.h"
+#include "config/combo.h"
 #include "protocol/layout.h"
 
 #include <QPointer>
@@ -25,6 +26,7 @@ namespace matute::client {
 class AppHeader;
 class Notifier;
 
+class ComboRunner;
 class CommandPalette;
 class Overlay;
 class PopupMenu;
@@ -295,8 +297,12 @@ private:
     void runActionInFocus(Action action);
 
     // Runs one command of a button or custom shortcut: its action, a new
-    // tab with its layout, or its command typed into the focused pane.
+    // tab with its layout, its command typed into the focused pane, or its
+    // combo (step by step: ComboRunner).
     void runButtonCommand(const config::ButtonCommand& command);
+
+    // Runs one step of a combo (not a Wait).
+    void runComboStep(const config::ComboStep& step);
 
     // The visible main menu button (title bar or sidebar), or null.
     [[nodiscard]] AppHeader* menuButton() const;
@@ -516,6 +522,7 @@ private:
     // counts as visited when m_visitTimer fires with it still active.
     std::vector<protocol::TabId> m_recentTabs;
     QTimer* m_visitTimer;
+    ComboRunner* m_combos;
 
     // Panes in needs_input or done, numbered in the order they got there
     // (attentionTarget: the lowest number waited longest), and those Go Back
