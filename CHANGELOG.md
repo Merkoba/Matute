@@ -3,6 +3,15 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.7.1 (unreleased)
+
+### Fixed
+
+- **Menus opened at the left or top edge of the window show up**: on
+  Wayland a menu opened there was anchored just outside the window, and
+  with the window against the edge of the screen some compositors (river)
+  never showed it.
+
 ## 2.7.0 (unreleased)
 
 ### Added

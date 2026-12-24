@@ -141,6 +141,10 @@ private:
     // How far down inside the window the main card sits, making up for the
     // window having been moved up to fit the screen.
     [[nodiscard]] int cardDrop() const;
+
+    // Wayland: tells the compositor where on the parent window the popup
+    // hangs, so that a menu at `position` (global) gets an anchor inside it.
+    void anchorInParent(QPoint position);
     [[nodiscard]] static QSize sizeOf(const Items& items);
     [[nodiscard]] static QRectF rowRect(const QRectF& card, const Items& items, std::size_t index);
     [[nodiscard]] static int rowAt(const QRectF& card, const Items& items, QPointF position);

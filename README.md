@@ -62,7 +62,7 @@ the code, start with [`CODEBASE_MAP.txt`](CODEBASE_MAP.txt).
 
 ## Status
 
-Version 2.7.0 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
+Version 2.7.1 ([`CHANGELOG.md`](CHANGELOG.md) has what each version
 brought):
 
 1. ✅ Daemon core, `matutectl list` / `dump`, flake, `run.sh`, tests, lint, fuzzing

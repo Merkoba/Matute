@@ -14,6 +14,7 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <QVariantAnimation>
+#include <QWindow>
 
 #include <algorithm>
 #include <utility>
@@ -239,6 +240,11 @@ void PopupMenu::popup(QPoint globalTopLeft, bool animate)
     }
 
     move(position);
+
+    if (wayland) {
+        anchorInParent(position);
+    }
+
     m_hovered = -1;
     m_subHovered = -1;
     m_openSub = -1;
@@ -255,6 +261,47 @@ void PopupMenu::popup(QPoint globalTopLeft, bool animate)
 
     show();
     setFocus();
+}
+
+// On Wayland a popup is placed by an anchor on its parent window, which Qt
+// puts at the popup's top left corner. The shadow margin takes that corner
+// outside the parent for a menu opened near its left or top edge, which the
+// protocol does not allow; and with the parent against the edge of the screen
+// the anchor is on no monitor at all, where river never shows the popup. Along
+// an axis where that happens the popup hangs from its opposite corner instead,
+// which is inside the parent, and grows back towards the wanted position: it
+// ends up in the same place.
+void PopupMenu::anchorInParent(QPoint position)
+{
+    const QWidget* parent = parentWidget() != nullptr ? parentWidget()->window() : nullptr;
+
+    if (parent == nullptr || parent->width() <= 0 || parent->height() <= 0) {
+        return;
+    }
+
+    // The properties live on the window, which a menu never shown doesn't have yet.
+    winId();
+
+    QWindow* handle = windowHandle();
+
+    if (handle == nullptr) {
+        return;
+    }
+
+    const QPoint local = position - parent->mapToGlobal(QPoint(0, 0));
+    const bool farX = local.x() < 0;
+    const bool farY = local.y() < 0;
+
+    // The anchor is an edge of a one pixel cell: the near edge of the cell
+    // at the wanted position, or the far edge of the popup's last pixel.
+    const int cellX = farX ? std::clamp(local.x() + width() - 1, 0, parent->width() - 1) : std::min(local.x(), parent->width() - 1);
+    const int cellY = farY ? std::clamp(local.y() + height() - 1, 0, parent->height() - 1) : std::min(local.y(), parent->height() - 1);
+
+    const Qt::Edges anchor = (farX ? Qt::RightEdge : Qt::LeftEdge) | (farY ? Qt::BottomEdge : Qt::TopEdge);
+    const Qt::Edges gravity = (farX ? Qt::LeftEdge : Qt::RightEdge) | (farY ? Qt::TopEdge : Qt::BottomEdge);
+    handle->setProperty("_q_waylandPopupAnchorRect", QRect(cellX, cellY, 1, 1));
+    handle->setProperty("_q_waylandPopupAnchor", QVariant::fromValue(anchor));
+    handle->setProperty("_q_waylandPopupGravity", QVariant::fromValue(gravity));
 }
 
 void PopupMenu::moveEvent(QMoveEvent* /*event*/)
