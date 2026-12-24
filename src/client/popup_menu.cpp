@@ -17,6 +17,7 @@
 #include <QWindow>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace matute::client {
@@ -56,6 +57,16 @@ QString trailingText(const MenuItem& item)
 bool selectable(const MenuItem& item)
 {
     return !item.separator && item.enabled;
+}
+
+// How many of the compositor's units one of ours is: Qt's scale factor, which
+// is interface.scale times the QT_SCALE_FACTOR we were started with (main.cpp
+// puts the inherited one back in the environment).
+double nativeScale()
+{
+    bool ok = false;
+    const double inherited = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble(&ok);
+    return theme::interfaceScale() * (ok && inherited > 0 ? inherited : 1.0);
 }
 
 } // namespace
@@ -279,8 +290,11 @@ void PopupMenu::anchorInParent(QPoint position)
         return;
     }
 
-    // The properties live on the window, which a menu never shown doesn't have yet.
-    winId();
+    // The properties live on the window, which a menu never shown doesn't
+    // have yet. Not winId(): that marks the menu as a native widget, and Qt
+    // then gives every sibling (the whole main window's contents) a native
+    // window of its own, which breaks their painting.
+    create();
 
     QWindow* handle = windowHandle();
 
@@ -288,14 +302,25 @@ void PopupMenu::anchorInParent(QPoint position)
         return;
     }
 
+    // Qt reads the anchor in the compositor's units, which are ours times
+    // Qt's scale factor (interface.scale), and rounds a window's place and
+    // size to them separately: so do we, to land where Qt would have put it.
+    const double scale = nativeScale();
+
+    const auto native = [scale](int length) {
+        return static_cast<int>(std::lround(length * scale));
+    };
+
     const QPoint local = position - parent->mapToGlobal(QPoint(0, 0));
     const bool farX = local.x() < 0;
     const bool farY = local.y() < 0;
+    const int lastX = std::max(static_cast<int>(std::floor(parent->width() * scale)) - 1, 0);
+    const int lastY = std::max(static_cast<int>(std::floor(parent->height() * scale)) - 1, 0);
 
     // The anchor is an edge of a one pixel cell: the near edge of the cell
     // at the wanted position, or the far edge of the popup's last pixel.
-    const int cellX = farX ? std::clamp(local.x() + width() - 1, 0, parent->width() - 1) : std::min(local.x(), parent->width() - 1);
-    const int cellY = farY ? std::clamp(local.y() + height() - 1, 0, parent->height() - 1) : std::min(local.y(), parent->height() - 1);
+    const int cellX = farX ? std::clamp(native(local.x()) + native(width()) - 1, 0, lastX) : std::min(native(local.x()), lastX);
+    const int cellY = farY ? std::clamp(native(local.y()) + native(height()) - 1, 0, lastY) : std::min(native(local.y()), lastY);
 
     const Qt::Edges anchor = (farX ? Qt::RightEdge : Qt::LeftEdge) | (farY ? Qt::BottomEdge : Qt::TopEdge);
     const Qt::Edges gravity = (farX ? Qt::LeftEdge : Qt::RightEdge) | (farY ? Qt::TopEdge : Qt::BottomEdge);
