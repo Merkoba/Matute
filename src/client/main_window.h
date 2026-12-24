@@ -60,7 +60,7 @@ public:
     // The open dialog, if any (tests, screenshots).
     [[nodiscard]] Overlay* overlay() const;
 
-    // A "Cancel | <action>" confirmation (destructive action, Cancel focused).
+    // A "Cancel | <action>" confirmation (destructive action; the action is focused, so Enter confirms).
     Overlay* createConfirmation(
         const QString& title,
         const QString& message,

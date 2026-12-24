@@ -928,18 +928,19 @@ void TestDaemonClient::tabsFromTheSidebar()
     QTest::mouseMove(&tabs, tabs.rowRect(first).center());
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
 
-    // ... after confirming: Cancel has the focus, so Enter keeps the tab;
-    // Ctrl+Enter presses Close Tab.
+    // ... after confirming: Escape keeps the tab; Close Tab has the focus,
+    // so Enter closes it.
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Cancel"))->hasFocus(), 5000);
-    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Close Tab"))->hasFocus(), 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Close Tab")), Qt::Key_Escape);
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() == nullptr, 5000);
     QTest::qWait(200);
     QCOMPARE(layout.tabs.size(), std::size_t{3});
     QTest::mouseClick(&tabs, Qt::LeftButton, {}, tabs.closeButtonRect(first).center());
     QTRY_VERIFY_WITH_TIMEOUT(window.overlay() != nullptr, 5000);
     QVERIFY(window.overlay()->findChild<QLabel*>() != nullptr);
-    QTest::keyClick(window.overlay()->button(QStringLiteral("Cancel")), Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(window.overlay()->button(QStringLiteral("Close Tab"))->hasFocus(), 5000);
+    QTest::keyClick(window.overlay()->button(QStringLiteral("Close Tab")), Qt::Key_Return);
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 5000);
     QVERIFY(std::ranges::find(layout.tabs, first, &matute::protocol::TabLayout::id) == layout.tabs.end());
     setConfirmTabClose(false);

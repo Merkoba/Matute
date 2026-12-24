@@ -3,6 +3,14 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.7.2 (unreleased)
+
+### Changed
+
+- **Enter confirms**: a confirmation (closing a tab, quitting, discarding
+  unsaved changes…) opens with its main button focused instead of Cancel,
+  so Enter does what was asked and Escape backs out.
+
 ## 2.7.1 (unreleased)
 
 ### Fixed

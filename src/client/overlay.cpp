@@ -201,12 +201,18 @@ void Overlay::open(bool animate)
     show();
     raise();
 
-    // Initial focus on the cancel button (never the destructive one).
+    // Initial focus on the accept button, so that Enter does what the dialog
+    // is asking about; on the cancel button when there is none or it can't be
+    // pressed yet (the icon picker's Choose with nothing highlighted).
     TextButton* initial = m_buttonWidgets.empty() ? nullptr : m_buttonWidgets.front();
+    bool accepting = false;
 
     for (std::size_t i = 0; i < m_buttons.size(); ++i) {
-        if (m_buttons.at(i).cancel) {
+        const bool accept = m_buttons.at(i).accept && m_buttonWidgets.at(i)->isEnabled();
+
+        if (accept || (m_buttons.at(i).cancel && !accepting)) {
             initial = m_buttonWidgets.at(i);
+            accepting = accept;
         }
     }
 
@@ -274,6 +280,12 @@ void Overlay::keyPressEvent(QKeyEvent* event)
         break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
+        // A held Enter (the one that opened the dialog, from the command
+        // palette say) must not also confirm it.
+        if (event->isAutoRepeat()) {
+            break;
+        }
+
         for (std::size_t i = 0; i < m_buttons.size(); ++i) {
             const bool target = control ? m_buttons.at(i).accept : m_buttonWidgets.at(i)->hasFocus();
 

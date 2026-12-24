@@ -834,8 +834,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
 - Overlays (`Overlay`) are child widgets of the window, never native
   dialogs: a dimmed full-window layer that fades in and a centered card.
   Keyboard focus stays inside the card; Escape and clicks on the dim press
-  the cancel button, which also has the initial focus, so a destructive
-  button needs Tab or Ctrl+Enter. Only one overlay is open at a time.
+  the cancel button; the accept button (the dialog's main action) has the
+  initial focus, so Enter confirms. Only one overlay is open at a time.
 - Close confirmations: closing a tab always asks (`tab.close_info`:
   "2 panes · running: claude, vim"); closing one pane of a split asks only
   if `pane.info` reports a foreground program other than the shell.

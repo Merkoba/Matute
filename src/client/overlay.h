@@ -23,9 +23,9 @@ class OverlayCard;
 // window (bg.overlay, fading in) and shows a centered card with an optional
 // app icon, a title, a message, optional extra content and a row of
 // buttons. Keyboard focus stays inside: Tab cycles the buttons, Escape
-// cancels, Enter presses the focused button (the cancel button has focus
-// first, so a destructive action needs a deliberate move or Ctrl+Enter,
-// which presses the accept button). Clicking the dimmed area cancels.
+// cancels, Enter presses the focused button (the accept button has focus
+// first, so Enter alone confirms; Ctrl+Enter presses it wherever the focus
+// is). Clicking the dimmed area cancels.
 // Deletes itself when closed.
 class Overlay : public QWidget {
     Q_OBJECT
@@ -38,10 +38,11 @@ public:
         // Not redundant for GCC (-Wmissing-field-initializers with designated initializers).
         std::function<void()> run = {}; // NOLINT(readability-redundant-member-init)
 
-        // Escape and outside clicks press it; it has the initial focus.
+        // Escape and outside clicks press it.
         bool cancel = false;
 
-        // Ctrl+Enter presses it.
+        // The main action: it has the initial focus (so Enter presses it),
+        // and Ctrl+Enter presses it from anywhere.
         bool accept = false;
     };
 
