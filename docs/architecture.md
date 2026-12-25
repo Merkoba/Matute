@@ -474,7 +474,7 @@ MainWindow (frameless QWidget)                        main_window.cpp
  │   │   │   AppHeader (wordmark hidden when the row is too narrow) + ActionButtons
  │   │   ├─ tab filter field + filter menu button
  │   │   ├─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
- │   │   ├─ Go To Top | Go To Bottom (thin pills; scroll the list, dimmed at its ends)
+ │   │   ├─ Go To Top | Go To Bottom (thin pills; scroll the list, dimmed at its ends, hidden while it all fits)
  │   │   └─ BackgroundSwitcher                        background_switcher.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
  │       ├─ QStackedWidget: one page per tab = tree of Splitters with

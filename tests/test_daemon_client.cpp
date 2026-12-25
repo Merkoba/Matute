@@ -2265,6 +2265,9 @@ void TestDaemonClient::sidebarDoubleClicks()
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
     QCOMPARE(layout.activeTab, layout.tabs.back().id);
 
+    // The Go To Top / Go To Bottom row stays hidden while every tab fits.
+    QVERIFY(!window.sidebar().scrollTopButton()->isVisibleTo(&window.sidebar()));
+
     // A list that overflows still ends in empty space to double-click: the
     // new (active, last) tab scrolls into view with the tail below it.
     while (tabs.rowRect(layout.tabs.front().id).top() >= 0) {
@@ -2285,6 +2288,7 @@ void TestDaemonClient::sidebarDoubleClicks()
     QAbstractButton* top = window.sidebar().scrollTopButton();
     QAbstractButton* bottom = window.sidebar().scrollBottomButton();
     QTRY_VERIFY_WITH_TIMEOUT(top->isEnabled() && !bottom->isEnabled(), 5000);
+    QVERIFY(top->isVisibleTo(&window.sidebar()));
     QTest::mouseClick(top, Qt::LeftButton);
     QVERIFY(tabs.rowRect(layout.tabs.front().id).top() >= 0);
     QVERIFY(!top->isEnabled());
@@ -2654,6 +2658,16 @@ void TestDaemonClient::tabSelectionAndClose()
     QTest::mouseClick(&tabs, Qt::MiddleButton, {}, tabs.rowRect(layout.tabs.back().id).center());
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
     QVERIFY(window.overlay() == nullptr);
+    window.runAction(Action::NewTab);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{2}, 10000);
+
+    // A quick second middle click arrives as a double-click, not a press:
+    // it closes the tab under it all the same.
+    const QPoint spot = tabs.rowRect(layout.tabs.back().id).center();
+    QMouseEvent second(QEvent::MouseButtonDblClick, QPointF(spot), QPointF(tabs.mapToGlobal(spot)), Qt::MiddleButton, Qt::MiddleButton, Qt::NoModifier);
+    QApplication::sendEvent(&tabs, &second);
+    QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), std::size_t{1}, 10000);
+
     shutdownDaemon(window.daemon());
 }
 

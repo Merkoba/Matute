@@ -128,7 +128,8 @@ public:
 
     [[nodiscard]] BackgroundSwitcher* backgroundSwitcher() const { return m_switcher; }
 
-    // The buttons under the tab list that scroll it to its top and bottom.
+    // The buttons under the tab list that scroll it to its top and bottom
+    // (their row is hidden while the whole list fits).
     [[nodiscard]] QAbstractButton* scrollTopButton() const { return m_scrollTop; }
     [[nodiscard]] QAbstractButton* scrollBottomButton() const { return m_scrollBottom; }
 
@@ -158,7 +159,9 @@ private:
     PopupMenu* m_filterMenu;
     TabList* m_list = nullptr;
 
-    // Go To Top / Go To Bottom: scroll the tab list to an end.
+    // Go To Top / Go To Bottom: scroll the tab list to an end. Their row is
+    // hidden while the whole list fits.
+    QWidget* m_scrollRow;
     QAbstractButton* m_scrollTop;
     QAbstractButton* m_scrollBottom;
 

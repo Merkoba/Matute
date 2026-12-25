@@ -324,8 +324,9 @@ Sidebar::Sidebar(QWidget* parent)
     , m_actions(new ActionButtons(m_headerRow))
     , m_filter(new QLineEdit(this))
     , m_filterMenu(new PopupMenu(this))
-    , m_scrollTop(new ScrollEndButton(Icon::ChevronUp, QStringLiteral("Go To Top"), this))
-    , m_scrollBottom(new ScrollEndButton(Icon::ChevronDown, QStringLiteral("Go To Bottom"), this))
+    , m_scrollRow(new QWidget(this))
+    , m_scrollTop(new ScrollEndButton(Icon::ChevronUp, QStringLiteral("Go To Top"), m_scrollRow))
+    , m_scrollBottom(new ScrollEndButton(Icon::ChevronDown, QStringLiteral("Go To Bottom"), m_scrollRow))
     , m_switcher(new BackgroundSwitcher(this))
 {
     setMinimumWidth(theme::kSidebarMinWidth);
@@ -376,8 +377,9 @@ Sidebar::Sidebar(QWidget* parent)
     layout->addStretch(1);
 
     // Two thin buttons under the list, half its width each: its top and its
-    // bottom. Their tooltips go above them, like the switcher's below.
-    auto* scrollRow = new QHBoxLayout();
+    // bottom. Their tooltips go above them, like the switcher's below. The
+    // row is hidden, and takes no room, until the list overflows.
+    auto* scrollRow = new QHBoxLayout(m_scrollRow);
     scrollRow->setContentsMargins(theme::kSidebarPadding - 2, kScrollRowGap, theme::kSidebarPadding - 2, kScrollRowGap);
     scrollRow->setSpacing(4);
 
@@ -387,7 +389,8 @@ Sidebar::Sidebar(QWidget* parent)
         m_switcher->tips().watch(button);
     }
 
-    layout->addLayout(scrollRow);
+    m_scrollRow->hide();
+    layout->addWidget(m_scrollRow);
     layout->addWidget(m_switcher);
 
     connect(filterButton, &QAbstractButton::clicked, this, &Sidebar::showFilterMenu);
@@ -480,10 +483,16 @@ void Sidebar::setTabList(TabList* list)
     connect(m_scrollTop, &QAbstractButton::clicked, list, &TabList::scrollToTop);
     connect(m_scrollBottom, &QAbstractButton::clicked, list, &TabList::scrollToBottom);
 
-    // Each button dims at its end of the list (both when it all fits).
+    // Each button dims at its end of the list; when it all fits there is
+    // nowhere to go, and the whole row hides. Showing the row shortens the
+    // list, which only makes it overflow more, so this cannot flip back and
+    // forth.
     const auto refresh = [this, list] {
-        m_scrollTop->setEnabled(list->canScrollUp());
-        m_scrollBottom->setEnabled(list->canScrollDown());
+        const bool up = list->canScrollUp();
+        const bool down = list->canScrollDown();
+        m_scrollTop->setEnabled(up);
+        m_scrollBottom->setEnabled(down);
+        m_scrollRow->setVisible(up || down);
     };
 
     connect(list, &TabList::scrollEndsChanged, this, refresh);

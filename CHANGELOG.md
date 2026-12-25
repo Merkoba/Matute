@@ -9,7 +9,8 @@ were written up afterwards from the commit history.
 
 - **Go To Top and Go To Bottom in the sidebar**: two thin buttons under
   the tab list scroll it to its first or its last tab. Each one dims when
-  the list is already there (both when every tab fits).
+  the list is already there, and the whole row stays hidden while every
+  tab fits.
 
 ### Changed
 

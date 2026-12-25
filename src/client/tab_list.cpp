@@ -2158,7 +2158,11 @@ void TabList::mouseDoubleClickEvent(QMouseEvent* event)
         return;
     }
 
+    // Qt delivers a quick second press as this event instead of a press.
+    // Only the left button has a double-click meaning here; for the others
+    // it is a press like any other, so quick middle clicks each close a tab.
     if (event->button() != Qt::LeftButton) {
+        mousePressEvent(event);
         return;
     }
 

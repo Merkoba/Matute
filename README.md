@@ -424,7 +424,7 @@ middle-click closes (asking only if something is running), right-click opens
 a menu (its **Color** submenu gives the tab, or every selected tab, one of
 eight colors, or Automatic), and double-clicking the empty space below the tabs opens a new one
 (a list too long to fit still scrolls to a strip of empty space at its end;
-the two thin arrows under it go to its top and its bottom).
+the two thin arrows that then show under it go to its top and its bottom).
 Shift+click selects a range of tabs and Ctrl+click adds or removes one; the ✕
 on a selected tab, or Delete, closes the whole selection after one
 confirmation (Escape clears it). The
