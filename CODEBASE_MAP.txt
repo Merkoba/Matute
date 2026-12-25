@@ -116,7 +116,8 @@ src/client/   (library matute_client + executable matute; links matute_ctl)
   theme                 All UI tokens (colors per interface theme, sizes, fonts) + the current Settings.
   settings_store        Loads, watches and saves config.toml for the GUI.
   title_bar             TitleBar: menu button, the user's buttons, centered tab info, window buttons.
-  sidebar               Sidebar: header row (title bar off), tab filter field, tab list, switcher.
+  sidebar               Sidebar: header row (title bar off), tab filter field, tab list, its top/bottom
+                        buttons, switcher.
   tab_list              TabList: painted tab rows, subtab groups and folding, agent state, filter,
                         selection, drag, rename, context menu.
   tab_badge             The icon and color a tab shows.

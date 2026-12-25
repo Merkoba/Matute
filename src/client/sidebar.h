@@ -6,6 +6,7 @@
 #include <QPoint>
 #include <QWidget>
 
+class QAbstractButton;
 class QBoxLayout;
 class QLineEdit;
 class QVariantAnimation;
@@ -88,8 +89,9 @@ private:
 
 // The left sidebar: the header row (the main menu button and the action
 // buttons right of it; only while the title bar is off, which otherwise has
-// them; its empty part moves the window), the tab filter field with its menu button, the tab list and, at
-// the bottom, the background switcher, on bg.sidebar. Typing in the
+// them; its empty part moves the window), the tab filter field with its menu button, the tab list, the
+// thin Go To Top / Go To Bottom buttons that scroll it and, at the bottom,
+// the background switcher, on bg.sidebar. Typing in the
 // field filters the list; Up/Down highlight a tab, Enter goes to the
 // highlighted one (the first match until the arrows move it), Escape clears the
 // field (or, when already empty, gives the terminal the focus back).
@@ -126,6 +128,10 @@ public:
 
     [[nodiscard]] BackgroundSwitcher* backgroundSwitcher() const { return m_switcher; }
 
+    // The buttons under the tab list that scroll it to its top and bottom.
+    [[nodiscard]] QAbstractButton* scrollTopButton() const { return m_scrollTop; }
+    [[nodiscard]] QAbstractButton* scrollBottomButton() const { return m_scrollBottom; }
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -151,6 +157,11 @@ private:
     QWidget* m_filterButton = nullptr;
     PopupMenu* m_filterMenu;
     TabList* m_list = nullptr;
+
+    // Go To Top / Go To Bottom: scroll the tab list to an end.
+    QAbstractButton* m_scrollTop;
+    QAbstractButton* m_scrollBottom;
+
     BackgroundSwitcher* m_switcher;
 };
 

@@ -473,7 +473,9 @@ MainWindow (frameless QWidget)                        main_window.cpp
  │   │   ├─ header row (only with interface.titlebar = false; empty part = drag handle):
  │   │   │   AppHeader (wordmark hidden when the row is too narrow) + ActionButtons
  │   │   ├─ tab filter field + filter menu button
- │   │   └─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
+ │   │   ├─ TabList (one painted widget, overlay scroll indicator)   tab_list.cpp
+ │   │   ├─ Go To Top | Go To Bottom (thin pills; scroll the list, dimmed at its ends)
+ │   │   └─ BackgroundSwitcher                        background_switcher.cpp
  │   └─ TerminalArea                                  terminal_area.cpp
  │       ├─ QStackedWidget: one page per tab = tree of Splitters with
  │       │   PaneFrame leaves (1px handles, 6px grab strips)    pane_frame.cpp
@@ -810,7 +812,8 @@ As specified in the prompt's "UI design". Highlights of the mechanics:
   "x", the menu, a middle click, Close Tab, the last pane) always goes
   through `closeTabWithSubtabs`: one card with Close This, Close Subtabs
   and Close Group, whatever `tabs.confirm-close` says.
-- Tooltips of the sidebar's bottom row (the background switcher) go
+- Tooltips of the sidebar's bottom rows (the Go To Top / Go To Bottom
+  buttons and the background switcher) go
   through `TipAbove`, which shows them centered above the button: a
   `QToolTip` placed under the cursor at the window's bottom edge runs past
   it, and the Wayland compositor then moves it far from the control.

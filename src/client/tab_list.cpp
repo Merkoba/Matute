@@ -429,7 +429,7 @@ void TabList::setSessionLayout(const protocol::Layout& layout)
         endDrag();
     }
 
-    m_scroll = std::clamp(m_scroll, 0, maxScroll());
+    clampScroll();
 
     if (layout.activeTab != previousActive) {
         ensureVisible(rowOf(layout.activeTab));
@@ -511,6 +511,7 @@ void TabList::setFilter(const QString& text)
 
     m_scroll = 0;
     ensureVisible(rowOf(m_filter.isEmpty() ? m_layout.activeTab : m_highlighted));
+    reportScrollEnds();
     update();
 }
 
@@ -566,7 +567,7 @@ void TabList::applyFilter()
     // filter changes.
     m_kept = indexOf(m_layout.activeTab) >= 0 ? m_layout.activeTab : 0;
 
-    m_scroll = std::clamp(m_scroll, 0, maxScroll());
+    clampScroll();
 
     if (m_hovered != 0 && indexOf(m_hovered) < 0) {
         setHovered(0);
@@ -1391,6 +1392,42 @@ int TabList::maxScroll() const
     return std::max(0, contentHeight() - height());
 }
 
+void TabList::clampScroll()
+{
+    m_scroll = std::clamp(m_scroll, 0, maxScroll());
+    reportScrollEnds();
+}
+
+void TabList::reportScrollEnds()
+{
+    const std::pair ends{canScrollUp(), canScrollDown()};
+
+    if (ends != m_reportedEnds) {
+        m_reportedEnds = ends;
+        Q_EMIT scrollEndsChanged();
+    }
+}
+
+bool TabList::canScrollUp() const
+{
+    return m_scroll > 0;
+}
+
+bool TabList::canScrollDown() const
+{
+    return m_scroll < maxScroll();
+}
+
+void TabList::scrollToTop()
+{
+    scrollBy(-m_scroll);
+}
+
+void TabList::scrollToBottom()
+{
+    scrollBy(maxScroll() - m_scroll);
+}
+
 void TabList::scrollBy(int delta)
 {
     const int scroll = std::clamp(m_scroll + delta, 0, maxScroll());
@@ -1403,6 +1440,7 @@ void TabList::scrollBy(int delta)
         }
 
         pokeScrollIndicator();
+        reportScrollEnds();
         update();
     }
 }
@@ -1708,7 +1746,7 @@ void TabList::paintScrollIndicator(QPainter& painter)
 void TabList::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
-    m_scroll = std::clamp(m_scroll, 0, maxScroll());
+    clampScroll();
 
     if (m_renaming != 0) {
         m_editor->setGeometry(titleRect(m_renaming));
@@ -1865,7 +1903,7 @@ void TabList::mouseMoveEvent(QMouseEvent* event)
         if (pressed >= 0 && tabAt(pressed).parent == 0) {
             m_foldAll = true;
             buildRows();
-            m_scroll = std::clamp(m_scroll, 0, maxScroll());
+            clampScroll();
         }
     }
 
@@ -1925,7 +1963,7 @@ void TabList::endDrag()
     if (m_foldAll) {
         m_foldAll = false;
         buildRows();
-        m_scroll = std::clamp(m_scroll, 0, maxScroll());
+        clampScroll();
     }
 
     update();

@@ -202,6 +202,14 @@ public:
     // row without one (see foldRect).
     [[nodiscard]] QRect foldButtonRect(protocol::TabId tab) const;
 
+    // Scrolls the list to its first or last row (the active tab stays).
+    void scrollToTop();
+    void scrollToBottom();
+
+    // Whether there are rows past the top or the bottom edge.
+    [[nodiscard]] bool canScrollUp() const;
+    [[nodiscard]] bool canScrollDown() const;
+
     // The context menu (screenshots open it without a click).
     void openContextMenu(protocol::TabId tab, QPoint globalPosition, bool animate = true);
 
@@ -213,6 +221,9 @@ public:
     void freezeAnimations(qint64 ms);
 
 Q_SIGNALS:
+    // canScrollUp or canScrollDown changed.
+    void scrollEndsChanged();
+
     void activateRequested(protocol::TabId tab);
     void closeRequested(protocol::TabId tab);
 
@@ -348,6 +359,14 @@ private:
     void scrollBy(int delta);
     void ensureVisible(int index);
 
+    // Keeps the scroll position inside the list after its rows or its
+    // height changed.
+    void clampScroll();
+
+    // Emits scrollEndsChanged when canScrollUp or canScrollDown changed since
+    // the last report; called wherever the position or the range may change.
+    void reportScrollEnds();
+
     // Shows the scroll indicator, then fades it out after a moment.
     void pokeScrollIndicator();
 
@@ -478,6 +497,11 @@ private:
     PaneDrop m_paneDrop;
 
     int m_scroll = 0;
+
+    // canScrollUp and canScrollDown as last reported (reportScrollEnds); none
+    // before the first report, which a listener may have missed the state of.
+    std::optional<std::pair<bool, bool>> m_reportedEnds;
+
     // The row under the pointer (0: none).
     protocol::TabId m_hovered = 0;
     bool m_hoveringClose = false;

@@ -2248,7 +2248,8 @@ void TestDaemonClient::newAndPromotedSubtabs()
     shutdownDaemon(window.daemon());
 }
 
-// Double-clicking the empty space below the tab rows opens a tab;
+// Double-clicking the empty space below the tab rows opens a tab; the Go To
+// Top / Go To Bottom buttons scroll a list that overflows;
 // double-clicking the sidebar divider restores the default width.
 void TestDaemonClient::sidebarDoubleClicks()
 {
@@ -2278,6 +2279,20 @@ void TestDaemonClient::sidebarDoubleClicks()
     QVERIFY(tabs.height() - last.bottom() > matute::client::theme::kTabRowHeight / 2);
     QTest::mouseDClick(&tabs, Qt::LeftButton, {}, QPoint(last.center().x(), tabs.height() - 8));
     QTRY_COMPARE_WITH_TIMEOUT(layout.tabs.size(), overflowing + 1, 10000);
+
+    // The thin buttons under the list go to its top and its bottom, each
+    // dimmed at its own end. The new tab left the list at its bottom.
+    QAbstractButton* top = window.sidebar().scrollTopButton();
+    QAbstractButton* bottom = window.sidebar().scrollBottomButton();
+    QTRY_VERIFY_WITH_TIMEOUT(top->isEnabled() && !bottom->isEnabled(), 5000);
+    QTest::mouseClick(top, Qt::LeftButton);
+    QVERIFY(tabs.rowRect(layout.tabs.front().id).top() >= 0);
+    QVERIFY(!top->isEnabled());
+    QVERIFY(bottom->isEnabled());
+    QTest::mouseClick(bottom, Qt::LeftButton);
+    QVERIFY(tabs.rowRect(layout.tabs.back().id).bottom() < tabs.height());
+    QVERIFY(top->isEnabled());
+    QVERIFY(!bottom->isEnabled());
 
     auto* splitter = qobject_cast<matute::client::Splitter*>(window.sidebar().parentWidget());
     QVERIFY(splitter != nullptr);

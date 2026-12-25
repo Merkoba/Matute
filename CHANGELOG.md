@@ -3,6 +3,14 @@
 What changed in each version of Matute, newest first. Versions before 1.8.0
 were written up afterwards from the commit history.
 
+## 2.8.0 (unreleased)
+
+### Added
+
+- **Go To Top and Go To Bottom in the sidebar**: two thin buttons under
+  the tab list scroll it to its first or its last tab. Each one dims when
+  the list is already there (both when every tab fits).
+
 ## 2.7.2 (unreleased)
 
 ### Changed

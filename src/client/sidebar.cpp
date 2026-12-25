@@ -6,11 +6,13 @@
 #include "client/action_buttons.h"
 #include "client/background_switcher.h"
 #include "client/controls.h"
+#include "client/icons.h"
 #include "client/key_bindings.h"
 #include "client/popup_menu.h"
 #include "client/tab_list.h"
 #include "client/theme.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QEnterEvent>
@@ -52,6 +54,72 @@ constexpr int kInset = 6;
 constexpr int kMarkPadding = 8;
 
 constexpr int kActionGap = 4;
+
+// The Go To Top / Go To Bottom buttons under the tab list: thin, with a
+// little room above and below.
+constexpr int kScrollButtonHeight = 16;
+constexpr int kScrollRowGap = 4;
+constexpr int kScrollIconSize = 14;
+
+// How much of its fill a scroll button keeps while dimmed.
+constexpr float kScrollDimmedFill = 0.45F;
+
+// A Go To Top / Go To Bottom button: a thin pill with a chevron. Unlike an
+// IconButton it has a faint fill at rest, so the small chevron reads as a
+// button instead of floating under the list; the fill deepens on hover and
+// fades while the button is disabled (the list is already at that end).
+class ScrollEndButton : public QAbstractButton {
+public:
+    ScrollEndButton(Icon icon, const QString& name, QWidget* parent)
+        : QAbstractButton(parent)
+        , m_icon(icon)
+        , m_hover(new HoverFader(this))
+    {
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_Hover);
+        setFixedHeight(kScrollButtonHeight);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setAccessibleName(name);
+        setToolTip(name);
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor fill = mix(theme::color(theme::kBgHover), theme::color(theme::kBgActive), m_hover->value());
+        QColor chevron = mix(theme::color(theme::kTextMuted), theme::color(theme::kText), m_hover->value());
+
+        if (!isEnabled()) {
+            fill = theme::color(theme::kBgHover);
+            fill.setAlphaF(kScrollDimmedFill);
+            chevron = theme::color(theme::kBorder);
+        } else if (isDown()) {
+            fill = theme::color(theme::kBorder);
+        }
+
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(rect()), theme::kRadiusButton, theme::kRadiusButton);
+        paintIcon(painter, QRectF(rect()), m_icon, kScrollIconSize, chevron);
+    }
+
+    // Enabling and disabling changes the look, and the cursor with it.
+    void changeEvent(QEvent* event) override
+    {
+        if (event->type() == QEvent::EnabledChange) {
+            setCursor(isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+            update();
+        }
+
+        QAbstractButton::changeEvent(event);
+    }
+
+private:
+    Icon m_icon;
+    HoverFader* m_hover;
+};
 
 // An item of the filter button's menu: its label and the
 // TabList filter mode it types after ">". An empty label is a line.
@@ -256,6 +324,8 @@ Sidebar::Sidebar(QWidget* parent)
     , m_actions(new ActionButtons(m_headerRow))
     , m_filter(new QLineEdit(this))
     , m_filterMenu(new PopupMenu(this))
+    , m_scrollTop(new ScrollEndButton(Icon::ChevronUp, QStringLiteral("Go To Top"), this))
+    , m_scrollBottom(new ScrollEndButton(Icon::ChevronDown, QStringLiteral("Go To Bottom"), this))
     , m_switcher(new BackgroundSwitcher(this))
 {
     setMinimumWidth(theme::kSidebarMinWidth);
@@ -304,6 +374,20 @@ Sidebar::Sidebar(QWidget* parent)
     m_filterButton = filterButton;
     layout->addLayout(filterRow);
     layout->addStretch(1);
+
+    // Two thin buttons under the list, half its width each: its top and its
+    // bottom. Their tooltips go above them, like the switcher's below.
+    auto* scrollRow = new QHBoxLayout();
+    scrollRow->setContentsMargins(theme::kSidebarPadding - 2, kScrollRowGap, theme::kSidebarPadding - 2, kScrollRowGap);
+    scrollRow->setSpacing(4);
+
+    for (QAbstractButton* button : {m_scrollTop, m_scrollBottom}) {
+        button->setEnabled(false);
+        scrollRow->addWidget(button);
+        m_switcher->tips().watch(button);
+    }
+
+    layout->addLayout(scrollRow);
     layout->addWidget(m_switcher);
 
     connect(filterButton, &QAbstractButton::clicked, this, &Sidebar::showFilterMenu);
@@ -380,8 +464,9 @@ void Sidebar::setTabList(TabList* list)
     auto* box = qobject_cast<QVBoxLayout*>(layout());
 
     // Replace the stretch that holds the place of the list, above the
-    // background switcher (a taken layout item belongs to the caller).
-    const int index = box->count() - 2;
+    // scroll buttons and the background switcher (a taken layout item
+    // belongs to the caller).
+    const int index = box->count() - 3;
     const std::unique_ptr<QLayoutItem> stretch(box->takeAt(index));
     box->insertWidget(index, list, 1);
     m_list = list;
@@ -391,6 +476,18 @@ void Sidebar::setTabList(TabList* list)
     connect(m_filter, &QLineEdit::returnPressed, list, [list] {
         list->finishFilter(true);
     });
+
+    connect(m_scrollTop, &QAbstractButton::clicked, list, &TabList::scrollToTop);
+    connect(m_scrollBottom, &QAbstractButton::clicked, list, &TabList::scrollToBottom);
+
+    // Each button dims at its end of the list (both when it all fits).
+    const auto refresh = [this, list] {
+        m_scrollTop->setEnabled(list->canScrollUp());
+        m_scrollBottom->setEnabled(list->canScrollDown());
+    };
+
+    connect(list, &TabList::scrollEndsChanged, this, refresh);
+    refresh();
 }
 
 void Sidebar::fitHeaderRow()
