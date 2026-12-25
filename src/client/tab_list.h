@@ -88,7 +88,7 @@ QString agentSummary(const PaneInfo& pane);
 // aren't subtabs. A filter (setFilter, typed in the sidebar's field) hides the
 // tabs that don't match and lists subtabs like any tab; reordering is off while it is set, and the field's
 // Up/Down arrows move a highlight through the rows that Enter goes to. Wheel scrolls, with a thin overlay scroll indicator shown
-// while hovering or scrolling. The list only emits requests; the daemon's
+// while hovering or scrolling, which the mouse can drag. The list only emits requests; the daemon's
 // next layout is what changes it.
 class TabList : public QWidget {
     Q_OBJECT
@@ -355,6 +355,18 @@ private:
     [[nodiscard]] qint64 animationMs() const;
     void paintScrollIndicator(QPainter& painter);
 
+    // The scroll indicator's thumb (none when the list fits), and whether a
+    // position is on the strip at the right edge where it takes the mouse.
+    [[nodiscard]] std::optional<QRectF> indicatorThumb() const;
+    [[nodiscard]] bool overIndicator(QPoint position) const;
+    void setHoveringIndicator(bool hovering);
+
+    // A left press on the indicator drags its thumb (from the track, the
+    // thumb's middle jumps to the pointer first) until the release.
+    void beginIndicatorDrag(int y);
+    void dragIndicator(int y);
+    void endIndicatorDrag(QPoint position);
+
     void setHovered(protocol::TabId tab);
     void scrollBy(int delta);
     void ensureVisible(int index);
@@ -519,6 +531,11 @@ private:
     QVariantAnimation* m_indicator;
     QTimer* m_indicatorHold;
     bool m_hoveringList = false;
+
+    // The pointer is on the indicator's strip; and, while its thumb is
+    // dragged, how far below the thumb's top it was taken.
+    bool m_hoveringIndicator = false;
+    std::optional<qreal> m_indicatorGrab;
 
     // A left press that may become a click or a drag.
     std::optional<protocol::TabId> m_pressedTab;

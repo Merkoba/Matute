@@ -2294,6 +2294,30 @@ void TestDaemonClient::sidebarDoubleClicks()
     QVERIFY(top->isEnabled());
     QVERIFY(!bottom->isEnabled());
 
+    // The overlay scroll indicator at the list's right edge drags: from the
+    // bottom of its track up to the top, and back down past the end.
+    const int strip = tabs.width() - 3;
+    QTest::mousePress(&tabs, Qt::LeftButton, {}, QPoint(strip, tabs.height() - 4));
+    QTest::mouseMove(&tabs, QPoint(strip, tabs.height() / 2));
+    QVERIFY(top->isEnabled() && bottom->isEnabled());
+    QTest::mouseMove(&tabs, QPoint(strip, -50));
+    QVERIFY(tabs.rowRect(layout.tabs.front().id).top() >= 0);
+    QVERIFY(!top->isEnabled());
+    QTest::mouseMove(&tabs, QPoint(strip, tabs.height() + 50));
+    QTest::mouseRelease(&tabs, Qt::LeftButton, {}, QPoint(strip, tabs.height() + 50));
+    QVERIFY(!bottom->isEnabled());
+
+    // A press on its track above the thumb jumps there, and neither that
+    // nor a double-click on it opens a tab or goes to one.
+    const auto active = layout.activeTab;
+    QTest::mouseClick(&tabs, Qt::LeftButton, {}, QPoint(strip, 2));
+    QVERIFY(!top->isEnabled());
+    QTest::mouseDClick(&tabs, Qt::LeftButton, {}, QPoint(strip, tabs.height() - 2));
+    QVERIFY(!bottom->isEnabled());
+    QTest::qWait(200);
+    QCOMPARE(layout.tabs.size(), overflowing + 1);
+    QCOMPARE(layout.activeTab, active);
+
     auto* splitter = qobject_cast<matute::client::Splitter*>(window.sidebar().parentWidget());
     QVERIFY(splitter != nullptr);
     splitter->setSizes({matute::client::theme::kSidebarMaxWidth, splitter->width() - matute::client::theme::kSidebarMaxWidth});

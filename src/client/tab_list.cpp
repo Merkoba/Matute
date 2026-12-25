@@ -88,6 +88,16 @@ constexpr int kAccentBarWidth = 2;
 constexpr int kIndicatorWidth = 4;
 constexpr int kIndicatorHoldMs = 800;
 
+// The indicator under the pointer or dragged: wider and more solid. It takes
+// the mouse over the whole inset right of the rows, so it never covers a
+// row's buttons.
+constexpr int kIndicatorActiveWidth = 6;
+constexpr int kIndicatorGrabWidth = kListInset;
+constexpr int kIndicatorEdgeGap = 2;
+constexpr qreal kIndicatorMinThumb = 24.0;
+constexpr float kIndicatorOpacity = 0.45F;
+constexpr float kIndicatorActiveOpacity = 0.70F;
+
 // One wheel notch scrolls this many pixels.
 constexpr int kWheelStep = 40;
 
@@ -328,7 +338,7 @@ TabList::TabList(QWidget* parent)
     });
 
     connect(m_indicatorHold, &QTimer::timeout, this, [this] {
-        if (!m_hoveringList) {
+        if (!m_hoveringList && !m_indicatorGrab) {
             m_indicator->stop();
             m_indicator->setStartValue(m_indicator->currentValue());
             m_indicator->setEndValue(0.0);
@@ -1725,22 +1735,98 @@ void TabList::paintRow(QPainter& painter, const protocol::TabLayout& tab, const 
     }
 }
 
-void TabList::paintScrollIndicator(QPainter& painter)
+std::optional<QRectF> TabList::indicatorThumb() const
 {
-    const qreal opacity = m_indicator->currentValue().toReal();
-
-    if (maxScroll() == 0 || opacity <= 0) {
-        return;
+    if (maxScroll() == 0) {
+        return std::nullopt;
     }
 
     const qreal visible = static_cast<qreal>(height()) / contentHeight();
-    const qreal thumbHeight = std::max(24.0, height() * visible);
+    const qreal thumbHeight = std::min<qreal>(height(), std::max(kIndicatorMinThumb, height() * visible));
     const qreal top = (height() - thumbHeight) * (static_cast<qreal>(m_scroll) / maxScroll());
-    QColor thumb = theme::color(theme::kTextMuted);
-    thumb.setAlphaF(static_cast<float>(0.45 * opacity));
+    const int thumbWidth = m_hoveringIndicator || m_indicatorGrab ? kIndicatorActiveWidth : kIndicatorWidth;
+    return QRectF(width() - thumbWidth - kIndicatorEdgeGap, top, thumbWidth, thumbHeight);
+}
+
+bool TabList::overIndicator(QPoint position) const
+{
+    return maxScroll() > 0 && rect().contains(position) && position.x() >= width() - kIndicatorGrabWidth;
+}
+
+void TabList::setHoveringIndicator(bool hovering)
+{
+    if (hovering != m_hoveringIndicator) {
+        m_hoveringIndicator = hovering;
+        update();
+    }
+}
+
+void TabList::beginIndicatorDrag(int y)
+{
+    const auto thumb = indicatorThumb();
+
+    if (!thumb) {
+        return;
+    }
+
+    if (y >= thumb->top() && y <= thumb->bottom()) {
+        m_indicatorGrab = y - thumb->top();
+    } else {
+        // On the track: the thumb's middle jumps to the pointer and the drag
+        // goes on from there.
+        m_indicatorGrab = thumb->height() / 2.0;
+        dragIndicator(y);
+    }
+
+    pokeScrollIndicator();
+    update();
+}
+
+void TabList::dragIndicator(int y)
+{
+    const auto thumb = indicatorThumb();
+
+    if (!thumb || !m_indicatorGrab) {
+        return;
+    }
+
+    // How far the thumb's top can travel; none when the thumb fills the track.
+    const qreal travel = height() - thumb->height();
+
+    if (travel <= 0) {
+        return;
+    }
+
+    const qreal progress = std::clamp((y - *m_indicatorGrab) / travel, 0.0, 1.0);
+    scrollBy(static_cast<int>(std::lround(progress * maxScroll())) - m_scroll);
+}
+
+void TabList::endIndicatorDrag(QPoint position)
+{
+    m_indicatorGrab.reset();
+    m_hoveringIndicator = overIndicator(position);
+
+    // Let go outside the list, the indicator fades as after a scroll.
+    m_indicatorHold->start();
+    update();
+}
+
+void TabList::paintScrollIndicator(QPainter& painter)
+{
+    const qreal opacity = m_indicator->currentValue().toReal();
+    const auto thumb = indicatorThumb();
+
+    if (!thumb || opacity <= 0) {
+        return;
+    }
+
+    const bool active = m_hoveringIndicator || m_indicatorGrab.has_value();
+    const qreal radius = thumb->width() / 2.0;
+    QColor fill = theme::color(theme::kTextMuted);
+    fill.setAlphaF(static_cast<float>((active ? kIndicatorActiveOpacity : kIndicatorOpacity) * opacity));
     painter.setPen(Qt::NoPen);
-    painter.setBrush(thumb);
-    painter.drawRoundedRect(QRectF(width() - kIndicatorWidth - 2, top, kIndicatorWidth, thumbHeight), 2, 2);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(*thumb, radius, radius);
 }
 
 void TabList::resizeEvent(QResizeEvent* event)
@@ -1773,6 +1859,8 @@ void TabList::showEvent(QShowEvent* event)
 void TabList::hideEvent(QHideEvent* event)
 {
     QWidget::hideEvent(event);
+    m_indicatorGrab.reset();
+    m_hoveringIndicator = false;
     updateAnimation();
 }
 
@@ -1852,6 +1940,7 @@ void TabList::leaveEvent(QEvent* event)
     m_hoveringList = false;
     m_hoveringClose = false;
     m_hoveringFold = false;
+    m_hoveringIndicator = false;
     setHovered(0);
     m_indicatorHold->start();
     QWidget::leaveEvent(event);
@@ -1860,6 +1949,19 @@ void TabList::leaveEvent(QEvent* event)
 void TabList::mousePressEvent(QMouseEvent* event)
 {
     const QPoint position = event->position().toPoint();
+
+    // While the indicator is dragged the other buttons do nothing: a menu
+    // opened now would take the release that ends the drag.
+    if (m_indicatorGrab) {
+        return;
+    }
+
+    // The scroll indicator comes first; it sits right of the rows.
+    if (event->button() == Qt::LeftButton && !m_pressedTab && overIndicator(position)) {
+        beginIndicatorDrag(position.y());
+        return;
+    }
+
     const int index = indexAt(position);
 
     if (index < 0) {
@@ -1892,6 +1994,19 @@ void TabList::mousePressEvent(QMouseEvent* event)
 void TabList::mouseMoveEvent(QMouseEvent* event)
 {
     const QPoint position = event->position().toPoint();
+
+    // A drag whose release never arrived ends at the first free move.
+    if (m_indicatorGrab && !event->buttons().testFlag(Qt::LeftButton)) {
+        endIndicatorDrag(position);
+    }
+
+    if (m_indicatorGrab) {
+        dragIndicator(position.y());
+        return;
+    }
+
+    // Only a free pointer hovers the indicator, not a row dragged past it.
+    setHoveringIndicator(event->buttons() == Qt::NoButton && overIndicator(position));
 
     if (m_pressedTab && !m_dragging && m_filter.isEmpty() && std::abs(position.y() - m_pressPosition.y()) >= QApplication::startDragDistance()) {
         const int pressed = indexOf(*m_pressedTab);
@@ -1971,6 +2086,11 @@ void TabList::endDrag()
 
 void TabList::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (event->button() == Qt::LeftButton && m_indicatorGrab) {
+        endIndicatorDrag(event->position().toPoint());
+        return;
+    }
+
     if (event->button() != Qt::LeftButton || !m_pressedTab) {
         return;
     }
@@ -2031,6 +2151,12 @@ void TabList::mouseDoubleClickEvent(QMouseEvent* event)
 {
     const QPoint position = event->position().toPoint();
     const int index = indexAt(position);
+
+    // A second press on the scroll indicator is a press, not a new tab.
+    if (event->button() == Qt::LeftButton && overIndicator(position)) {
+        beginIndicatorDrag(position.y());
+        return;
+    }
 
     if (event->button() != Qt::LeftButton) {
         return;
