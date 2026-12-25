@@ -102,14 +102,6 @@ add_library(matute_client STATIC
 target_link_libraries(matute_client PUBLIC matute_ctl matute_protocol Qt6::Core Qt6::DBus Qt6::Gui Qt6::Widgets Qt6::Network Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
 matute_target_defaults(matute_client)
 
-if(MATUTE_PCH_EXPERIMENT)
-    target_precompile_headers(matute_client PRIVATE
-        <QApplication> <QGuiApplication> <QHBoxLayout> <QKeyEvent> <QLabel> <QLineEdit> <QMouseEvent>
-        <QPainter> <QPointer> <QString> <QTimer> <QVBoxLayout> <QWidget>
-        <algorithm> <expected> <memory> <optional> <string> <vector>
-    )
-endif()
-
 # Icons (and later license texts) compiled into the binary, under :/icons/...
 set(MATUTE_ICONS
     bell.svg
