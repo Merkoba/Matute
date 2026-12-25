@@ -181,6 +181,10 @@ ship 3.4.0. Options for packagers:
   the unpacked libghostty-vt tarballs, `MATUTE_QRCODEGEN_SRC` at the
   unpacked QR-Code-generator tarball, and add toml++'s `include/` to
   `CMAKE_INCLUDE_PATH`, as the PKGBUILD does.
+- To package libghostty-vt separately, build it with `zig build --prefix`
+  and pass that prefix as `-DMATUTE_GHOSTTY_PREFIX`. Matute then links its
+  `lib/libghostty-vt.a` and needs neither Zig nor the tarballs. The Nix
+  package does this, so only Matute's own code is rebuilt on an update.
 - Pass `-DMATUTE_GHOSTTY_CPU=baseline` so the build doesn't use CPU features
   only the build machine has.
 - `MATUTE_WERROR=OFF` keeps a newer compiler's new warnings from failing the
@@ -1085,6 +1089,7 @@ MATUTE_PANE_ID=1 ./run.sh --ctl notify --state needs_input --agent claude   # ba
 
 ```
 nix build              # package output in result/ (Release, wrapped so Qt finds its plugins)
+nix build .#libghostty-vt   # only libghostty-vt (its own derivation, reused until its inputs change)
 nix run .              # start the GUI from the package build
 nix run .#dev          # same as ./run.sh (run it from the repository root)
 nix develop            # shell with every build dependency

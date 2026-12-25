@@ -57,9 +57,9 @@ constexpr int kActionGap = 4;
 
 // The Go To Top / Go To Bottom buttons under the tab list: thin, with a
 // little room above and below.
-constexpr int kScrollButtonHeight = 16;
+constexpr int kScrollButtonHeight = 22;
 constexpr int kScrollRowGap = 4;
-constexpr int kScrollIconSize = 14;
+constexpr int kScrollIconSize = 16;
 
 // How much of its fill a scroll button keeps while dimmed.
 constexpr float kScrollDimmedFill = 0.45F;

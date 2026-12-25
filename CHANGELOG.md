@@ -11,6 +11,13 @@ were written up afterwards from the commit history.
   the tab list scroll it to its first or its last tab. Each one dims when
   the list is already there (both when every tab fits).
 
+### Changed
+
+- **Faster Nix installs**: the Nix package builds libghostty-vt as its own
+  derivation, so an update compiles only Matute's own code and reuses the
+  library until its version, Zig or nixpkgs change. Packagers can do the
+  same with `-DMATUTE_GHOSTTY_PREFIX`.
+
 ## 2.7.2 (unreleased)
 
 ### Changed

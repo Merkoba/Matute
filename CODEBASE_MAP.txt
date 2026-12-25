@@ -31,7 +31,8 @@ Root
                         sanitizers), systemd unit install.
   cmake/                version.h.in (-> generated version.h), build_info.cmake (-> build_info.h, the
                         commit), fetch_archive.cmake (pinned downloads for non-Nix builds).
-  flake.nix             Package, devShell, pinned libghostty-vt / toml++ / qrcodegen sources.
+  flake.nix             Package, libghostty-vt as its own derivation, devShell, pinned libghostty-vt /
+                        toml++ / qrcodegen sources.
   run.sh                Dev entry point (enters nix develop, own dev daemon); see CLI COMMANDS.
   check.sh              The full check the user runs: tests + lint (+ fuzz).
   .claude/skills/       Agent skills: run-tests.
@@ -50,7 +51,7 @@ resources/
   icons/                Line icons (SVG, tinted at runtime) + app-icon.png.
 
 third_party/
-  ghostty/CMakeLists.txt    Builds libghostty-vt with Zig, imports it as ghostty::vt.
+  ghostty/CMakeLists.txt    Builds libghostty-vt with Zig (or takes a prebuilt one), imports it as ghostty::vt.
   qrcodegen/CMakeLists.txt  QR Code generator as a static target; only src/ctl/qr_code.cpp uses it.
 
 src/common/   (library matute_common)

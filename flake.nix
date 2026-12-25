@@ -67,6 +67,43 @@
             hash = "sha256-aci5SFBRNRrSub4XVJ2luHNZ2pAUegjgQ6pD9kpkaTY=";
           };
 
+          # libghostty-vt as its own derivation, so the Zig build (most of the
+          # package's build time) is reused across Matute changes and only runs
+          # again when the tarballs, Zig or nixpkgs change. Same flags as
+          # third_party/ghostty/CMakeLists.txt uses for a Release build.
+          libghostty-vt = pkgs.stdenv.mkDerivation {
+            pname = "libghostty-vt";
+            version = pkgs.lib.fileContents "${ghostty-vt-src}/LIB_VERSION";
+            src = ghostty-vt-src;
+            nativeBuildInputs = [ zig ];
+
+            # Zig's own setup hook would run `zig build` with its flags; the
+            # build phase below passes ours.
+            dontUseZigBuild = true;
+            dontUseZigCheck = true;
+            dontUseZigInstall = true;
+
+            dontConfigure = true;
+            dontInstall = true;
+
+            # Zig needs a writable, empty global cache inside the sandbox.
+            # baseline: packages may run on any CPU of the platform (and binary
+            # caches share them), so never compile for the build host's.
+            buildPhase = ''
+              runHook preBuild
+              export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
+              export ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-local-cache
+
+              zig build \
+                --prefix $out \
+                --system ${ghostty-vt-deps} \
+                -Doptimize=ReleaseFast \
+                -Dcpu=baseline
+
+              runHook postBuild
+            '';
+          };
+
           buildCommit = if self ? shortRev then self.shortRev else "dirty";
 
           matute = pkgs.stdenv.mkDerivation {
@@ -74,31 +111,16 @@
             version = "2.8.0";
             src = pkgs.lib.cleanSource ./.;
 
-            nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config zig qt.wrapQtAppsHook ];
+            nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config qt.wrapQtAppsHook ];
             buildInputs = qtLibs ++ [ tomlplusplus ];
-
-            # Zig's own setup hook would try to run `zig build`; we drive it from CMake.
-            dontUseZigBuild = true;
-            dontUseZigCheck = true;
-            dontUseZigInstall = true;
 
             cmakeFlags = [
               "-DCMAKE_BUILD_TYPE=Release"
-              "-DMATUTE_GHOSTTY_SRC=${ghostty-vt-src}"
-              "-DMATUTE_GHOSTTY_DEPS=${ghostty-vt-deps}"
+              "-DMATUTE_GHOSTTY_PREFIX=${libghostty-vt}"
               "-DMATUTE_QRCODEGEN_SRC=${qrcodegenSrc}"
               "-DMATUTE_BUILD_COMMIT=${buildCommit}"
               "-DMATUTE_BUILD_TESTS=OFF"
-              # Packages may run on any CPU of the platform (and binary caches
-              # share them), so never compile libghostty-vt for the build host's.
-              "-DMATUTE_GHOSTTY_CPU=baseline"
             ];
-
-            # Zig needs a writable, empty global cache inside the sandbox.
-            preConfigure = ''
-              export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
-              export ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig-local-cache
-            '';
 
             # wrapQtAppsHook prefixes QT_PLUGIN_PATH, XDG_DATA_DIRS etc. with
             # Matute's own paths, and the shells in its panes would inherit
@@ -129,6 +151,7 @@
         in
         {
           package = matute;
+          inherit libghostty-vt;
 
           apps = {
             default = {
@@ -178,7 +201,7 @@
         };
     in
     {
-      packages = forAllSystems (p: { default = p.package; });
+      packages = forAllSystems (p: { default = p.package; libghostty-vt = p.libghostty-vt; });
       apps = forAllSystems (p: p.apps);
       devShells = forAllSystems (p: { default = p.devShell; });
 

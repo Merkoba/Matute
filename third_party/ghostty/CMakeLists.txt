@@ -10,6 +10,11 @@
 #   MATUTE_GHOSTTY_DEPS  unpacked dependency tarball, passed to --system so
 #                        Zig never downloads anything (flake input)
 #   MATUTE_GHOSTTY_CPU   Zig -Dcpu value (native for dev, baseline for packages)
+#   MATUTE_GHOSTTY_PREFIX  install prefix of an already built libghostty-vt
+#                        (lib/libghostty-vt.a + include/). Set: nothing is
+#                        built here and Zig isn't needed. The Nix package uses
+#                        it, so the library is its own derivation and isn't
+#                        rebuilt with every Matute change.
 #
 # Pinned version: libghostty-vt 1.0.2 (tag vt-1.0.2), requires Zig 0.17.x.
 # Keep in sync with flake.nix (and dist/arch/PKGBUILD).
@@ -18,6 +23,41 @@ set(GHOSTTY_VT_VERSION "1.0.2")
 set(GHOSTTY_VT_SRC_SHA256 "1dcafa8a3357f3a6bbf4f2696e61de611400c5469518716793dfffd35f008b3e")
 set(GHOSTTY_VT_DEPS_SHA256 "c56156dbea82fdf71f13bf0d704cdf4393b6a04208d7f9691e0d7f60c7f9ca4d")
 set(ghostty_url_base "https://release.files.ghostty.org/libghostty-vt/${GHOSTTY_VT_VERSION}")
+set(MATUTE_GHOSTTY_PREFIX "" CACHE PATH "Prefix of a prebuilt libghostty-vt (empty: build it with Zig)")
+
+# Defines the imported target ghostty::vt for the static library under prefix.
+function(matute_import_ghostty_vt prefix)
+    add_library(ghostty_vt STATIC IMPORTED GLOBAL)
+
+    set_target_properties(ghostty_vt PROPERTIES
+        IMPORTED_LOCATION "${prefix}/lib/libghostty-vt.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${prefix}/include"
+        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${prefix}/include"
+        INTERFACE_COMPILE_DEFINITIONS "GHOSTTY_STATIC"
+    )
+
+    add_library(ghostty::vt ALIAS ghostty_vt)
+endfunction()
+
+if(MATUTE_GHOSTTY_PREFIX)
+    set(prebuilt_pc "${MATUTE_GHOSTTY_PREFIX}/lib/pkgconfig/libghostty-vt-static.pc")
+
+    if(NOT EXISTS "${MATUTE_GHOSTTY_PREFIX}/lib/libghostty-vt.a" OR NOT EXISTS "${prebuilt_pc}")
+        message(FATAL_ERROR
+            "MATUTE_GHOSTTY_PREFIX must point to an installed libghostty-vt ${GHOSTTY_VT_VERSION} "
+            "(`zig build --prefix`), or be empty to build it here.")
+    endif()
+
+    # The pkg-config file is the only place an installed copy states its version.
+    file(STRINGS "${prebuilt_pc}" prebuilt_version REGEX "^Version: ")
+
+    if(NOT prebuilt_version STREQUAL "Version: ${GHOSTTY_VT_VERSION}")
+        message(FATAL_ERROR "Expected libghostty-vt ${GHOSTTY_VT_VERSION}, found \"${prebuilt_version}\" in ${prebuilt_pc}")
+    endif()
+
+    matute_import_ghostty_vt("${MATUTE_GHOSTTY_PREFIX}")
+    return()
+endif()
 
 set(MATUTE_GHOSTTY_SRC "$ENV{MATUTE_GHOSTTY_SRC}" CACHE PATH "libghostty-vt source directory (empty: download)")
 set(MATUTE_GHOSTTY_DEPS "$ENV{MATUTE_GHOSTTY_DEPS}" CACHE PATH "libghostty-vt Zig dependency directory")
@@ -121,14 +161,5 @@ add_custom_target(ghostty_vt_build DEPENDS "${static_lib}")
 # The include directory must exist at configure time for the imported target.
 file(MAKE_DIRECTORY "${prefix}/include")
 
-add_library(ghostty_vt STATIC IMPORTED GLOBAL)
-
-set_target_properties(ghostty_vt PROPERTIES
-    IMPORTED_LOCATION "${static_lib}"
-    INTERFACE_INCLUDE_DIRECTORIES "${prefix}/include"
-    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${prefix}/include"
-    INTERFACE_COMPILE_DEFINITIONS "GHOSTTY_STATIC"
-)
-
+matute_import_ghostty_vt("${prefix}")
 add_dependencies(ghostty_vt ghostty_vt_build)
-add_library(ghostty::vt ALIAS ghostty_vt)

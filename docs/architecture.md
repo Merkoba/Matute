@@ -1071,6 +1071,10 @@ the window and can turn `web.enabled` on.
   dir marked `SYSTEM`. Debug builds use `-Doptimize=ReleaseSafe` (keeps Zig's
   own safety checks; Debug Zig is very slow for `cat` of 100 MB), Release
   builds `ReleaseFast`. Only `matuted` (and the VT fuzzer) link it.
+  With `-DMATUTE_GHOSTTY_PREFIX=...` nothing is built and an installed copy
+  is imported instead: the Nix package builds libghostty-vt as its own
+  derivation (`libghostty-vt` in `flake.nix`), so the Zig build, most of the
+  package's build time, is reused until the tarballs, Zig or nixpkgs change.
 - toml++ (nixpkgs `tomlplusplus`, overridden to 3.5.1 in `flake.nix` until
   nixpkgs updates; 3.4.0 hits a `__builtin_assume` on headers like `[!`) is
   used header-only: `src/config/`
